@@ -330,6 +330,42 @@ describe('a second vault created beside a synced one', () => {
     await syncNow();
     expect(origin.getAll().map((item) => item.id).sort()).toEqual(['a', 'b', 'f']);
   }, 60_000);
+
+  /**
+   * The same collision, met from the other side and before the new vault holds anything.
+   *
+   * The second profile takes the sync area over first — "Overwrite the synced copy with this vault",
+   * or a destroy that removed the synced copy and a create after it — and pushes a vault with no
+   * bookmark yet: a header whose every bucket is empty and stored nowhere. Nothing in it opens, so
+   * nothing in it used to be checked, and the first profile read it as its own vault emptied. Its
+   * merge took every bookmark it had not edited as deleted, and with no synced settings to tell the
+   * two apart it adopted the other vault's wrapped key as well, so its own password stopped working.
+   */
+  it('reports a mismatch for another vault with nothing in it yet, and deletes nothing here', async () => {
+    const origin = await seedFirstProfile();
+    const salt = origin.header().kdf.salt;
+
+    second = profile();
+    use(second);
+    const separate = new VaultRepository();
+    await separate.create(OTHER_PASSWORD);
+    await separate.flush();
+    await providerFor().disconnect();
+    configure(separate);
+    expect((await syncNow()).error).toBeNull();
+    const theirs = JSON.stringify(cloud.storage.sync.snapshot());
+
+    use(first);
+    configure(origin);
+    const status = await syncNow();
+
+    expect(status.error).toBe('VAULT_MISMATCH');
+    expect(origin.getAll().map((item) => item.id).sort()).toEqual(['a', 'b', 'f']);
+    expect(origin.header().kdf.salt).toBe(salt);
+    expect(Object.keys(first.storage.local.snapshot())).toContain(LOCAL_KEYS.base);
+    // Decided before anything was pushed, as with any other vault that will not open (§6.5.1).
+    expect(JSON.stringify(cloud.storage.sync.snapshot())).toBe(theirs);
+  }, 60_000);
 });
 
 /* ------------------------------------------------------------------ the way out of it */

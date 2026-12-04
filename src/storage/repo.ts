@@ -25,7 +25,7 @@
 import { fromBase64Url, toBase64Url, utf8, type Bytes } from '../crypto/codec.js';
 import type { AadPurpose } from '../crypto/envelope.js';
 import { CorruptVaultError, UnsupportedSchemaError } from '../crypto/errors.js';
-import { hmacSha256 } from '../crypto/hash.js';
+import { equalBytes, hmacSha256 } from '../crypto/hash.js';
 import { RECOMMENDED_KDF_PARAMS, deriveKek, generateKdfSalt } from '../crypto/kdf.js';
 import { generateDek, subkey, unwrapDek, wrapDek } from '../crypto/keys.js';
 import { MIN_PASSWORD_LENGTH, passwordLength } from '../crypto/password.js';
@@ -754,10 +754,26 @@ export class VaultRepository {
    */
   async openVault(vault: EncryptedVault): Promise<{ items: ItemMap; settings: SyncedSettings }> {
     this.#assertUnlocked('reading a remote vault');
+    /*
+     * This is the one place a pulled vault proves it is this vault (§6.5.1), and a stored bucket
+     * proves it by opening. An empty one is stored nowhere, so its tag is all there is: the HMAC of
+     * `{"items":[]}` under this vault's `k_hmac`, which another vault's empty header does not carry.
+     * Skipped, as they were, a vault with nothing in it yet authenticated nothing at all — another
+     * vault's opened as this one with everything deleted, and the merge did the deleting.
+     */
+    if (vault.header.buckets.length === 0) {
+      throw new CorruptVaultError('Remote header has no bucket table to authenticate.');
+    }
+    const emptyTag = utf8(await bucketTag(this.#requireHmacKey(), { items: [] }));
     const raw: Record<string, unknown>[] = [];
     let settings: SyncedSettings = EMPTY_SYNCED_SETTINGS;
     for (const meta of vault.header.buckets) {
-      if (meta.parts === 0) continue;
+      if (meta.parts === 0) {
+        if (!equalBytes(utf8(meta.tag), emptyTag)) {
+          throw new CorruptVaultError(`Remote bucket ${meta.i} is empty under another key.`);
+        }
+        continue;
+      }
       const bytes = vault.buckets.get(meta.i);
       if (bytes === undefined) {
         throw new CorruptVaultError(`Remote header lists bucket ${meta.i}, which is not present.`);

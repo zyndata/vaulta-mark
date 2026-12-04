@@ -156,13 +156,15 @@ describe('chrome → drive', () => {
    * Built against a second browser profile because a repository refuses to create a vault on a
    * profile that already holds one — which is exactly the situation being modelled.
    */
-  async function strandAForeignVault(): Promise<void> {
+  async function strandAForeignVault(options: { empty?: boolean } = {}): Promise<void> {
     const stranger = new VaultRepository();
     installChromeMock({ grantedPermissions: ['identity'] });
     await stranger.create('an entirely different master password');
-    await stranger.apply([
-      { kind: 'add', input: { type: 'bookmark', id: 'z', url: 'https://elsewhere.test/', title: 'Theirs' } },
-    ]);
+    if (options.empty !== true) {
+      await stranger.apply([
+        { kind: 'add', input: { type: 'bookmark', id: 'z', url: 'https://elsewhere.test/', title: 'Theirs' } },
+      ]);
+    }
     await stranger.flush();
     const theirs = await stranger.sealSnapshot(stranger.items(), 9);
     (globalThis as { chrome?: typeof chrome }).chrome = mock.chrome;
@@ -178,6 +180,24 @@ describe('chrome → drive', () => {
     expect(result.ok).toBe(false);
     expect(result.reason).toBe('mismatch');
     expect((await readSettings()).providerId).toBe('chrome');
+  }, 60_000);
+
+  /**
+   * The same, with nothing in the other vault yet: a header whose every bucket is empty, so there is
+   * no ciphertext for this key to fail on. It used to be adopted as this vault, and the merge took
+   * its wrapped key along with it — the other vault's revision was the higher — so the migration
+   * "succeeded" and this vault's own password stopped opening it.
+   */
+  it('refuses a different vault that holds nothing yet, and keeps this vault’s key', async () => {
+    await add('a', 'Alpha');
+    const salt = repo.header().kdf.salt;
+    await strandAForeignVault({ empty: true });
+
+    const result = await migrate('drive');
+    expect(result.reason).toBe('mismatch');
+    expect((await readSettings()).providerId).toBe('chrome');
+    expect(repo.header().kdf.salt).toBe(salt);
+    expect(Object.keys(titles())).toEqual(['a']);
   }, 60_000);
 
   it('takes the folder over when that refusal has been answered', async () => {

@@ -1229,6 +1229,17 @@ sync pulls a vault whose ciphertext will not open under this device's key, and t
 `VaultMismatch` rather than as corruption. Nothing is damaged and nothing is overwritten — the
 mismatch is detected in `openEncrypted`, before anything is pushed — but the two cannot be merged.
 
+**A vault with nothing in it has no ciphertext to fail on**, so its header has to prove it instead.
+An empty bucket is stored nowhere (§3.1), and its tag is the HMAC of `{"items":[]}` under the
+vault's own `k_hmac` — one value per key, which another vault's empty header does not carry.
+`openEncrypted` checks every such tag, and refuses a header with no bucket table at all. It used to
+skip them, and a vault created beside a synced one and pushed before its first bookmark — a takeover
+of the sync area, or a destroy that removed the synced copy and a create after it — opened on every
+other device as *that* vault with everything deleted. The merge then deleted it: every bookmark not
+edited since the last sync read as removed on the other side, and with no synced settings to tell the
+two apart the device adopted the other vault's wrapped key too, so its own password stopped opening
+it. It is a mismatch like any other, and asked about like any other.
+
 **It is not evidence of a different password**, and the UI must not say that it is (it did, until
 the second post-Phase-11 pass). A vault created a second time is a *new vault* whatever it was given
 to open it: `create()` draws a fresh random DEK, so the wrapped key in the sync area was never

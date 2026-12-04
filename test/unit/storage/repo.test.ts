@@ -653,3 +653,63 @@ describe('damaged storage', () => {
     await expect(repository().unlock(PASSWORD)).rejects.toThrow(CorruptVaultError);
   }, 60_000);
 });
+
+describe('a vault that came off a provider', () => {
+  let repo: VaultRepository;
+  /** A tag no key of this vault produced: what another vault's header looks like from here. */
+  const foreignTag = toBase64Url(new Uint8Array(8).fill(7));
+
+  beforeEach(async () => {
+    restore(seeded);
+    repo = repository();
+    await repo.unlock(PASSWORD);
+  }, 30_000);
+
+  afterEach(async () => {
+    await repo.lock({ flush: false });
+  });
+
+  it('opens an empty vault of its own as an empty one', async () => {
+    const opened = await repo.openVault({ header: repo.header(), buckets: new Map() });
+    expect(opened.items.size).toBe(0);
+  });
+
+  /**
+   * An empty vault stores no bucket, so its header is all there is to check — and every entry in it
+   * is a tag over `{"items":[]}` under the vault's own `k_hmac`. Another vault's empty header carries
+   * the same entries under another key. Skipping them read it as *this* vault with everything
+   * deleted, and the merge that followed did the deleting (§6.5.1).
+   */
+  it('refuses an empty vault whose tags were made under another key', async () => {
+    const header = repo.header();
+    const foreign: VaultHeader = {
+      ...header,
+      buckets: header.buckets.map((meta) => ({ ...meta, tag: foreignTag })),
+    };
+    await expect(repo.openVault({ header: foreign, buckets: new Map() })).rejects.toThrow(
+      CorruptVaultError,
+    );
+  });
+
+  it('refuses an empty bucket with another key’s tag beside buckets that open', async () => {
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    const sealed = await repo.sealSnapshot(repo.items());
+    const empty = sealed.header.buckets.find((meta) => meta.parts === 0)!.i;
+    const tampered: VaultHeader = {
+      ...sealed.header,
+      buckets: sealed.header.buckets.map((meta) =>
+        meta.i === empty ? { ...meta, tag: foreignTag } : meta,
+      ),
+    };
+    await expect(repo.openVault({ ...sealed, header: tampered })).rejects.toThrow(
+      CorruptVaultError,
+    );
+  });
+
+  it('refuses a header with no bucket table, which proves nothing about whose it is', async () => {
+    const header: VaultHeader = { ...repo.header(), bucketCount: 0, buckets: [] };
+    await expect(repo.openVault({ header, buckets: new Map() })).rejects.toThrow(CorruptVaultError);
+  });
+});
