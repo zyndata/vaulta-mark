@@ -308,6 +308,8 @@ async function migrate(
     // to pages that may not exist, so these are fired and dropped — a progress line is the one
     // thing that must never be able to hold up the work it is describing.
     onPhase: (phase) => void broadcast({ type: 'MIGRATION_PROGRESS', phase }),
+    // A vault found in the target is merged in, and what it brought is now on this computer.
+    onVaultChanged: () => broadcast({ type: 'VAULT_CHANGED' }),
   });
   // The provider changed under every open page: the status line, the quota bar and the whole Drive
   // section are drawn from it.

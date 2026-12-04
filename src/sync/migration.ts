@@ -16,26 +16,30 @@
  * - **Drive → Chrome can be refused.** The Chrome tier is a hard 100 KB, and a vault that grew on
  *   Drive may simply not fit. Refusing with a number ("about 600 bookmarks fit; you have 2,400") is
  *   the only useful answer; migrating 600 of them is not a thing anyone wants.
- * - **A Drive vault that is already there is adopted, not overwritten.** Reconnecting a device to a
- *   Drive folder that already holds a vault is the normal case for a second computer, and uploading
- *   over it would destroy whatever the first one had. If it opens under this vault's key the merge
- *   engine takes it from there; if it does not, the two are different vaults and the migration is
- *   refused rather than resolved.
+ * - **A vault that is already there is adopted, not overwritten.** Connecting Drive to a folder that
+ *   already holds a vault is the normal case for a second computer, and uploading over it would
+ *   destroy whatever the first one had. If it opens under this vault's key it is *merged*, by the
+ *   engine's own merge, written here and pushed there before anything is verified or flipped — and
+ *   what is verified is the merge. If it does not open, the two are different vaults and the
+ *   migration is refused rather than resolved.
  */
 
 import { CorruptVaultError } from '../crypto/errors.js';
 import { clearBase, readSettings, writeSettings } from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { BLOCK_RATIO, SYNC_QUOTA_BYTES, projectSyncUsage } from '../storage/quota.js';
-import { isDeleted, type ItemMap } from '../vault/types.js';
-import { saveBase } from './base.js';
+import type { SyncedSettings } from '../vault/settings-sync.js';
+import { isDeleted, type ItemMap, type VaultHeader } from '../vault/types.js';
+import { loadConflicts, saveBase } from './base.js';
 import { ChromeSyncProvider } from './chrome-provider.js';
 import { DriveSyncProvider } from './drive/provider.js';
+import { mergeRemote } from './engine.js';
 import { sameItems } from './merge.js';
 import {
   AuthRequired,
   Offline,
   type ProviderId,
+  type RemoteStamp,
   type SyncProvider,
 } from './provider.js';
 
@@ -79,6 +83,12 @@ export interface MigrationDeps {
   /** Injected in tests; the real ones are built here so the caller need not know how. */
   readonly provider?: (id: ProviderId) => SyncProvider;
   readonly onPhase?: (phase: MigrationPhase) => void;
+  /**
+   * Told when adopting the vault found in the target changed the local item set, so open pages
+   * reload. Told when it happens rather than at the end: the merge stays written here even if the
+   * migration goes on to fail.
+   */
+  readonly onVaultChanged?: () => void | Promise<void>;
   readonly now?: () => number;
   /**
    * Take the vault out of the backend being left.
@@ -138,23 +148,25 @@ export async function migrateProvider(
     await to.init();
 
     deps.onPhase?.('uploading');
-    const stamp = await placeVault(repo, to, items, deps.replaceExisting ?? false);
-    if (stamp === 'mismatch') return { ok: false, providerId: from, reason: 'mismatch' };
+    const placed = await placeVault(repo, to, items, deps);
+    if (placed === 'mismatch') return { ok: false, providerId: from, reason: 'mismatch' };
 
     deps.onPhase?.('verifying');
-    if (!(await verify(repo, to, items))) {
+    if (!(await verify(repo, to, placed))) {
       return { ok: false, providerId: from, reason: 'verify' };
     }
 
-    // Everything above this line is reversible by doing nothing. Everything below it is the flip.
+    // Everything above this line is reversible by doing nothing. An adopted vault's merge is no
+    // exception: it is more of the same vault, and it travels through the backend still in force if
+    // the flip never happens. Everything below it is the flip.
     deps.onPhase?.('switching');
     await writeSettings({ ...(await readSettings()), providerId: target });
     await clearBase();
-    await saveBase(repo.cipher(), items, {
-      lastSyncedRev: repo.header().vaultRev,
+    await saveBase(repo.cipher(), placed.items, {
+      lastSyncedRev: placed.vaultRev,
       providerId: target,
       syncedAt: now(deps),
-      remoteHash: stamp.contentHash,
+      remoteHash: placed.remoteHash,
     });
 
     const clearSource = deps.clearSource ?? target === 'drive';
@@ -176,6 +188,13 @@ export async function migrateProvider(
   }
 }
 
+/** What the target holds once the vault is there: the base the flip records. */
+interface Placed {
+  readonly items: ItemMap;
+  readonly vaultRev: number;
+  readonly remoteHash: string;
+}
+
 /**
  * Put the vault in the target backend, or adopt what is already there.
  *
@@ -194,49 +213,83 @@ async function placeVault(
   repo: VaultRepository,
   to: SyncProvider,
   items: ItemMap,
-  replaceExisting: boolean,
-): Promise<{ contentHash: string } | 'mismatch'> {
+  deps: MigrationDeps,
+): Promise<Placed | 'mismatch'> {
+  // Read before the pull, and the only stamp anything here pushes against: a device writing in the
+  // gap is refused rather than overwritten (§6.3).
   let expect = await to.peek();
   if (expect !== null) {
     const pulled = await to.pullLight();
     if (pulled !== null) {
+      let found: { items: ItemMap; settings: SyncedSettings } | null = null;
       try {
-        await repo.openEncrypted(pulled);
+        found = await repo.openVault(pulled);
       } catch (error) {
         if (!(error instanceof CorruptVaultError)) throw error;
-        if (!replaceExisting) return 'mismatch';
+        if (deps.replaceExisting !== true) return 'mismatch';
         // "Clear the target", spelled the way each backend spells it: Drive keeps its files through
         // a disconnect and deletes them on request, `storage.sync` has only the destructive one.
         if (to.deleteRemote === undefined) await to.disconnect();
         else await to.deleteRemote();
         expect = null;
       }
+      if (found !== null) return await adopt(repo, to, pulled.header, found, expect, deps);
     }
   }
-  // Pushed even when something was already there and opened: the merge that follows needs a base,
-  // and the base has to describe a remote this device actually wrote. `expect` is what was found, so
-  // a device writing in the gap is refused rather than overwritten.
-  const vault = await repo.sealSnapshot(items, repo.header().vaultRev);
-  return await to.pushLight(vault, expect);
+  const vaultRev = repo.header().vaultRev;
+  const vault = await repo.sealSnapshot(items, vaultRev);
+  const stamp = await to.pushLight(vault, expect);
+  return { items, vaultRev, remoteHash: stamp.contentHash };
 }
 
 /**
- * Read it back, and check it is the same vault.
+ * Join the vault found in the target by merging it into this one, and push the merge there.
  *
- * The item comparison is `sameItems`, the same one the engine uses to decide whether two sides
- * agree — so "verified" here means exactly what "nothing to push" means there.
+ * This used to push this device's items over it instead, and every check passed: the stamp was
+ * current, the read-back matched what was sent, and the base recorded at the flip described that
+ * push. The first computer's next sync then measured it against *its* base, read everything missing
+ * from it as purged and everything older in it as this device's edit — and what it had added and
+ * changed since moving was gone from both computers, with no conflict and no error.
+ *
+ * The base is the question, and `vm.base` is the wrong answer: it describes the backend being left,
+ * which holds whatever this device pushed there after the first computer had gone, none of it ever
+ * seen by the target. Measured against it, this device's own adds read as purged there and its own
+ * edits as the target putting the old value back. Nothing here records where the two last agreed,
+ * so the merge is a first sync (§6.4): what one side alone has is kept, and what both have and
+ * disagree about is asked about. The exception is a copy this device was the last to write — its
+ * `deviceId` is on the header — which nobody has touched since and every change here was made on
+ * top of. Measured against that, a delete here is a delete, and coming back asks nothing about
+ * this device's own old copy.
  */
-async function verify(
+async function adopt(
   repo: VaultRepository,
   to: SyncProvider,
-  items: ItemMap,
-): Promise<boolean> {
+  header: VaultHeader,
+  found: { readonly items: ItemMap; readonly settings: SyncedSettings },
+  expect: RemoteStamp | null,
+  deps: MigrationDeps,
+): Promise<Placed> {
+  const base = header.deviceId === repo.header().deviceId ? found.items : null;
+  const pending = await loadConflicts(repo.cipher());
+  const settled = await mergeRemote(repo, to, base, header, found, pending, expect);
+  if (settled.changed) await deps.onVaultChanged?.();
+  return { items: settled.outbound, vaultRev: settled.vaultRev, remoteHash: settled.remoteHash };
+}
+
+/**
+ * Read it back, and check it is what was placed there.
+ *
+ * The item comparison is `sameItems`, the same one the engine uses to decide whether two sides
+ * agree — so "verified" here means exactly what "nothing to push" means there. After an adoption,
+ * what was placed is the merge with every held conflict's other side, not this device's items.
+ */
+async function verify(repo: VaultRepository, to: SyncProvider, placed: Placed): Promise<boolean> {
   const stamp = await to.peek();
-  if (stamp?.vaultRev !== repo.header().vaultRev) return false;
+  if (stamp?.vaultRev !== placed.vaultRev) return false;
   const pulled = await to.pullLight();
   if (pulled === null) return false;
   try {
-    return sameItems(await repo.openEncrypted(pulled), items);
+    return sameItems(await repo.openEncrypted(pulled), placed.items);
   } catch {
     return false;
   }

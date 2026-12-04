@@ -446,10 +446,9 @@ async function reconcile(
   }
 
   phase = 'merging';
-  let remoteItems: ItemMap;
-  let remoteSettings: SyncedSettings;
+  let remote: { items: ItemMap; settings: SyncedSettings };
   try {
-    ({ items: remoteItems, settings: remoteSettings } = await repo.openVault(pulled));
+    remote = await repo.openVault(pulled);
   } catch (error) {
     // Authenticated bytes that will not open under this vault's key are not corruption — they are
     // somebody else's vault. Saying so is the difference between a status a user can act on and one
@@ -459,23 +458,65 @@ async function reconcile(
     }
     throw error;
   }
+
   const base = await loadBase(cipher);
+  const settled = await mergeRemote(repo, provider, base, pulled.header, remote, pending, seen);
+  await saveBase(cipher, settled.outbound, {
+    lastSyncedRev: settled.vaultRev,
+    providerId,
+    syncedAt: now(),
+    remoteHash: settled.remoteHash,
+  });
+  return settled.changed;
+}
+
+/** What a merge left behind: what the remote now holds, at which revision, under which stamp. */
+export interface Settled {
+  readonly outbound: ItemMap;
+  readonly vaultRev: number;
+  readonly remoteHash: string;
+  /** Whether the local item set changed, so open pages reload. */
+  readonly changed: boolean;
+}
+
+/**
+ * Merge an opened remote into this vault, write the result here, and push it there unless the
+ * remote already holds it — everything {@link reconcile} does after the pull except choosing the
+ * base and recording the next one.
+ *
+ * Those two are left to the caller because a provider migration adopting a vault it found in the
+ * backend it is moving to (§6.6) answers both differently: the stored base describes the backend
+ * being left, and the next one must not be written until the flip to the new one has happened.
+ * The order of writes is the engine's either way — local first, conflicts next, then the push.
+ */
+export async function mergeRemote(
+  repo: VaultRepository,
+  provider: SyncProvider,
+  base: ItemMap | null,
+  remoteHeader: VaultHeader,
+  remote: { readonly items: ItemMap; readonly settings: SyncedSettings },
+  pending: readonly Conflict[],
+  seen: RemoteStamp | null,
+): Promise<Settled> {
+  const cipher = repo.cipher();
   const local = repo.items();
   const header = repo.header();
 
-  const result = merge(base, local, remoteItems, {
+  const result = merge(base, local, remote.items, {
     now: now(),
-    remoteDevice: pulled.header.deviceId,
+    remoteDevice: remoteHeader.deviceId,
   });
 
-  const conflicts = pendingAfter(pending, result, remoteItems);
+  const conflicts = pendingAfter(pending, result, remote.items);
   const outbound = outboundView(result.merged, conflicts);
 
   // Preferences merge last-writer-wins per field and never raise a conflict (PLAN §9 Phase 10):
   // two devices disagreeing about a theme is not a disagreement worth interrupting anybody over.
   const localSettings = repo.syncedSettings();
-  const settings = mergeSyncedSettings(localSettings, remoteSettings);
+  const settings = mergeSyncedSettings(localSettings, remote.settings);
   const settingsMoved = !sameSyncedSettings(settings, localSettings);
+  const changed = result.changed.length > 0;
+  const done = conflicts.length > 0 ? 'conflict' : 'idle';
 
   /*
    * The remote already holds what we were about to send it.
@@ -486,30 +527,21 @@ async function reconcile(
    * changing. Adopting the remote's `vaultRev` verbatim here — rather than inventing a higher one —
    * is what lets both sides agree they are done.
    */
-  if (sameItems(outbound, remoteItems) && sameSyncedSettings(settings, remoteSettings)) {
-    await repo.replaceAll(
-      result.merged,
-      { ...pulled.header, vaultRev: pulled.header.vaultRev },
-      settings,
-    );
+  if (sameItems(outbound, remote.items) && sameSyncedSettings(settings, remote.settings)) {
+    await repo.replaceAll(result.merged, remoteHeader, settings);
     if (settingsMoved) await adoptSettings(settings);
     await saveConflicts(cipher, conflicts);
-    await saveBase(cipher, outbound, {
-      lastSyncedRev: pulled.header.vaultRev,
-      providerId,
-      syncedAt: now(),
-      remoteHash: seen?.contentHash ?? '',
-    });
-    phase = conflicts.length > 0 ? 'conflict' : 'idle';
-    return result.changed.length > 0;
+    phase = done;
+    return { outbound, vaultRev: remoteHeader.vaultRev, remoteHash: seen?.contentHash ?? '', changed };
   }
 
-  const rev = Math.max(header.vaultRev, pulled.header.vaultRev) + 1;
-  await repo.replaceAll(result.merged, adoptHeader(header, pulled.header, rev), settings);
+  const rev = Math.max(header.vaultRev, remoteHeader.vaultRev) + 1;
+  await repo.replaceAll(result.merged, adoptHeader(header, remoteHeader, rev), settings);
   if (settingsMoved) await adoptSettings(settings);
   await saveConflicts(cipher, conflicts);
-  await publish(repo, provider, providerId, result.merged, conflicts, rev, seen);
-  return result.changed.length > 0;
+  const stamp = await push(repo, provider, outbound, rev, seen);
+  phase = done;
+  return { outbound, vaultRev: rev, remoteHash: stamp.contentHash, changed };
 }
 
 /**
@@ -528,10 +560,8 @@ async function publish(
   vaultRev: number,
   expect: RemoteStamp | null,
 ): Promise<void> {
-  phase = 'pushing';
   const outbound = outboundView(items, conflicts);
-  const vault = await repo.sealSnapshot(outbound, vaultRev);
-  const stamp = await provider.pushLight(vault, expect);
+  const stamp = await push(repo, provider, outbound, vaultRev, expect);
 
   const meta: BaseMeta = {
     lastSyncedRev: vaultRev,
@@ -541,6 +571,17 @@ async function publish(
   };
   await saveBase(repo.cipher(), outbound, meta);
   phase = conflicts.length > 0 ? 'conflict' : 'idle';
+}
+
+async function push(
+  repo: VaultRepository,
+  provider: SyncProvider,
+  outbound: ItemMap,
+  vaultRev: number,
+  expect: RemoteStamp | null,
+): Promise<RemoteStamp> {
+  phase = 'pushing';
+  return await provider.pushLight(await repo.sealSnapshot(outbound, vaultRev), expect);
 }
 
 /**

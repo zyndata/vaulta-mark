@@ -1270,6 +1270,32 @@ Neither is ever something the engine decides on its own, at any confidence.
    over it would destroy what the first one had. One that does not open is reported as
    `VaultMismatch` and nothing is touched.
 
+   **Adopting is a merge** (`mergeRemote`, the engine's own): the merge is written locally first,
+   conflicts next, and then pushed against the stamp read *before* the pull (§6.3) — or not pushed
+   at all, at the folder's own revision, when the folder already holds it. It is never a push of
+   this device's items. That is what this step did until it was found to lose data, and every check
+   after it passed: the stamp was current, the read-back matched what had been sent, and the base
+   recorded at the flip described that push. The first computer's next sync then measured it
+   against *its* base, read whatever it had added since moving as purged and whatever it had edited
+   as this device putting the old value back — and both were gone from both computers, with no
+   conflict and no error. "The merge engine takes it from there", which this step used to say, was
+   true of no merge that ever ran.
+
+   **The base of that merge is not `vm.base`.** That one describes the backend being left, and on a
+   second computer it holds what was pushed there *after* the first had gone: the first computer's
+   migration empties Chrome sync, and the next sync of every other one simply publishes its own
+   copy there again. None of that has ever been in the folder, so measured against it this device's
+   own adds read as purged in the folder and its own edits as the folder putting the old value back.
+   Nothing records where the two last agreed, and the merge is a first sync (§6.4, base `null`):
+   what only one side has is kept, and an item both have and disagree about — an edit or a delete on
+   either computer since they last shared a backend — is a conflict for the device connecting, with
+   the folder's version held back until it is answered (§6.5). Asked rather than guessed, because
+   the guess would be a coin toss between two people's work. **One exception:** a copy whose header
+   carries this device's own `deviceId` was last written here and not touched since, so it is an
+   ancestor of everything this device holds, and it is the base. That is a computer that left Drive
+   and is coming back; it takes the folder over as an upload would, a delete made in between
+   included, and is asked nothing about its own old copy.
+
    That refusal has the same two answers §6.5 gives, reachable from the screen that reported it —
    and it needs its own wiring for both, because the migration refuses *before* flipping anything.
    `providerId` is still `chrome` at that point, so "overwrite the synced copy" would clear Chrome
@@ -1281,10 +1307,12 @@ Neither is ever something the engine decides on its own, at any confidence.
    Without these, a Drive folder holding another vault was the one state a second computer could
    not get out of at all: adoption from an empty profile reads the backend out of `vm.settings`,
    which is `chrome` until a migration succeeds.
-2. Verify: `peek()` returns the expected stamp; `pullLight()` round-trips to an identical item set.
+2. Verify: `peek()` returns the expected stamp; `pullLight()` round-trips to an identical item set —
+   after an adoption, the merge as it was pushed, with the folder's side in every held conflict.
 3. Flip `vm.settings.providerId = 'drive'` and rewrite `vm.baseMeta` — the spec said *reset*, and
    writing the base we have just verified is the same thing one round trip earlier: the next sync
-   would otherwise read every item as a local add and push the whole vault straight back.
+   would otherwise read every item as a local add and push the whole vault straight back. The base
+   is what was verified, at the revision it was pushed at.
 4. Offer to clear the `chrome.storage.sync` copy (default: yes, after a successful verify) so other
    devices do not keep two systems of record. Devices still on the old version will see the sync copy
    vanish; they are told to connect Drive. **This is why the flip is a deliberate, explained action,
@@ -1294,13 +1322,16 @@ Neither is ever something the engine decides on its own, at any confidence.
 **drive → chrome**
 1. Compute the light tier's projected `storage.sync` size. If it exceeds 95 % of quota, **refuse**
    with a message naming the number of bookmarks that would fit and offering to export first.
-2. Push to `storage.sync`, verify, flip `providerId`, reset the base.
+2. Push to `storage.sync`, verify, flip `providerId`, reset the base. A vault already there that
+   opens under this key is adopted exactly as in step 1 above — it is another computer that never
+   left Chrome sync.
 3. Keep existing thumbnails in the local cache but stop syncing them; warn that other devices will
    lose access to previews.
 4. Leave the Drive files untouched unless the user explicitly asks to delete them.
 
 Rollback: if verification fails at any point, the original provider stays active and nothing is
-flipped.
+flipped. An adoption's merge is already written locally by then and stays: it only brings the
+target's vault into this one, and it travels through the provider still in force.
 
 ### 6.7 Settings that travel
 
