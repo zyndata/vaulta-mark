@@ -223,6 +223,14 @@ describe('the history-cleanup queue', () => {
     expect(await readHistoryQueue()).toEqual([]);
   });
 
+  it('queues the hostname without a port, which is what history URLs are matched by', async () => {
+    // The cleanup takes each entry's registrable domain; with the port kept, "192.168.1.10:5000"
+    // failed the IPv4 test and came out as "1.10:5000", which no history entry belongs to.
+    await queueHistoryCleanup('http://192.168.1.10:5000/admin');
+    await queueHistoryCleanup('https://dev.example:8443/');
+    expect(await readHistoryQueue()).toEqual(['192.168.1.10', 'dev.example']);
+  });
+
   it('reads a corrupted queue as an empty one', async () => {
     await mock.chrome.storage.session.set({ [HISTORY_QUEUE_KEY]: { nonsense: true } });
     expect(await readHistoryQueue()).toEqual([]);

@@ -100,7 +100,10 @@ export const HISTORY_QUEUE_KEY = 'vm.historyQueue';
 export async function queueHistoryCleanup(url: string): Promise<void> {
   let host: string;
   try {
-    host = new URL(url).host;
+    // `hostname`, not `host`: the cleanup takes each entry's registrable domain and compares it to
+    // what `urlBelongsTo` derives from history URLs' hostnames. A port made "192.168.1.10:5000" a
+    // domain no history entry could belong to — a NAS bookmark's visit stayed in history for good.
+    host = new URL(url).hostname;
   } catch {
     return;
   }

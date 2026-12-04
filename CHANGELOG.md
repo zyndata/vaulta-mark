@@ -33,6 +33,9 @@ below.
 - **"Refresh preview and icon" works on pages saved with tracking parameters.** A page saved from
   an address carrying `utm_…` parameters is stored without them, and the refresh then decided the
   page in front of it was a different one and quietly changed nothing.
+- **"Clear this site's history" works for addresses with a port**, such as a NAS at
+  `192.168.1.10:5000` or a development server. The port made the site's name one that no history
+  entry could match, so those visits stayed in history.
 - **Adding a page when the vault locks during the add no longer reports a failure.** The page was
   saved, but the toolbar showed the lock badge, and with Drive sync the page's icon was never sent
   to your other devices.
