@@ -44,6 +44,7 @@ import {
   validateIconCandidate,
   type RejectReason,
 } from '../thumbs/validate.js';
+import { duplicateKeyOf, withoutTrackingParams } from '../vault/model.js';
 import { isBookmark, type VaultSettings } from '../vault/types.js';
 import { forgetIconMiss } from './icon-cache.js';
 
@@ -166,14 +167,26 @@ export async function capture(
   itemId: string,
   options: CaptureOptions = {},
 ): Promise<CaptureReport> {
-  if (options.defer !== undefined)
-    return await captureLocally(repo, itemId, options, options.defer);
   const uploads: Upload[] = [];
-  try {
-    return await captureLocally(repo, itemId, options, (upload) => {
+  const defer =
+    options.defer ??
+    ((upload: Upload): void => {
       uploads.push(upload);
     });
+  try {
+    return await captureLocally(repo, itemId, options, defer);
+  } catch {
+    /*
+     * "Never throws" is kept here, once, rather than at every await below it. The one way through
+     * that was not already caught is the vault locking during the injection — up to eight seconds,
+     * long enough for an idle alarm or a blur — after which recording the page's title is refused.
+     * Thrown out of an add, that turned a bookmark that *was* saved into a "locked" badge and took
+     * the icon push queued before it down too. What was captured before the throw is kept and its
+     * pushes still run; only the rest is skipped.
+     */
+    return { thumb: 'blocked', icon: 'none' };
   } finally {
+    // Empty when the caller deferred: those are the caller's to run, after its own work.
     await runUploads(uploads);
   }
 }
@@ -612,14 +625,22 @@ async function sourceTab(from: SourceTab): Promise<chrome.tabs.Tab | null> {
   }
 }
 
-/** Same page, ignoring the fragment — a refresh should survive `#section` drift. */
+/**
+ * Same page, by the key duplicate detection uses, with tracking parameters off both sides.
+ *
+ * One side is a live tab and the other is usually a **stored** URL, and the add stored it after
+ * `withoutTrackingParams` (on by default) re-serialised the query — `?utm_source=…` gone, `%20`
+ * now `+`, `?a` now `?a=`. A plain `href` comparison after dropping the fragment called those two
+ * different pages, so *Refresh preview* — offered because `lookupActiveTab` matched the tab by this
+ * very key — captured nothing and returned the old preview without a word. Stripping on both sides
+ * keeps it right whichever way the setting was when the bookmark was saved; campaign parameters do
+ * not change which page a tab shows.
+ */
 function samePage(a: string, b: string): boolean {
   try {
-    const left = new URL(a);
-    const right = new URL(b);
-    left.hash = '';
-    right.hash = '';
-    return left.href === right.href;
+    return (
+      duplicateKeyOf(withoutTrackingParams(a)) === duplicateKeyOf(withoutTrackingParams(b))
+    );
   } catch {
     return false;
   }

@@ -427,6 +427,23 @@ describe('refreshing a preview', () => {
     expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({ state: 'ready' });
   });
 
+  it('recognises the page it saved without its tracking parameters', async () => {
+    // Saved from `?utm_source=…&q=a%20b`, stored as `?q=a+b` — tracking parameters stripped (on by
+    // default) and the query re-serialised. The popup offers the refresh because `lookupActiveTab`
+    // matches by the duplicate key; the refresh itself compared raw `href`s and quietly did nothing.
+    const tracked = `${PAGE}?utm_source=newsletter&q=a%20b`;
+    openPage(tracked);
+    mock.captureResult = captured({ image: undefined, imageUrl: undefined, reason: 'no-image' });
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const row = await onlyRow();
+    expect(row['url']).toBe(`${PAGE}?q=a+b`);
+
+    mock.captureResult = captured();
+    expect(await send({ type: 'REFRESH_THUMB', id: row['id'] as string })).toMatchObject({
+      state: 'ready',
+    });
+  });
+
   /*
    * A refresh replaces. Reported as "Refresh preview does nothing": the page behind the bookmark
    * had changed, the new one published no card, and the old card stayed on screen underneath a

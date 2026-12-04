@@ -87,11 +87,16 @@ export interface OpenOptions {
  * and quietly re-capturing on it would make the toolbar button a hidden refresh button —
  * `REFRESH_THUMB` is the explicit one (§14.5).
  *
- * **Everything the user is waiting for happens before anything goes to Drive.** The icon and the
- * preview are stored locally and recorded in the vault, open pages are told, and only then are the
- * pushes run — they are network round trips with backoff behind them, and while they sat in the
- * middle of this function the page injection waited on them, long enough for the user to have moved
- * to another tab (`thumbs.ts`, `CaptureOptions.from`).
+ * **Everything the vault needs happens before anything goes to Drive.** The icon and the preview
+ * are stored locally and recorded in the vault, open pages are told, and only then are the pushes
+ * run — they are network round trips with backoff behind them, and while they sat in the middle of
+ * this function the page injection waited on them, long enough for the user to have moved to
+ * another tab (`thumbs.ts`, `CaptureOptions.from`).
+ *
+ * The *reply* still waits for them: the popup's "Added" and the shortcut's badge arrive after the
+ * pushes. That is deliberate for now — a push left running after the answer is a push an MV3
+ * teardown can cut off, and nothing pushes an icon again later — and it is the next thing to move
+ * if a slow Drive makes the button feel stuck.
  */
 export async function addActiveTab(): Promise<AddResult> {
   const repo = await requireVault();
@@ -111,14 +116,20 @@ export async function addActiveTab(): Promise<AddResult> {
    * declares (§10.1, D37) — so "an upgrade never overwrites" is honoured by not asking, and the
    * store is not read a second time to find out something we have just been told.
    */
-  const outcome = await icons.captureOnAdd(repo, result.item.url, defer);
-  await thumbs.capture(repo, result.item.id, {
-    wantIcon: icons.wantsPageIcon(outcome),
-    from: tab,
-    defer,
-  });
-  await announce(result);
-  await runUploads(uploads);
+  try {
+    const outcome = await icons.captureOnAdd(repo, result.item.url, defer);
+    await thumbs.capture(repo, result.item.id, {
+      wantIcon: icons.wantsPageIcon(outcome),
+      from: tab,
+      defer,
+    });
+    await announce(result);
+  } finally {
+    // Whatever was sealed and queued goes out even if something after the queueing failed: nothing
+    // re-pushes an icon later — the next add finds the local copy and calls it held — so a push
+    // dropped here is one the user's other devices never get.
+    await runUploads(uploads);
+  }
   return result;
 }
 
@@ -174,13 +185,16 @@ export async function addUrl(url: string, title?: string): Promise<AddResult> {
     await addOptions(),
   );
   const uploads: Upload[] = [];
-  if (result.status === 'added') {
-    await icons.captureOnAdd(repo, result.item.url, (upload) => {
-      uploads.push(upload);
-    });
+  try {
+    if (result.status === 'added') {
+      await icons.captureOnAdd(repo, result.item.url, (upload) => {
+        uploads.push(upload);
+      });
+    }
+    await announce(result);
+  } finally {
+    await runUploads(uploads); // see `addActiveTab`
   }
-  await announce(result);
-  await runUploads(uploads);
   return result;
 }
 

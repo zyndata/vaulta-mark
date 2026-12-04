@@ -330,6 +330,36 @@ describe('Drive is the last thing an add waits for', () => {
   });
 });
 
+describe('a vault that locks while the page is being read', () => {
+  /*
+   * The injection is the slow part of an add — up to eight seconds — and an idle alarm or a blur
+   * can lock the vault inside it. Recording the page's title then throws `VaultLockedError`, and it
+   * used to escape `capture` (documented "never throws"): the add that *had* succeeded reported a
+   * lock, and the icon push queued before the injection was never run. Nothing pushes an icon
+   * again later, so that host's icon never reached the other devices.
+   */
+  it('does not throw, and the icon queued before it still goes out', async () => {
+    const uploads: Upload[] = [];
+    const defer = (upload: Upload): void => {
+      uploads.push(upload);
+    };
+    cache.set(PAGE, CHROME_ICON);
+    const id = await addBookmark();
+    expect(await captureOnAdd(repo, PAGE, defer)).toBe('stored');
+
+    pageAnswers();
+    const answer = mock.captureResult as (request: unknown) => unknown;
+    mock.captureResult = (request: unknown) => {
+      void repo.lock({ flush: false });
+      return answer(request);
+    };
+
+    await expect(capture(repo, id, { defer })).resolves.toMatchObject({ thumb: 'blocked' });
+    await runUploads(uploads);
+    expect(provider.icons.size).toBe(1);
+  });
+});
+
 describe('which outcomes are worth asking the page about', () => {
   it.each([
     ['placeholder', true],

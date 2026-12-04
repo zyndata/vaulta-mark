@@ -30,6 +30,12 @@ below.
 - **Changing the master password while the vault is busy cannot make it impossible to open.** A
   change saved during the few seconds the new password is being processed could leave the vault
   describing its own storage wrongly, and the next unlock would refuse it as damaged.
+- **"Refresh preview and icon" works on pages saved with tracking parameters.** A page saved from
+  an address carrying `utm_…` parameters is stored without them, and the refresh then decided the
+  page in front of it was a different one and quietly changed nothing.
+- **Adding a page when the vault locks during the add no longer reports a failure.** The page was
+  saved, but the toolbar showed the lock badge, and with Drive sync the page's icon was never sent
+  to your other devices.
 
 ### Changed
 

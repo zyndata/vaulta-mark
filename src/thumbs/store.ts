@@ -79,7 +79,9 @@ export async function runUploads(uploads: readonly Upload[]): Promise<void> {
  *
  * The push happens **after** the local write and its failure is not fatal: a device that captured a
  * picture and could not reach Drive still has the picture. Nothing re-pushes it later, though — on
- * another device the item stays `remote` until it is re-captured. Given `defer`, the push is handed
+ * another device the item keeps its `thumb` record and {@link loadThumb} answers `none` (Drive has
+ * no such file; `remote` is for a Drive that cannot be reached) until it is re-captured. Given
+ * `defer`, the push is handed
  * to the caller rather than awaited here, and `pushed` answers `false` because it has not happened.
  */
 export async function saveThumb(
