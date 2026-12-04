@@ -732,6 +732,37 @@ describe('pendingAfter', () => {
     expect(third.outbound.get('a')?.title).toBe('Theirs');
   });
 
+  it('keeps an undone edit-versus-delete one when the restored copy then disagrees on a field', () => {
+    const theirs = bookmark('a', { title: 'Edited over there', note: 'Their note' });
+    const conflict: Conflict = {
+      id: 'a',
+      kind: 'edit-delete',
+      fields: [],
+      mine: deleted(bookmark('a')),
+      theirs,
+      base: bookmark('a'),
+      detectedAt: T0,
+    };
+    // Restored here and renamed again there. Against the base — their version — the restored
+    // copy's missing note reads as this device's change, and only the titles disagree.
+    const renamed = bookmark('a', { title: 'Renamed again', note: 'Their note' });
+    const second = later(
+      conflict,
+      itemMap(theirs),
+      itemMap(bookmark('a', { updatedAt: T0 + 8 })),
+      itemMap(renamed),
+    );
+    expect(second.pending).toHaveLength(1);
+    expect(second.pending[0]?.kind).toBe('edit-delete');
+
+    // This device then takes the same title. Its note is still the one from before their edit.
+    const agreed = new Map(second.result.merged);
+    agreed.set('a', { ...item(second.result, 'a'), title: 'Renamed again' });
+    const third = later(second.pending[0]!, second.outbound, agreed, itemMap(renamed));
+    expect(third.pending).toHaveLength(1);
+    expect(noteOf(third.outbound.get('a')!)).toBe('Their note');
+  });
+
   it('leaves an imported conflict exactly as it was — a file’s side is not on the remote', () => {
     const imported: Conflict = {
       id: 'a',
@@ -796,6 +827,19 @@ describe('foldConflicts', () => {
     );
     expect(summary(folded)).toEqual(['a:Newer:sync']);
     expect(folded[0]?.fields).toEqual(['note', 'title']);
+  });
+
+  it('keeps an edit-versus-delete one, whichever side of the fold it is on', () => {
+    const editDelete: Conflict = { ...fromSync('a', 'Other device'), kind: 'edit-delete', fields: [] };
+    for (const [pending, fresh] of [
+      [editDelete, fromSync('a', 'Newer')],
+      [fromSync('a', 'Older'), { ...editDelete, detectedAt: T0 + 1 }],
+    ] as const) {
+      const [folded] = foldConflicts([pending], [fresh]);
+      expect(folded?.kind).toBe('edit-delete');
+      expect(folded?.fields).toEqual([]);
+      expect(folded?.theirs).toEqual(fresh.theirs);
+    }
   });
 
   it('lets a sync record replace a file’s, which protects nothing', () => {

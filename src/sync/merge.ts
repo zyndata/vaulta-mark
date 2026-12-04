@@ -607,10 +607,14 @@ export function foldConflicts(
  * and the new record names only what disagrees on top of that. {@link settled} compares the two
  * sides on the fields a record names and no others, so the older record's carry over — or the
  * newer disagreement going away would drop the record while the older one still stands, and this
- * device's side of it would go out as an ordinary edit.
+ * device's side of it would go out as an ordinary edit. An edit-versus-delete stays one for the
+ * same reason it is never settled while both sides are live: the copy that was deleted is stale in
+ * ways no list of fields names.
  */
 function succeeding(waiting: Conflict, fresh: Conflict): Conflict {
-  if (fresh.kind === 'edit-delete') return fresh;
+  if (waiting.kind === 'edit-delete' || fresh.kind === 'edit-delete') {
+    return { ...fresh, kind: 'edit-delete', fields: [] };
+  }
   return { ...fresh, fields: [...new Set([...fresh.fields, ...waiting.fields])] };
 }
 

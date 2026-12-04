@@ -605,6 +605,40 @@ describe('two devices, one vault', () => {
     expect(conflict?.mine.deleted).toBeUndefined();
   }, 30_000);
 
+  it('keeps holding an undone edit-versus-delete when the restored copy disagrees again', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await remove(alice, 'a');
+    await edit(bob, 'a', { title: 'Still wanted', note: 'Bob’s note' });
+    await sync(bob);
+    await sync(alice);
+    expect(await conflictCount(alice)).toBe(1);
+
+    // Alice's restored copy never took Bob's note. Bob renames it again, which the next merge reads
+    // as a disagreement about the title alone — and the empty note beside it as hers to send.
+    await restore(alice, 'a');
+    await edit(bob, 'a', { title: 'Still wanted, again' });
+    await sync(bob);
+    await sync(alice);
+    expect(await conflictCount(alice)).toBe(1);
+
+    // Agreeing on the title settles nothing: the copy is still the one from before Bob's edits.
+    await edit(alice, 'a', { title: 'Still wanted, again' });
+    await sync(alice);
+    await add(bob, 'b', 'Beta');
+    await sync(bob);
+    await settle([alice, bob]);
+
+    expect(notes(bob)['a']).toBe('Bob’s note');
+    expect(titles(bob)['a']).toBe('Still wanted, again');
+    expect(await conflictCount(alice)).toBe(1);
+    useDevice(alice);
+    const [conflict] = await listConflicts(alice.repo);
+    expect(conflict?.kind).toBe('edit-delete');
+    expect(conflict?.theirs.type === 'bookmark' && conflict.theirs.note).toBe('Bob’s note');
+  }, 30_000);
+
   it('raises an edit-versus-delete rather than discarding either', async () => {
     await add(alice, 'a', 'Alpha');
     await settle([alice, bob]);

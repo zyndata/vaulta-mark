@@ -1176,12 +1176,14 @@ are re-measured: an imported file's side is not on the remote and does not move 
 
 **A second disagreement inherits the first.** One found on an item whose record is still pending
 replaces that record — its two sides are the current ones — but takes over what it was holding back
-(`foldConflicts`): the older record's `fields` join the newer one's. The merge that found the second
-cannot see the first. The base has held the other device's side since then, so this device's
-provisional answer reads as a change only it made, and the new record names only what disagrees on
-top of it. Replaced outright, as it used to be, the record was dropped the moment the *second*
-disagreement went away, and the answer to the first — which nobody had chosen — went out as an
-ordinary edit and was taken by the other device.
+(`foldConflicts`): the older record's `fields` join the newer one's, and an edit-versus-delete stays
+one. The merge that found the second cannot see the first. The base has held the other device's side
+since then, so this device's provisional answer reads as a change only it made, and the new record
+names only what disagrees on top of it. Replaced outright, as it used to be, the record was dropped
+the moment the *second* disagreement went away, and the answer to the first — which nobody had chosen
+— went out as an ordinary edit and was taken by the other device. An edit-versus-delete has no
+fields to carry over: the restored copy is stale in ways a list of fields cannot name, tags among
+them, which is why it is never dropped while both sides are live.
 
 Resolution offers, per conflict: *keep mine*, *keep theirs*, *keep both* (duplicates the item with a
 new id and a `(conflicted copy)` title suffix), plus batch versions of each. *Keep both* is withheld
