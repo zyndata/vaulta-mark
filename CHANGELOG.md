@@ -12,6 +12,14 @@ below.
 
 ## [Unreleased]
 
+### Security
+
+- **Locking is not undone by anything that happens while the lock is still running.** A lock
+  clears the key last, after cleaning vaulted sites from history and saving pending changes —
+  which can take seconds. Anything that arrived in that time, such as an open manager asking for
+  an icon, could reopen the vault in memory, and a settings change or a keep-alive could write the
+  key back. Nothing reads the session as open while a lock is under way now.
+
 ### Changed
 
 - **Folders and tags in the manager's sidebar are named by what they show.** A screen reader now

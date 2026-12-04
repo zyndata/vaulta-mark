@@ -108,6 +108,23 @@ let repository: VaultRepository | null = null;
 let lockGeneration = 0;
 
 /**
+ * Locks that have started and not yet cleared `storage.session`.
+ *
+ * The generation alone covers a write that *began* before a lock. It does not cover one that begins
+ * during it: a lock bumps the generation on the way in, then runs the history hook and the flush —
+ * seconds, on a vault with history cleanup on — and only then clears the record. A `touch()` or a
+ * `currentRepository()` starting in that window read the bumped generation, found the record still
+ * there, and either wrote it back after the clear or rebuilt an unlocked repository into module
+ * scope that outlived the lock (INV-7). While this is non-zero, nothing reads the record as "open".
+ */
+let locking = 0;
+
+/** A lock started after `generation` was read, or one is under way now. Check in the write's tick. */
+function lockIntervened(generation: number): boolean {
+  return locking > 0 || generation !== lockGeneration;
+}
+
+/**
  * Work that needs the open vault, run on the way into a lock.
  *
  * Injected from the service-worker entry rather than imported, for the same reason the sync engine's
@@ -297,8 +314,10 @@ async function adoptVaultSettings(repo: VaultRepository): Promise<void> {
 export async function settingsArrived(): Promise<void> {
   const settings = await readSettings();
   applyIdleDetection(settings);
+  const generation = lockGeneration;
   const record = await readRecord();
-  if (record !== null) {
+  // A lock in the gap would be undone by writing the record back — the DEK with it.
+  if (record !== null && !lockIntervened(generation)) {
     const now = Date.now();
     const unlockedUntil = deadlineFrom(settings, now);
     await writeRecord({ ...record, unlockedUntil });
@@ -317,6 +336,15 @@ export async function settingsArrived(): Promise<void> {
  */
 export async function lock(options: LockOptions = {}): Promise<void> {
   lockGeneration += 1;
+  locking += 1;
+  try {
+    await lockNow(options);
+  } finally {
+    locking -= 1;
+  }
+}
+
+async function lockNow(options: LockOptions): Promise<void> {
   const reason = options.reason ?? 'manual';
   const flush = options.flush ?? reason !== 'panic';
 
@@ -356,6 +384,10 @@ export async function lock(options: LockOptions = {}): Promise<void> {
  * path that can read items on an expired session.
  */
 export async function currentRepository(): Promise<VaultRepository | null> {
+  // A lock under way has already let go of `repository` and is about to clear the record; reading
+  // the record as an open session now would hand out a vault the lock is in the middle of closing.
+  if (locking > 0) return null;
+  const generation = lockGeneration;
   const record = await readRecord();
   if (record === null) {
     await forget();
@@ -371,6 +403,12 @@ export async function currentRepository(): Promise<VaultRepository | null> {
 
   const next = await openFromRecord(record);
   if (next === null) return null;
+  // Rebuilding derives keys, which takes long enough for a lock to start and finish around it.
+  // Caching the result then would leave a decrypted vault in module scope after `SESSION_LOCKED`.
+  if (lockIntervened(generation)) {
+    await next.lock({ flush: false });
+    return null;
+  }
   repository = next;
   return next;
 }
@@ -467,7 +505,7 @@ export async function rememberFocusHolder(windowId: number): Promise<void> {
   const generation = lockGeneration;
   const record = await readRecord();
   if (record === null || record.focusWindowId === windowId) return;
-  if (generation !== lockGeneration) return;
+  if (lockIntervened(generation)) return;
   await writeRecord({ ...record, focusWindowId: windowId });
 }
 
@@ -492,8 +530,9 @@ export async function touch(): Promise<number | null> {
   // be a storage write per keystroke for no benefit.
   if (neverExpires(unlockedUntil)) return record.unlockedUntil;
 
-  // A lock landed while the settings were being read; writing now would resurrect the key.
-  if (generation !== lockGeneration) return null;
+  // A lock landed while the settings were being read, or is still running; writing now would
+  // resurrect the key.
+  if (lockIntervened(generation)) return null;
   await writeRecord({ ...record, unlockedUntil });
   await armAutolock(unlockedUntil, now);
   return unlockedUntil;
@@ -549,9 +588,14 @@ export async function destroyVault(): Promise<void> {
   const repo = await currentRepository();
   if (repo === null) throw new VaultLockedError('destroying the vault');
   lockGeneration += 1;
-  repository = null;
-  await repo.destroy();
-  await chrome.storage.session.clear();
+  locking += 1;
+  try {
+    repository = null;
+    await repo.destroy();
+    await chrome.storage.session.clear();
+  } finally {
+    locking -= 1;
+  }
   await clearAutolock();
   forgetIncognitoAccess();
   await broadcast({ type: 'SESSION_LOCKED', reason: 'manual' });
@@ -661,17 +705,22 @@ export async function updateSettings(patch: SettingsPatch): Promise<VaultSetting
     if (await repo.setSyncedSettings(stamped)) scheduleSync();
   }
 
+  const generation = lockGeneration;
   const record = await readRecord();
-  if (record !== null) {
+  if (record !== null && !lockIntervened(generation)) {
     const now = Date.now();
     const unlockedUntil = deadlineFrom(next, now);
-    await armAutolock(unlockedUntil, now);
     // Switching the blur lock on has to start the watch that implements it, and bind the session to
     // the window it was switched on in — the toggle is a live one, not something that waits for the
     // next unlock.
     const focusWindowId = next.lockOnBrowserBlur ? await owningWindowId() : null;
-    await writeRecord({ ...record, unlockedUntil, providerId: next.providerId, focusWindowId });
-    await armFocusWatch(next);
+    // Checked again in the write's own tick: a lock that cleared the record while the window was
+    // being looked up — the idle alarm, the panic shortcut — would otherwise get its DEK back.
+    if (!lockIntervened(generation)) {
+      await writeRecord({ ...record, unlockedUntil, providerId: next.providerId, focusWindowId });
+      await armAutolock(unlockedUntil, now);
+      await armFocusWatch(next);
+    }
   }
 
   await broadcast({ type: 'SETTINGS_CHANGED', settings: next });

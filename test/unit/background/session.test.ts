@@ -197,6 +197,59 @@ describe('lock — INV-7', () => {
     expect(mock.storage.local.snapshot()[LOCAL_KEYS.meta]).toEqual(before);
   }, 30_000);
 
+  describe('while a lock is still running', () => {
+    /*
+     * A lock bumps the generation, then runs the history hook and the flush, and only then clears
+     * `storage.session` — so for that whole stretch the record is still there. Anything that started
+     * in it read the *bumped* generation and saw nothing wrong: `currentRepository()` rebuilt an
+     * unlocked vault into module scope that outlived the lock, and a touch or a settings change
+     * wrote the record — DEK included — back, possibly after the clear.
+     */
+    let release!: () => void;
+    let locking!: Promise<void>;
+
+    beforeEach(async () => {
+      await session.unlock(PASSWORD);
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let entered!: () => void;
+      const inHook = new Promise<void>((resolve) => (entered = resolve));
+      session.configureLockHooks({
+        beforeLock: async () => {
+          entered();
+          await gate;
+        },
+      });
+      locking = session.lock();
+      await inHook;
+    }, 30_000);
+
+    afterEach(async () => {
+      release();
+      await locking;
+    });
+
+    it('hands out no vault, and caches none', async () => {
+      await expect(session.currentRepository()).resolves.toBeNull();
+      release();
+      await locking;
+      expect(mock.storage.session.snapshot()).toEqual({});
+      await expect(session.currentRepository()).resolves.toBeNull();
+    }, 30_000);
+
+    it('does not extend the session from a touch', async () => {
+      await expect(session.touch()).resolves.toBeNull();
+    }, 30_000);
+
+    it('does not rewrite the session record from a settings change', async () => {
+      const before = structuredClone(mock.storage.session.snapshot());
+      await session.updateSettings({ idleTimeoutMinutes: 1 });
+      expect(mock.storage.session.snapshot()).toEqual(before);
+      release();
+      await locking;
+      expect(mock.storage.session.snapshot()).toEqual({});
+    }, 30_000);
+  });
+
   it('is not undone by a touch that was already in flight', async () => {
     await session.unlock(PASSWORD);
 
