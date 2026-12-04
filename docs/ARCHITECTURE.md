@@ -1617,7 +1617,7 @@ on a profile the user touches often.
 | Someone reading your `chrome.storage.sync` data through another device on your Google account | Same — the synced blob is ciphertext. |
 | Google, or anyone with access to your Drive | The Drive file is ciphertext; we never transmit the password or the key. |
 | A stolen exported backup file | `.vmv` is independently encrypted with its own KDF header. |
-| A shoulder-surfer seeing your open browser | Auto-lock, panic lock, lock-on-blur. |
+| A shoulder-surfer seeing your open browser | Auto-lock, panic lock, lock-on-blur. A lock repaints the popup and the manager as locked, and takes down any dialog open in either (§17.2). |
 | Casual inspection of what you opened | Incognito-only opening leaves no history or cache entry. |
 | A network observer | No network traffic at all unless Drive sync is on; then only TLS to `googleapis.com`. |
 
@@ -3117,6 +3117,14 @@ opens a dialog. A QR drawn into the pane as soon as a bookmark was selected woul
 bookmark's address on screen, in machine-readable form, for anyone who glanced at the monitor —
 which is the case this product exists for. It is reachable only with the vault unlocked, because the
 pane it lives on is not built otherwise.
+
+**And it does not outlive the unlock.** The dialog is not in the pane: `showModal()` puts it in the
+top layer, beside `#vm-root`, so the repaint every page does on `SESSION_LOCKED` never reached it and
+the code stayed up — scannable — over "The vault is locked" until somebody pressed Close. Every page
+that hears the lock now calls `closeDialogs()` (`src/ui/dialog.ts`), which takes each open dialog
+down as a back-out: the manager page for whichever screen it is showing, the popup before it
+repaints. That covers every lock reason, panic included, and every dialog rather than this one —
+the move dialog's folder list and a confirmation naming its bookmark were the same leak.
 
 ### 17.3 What it does not promise
 

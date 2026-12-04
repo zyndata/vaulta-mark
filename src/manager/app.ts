@@ -1892,7 +1892,8 @@ export function mountManager(
     if (message.type === 'SESSION_LOCKED') {
       // Nothing decrypted may stay on screen, and the manager cannot unlock — that is the popup's
       // job, and it is one click away. The icon lookup goes with it: a locked vault has no key to
-      // open one with, and every answer from here on would be "unavailable".
+      // open one with, and every answer from here on would be "unavailable". An open dialog is not
+      // under `root`; `manager.ts` takes those down, for every screen this tab can show.
       forgetStoredIcons();
       render(root, h('p', { class: 'vm-placeholder' }, msg('managerLocked')));
     }

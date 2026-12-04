@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   chooseDialog,
+  closeDialogs,
   confirmDialog,
   dialogField,
   dialogText,
@@ -60,9 +61,25 @@ function submit(): void {
   dialog().querySelector('form')?.dispatchEvent(new Event('submit', { cancelable: true }));
 }
 
+/**
+ * A `close()` whose event arrives a task later, which is what Chrome does: the dialog leaves the top
+ * layer at once and the `close` event is queued. The synchronous shim above hides every difference
+ * between "closed" and "the close listener has run", and the lock tests below are about that gap.
+ */
+function shimQueuedClose(): void {
+  const proto = window.HTMLDialogElement.prototype as unknown as { close: () => void };
+  proto.close = function close(this: HTMLDialogElement): void {
+    if (!this.open) return;
+    this.open = false;
+    setTimeout(() => this.dispatchEvent(new Event('close')), 0);
+  };
+}
+
 beforeEach(() => {
   installChromeMock();
   shimDialog();
+  // A test that leaves a dialog open would otherwise hand it to the next one's `closeDialogs`.
+  closeDialogs();
   document.body.replaceChildren();
 });
 
@@ -459,5 +476,100 @@ describe('dialogField and dialogText', () => {
 
   it('substitutes into a localized paragraph', () => {
     expect(dialogText('deleteConfirmHeading', ['7']).textContent).toBe('deleteConfirmHeading');
+  });
+});
+
+/*
+ * A lock under an open dialog.
+ *
+ * The pages blank `#vm-root` on `SESSION_LOCKED`, but a modal is not in there: it is a child of
+ * `<body>` in the top layer, so the QR code of a vaulted address, the move dialog's list of every
+ * folder and a delete confirmation naming its bookmark all stayed up over "The vault is locked"
+ * until somebody closed them. `closeDialogs` is what the pages call to take them down.
+ */
+describe('closeDialogs', () => {
+  it('takes every open dialog down, each answering as if it had been dismissed', async () => {
+    const qr = openDialog<never>({ heading: 'QR code for A private page', body: [] });
+    const moved = openDialog<string>({
+      heading: 'Move 2 bookmarks',
+      body: [],
+      confirmLabel: 'Move',
+      onConfirm: () => 'folder-id',
+    });
+    const deleted = confirmDialog({
+      heading: 'Delete “A private page”?',
+      body: [],
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    const chosen = chooseDialog<string>({
+      heading: 'Delete folder “Taxes”?',
+      body: [],
+      choices: [{ label: 'Delete everything', value: 'recursive', danger: true }],
+    });
+    const renamed = promptText({
+      heading: 'Folder “Taxes”',
+      labelKey: 'folderNameLabel',
+      confirmLabel: 'Rename',
+      value: 'Taxes',
+    });
+    expect(document.querySelectorAll('dialog')).toHaveLength(5);
+
+    closeDialogs();
+
+    expect(document.querySelectorAll('dialog')).toHaveLength(0);
+    // A back-out, never an answer: every call site already knows what "the user said no" means,
+    // and none of them may act on a lock as if somebody had pressed the button.
+    expect(await qr).toBe(null);
+    expect(await moved).toBe(null);
+    expect(await deleted).toBe(false);
+    expect(await chosen).toBe(null);
+    expect(await renamed).toBe(null);
+  });
+
+  it('takes the dialog off the page at once, not when Chrome gets round to the close event', () => {
+    shimQueuedClose();
+    void openDialog<never>({ heading: 'QR code for A private page', body: [] });
+    void chooseDialog<string>({ heading: 'Delete folder?', body: [], choices: [] });
+
+    closeDialogs();
+    expect(document.querySelectorAll('dialog')).toHaveLength(0);
+  });
+
+  it('drops an answer that was still being worked out when the vault locked', async () => {
+    // The shape the backup dialog has: its answer is a round trip to the worker. Left to the close
+    // listener, a lock landing in the middle would resolve with whatever arrived after it.
+    shimQueuedClose();
+    let settle: (value: 'exported') => void = () => undefined;
+    const pending = openDialog<'exported'>({
+      heading: 'Back up the vault',
+      body: [],
+      confirmLabel: 'Save',
+      onConfirm: () =>
+        new Promise<'exported'>((resolve) => {
+          settle = resolve;
+        }),
+    });
+
+    submit();
+    closeDialogs();
+    settle('exported');
+    expect(await pending).toBe(null);
+  });
+
+  it('forgets a dialog once it has closed, and is harmless with nothing open', async () => {
+    closeDialogs();
+
+    const first = confirmDialog({ heading: 'Delete “A”?', body: [], confirmLabel: 'Delete' });
+    button('dialogCancel').click();
+    expect(await first).toBe(false);
+
+    // The next dialog is answered by the user, not by a lock that happened before it opened.
+    const second = confirmDialog({ heading: 'Delete “B”?', body: [], confirmLabel: 'Delete' });
+    closeDialogs();
+    expect(await second).toBe(false);
+    const third = confirmDialog({ heading: 'Delete “C”?', body: [], confirmLabel: 'Delete' });
+    submit();
+    expect(await third).toBe(true);
   });
 });

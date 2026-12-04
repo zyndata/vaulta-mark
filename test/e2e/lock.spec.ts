@@ -34,9 +34,22 @@ async function serviceWorker(): Promise<Worker> {
 }
 
 async function openPopup(): Promise<Page> {
+  return await openPage('popup.html');
+}
+
+async function openPage(path: string): Promise<Page> {
   const page = await context.newPage();
-  await page.goto(`chrome-extension://${extensionId}/popup.html`);
+  await page.goto(`chrome-extension://${extensionId}/${path}`);
   return page;
+}
+
+/** Sent from a page: Chrome does not deliver a worker's own `sendMessage` to its own listener. */
+async function unlockFrom(page: Page): Promise<void> {
+  const answer = await page.evaluate(
+    (password) => chrome.runtime.sendMessage({ type: 'UNLOCK', password }),
+    PASSWORD,
+  );
+  expect(answer).toEqual({ type: 'OK' });
 }
 
 test.beforeAll(async () => {
@@ -138,4 +151,63 @@ test('creates, unlocks, auto-locks and panic-locks a vault', async () => {
   expect(await worker.evaluate(() => chrome.storage.session.get(null))).toEqual({});
   const afterPanic = await openPopup();
   await expect(afterPanic.getByRole('button', { name: 'Unlock' })).toBeVisible();
+});
+
+/**
+ * A lock takes down the dialog that was open, in every window.
+ *
+ * The pages blank what they drew on `SESSION_LOCKED`, but a modal is not part of that: it sits beside
+ * the page's content in the top layer. It used to stay up over "The vault is locked" — the QR code of
+ * a vaulted address, scannable by anyone who walked up, or a delete confirmation naming its bookmark
+ * — until somebody pressed Close. Asserted here and not only in jsdom because the gap was between
+ * the module that opens dialogs and the pages that hear the lock, and only the real pages have both.
+ */
+test('a lock takes down an open dialog, in the manager and in the popup', async () => {
+  const url = 'https://vaultamark-e2e.invalid/kept-quiet';
+  const title = 'A page nobody should see over my shoulder';
+
+  // The previous test ends panic-locked.
+  const driver = await openPage('manager.html');
+  await unlockFrom(driver);
+  await driver.evaluate(
+    ([u, t]) => chrome.runtime.sendMessage({ type: 'ADD_URL', url: u, title: t }),
+    [url, title],
+  );
+
+  const manager = await openPage('manager.html');
+  await manager.locator('.vm-row').filter({ hasText: title }).click();
+  await manager.getByRole('button', { name: 'Show QR code' }).click();
+  await expect(manager.getByRole('dialog')).toContainText(title);
+  await expect(manager.locator('canvas')).toHaveCount(1);
+
+  const popup = await openPopup();
+  await popup.getByRole('button', { name: new RegExp(`Delete .${title}`) }).click();
+  await expect(popup.getByRole('dialog')).toContainText(title);
+
+  // The ordinary lock: the lock button's path, and the idle timer's.
+  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK' }));
+
+  await expect(manager.getByText('The vault is locked.')).toBeVisible();
+  await expect(manager.getByRole('dialog')).toHaveCount(0);
+  await expect(manager.locator('canvas')).toHaveCount(0);
+  await expect(popup.getByRole('button', { name: 'Unlock' })).toBeVisible();
+  await expect(popup.getByRole('dialog')).toHaveCount(0);
+  await expect(popup.getByText(title)).toHaveCount(0);
+  await popup.close();
+
+  // And the panic shortcut's. The popup closes itself on that one; the manager is a tab and does not,
+  // so it is the window where a dialog left behind would still be readable.
+  await unlockFrom(driver);
+  await manager.reload();
+  await manager.locator('.vm-row').filter({ hasText: title }).click();
+  await manager.getByRole('button', { name: 'Show QR code' }).click();
+  await expect(manager.getByRole('dialog')).toContainText(title);
+
+  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK', panic: true }));
+
+  await expect(manager.getByText('The vault is locked.')).toBeVisible();
+  await expect(manager.getByRole('dialog')).toHaveCount(0);
+  await expect(manager.locator('canvas')).toHaveCount(0);
+  await manager.close();
+  await driver.close();
 });

@@ -18,7 +18,8 @@ import '../ui/styles.css';
 import './manager.css';
 
 import { startFocusBeacon } from '../shared/focus-beacon.js';
-import { send } from '../shared/messages.js';
+import { onBroadcast, send } from '../shared/messages.js';
+import { closeDialogs } from '../ui/dialog.js';
 import { applyTheme, h, localize, msg, qs, render } from '../ui/dom.js';
 import { incognitoPrompt } from '../ui/incognito-prompt.js';
 import { mountManager } from './app.js';
@@ -38,6 +39,19 @@ localize(document);
  * for someone who left the manager on screen.
  */
 startFocusBeacon();
+
+/*
+ * A lock takes down every open dialog, whichever of the three screens this tab is showing.
+ *
+ * Each screen blanks what it drew into `#vm-root`; a dialog is not in there (`ui/dialog.ts` puts it
+ * in the top layer, beside the root), so without this the QR code of a vaulted address stayed on
+ * screen, scannable, over "The vault is locked". Here rather than in `app.ts` because the dialogs
+ * belong to the page, not to the manager: onboarding's history cleanup asks its questions in them
+ * too.
+ */
+onBroadcast((message) => {
+  if (message.type === 'SESSION_LOCKED') closeDialogs();
+});
 
 const root = qs(document, '#vm-root');
 

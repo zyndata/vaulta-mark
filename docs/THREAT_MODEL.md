@@ -88,11 +88,11 @@ Each of these is known, is not fixed, and is not going to be without a change of
 8. **A QR code is an address leaving the vault, on purpose.** *Show QR code* draws one bookmark's
    URL on the screen in machine-readable form for as long as the dialog is open — anyone who can
    see the monitor, or a camera pointed at it, has that address. That is the feature, not a flaw in
-   it, which is why it is drawn only when asked and never sits in the detail pane (ARCHITECTURE
-   §17.2). What happens after the scan is **outside this product's boundary**: the phone opens the
-   address in an ordinary tab and keeps it in that phone's history, no API on either mobile
-   platform can change that, and the line under the code says so rather than implying otherwise
-   (§17.3).
+   it, which is why it is drawn only when asked, never sits in the detail pane, and goes when the
+   vault locks (ARCHITECTURE §17.2, K7). What happens after the scan is **outside this product's
+   boundary**: the phone opens the address in an ordinary tab and keeps it in that phone's history,
+   no API on either mobile platform can change that, and the line under the code says so rather
+   than implying otherwise (§17.3).
 
 ### 4.7 What the toolbar can and cannot change
 
@@ -153,6 +153,7 @@ fail if the claim stopped being true.
 | K4 | An expired idle window locks even if the alarm never fired | `unlockedUntil` is the authority and the alarm is a convenience; `session.state()` locks on read. `test/unit/background/autolock.test.ts` |
 | K5 | A wrong password costs nothing — no vault is erased before the new one is proven | `repo.adoptOver` decrypts every bucket before `clearVault()`; `test/unit/background/syncing.test.ts` |
 | K6 | The password is never logged, at any level | No logging of secrets anywhere; the diagnostics report is a closed field list (see D3) |
+| K7 | A lock leaves no dialog on screen — a QR code, a folder list or a bookmark's title in a confirmation | A modal is in the top layer, outside what a page repaints, so `manager.ts` and `popup.ts` call `closeDialogs()` on `SESSION_LOCKED`; `test/unit/ui/dialog.test.ts`; `test/e2e/lock.spec.ts` locks under an open dialog in both, by the lock button's path and by panic |
 
 ### 5.3 Storage and the invariants
 

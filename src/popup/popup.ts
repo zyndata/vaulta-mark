@@ -18,6 +18,7 @@ import './popup.css';
 import { startFocusBeacon } from '../shared/focus-beacon.js';
 import { onBroadcast, send, type LockReason } from '../shared/messages.js';
 import { createVaultForm } from '../ui/create-form.js';
+import { closeDialogs } from '../ui/dialog.js';
 import { applyTheme, h, msg, qs, render } from '../ui/dom.js';
 import { forgetStoredIcons, useStoredIcons, type StoredIconLookup } from '../ui/favicon.js';
 import { LOCK_REASON_KEYS, errorText } from '../ui/strings.js';
@@ -342,6 +343,9 @@ onBroadcast((message) => {
     case 'MIGRATION_PROGRESS':
       return;
     case 'SESSION_LOCKED':
+      // The repaint below replaces `#vm-root`, and a delete confirmation naming its bookmark is not
+      // in there — it is a modal in the top layer, and it stayed up over the unlock form.
+      closeDialogs();
       // A panic-lock is meant to leave nothing on screen, this popup included. Chrome gives an
       // extension no way to close someone else's popup, so the popup closes itself.
       if (message.reason === 'panic') {

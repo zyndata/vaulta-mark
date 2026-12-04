@@ -66,6 +66,57 @@ export interface DialogAction<T> {
   readonly danger?: boolean;
 }
 
+/** Every dialog on screen, each as the way to take it down unanswered. See {@link closeDialogs}. */
+const showing = new Set<() => void>();
+
+/**
+ * Take every open dialog down, each resolving as if the user had backed out of it.
+ *
+ * For the vault locking. A page blanks what it drew on `SESSION_LOCKED`, but a dialog is not part of
+ * that: it is a child of `<body>`, beside `#vm-root`, and `showModal()` puts it in the top layer over
+ * whatever the page repaints. Left alone, the QR code of a vaulted address, a move dialog listing
+ * every folder or a confirmation naming its bookmark stayed up over "The vault is locked" until
+ * somebody closed it — and a lock is how the walk-up adversary is answered (THREAT_MODEL §2).
+ *
+ * A back-out and never an answer, because every call site already knows what "no" means and none of
+ * them may act on a lock as if the button had been pressed. That includes an answer still being
+ * worked out when the lock lands: whatever it was going to do next needs a vault that is shut.
+ *
+ * Here rather than listening for the lock itself, because `src/ui/` stays free of the message
+ * protocol; the pages call it.
+ */
+export function closeDialogs(): void {
+  for (const withdraw of [...showing]) withdraw();
+}
+
+/**
+ * Put a dialog up, and register how {@link closeDialogs} takes it down.
+ *
+ * The withdrawal settles the promise itself and takes the element out at once rather than leaving
+ * both to the `close` listener: Chrome *queues* that event, and an async `onConfirm` resolving in
+ * between would otherwise be the answer the caller got.
+ */
+function present<T>(
+  dialog: HTMLDialogElement,
+  resolve: (value: T | null) => void,
+  outcome: () => T | null,
+): void {
+  const withdraw = (): void => {
+    showing.delete(withdraw);
+    resolve(null);
+    dialog.close();
+    dialog.remove();
+  };
+  dialog.addEventListener('close', () => {
+    showing.delete(withdraw);
+    dialog.remove();
+    resolve(outcome());
+  });
+  showing.add(withdraw);
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 /**
  * Open a modal dialog and resolve with the caller's value, or `null` if it was dismissed.
  *
@@ -216,13 +267,8 @@ export function openDialog<T>(options: DialogOptions<T>): Promise<T | null> {
     dialog.addEventListener('cancel', (event) => {
       if (deciding) event.preventDefault();
     });
-    dialog.addEventListener('close', () => {
-      dialog.remove();
-      resolve(outcome);
-    });
 
-    document.body.append(dialog);
-    dialog.showModal();
+    present(dialog, resolve, () => outcome);
     // The caller's field if it named one, and otherwise the confirming button — not Cancel, which is
     // what `showModal` picks on its own for being first in the DOM. With Cancel focused, Enter and
     // Escape both backed out and a question could only be answered with the mouse; Enter answering
@@ -331,13 +377,7 @@ export function chooseDialog<T>(options: {
         h('div', { class: 'vm-dialog-actions' }, cancel),
       ),
     );
-    dialog.addEventListener('close', () => {
-      dialog.remove();
-      resolve(outcome);
-    });
-
-    document.body.append(dialog);
-    dialog.showModal();
+    present(dialog, resolve, () => outcome);
     buttons[0]?.focus();
   });
 }
