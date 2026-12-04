@@ -170,6 +170,15 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
    * the subfolders, which come first, above the fold of a folder that was just opened.
    */
   let moved = false;
+  /**
+   * The bookmark the notice is about while it is the "already in your vault" one, or `null`.
+   *
+   * That is the one notice that stays true only for as long as a bookmark exists, and nothing from
+   * the worker takes it down when it stops: the popup ignores `VAULT_CHANGED` (`popup.ts`) and
+   * re-reads only what it changed itself. Deleting that page's own row from the list under it is
+   * the change made here that falsifies it, so the delete asks.
+   */
+  let noticeAbout: string | null = null;
 
   const tabs: Record<PopupView, HTMLButtonElement> = {
     recent: tabButton('recent', msg('popupTabRecent')),
@@ -196,6 +205,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     render(notice, text);
     notice.hidden = text === null;
     notice.classList.toggle('vm-notice--danger', kind === 'danger');
+    noticeAbout = null;
   }
 
   /** A notice with actions next to it — "already vaulted, open it?". */
@@ -203,6 +213,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     render(notice, h('span', null, text), ...actions);
     notice.hidden = false;
     notice.classList.remove('vm-notice--danger');
+    noticeAbout = null;
   }
 
   async function reload(): Promise<void> {
@@ -732,6 +743,8 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
    * `LOOKUP_ACTIVE_TAB`. The second is what makes the refresh reachable in two clicks instead of
    * three — an instruction that began "press Add this page" to *refresh* something was misread often
    * enough to be reported as the button not working.
+   *
+   * Taken down when the row it is about is deleted from the list below, and put back by the undo.
    */
   function showAlreadySaved(item: ItemSummary): void {
     showNoticeWith(
@@ -748,6 +761,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
         msg('thumbRefresh'),
       ),
     );
+    noticeAbout = item.id;
   }
 
   /**
@@ -831,11 +845,16 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
       showNotice(deps.errorText(response.code), 'danger');
       return;
     }
+    // Left up, "already in your vault" sat above the toast saying the page had just been deleted,
+    // and its button asked the worker to refresh a bookmark that was gone.
+    const wasNoticed = noticeAbout === item.id;
+    if (wasNoticed) showNotice(null);
     await reload();
-    showUndoToast(item);
+    showUndoToast(item, wasNoticed);
   }
 
-  function showUndoToast(item: BookmarkRow): void {
+  /** `renotice`: the delete took the "already in your vault" notice down, so an undo puts it back. */
+  function showUndoToast(item: BookmarkRow, renotice: boolean): void {
     const toast = h(
       'div',
       // The window the undo is open for is drawn rather than described: `--vm-undo-ms` drives the
@@ -854,6 +873,9 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
               const response = await send({ type: 'RESTORE_ITEMS', ids: [item.id] });
               if (response.type === 'ERROR') showNotice(deps.errorText(response.code), 'danger');
               await reload();
+              // Asked again rather than redrawn from the row: the lookup is what puts this notice
+              // up everywhere else, and it answers for what the restore actually left.
+              if (renotice && response.type !== 'ERROR') await announceIfSaved();
             })();
           },
         },

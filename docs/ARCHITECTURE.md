@@ -2888,7 +2888,10 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
     the middle of a *refresh*: two rounds of user reports treated that step as absent and concluded
     the button did nothing. Every reason the lookup has no answer — no tab, no grant, a `chrome://`
     page, an unvaultable scheme — collapses to `null` and shows nothing, because a popup opening is
-    not a question anyone asked.
+    not a question anyone asked. The notice is about one bookmark and goes with it: that page's row
+    is usually in the list right under it, and deleting the row takes the notice down — the popup
+    ignores `VAULT_CHANGED`, so nothing else would — while the undo asks the lookup again and puts it
+    back.
   - **The manager's detail pane** states plainly that re-capturing means opening the page, and on
     click opens it — in an incognito window, through the ordinary open path — and names the three
     steps that finish the job there: the toolbar button, *Add this page*, then *Refresh preview* on

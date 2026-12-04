@@ -1,0 +1,211 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * The popup's "already in your vault" notice (ARCHITECTURE §14.5), drawn by the real vault screen
+ * against the real service worker.
+ *
+ * A worker test cannot see what this file holds down, because it is a decision the page makes about
+ * answers the worker gives correctly:
+ *
+ * - **The notice is about a bookmark, and goes when the bookmark does.** The popup ignores
+ *   `VAULT_CHANGED`, so after deleting the row the notice sits on, nothing else would take it down:
+ *   it went on saying the page was saved, above a toast saying it had just been deleted, and its
+ *   button asked to refresh the tombstone. An undo puts it back.
+ *
+ * `src/popup/**` is excluded from the coverage gates as page glue; this is here for the reason
+ * `manager/dnd.test.ts` is — the decision under test is wrong in ways a screenshot would not show,
+ * and the E2E suite opens the popup as a tab, where the page in front of it is the popup itself.
+ */
+
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
+import { toBase64Url } from '../../../src/crypto/codec.js';
+import type { StateResponse } from '../../../src/shared/messages.js';
+import { h } from '../../../src/ui/dom.js';
+
+const PASSWORD = 'a reasonably long master password';
+const PAGE = 'https://example.com/articles/one';
+
+let mock: ChromeMock;
+
+async function startWorker(): Promise<void> {
+  mock.terminateWorker();
+  vi.resetModules();
+  await import('../../../src/background/index.js');
+}
+
+/** Put `url` in front, as the tab the popup was opened over. */
+function openPage(url: string): void {
+  mock.openTabs.length = 0;
+  mock.openTabs.push({ id: 7, url, title: 'A page', active: true });
+}
+
+/** A page that publishes a card, as `executeScript` hands one back. */
+function captured(): Record<string, unknown> {
+  return {
+    ogTitle: 'An article',
+    ogDescription: 'About something',
+    imageUrl: 'https://cdn.example.com/card.png',
+    src: 'og',
+    contentType: 'image/png',
+    image: toBase64Url(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])),
+  };
+}
+
+/** jsdom's `<dialog>` is inert. Enough of one for the delete confirmation to open and close. */
+function shimDialog(): void {
+  const proto = window.HTMLDialogElement.prototype as unknown as {
+    showModal: () => void;
+    close: () => void;
+  };
+  proto.showModal = function showModal(this: HTMLDialogElement): void {
+    this.open = true;
+  };
+  proto.close = function close(this: HTMLDialogElement): void {
+    if (!this.open) return;
+    this.open = false;
+    this.dispatchEvent(new Event('close'));
+  };
+}
+
+/** `createImageBitmap` and `OffscreenCanvas` do not exist here; the sizes are all a capture needs. */
+function stubImagePlatform(): void {
+  const globals = globalThis as { createImageBitmap?: unknown; OffscreenCanvas?: unknown };
+  globals.createImageBitmap = () =>
+    Promise.resolve({ width: 1200, height: 630, close: () => undefined });
+  globals.OffscreenCanvas = class {
+    constructor(
+      readonly width: number,
+      readonly height: number,
+    ) {}
+    getContext(): { drawImage: () => void } {
+      return { drawImage: () => undefined };
+    }
+    convertToBlob(options: { type: string }): Promise<Blob> {
+      return Promise.resolve(new Blob([new Uint8Array(3_000)], { type: options.type }));
+    }
+  };
+}
+
+/** Let every message already sent be answered. The worker's replies are a few awaits deep. */
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Open the popup over the page in front, the way the shell draws the unlocked screen. */
+async function openPopup(): Promise<HTMLElement> {
+  const state = (await mock.sendMessage({ type: 'GET_STATE' })) as StateResponse;
+  const { vaultScreen } = await import('../../../src/popup/vault.js');
+  const screen = vaultScreen({
+    state,
+    refresh: () => Promise.resolve(),
+    errorText: (code) => `error:${code}`,
+    patchSettings: () => Promise.resolve(),
+    headerSlot: h('div', null),
+    openSettings: () => undefined,
+  });
+  document.body.replaceChildren(screen);
+  // Settled once the rows are drawn and the lookup has had its answer.
+  await vi.waitFor(() => {
+    expect(screen.querySelector('.vm-row')).not.toBe(null);
+  });
+  await settle();
+  return screen;
+}
+
+function notice(screen: HTMLElement): HTMLElement {
+  const found = screen.querySelector<HTMLElement>('.vm-notice');
+  if (found === null) throw new Error('the popup draws no notice');
+  return found;
+}
+
+/** The notice's refresh button, or `null` where it offers none. */
+function refreshButton(screen: HTMLElement): HTMLButtonElement | null {
+  return (
+    [...notice(screen).querySelectorAll('button')].find((b) => b.textContent === 'thumbRefresh') ??
+    null
+  );
+}
+
+/** Delete the top row of the list, answering the confirmation the way a person does. */
+async function deleteTopRow(screen: HTMLElement): Promise<void> {
+  const remove = screen.querySelector<HTMLButtonElement>('.vm-row-delete');
+  if (remove === null) throw new Error('no row to delete');
+  remove.click();
+  await vi.waitFor(() => {
+    expect(document.querySelector('dialog')).not.toBe(null);
+  });
+  document.querySelector('dialog form')?.dispatchEvent(new Event('submit', { cancelable: true }));
+  await vi.waitFor(() => {
+    expect(screen.querySelector('.vm-toast')).not.toBe(null);
+  });
+  await settle();
+}
+
+beforeEach(async () => {
+  uninstallChromeMock();
+  mock = installChromeMock();
+  shimDialog();
+  stubImagePlatform();
+  document.body.replaceChildren();
+  await startWorker();
+  await mock.sendMessage({ type: 'CREATE_VAULT', password: PASSWORD });
+  openPage(PAGE);
+});
+
+afterAll(() => {
+  const globals = globalThis as { createImageBitmap?: unknown; OffscreenCanvas?: unknown };
+  delete globals.createImageBitmap;
+  delete globals.OffscreenCanvas;
+  uninstallChromeMock();
+});
+
+describe('deleting the page the notice is about', () => {
+  beforeEach(async () => {
+    await mock.sendMessage({ type: 'SET_SETTINGS', settings: { localThumbnails: true } });
+    mock.captureResult = captured();
+    await mock.sendMessage({ type: 'ADD_ACTIVE_TAB' });
+  });
+
+  it('takes the notice down, so nothing is left to refresh a deleted bookmark', async () => {
+    const screen = await openPopup();
+    expect(refreshButton(screen)).not.toBe(null);
+
+    await deleteTopRow(screen);
+    expect(notice(screen).hidden).toBe(true);
+    expect(refreshButton(screen)).toBe(null);
+  });
+
+  it('puts the notice back when the delete is undone', async () => {
+    const screen = await openPopup();
+    await deleteTopRow(screen);
+
+    const undo = [...screen.querySelectorAll<HTMLButtonElement>('.vm-toast button')].find(
+      (b) => b.textContent === 'vaultUndo',
+    );
+    undo?.click();
+    await vi.waitFor(() => {
+      expect(notice(screen).hidden).toBe(false);
+    });
+    expect(notice(screen).textContent).toContain('vaultAlreadySaved');
+    expect(refreshButton(screen)).not.toBe(null);
+  });
+
+  it('leaves the notice alone when the row deleted is another page', async () => {
+    openPage('https://example.org/other');
+    await mock.sendMessage({ type: 'ADD_ACTIVE_TAB' });
+    openPage(PAGE);
+
+    const screen = await openPopup();
+    expect(refreshButton(screen)).not.toBe(null);
+
+    // Newest first: the row on top is the other page.
+    expect(screen.querySelector('.vm-row-open')?.getAttribute('title')).toBe(
+      'https://example.org/other',
+    );
+    await deleteTopRow(screen);
+    expect(notice(screen).hidden).toBe(false);
+    expect(refreshButton(screen)).not.toBe(null);
+  });
+});
