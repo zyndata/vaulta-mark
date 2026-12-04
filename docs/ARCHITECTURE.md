@@ -1095,7 +1095,17 @@ Resulting `vaultRev = max(local.vaultRev, remote.vaultRev) + 1`.
 > says the same thing about when the item last moved. Found by the order-independence property test,
 > not by reading.
 
-**Two things the merge does that the table above does not describe.**
+**Three things the merge does that the table above does not spell out.**
+
+*Restores.* The two edit-versus-delete rows are about a delete made **since** the base. When the base
+is itself a tombstone, a side still holding that same tombstone is *unchanged*, and the other side
+bringing the item back is the "unchanged | changed → take" row — not a conflict. That is an undo
+that reached one device after the delete had reached both, or *keep mine* on an edit-versus-delete
+arriving at the device that deleted (which §6.5 says is not prompted). The merge used to read both
+as edit-versus-delete: it asked someone who had done nothing to choose, kept the item deleted on
+their side until they did, and on the restoring device pushed the tombstone back over the restore.
+A tombstone that has itself moved since the base — or a restore that changed the item's type — is
+still a conflict.
 
 *Purges.* An id present in the base and **absent** from a side was purged there — its tombstone aged
 past the 90-day TTL and was dropped (D20). The purge propagates when the other side agrees the item is
@@ -1114,6 +1124,9 @@ top level — the minimum number of links, so a placement the user *did* ask for
 - *No loss*: every id present and non-tombstoned in `local` or `remote` appears in `merged` or in
   `conflicts`, unless it was in the base and the other side deleted or purged it. Nothing is dropped
   that somebody did not ask to drop.
+- *No question nobody asked*: a conflict is raised only for an id **both** sides changed relative to
+  the base — a change of type aside, which only an import reusing an id can produce. The random
+  bases include tombstones and the sides include restores, so the undo path is searched too.
 - *Idempotent*: `merge(m, m, m) = m`, changing nothing and therefore costing no bucket write.
 - *Order-independent*: `merge(b, l, r)` and `merge(b, r, l)` produce the same conflict set with `mine`
   and `theirs` swapped, and agree on every item that is not conflicted. They deliberately **differ**

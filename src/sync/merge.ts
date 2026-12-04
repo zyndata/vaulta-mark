@@ -192,10 +192,20 @@ function bothPresent(
 
   if (localDeleted !== remoteDeleted) {
     const live = localDeleted ? remote : local;
+    const dead = localDeleted ? local : remote;
     // A delete propagates when the other side left the item alone. When it did not, discarding
     // either answer is a decision only the user gets to make (§6.4).
     if (base !== undefined && !edited(base, live)) {
       return { item: tombstoned(mergeFields(base, local, remote).item, local, remote), conflict: null };
+    }
+    // And the mirror of it: the base is already the tombstone, the deleted side still holds exactly
+    // that, and the other side brought the item back — an undo that reached one device after the
+    // delete had reached both. Nobody deleted anything here, so there is nothing to weigh the
+    // restore against. A field merge cannot disagree with a side equal to the base; it can only
+    // refuse a type change, which falls through to the prompt.
+    if (base !== undefined && !edited(base, dead)) {
+      const restore = mergeFields(base, local, remote);
+      if (restore.fields.length === 0) return { item: restore.item, conflict: null };
     }
     return {
       item: local,

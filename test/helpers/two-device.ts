@@ -443,6 +443,66 @@ describe('two devices, one vault', () => {
     expect(conflict?.mine.deleted).toBe(true);
   }, 30_000);
 
+  it('carries an undo that came after the delete had reached both, without a prompt', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await remove(alice, 'a');
+    await settle([alice, bob]);
+
+    // The undo toast outlives the debounce: the delete is already Bob's base and Bob's vault when
+    // Alice takes it back. Bob deleted nothing — there is no edit-versus-delete to ask him about.
+    await restore(alice, 'a');
+    await settle([alice, bob]);
+
+    expect(liveIds(bob)).toEqual(['a']);
+    expect(await conflictCount(alice)).toBe(0);
+    expect(await conflictCount(bob)).toBe(0);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+
+  it('carries an undo that has to be merged on the device that made it', async () => {
+    await add(alice, 'a', 'Alpha');
+    await add(alice, 'b', 'Beta');
+    await settle([alice, bob]);
+    await remove(alice, 'a');
+    await settle([alice, bob]);
+
+    // Bob pushes something unrelated before Alice's undo goes out, so it is Alice who merges — and
+    // her outbound view must carry the restore rather than the tombstone it replaced.
+    await restore(alice, 'a');
+    await edit(bob, 'b', { title: 'Edited on Bob' });
+    await sync(bob);
+    await settle([alice, bob]);
+
+    expect(liveIds(alice)).toEqual(['a', 'b']);
+    expect(liveIds(bob)).toEqual(['a', 'b']);
+    expect(await conflictCount(alice)).toBe(0);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+
+  it('settles "keep mine" on an edit-versus-delete without asking the deleting device again', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await remove(alice, 'a');
+    await edit(bob, 'a', { title: 'Still wanted' });
+    await sync(alice);
+    await sync(bob);
+    expect(await conflictCount(bob)).toBe(1);
+
+    // Bob keeps the edit. Alice's base is her own tombstone and her vault still holds it, so the
+    // edit arriving is a restore she has nothing to say about (§6.5: only the device that found the
+    // divergence is prompted).
+    useDevice(bob);
+    await forgetConflicts(bob.repo, ['a']);
+    await sync(bob, { force: true });
+    await settle([alice, bob]);
+
+    expect(await conflictCount(alice)).toBe(0);
+    expect(titles(alice)['a']).toBe('Still wanted');
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+
   it('recovers from a remote left half-written by an interrupted push', async () => {
     await add(alice, 'a', 'Alpha');
     await settle([alice, bob]);

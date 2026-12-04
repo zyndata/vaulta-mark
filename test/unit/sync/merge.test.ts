@@ -2,14 +2,14 @@
  * The merge engine (ARCHITECTURE §6.4).
  *
  * This is the code that can lose someone's bookmarks, so it is tested by enumeration rather than by
- * example: every row of the table in §6.4 has a case here, and the four properties the spec claims
- * — no loss, idempotent, order-independent, deterministic — are asserted directly rather than
- * inferred from the rows.
+ * example: every row of the table in §6.4 has a case here, and the properties the spec claims — no
+ * loss, no conflict one side did not ask for, idempotent, order-independent, deterministic — are
+ * asserted directly rather than inferred from the rows.
  */
 
 import { describe, expect, it } from 'vitest';
 
-import { merge, outboundView, type Conflict, type MergeResult } from '../../../src/sync/merge.js';
+import { edited, merge, outboundView, type Conflict, type MergeResult } from '../../../src/sync/merge.js';
 import { ROOT_ID, type ItemMap, type VaultItem } from '../../../src/vault/types.js';
 import {
   T0,
@@ -251,6 +251,35 @@ describe('deletes', () => {
     const tombstone = itemMap(deleted(bookmark('a')));
     const result = run(tombstone, itemMap(bookmark('a')), tombstone);
     expect(liveIds(result.merged)).toEqual(['a']);
+    // The other side holds the very tombstone both agreed on: it deleted nothing, so there is no
+    // edit-versus-delete to ask anybody about.
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it('takes a restore that arrives from the remote over a tombstone nobody touched since', () => {
+    const tombstone = itemMap(deleted(bookmark('a')));
+    const result = run(tombstone, tombstone, itemMap(bookmark('a', { rev: 4, updatedAt: T0 + 50 })));
+    expect(liveIds(result.merged)).toEqual(['a']);
+    expect(item(result, 'a').deletedAt).toBeUndefined();
+    expect(item(result, 'a').rev).toBe(4);
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it('keeps an edit made on top of a restore', () => {
+    const tombstone = itemMap(deleted(bookmark('a')));
+    const result = run(tombstone, tombstone, itemMap(bookmark('a', { title: 'Back, and renamed' })));
+    expect(item(result, 'a').title).toBe('Back, and renamed');
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it('still conflicts when the deleted side moved away from the tombstone too', () => {
+    const base = itemMap(deleted(bookmark('a')));
+    const result = run(
+      base,
+      itemMap(deleted(bookmark('a', { title: 'Changed while deleted' }))),
+      itemMap(bookmark('a')),
+    );
+    expect(result.conflicts[0]?.kind).toBe('edit-delete');
   });
 });
 
@@ -567,7 +596,7 @@ describe('the origin of a conflict', () => {
   });
 });
 
-/* ------------------------------------------------------------------ the four properties */
+/* ------------------------------------------------------------------ the properties */
 
 describe('properties', () => {
   it('is idempotent: merging a vault with itself changes nothing', () => {
@@ -629,6 +658,25 @@ describe('properties', () => {
             removedElsewhere(base, local, remote, candidate.id);
           expect(survived, `lost ${candidate.id} on iteration ${iteration}`).toBe(true);
         }
+      }
+    }
+  });
+
+  it('raises a conflict only where both sides changed the item', () => {
+    // Every conflict row of the §6.4 table has both sides changed. A side still holding exactly
+    // what the base holds asked for nothing, and a prompt about it is a question nobody posed —
+    // a tombstone both had agreed on, set against the other side's restore, was one.
+    const random = seededRandom(16_016);
+    for (let iteration = 0; iteration < 200; iteration++) {
+      const { base, local, remote } = randomScenario(random);
+      if (base === null) continue;
+      for (const conflict of run(base, local, remote).conflicts) {
+        const was = base.get(conflict.id);
+        if (was === undefined) continue;
+        expect(
+          edited(was, local.get(conflict.id)) && edited(was, remote.get(conflict.id)),
+          `${conflict.kind} on ${conflict.id}, iteration ${iteration}`,
+        ).toBe(true);
       }
     }
   });
@@ -706,11 +754,15 @@ function randomScenario(random: () => number): {
 } {
   const pick = <T>(values: readonly T[]): T => values[Math.floor(random() * values.length)] as T;
 
-  const baseItems: VaultItem[] = IDS.filter(() => random() < 0.8).map((id) =>
-    random() < 0.25
-      ? folder(id, { title: pick(TITLES) })
-      : bookmark(id, { title: pick(TITLES), tags: TAG_POOL.filter(() => random() < 0.5) }),
-  );
+  const baseItems: VaultItem[] = IDS.filter(() => random() < 0.8).map((id) => {
+    const made =
+      random() < 0.25
+        ? folder(id, { title: pick(TITLES) })
+        : bookmark(id, { title: pick(TITLES), tags: TAG_POOL.filter(() => random() < 0.5) });
+    // A base that already holds deletions, so the undo path — a restore over a tombstone both
+    // sides had agreed on — is in the space being searched, not only fresh deletes.
+    return random() < 0.2 ? deleted(made) : made;
+  });
   const base = random() < 0.15 ? null : itemMap(...baseItems);
 
   const diverge = (): ItemMap => {
@@ -720,6 +772,12 @@ function randomScenario(random: () => number): {
       const existing = items.get(id);
       if (existing === undefined) {
         if (roll < 0.3) items.set(id, bookmark(id, { title: pick(TITLES) }));
+        continue;
+      }
+      if (existing.deleted === true) {
+        // Nobody edits a tombstone: it is left alone, purged, or brought back.
+        if (roll < 0.15) items.delete(id);
+        else if (roll < 0.5) items.set(id, restored(existing, T0 + Math.floor(random() * 1_000)));
         continue;
       }
       if (roll < 0.15) items.delete(id);
@@ -740,4 +798,12 @@ function randomScenario(random: () => number): {
   };
 
   return { base, local: diverge(), remote: diverge() };
+}
+
+/** A tombstone brought back, as `restoreItem` leaves it: same id, the deletion gone. */
+function restored(item: VaultItem, at: number): VaultItem {
+  const back: { -readonly [K in keyof VaultItem]: VaultItem[K] } = { ...item, updatedAt: at };
+  delete back.deleted;
+  delete back.deletedAt;
+  return back as VaultItem;
 }
