@@ -505,6 +505,48 @@ describe('refreshing a preview', () => {
     expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({ state: 'ready' });
     expect(await storedPicture()).toBe(true);
   });
+
+  /*
+   * A popup whose notice outlived the delete of the row under it sent exactly this, and was
+   * answered as if the bookmark were there: the page was read, the picture sealed into the cache
+   * under the deleted id — the vault itself refuses to edit a tombstone, so the record that would
+   * have pointed at it was never written — and the reply said the page offered no picture. Refused
+   * the way `OPEN_ITEM` refuses a deleted bookmark, for the same reason: what the button was about
+   * is gone.
+   */
+  it('refuses to refresh a bookmark that has been deleted, before reading the page', async () => {
+    mock.captureResult = captured({
+      ogTitle: undefined,
+      ogDescription: undefined,
+      image: undefined,
+      imageUrl: undefined,
+      reason: 'no-image',
+    });
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+    await send({ type: 'DELETE_ITEMS', ids: [id] });
+
+    mock.injections.length = 0;
+    mock.captureResult = captured({ ogTitle: undefined, ogDescription: undefined });
+    const answer = await send({ type: 'REFRESH_THUMB', id });
+    expect(mock.injections).toEqual([]);
+    expect(await chrome.storage.local.get(`${LOCAL_KEYS.thumbPrefix}${id}`)).toEqual({});
+    expect(answer).toEqual({ type: 'ERROR', code: 'ITEM_NOT_FOUND' });
+
+    // Undone, it is the bookmark it was when it was deleted.
+    await send({ type: 'RESTORE_ITEMS', ids: [id] });
+    expect(await storedPicture()).toBe(false);
+  });
+
+  it('refuses to refresh a bookmark the vault has never held', async () => {
+    mock.injections.length = 0;
+    mock.captureResult = captured();
+    expect(await send({ type: 'REFRESH_THUMB', id: 'not-an-item' })).toEqual({
+      type: 'ERROR',
+      code: 'ITEM_NOT_FOUND',
+    });
+    expect(mock.injections).toEqual([]);
+  });
 });
 
 /* ------------------------------------------------------------------ what the popup is looking at */

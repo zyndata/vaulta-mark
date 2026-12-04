@@ -2906,6 +2906,12 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
   absence, and must not throw away a good preview. Nothing is written when there was nothing to
   clear, so the ordinary picture-less refresh still costs no revision and no sync push.
 
+  **A refresh of a deleted bookmark is refused** with `ITEM_NOT_FOUND`, before the page is read —
+  the answer `OPEN_ITEM` gives one. A tombstone is still in the item map, so it passes for a bookmark
+  unless asked; passed, the page was read for an item nobody can see, its picture was sealed into the
+  cache under that id while the vault refused the record that would point at it, and the answer
+  blamed the page.
+
   Never automatic, never in the background, never on a timer. (The version this section described —
   the manager opening a window and injecting into it — is not implementable without a host permission
   for the page's origin. Recorded here rather than quietly dropped, so the idea does not come back

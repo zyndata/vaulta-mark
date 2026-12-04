@@ -44,8 +44,9 @@ import {
   validateIconCandidate,
   type RejectReason,
 } from '../thumbs/validate.js';
+import { ItemNotFoundError } from '../vault/errors.js';
 import { duplicateKeyOf, withoutTrackingParams } from '../vault/model.js';
-import { isBookmark, type VaultSettings } from '../vault/types.js';
+import { isBookmark, isDeleted, type VaultSettings } from '../vault/types.js';
 import { forgetIconMiss } from './icon-cache.js';
 
 /** The file `build/mv3-plugin.ts` emits for `src/content/og-capture.ts`. */
@@ -485,10 +486,18 @@ async function recordOgMeta(
  * has lost its card loses the card here too — the alternative is a button that reports "this page
  * offered no preview picture" while leaving the old picture on screen, which reads as the button
  * being broken and is how this was reported.
+ *
+ * **A deleted bookmark is refused, as `open` refuses one.** A tombstone is still in the map — that
+ * is how a delete outlives a stale peer — so it passes for a bookmark unless asked. Passed, the
+ * page was read for an item nobody can see, its picture sealed into the cache under that id while
+ * the vault refused the record that would point at it, and the answer blamed the page. A popup
+ * whose notice outlived the delete of its row was how that was reached.
  */
 export async function refresh(repo: VaultRepository, itemId: string): Promise<ThumbResponse> {
   const item = repo.getItem(itemId);
-  if (item === undefined || !isBookmark(item)) return absent(itemId);
+  if (item === undefined || isDeleted(item) || !isBookmark(item)) {
+    throw new ItemNotFoundError(itemId);
+  }
 
   const tab = await activeTab();
   if (tab === null || !samePage(tab.url ?? '', item.url)) return await get(repo, itemId);

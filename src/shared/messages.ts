@@ -358,6 +358,9 @@ export interface GetThumbRequest {
  * injection into a single page, fetched concurrently; the separate *Use this page's icon* message
  * this replaces meant a second injection for a second button that named the same gesture. The
  * answer says what became of each ({@link ThumbResponse.icon}).
+ *
+ * A bookmark the vault does not hold — never did, or holds only as a tombstone — is answered
+ * `ITEM_NOT_FOUND` before the page is touched, the answer {@link OpenItemRequest} gets.
  */
 export interface RefreshThumbRequest {
   readonly type: 'REFRESH_THUMB';
