@@ -17,6 +17,7 @@ import {
   LOCAL_CHANGE_DEBOUNCE_MS,
   PROBE_INTERVAL_MS,
   configureSync,
+  holdSync,
   probe,
   resetSync,
   scheduleSync,
@@ -158,6 +159,48 @@ describe('single-flight', () => {
     expect(provider.peeks).toBe(1);
     await syncNow();
     expect(provider.peeks).toBe(2);
+  });
+});
+
+describe('holdSync', () => {
+  it('starts a migration only once the sync in flight is over', async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const order: string[] = [];
+    useProvider(
+      stubProvider({
+        peek: async () => {
+          await gate;
+          order.push('sync');
+          return null;
+        },
+      }),
+    );
+
+    const running = syncNow();
+    const moving = holdSync(() => {
+      order.push('migration');
+      return Promise.resolve();
+    });
+    release?.();
+    await Promise.all([running, moving]);
+    expect(order).toEqual(['sync', 'migration']);
+  });
+
+  it('makes a sync asked for meanwhile wait, and run once the migration is over', async () => {
+    const provider = stubProvider();
+    useProvider(provider);
+    const asked: { run: Promise<unknown> | null } = { run: null };
+
+    await holdSync(async () => {
+      asked.run = syncNow();
+      for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(provider.peeks).toBe(0);
+    });
+    await asked.run;
+    expect(provider.peeks).toBe(1);
   });
 });
 

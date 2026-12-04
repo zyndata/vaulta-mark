@@ -1340,6 +1340,14 @@ Rollback: if verification fails at any point, the original provider stays active
 flipped. An adoption's merge is already written locally by then and stays: it only brings the
 target's vault into this one, and it travels through the provider still in force.
 
+**A migration has the engine to itself** (`holdSync`): it starts once the sync in flight is over,
+and a sync asked for while it runs waits and then goes through whichever provider it left in force.
+An adoption writes the vault, its conflicts and the base as a sync does, and a sync beside it — one
+`storage.onChanged` starts whenever another computer writes to Chrome sync — runs against the
+backend being left: conflicts it read before the adoption wrote its own went back over them, so the
+flip happened with nothing holding the folder's side back, and the next sync pushed this device's
+side over it. A base it recorded after the flip would describe the wrong backend.
+
 ### 6.7 Settings that travel
 
 `vm.settings` is two halves. The per-device half stays in `storage.local` (§5.1); the rest is a

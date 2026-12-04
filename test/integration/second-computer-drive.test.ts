@@ -146,6 +146,10 @@ function droppingAfterUpload(): (id: ProviderId) => SyncProvider {
   };
 }
 
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 async function settle(...devices: Device[]): Promise<void> {
   for (let round = 0; round < 2; round++) {
     for (const device of devices) await sync(device);
@@ -450,6 +454,82 @@ describe('a computer coming back to Drive after another backend', () => {
       w: 'W',
       y: 'Ypsilon',
     });
+    expect(await conflictIds(bob)).toEqual(['b']);
+  }, 60_000);
+
+  /**
+   * Another computer writing to Chrome sync starts a sync here (`storage.onChanged`), and nothing
+   * kept one from starting while a migration was adopting a vault. That run read Bob's conflicts
+   * before the adoption recorded Alice's rename among them and wrote what it had read back over
+   * them; the migration then flipped with nothing holding her side back, and Bob's next sync on
+   * Drive pushed his old title over hers.
+   */
+  it('keeps what it found when a Chrome sync starts in the middle of the move', async () => {
+    await aliceRenamesOnDrive();
+    await add(bob, 'y', 'Ypsilon');
+    await sync(bob);
+    await add(carol, 'w', 'W');
+    await sync(carol);
+
+    use(bob);
+    resetSync();
+    const real = providers();
+    let engineAtPull = false;
+    let releasePull: (() => void) | undefined;
+    const pullReleased = new Promise<void>((resolve) => {
+      releasePull = resolve;
+    });
+    configureSync({
+      repository: () => Promise.resolve(bob.repo),
+      provider: (id) => {
+        const provider = real(id);
+        if (id !== 'chrome') return provider;
+        const pull = provider.pullLight.bind(provider);
+        return Object.assign(provider, {
+          pullLight: async () => {
+            engineAtPull = true;
+            await pullReleased;
+            return await pull();
+          },
+        });
+      },
+      now: () => clock.now(),
+    });
+
+    const engine: { run: Promise<unknown> | null } = { run: null };
+    const result = await migrateProvider('drive', {
+      repository: () => Promise.resolve(bob.repo),
+      provider: (id) => {
+        const provider = real(id);
+        if (id !== 'drive') return provider;
+        const pull = provider.pullLight.bind(provider);
+        const push = provider.pushLight.bind(provider);
+        return Object.assign(provider, {
+          pullLight: async () => {
+            if (engine.run === null) {
+              // Carol's write reaches Bob as the migration reads Drive.
+              engine.run = syncNow();
+              for (let turn = 0; turn < 50 && !engineAtPull; turn++) await nextTurn();
+            }
+            return await pull();
+          },
+          pushLight: async (...args: Parameters<SyncProvider['pushLight']>) => {
+            // A sync that got going finishes now: after the adoption, before the flip.
+            releasePull?.();
+            if (engineAtPull) await engine.run;
+            return await push(...args);
+          },
+        });
+      },
+      now: () => clock.now(),
+    });
+    await engine.run;
+
+    expect(result).toEqual({ ok: true, providerId: 'drive' });
+    expect(await conflictIds(bob)).toEqual(['b']);
+    await settle(alice, bob);
+    expect(titles(alice)['b']).toBe('Beta, renamed on Drive');
+    expect((await onDrive(alice))['b']).toBe('Beta, renamed on Drive');
     expect(await conflictIds(bob)).toEqual(['b']);
   }, 60_000);
 });

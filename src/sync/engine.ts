@@ -127,6 +127,8 @@ let deps: EngineDeps | null = null;
 let inFlight: Promise<SyncStatus> | null = null;
 /** Set when a trigger arrives during a sync: the run in flight cannot include what it did not see. */
 let rerun = false;
+/** Settles when the provider migration that has the engine to itself is over. See {@link holdSync}. */
+let held: Promise<void> | null = null;
 let debounce: ReturnType<typeof setTimeout> | null = null;
 let phase: SyncPhase = 'idle';
 let lastError: SyncErrorCode | null = null;
@@ -145,6 +147,7 @@ export function resetSync(): void {
   deps = null;
   inFlight = null;
   rerun = false;
+  held = null;
   phase = 'idle';
   lastError = null;
   retryAfterMs = null;
@@ -231,9 +234,11 @@ export async function probe(force = false): Promise<void> {
  *
  * Single-flight: concurrent triggers coalesce into one run, and a trigger that arrives *during* a
  * run schedules exactly one more afterwards — the run in flight peeked before that change existed
- * and cannot be assumed to have carried it.
+ * and cannot be assumed to have carried it. None starts while a migration holds the engine
+ * ({@link holdSync}); it waits, and runs once that is over.
  */
 export async function syncNow(options: SyncOptions = {}): Promise<SyncStatus> {
+  while (held !== null) await held;
   if (inFlight !== null) {
     rerun = true;
     return await inFlight;
@@ -252,6 +257,32 @@ export async function syncNow(options: SyncOptions = {}): Promise<SyncStatus> {
     return await syncNow(options);
   }
   return result;
+}
+
+/**
+ * Run a provider migration (§6.6) with the engine to itself: once the sync in flight is over, and
+ * with every sync asked for meanwhile waiting until it is done.
+ *
+ * A migration that adopts the vault it finds writes the vault, its conflicts and then the base, as
+ * a sync does, and nothing used to keep a sync from running beside it — `storage.onChanged` starts
+ * one whenever another computer writes to Chrome sync. That run syncs through the backend being
+ * left: conflicts it read before the adoption wrote its own go back over them, and a base it
+ * records after the flip describes the wrong backend. A sync that waits runs afterwards, through
+ * whichever backend the migration left in force.
+ */
+export async function holdSync<T>(task: () => Promise<T>): Promise<T> {
+  while (held !== null) await held;
+  let release: (() => void) | undefined;
+  held = new Promise((resolve) => {
+    release = resolve;
+  });
+  try {
+    while (inFlight !== null) await inFlight;
+    return await task();
+  } finally {
+    held = null;
+    release?.();
+  }
 }
 
 export async function status(): Promise<SyncStatus> {

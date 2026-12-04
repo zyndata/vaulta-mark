@@ -33,7 +33,7 @@ import { isDeleted, type ItemMap, type VaultHeader } from '../vault/types.js';
 import { loadConflicts, saveBase } from './base.js';
 import { ChromeSyncProvider } from './chrome-provider.js';
 import { DriveSyncProvider } from './drive/provider.js';
-import { mergeRemote } from './engine.js';
+import { holdSync, mergeRemote } from './engine.js';
 import { sameItems } from './merge.js';
 import {
   AuthRequired,
@@ -120,6 +120,12 @@ export async function migrateProvider(
   target: ProviderId,
   deps: MigrationDeps,
 ): Promise<MigrationResult> {
+  // With the engine held, from where the provider in force is read to the flip: an adoption writes
+  // the vault and its conflicts as a sync does, and a sync beside it would write over them.
+  return await holdSync(() => move(target, deps));
+}
+
+async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationResult> {
   const settings = await readSettings();
   const from = settings.providerId;
   const repo = await deps.repository();
