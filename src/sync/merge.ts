@@ -78,7 +78,10 @@ export interface Conflict {
   readonly fields: readonly ConflictField[];
   /** This device's version — the one the merged vault provisionally holds. */
   readonly mine: VaultItem;
-  /** The other device's version. Left untouched on the remote until this is resolved. */
+  /**
+   * The other device's version, as the remote holds it now: every merge brings it up to date (see
+   * {@link pendingAfter}). Left untouched on the remote until this is resolved.
+   */
   readonly theirs: VaultItem;
   /** The last version both sides agreed on, or `null` for an `add-add`. */
   readonly base: VaultItem | null;
@@ -499,6 +502,77 @@ export function outboundView(items: ItemMap, conflicts: readonly Conflict[]): It
   const out = new Map(items);
   for (const conflict of remoteSided) out.set(conflict.id, conflict.theirs);
   return out;
+}
+
+/* ------------------------------------------------------------------ what stays pending */
+
+/**
+ * The conflicts still waiting after a sync merge: those already pending, brought up to date with
+ * the two sides just merged, and any the merge found itself.
+ *
+ * A record is not a snapshot to keep as it was taken. Its `theirs` is what {@link outboundView}
+ * puts back on the remote, so it has to be what the remote holds **now**: the other device was
+ * never asked anything and goes on using the bookmark — a note, a new address, merely an open —
+ * and a record still holding the version from before that pushes it back over the change, on every
+ * sync, for as long as the banner is up. Its `mine` becomes what the merged vault holds, which is
+ * what "keep mine" keeps. A disagreement that has gone away on its own is dropped rather than asked
+ * about. Only sync records move: an imported file's side is not on the remote and does not change.
+ */
+export function pendingAfter(
+  pending: readonly Conflict[],
+  result: MergeResult,
+  remote: ItemMap,
+): Conflict[] {
+  const carried: Conflict[] = [];
+  for (const conflict of pending) {
+    const mine = result.merged.get(conflict.id);
+    const theirs = remote.get(conflict.id);
+    if (conflict.origin !== undefined || mine === undefined || theirs === undefined) {
+      carried.push(conflict);
+    } else if (!settled(conflict, mine, theirs)) {
+      carried.push({ ...conflict, mine, theirs });
+    }
+  }
+  return foldConflicts(carried, result.conflicts);
+}
+
+/**
+ * Whether the two sides now agree on everything a record was about.
+ *
+ * Both deleted settles anything. An edit-versus-delete whose sides are both live again does **not**
+ * settle: this device's copy of an item it had deleted never took the other side's edits, so the
+ * merged copy can hold values from before them that the merge reads as changes — and pushing that
+ * would undo the other device's edit without anyone having chosen to.
+ */
+function settled(conflict: Conflict, mine: VaultItem, theirs: VaultItem): boolean {
+  if (isDeleted(mine) && isDeleted(theirs)) return true;
+  if (isDeleted(mine) || isDeleted(theirs) || conflict.kind === 'edit-delete') return false;
+  return conflict.fields.every((field) => valueOf(mine, field) === valueOf(theirs, field));
+}
+
+function valueOf(item: VaultItem, field: ConflictField): string {
+  switch (field) {
+    case 'type':
+      return item.type;
+    case 'url':
+      return isBookmark(item) ? item.url : '';
+    case 'note':
+      return noteOf(item);
+    default:
+      return item[field];
+  }
+}
+
+/**
+ * Fold freshly detected conflicts into the ones already waiting.
+ *
+ * Keyed by item id, newest wins: a second disagreement about the same bookmark supersedes the
+ * first, because it was measured against the remote as it is now.
+ */
+function foldConflicts(pending: readonly Conflict[], fresh: readonly Conflict[]): Conflict[] {
+  const byId = new Map(pending.map((conflict) => [conflict.id, conflict]));
+  for (const conflict of fresh) byId.set(conflict.id, conflict);
+  return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /* ------------------------------------------------------------------ comparisons */

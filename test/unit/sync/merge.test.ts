@@ -9,8 +9,15 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { edited, merge, outboundView, type Conflict, type MergeResult } from '../../../src/sync/merge.js';
-import { ROOT_ID, type ItemMap, type VaultItem } from '../../../src/vault/types.js';
+import {
+  edited,
+  merge,
+  outboundView,
+  pendingAfter,
+  type Conflict,
+  type MergeResult,
+} from '../../../src/sync/merge.js';
+import { ROOT_ID, noteOf, type ItemMap, type VaultItem } from '../../../src/vault/types.js';
 import {
   T0,
   bookmark,
@@ -570,6 +577,149 @@ describe('outboundView', () => {
     const out = outboundView(itemMap(bookmark('a', { title: 'Mine' }), bookmark('b', { title: 'Mine' })), sideBySide);
     expect(out.get('a')?.title).toBe('Theirs');
     expect(out.get('b')?.title).toBe('Mine');
+  });
+});
+
+/* ------------------------------------------------------------------ what stays pending */
+
+describe('pendingAfter', () => {
+  /**
+   * A field conflict as the engine leaves it: the record holds both sides, the merged vault holds
+   * this device's, and the merge base holds the other device's — what the remote was left with.
+   */
+  function titleConflict(mine: VaultItem, theirs: VaultItem): { conflict: Conflict; base: ItemMap } {
+    return {
+      conflict: { id: 'a', kind: 'field', fields: ['title'], mine, theirs, base: bookmark('a'), detectedAt: T0 },
+      base: itemMap(theirs),
+    };
+  }
+
+  /** One later sync on the device holding `conflict`, and what it would push. */
+  function later(conflict: Conflict, base: ItemMap, local: ItemMap, remote: ItemMap) {
+    const result = run(base, local, remote);
+    const pending = pendingAfter([conflict], result, remote);
+    return { result, pending, outbound: outboundView(result.merged, pending) };
+  }
+
+  it('follows the remote, so a later edit there is not pushed over', () => {
+    const mine = bookmark('a', { title: 'Mine' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    // The other device was never asked anything, and goes on to annotate the bookmark.
+    const remote = itemMap(bookmark('a', { title: 'Theirs', note: 'Added later', rev: 5 }));
+
+    const { pending, outbound } = later(conflict, base, itemMap(mine), remote);
+
+    expect(outbound.get('a')).toEqual(remote.get('a'));
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.theirs).toEqual(remote.get('a'));
+    // "Keep mine" keeps what the vault holds: this device's title with the other device's note.
+    expect(pending[0]?.mine.title).toBe('Mine');
+    expect(noteOf(pending[0]!.mine)).toBe('Added later');
+    // What it is about, and when it was found, does not move.
+    expect(pending[0]?.fields).toEqual(['title']);
+    expect(pending[0]?.detectedAt).toBe(T0);
+    expect(pending[0]?.base).toEqual(bookmark('a'));
+  });
+
+  it('follows the remote through a change that is not an edit at all', () => {
+    const mine = bookmark('a', { title: 'Mine' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    const remote = itemMap(bookmark('a', { title: 'Theirs', openedAt: T0 + 9, openCount: 1 }));
+
+    const { outbound } = later(conflict, base, itemMap(mine), remote);
+    // Anything else would be a push, and the other device's next merge a push back, for ever.
+    expect(outbound.get('a')).toEqual(remote.get('a'));
+  });
+
+  it('drops a conflict the other side has come round on', () => {
+    const mine = bookmark('a', { title: 'Mine' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    const { pending } = later(conflict, base, itemMap(mine), itemMap(bookmark('a', { title: 'Mine' })));
+    expect(pending).toEqual([]);
+  });
+
+  it('drops it when the disputed field agrees, and lets this side’s own change beside it travel', () => {
+    const mine = bookmark('a', { title: 'Mine', url: 'https://moved.example/' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    const { pending, outbound } = later(
+      conflict,
+      base,
+      itemMap(mine),
+      itemMap(bookmark('a', { title: 'Mine' })),
+    );
+    expect(pending).toEqual([]);
+    const sent = outbound.get('a');
+    expect(sent?.type === 'bookmark' && sent.url).toBe('https://moved.example/');
+  });
+
+  it('drops an edit-versus-delete once both sides have deleted', () => {
+    const conflict: Conflict = {
+      id: 'a',
+      kind: 'edit-delete',
+      fields: [],
+      mine: bookmark('a', { title: 'Mine' }),
+      theirs: deleted(bookmark('a')),
+      base: bookmark('a'),
+      detectedAt: T0,
+    };
+    const { pending } = later(
+      conflict,
+      itemMap(conflict.theirs),
+      itemMap(deleted(bookmark('a', { title: 'Mine' }), T0 + 7)),
+      itemMap(conflict.theirs),
+    );
+    expect(pending).toEqual([]);
+  });
+
+  it('keeps an edit-versus-delete whose deleted side came back, rather than push its stale copy', () => {
+    // This device deleted; the other edited. The copy here never took that edit, so restoring it
+    // brings back the title from before — which, measured against the other side's version, looks
+    // like a change. Dropping the record would push it over the edit with nobody having chosen.
+    const theirs = bookmark('a', { title: 'Edited over there' });
+    const conflict: Conflict = {
+      id: 'a',
+      kind: 'edit-delete',
+      fields: [],
+      mine: deleted(bookmark('a')),
+      theirs,
+      base: bookmark('a'),
+      detectedAt: T0,
+    };
+    const { pending, outbound } = later(
+      conflict,
+      itemMap(theirs),
+      itemMap(bookmark('a', { updatedAt: T0 + 8 })),
+      itemMap(theirs),
+    );
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.mine.deleted).toBeUndefined();
+    expect(outbound.get('a')?.title).toBe('Edited over there');
+  });
+
+  it('lets a disagreement found by this merge replace the one that was waiting', () => {
+    const mine = bookmark('a', { title: 'Mine' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    const remote = itemMap(bookmark('a', { title: 'Theirs, again' }));
+    const { pending } = later({ ...conflict, detectedAt: T0 - 1 }, base, itemMap(mine), remote);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.detectedAt).toBe(CTX.now);
+    expect(pending[0]?.theirs.title).toBe('Theirs, again');
+  });
+
+  it('leaves an imported conflict exactly as it was — a file’s side is not on the remote', () => {
+    const imported: Conflict = {
+      id: 'a',
+      kind: 'add-add',
+      fields: ['title'],
+      mine: bookmark('a', { title: 'Mine' }),
+      theirs: bookmark('a', { title: 'From the file' }),
+      base: null,
+      detectedAt: T0,
+      origin: 'import',
+    };
+    const vault = itemMap(bookmark('a', { title: 'Mine' }));
+    const remote = itemMap(bookmark('a', { title: 'Mine', note: 'Unrelated' }));
+    expect(pendingAfter([imported], run(vault, vault, remote), remote)).toEqual([imported]);
   });
 });
 

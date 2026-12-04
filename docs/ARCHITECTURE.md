@@ -1161,6 +1161,19 @@ other device's answer, the base honestly records what the remote holds, and the 
 travels normally in the same push. Locally the item still shows this device's version, which is what
 keeps the vault usable while the banner is up.
 
+**A record follows the remote it protects.** The other device was never prompted, and goes on using
+the bookmark — adds a note, moves it, merely opens it. A record that kept the version it took at
+detection would put that old version back in every push, writing it over each such change for as
+long as the banner is up, and two devices that disagree about the item would then trade pushes for
+ever. So every merge re-measures the records already pending (`pendingAfter`): `theirs` becomes the
+remote's current copy of the item, and `mine` the merged one, which is what *keep mine* keeps; what
+the record is about (`fields`) and when it was found stay as they were. A disagreement that has gone
+away on its own is dropped: both sides have deleted the item, or both are live and agree on every
+field the record names. An edit-versus-delete whose deleted side has come back is **not** dropped —
+that device's copy of the item it deleted never took the other side's edits, the merge reads the
+older values as changes, and pushing them would undo an edit nobody chose to undo. Only sync records
+are re-measured: an imported file's side is not on the remote and does not move (§11.1).
+
 Resolution offers, per conflict: *keep mine*, *keep theirs*, *keep both* (duplicates the item with a
 new id and a `(conflicted copy)` title suffix), plus batch versions of each. *Keep both* is withheld
 when one side is a deletion — keeping both would mean keeping a deletion. Resolving builds the same

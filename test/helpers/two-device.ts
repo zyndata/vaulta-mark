@@ -197,6 +197,13 @@ function titles(device: Device): Record<string, string> {
   return Object.fromEntries(device.repo.getAll().map((item) => [item.id, item.title]));
 }
 
+function notes(device: Device): Record<string, string> {
+  useDevice(device);
+  return Object.fromEntries(
+    device.repo.getAll().map((item) => [item.id, item.type === 'bookmark' ? (item.note ?? '') : '']),
+  );
+}
+
 function liveIds(device: Device): string[] {
   useDevice(device);
   return device.repo.getAll().map((item) => item.id).sort();
@@ -424,6 +431,118 @@ describe('two devices, one vault', () => {
     expect(titles(bob)['a']).toBe('Bob’s title');
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
     expect(await conflictCount(bob)).toBe(0);
+  }, 30_000);
+
+  it('keeps a later edit the other device made to a conflicted item, rather than pushing over it', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await edit(alice, 'a', { title: 'Alice’s title' });
+    await edit(bob, 'a', { title: 'Bob’s title' });
+    await sync(bob);
+    await sync(alice);
+    expect(await conflictCount(alice)).toBe(1);
+
+    // Bob, who was never asked anything, goes on editing the bookmark: a field nobody disagrees
+    // about. The record Alice holds was taken before that, and it is what her pushes put back —
+    // so it has to follow the remote, or her next push restores the version from before the note.
+    await edit(bob, 'a', { note: 'Annotated by Bob' });
+    await sync(bob);
+    await settle([alice, bob]);
+
+    expect(notes(bob)['a']).toBe('Annotated by Bob');
+    expect(titles(bob)['a']).toBe('Bob’s title');
+    // Alice still shows her own title provisionally, and has Bob's note under it.
+    expect(titles(alice)['a']).toBe('Alice’s title');
+    expect(notes(alice)['a']).toBe('Annotated by Bob');
+    // What she is offered as Bob's version is Bob's version now — "keep theirs" must not undo
+    // the note on her side either.
+    useDevice(alice);
+    const [conflict] = await listConflicts(alice.repo);
+    expect(conflict?.theirs.type === 'bookmark' && conflict.theirs.note).toBe('Annotated by Bob');
+    expect(conflict?.mine.type === 'bookmark' && conflict.mine.note).toBe('Annotated by Bob');
+
+    // And the two have settled: nothing left to trade.
+    const before = backend.remoteFingerprint();
+    await sync(alice);
+    await sync(bob);
+    expect(backend.remoteFingerprint()).toBe(before);
+
+    // Keeping hers then carries her title with his note, to both.
+    useDevice(alice);
+    await forgetConflicts(alice.repo, ['a']);
+    await sync(alice, { force: true });
+    await settle([alice, bob]);
+    expect(titles(bob)['a']).toBe('Alice’s title');
+    expect(notes(bob)['a']).toBe('Annotated by Bob');
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+
+  it('does not trade revisions over a conflicted item the other device only opened', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await edit(alice, 'a', { title: 'Alice’s title' });
+    await edit(bob, 'a', { title: 'Bob’s title' });
+    await sync(bob);
+    await sync(alice);
+
+    // An open is not an edit, but it is a write — and it moves the remote copy away from the one
+    // Alice's record holds.
+    useDevice(bob);
+    await bob.repo.apply([{ kind: 'update', id: 'a', patch: { openedAt: clock.now(), openCount: 1 } }]);
+    await bob.repo.flush();
+    await sync(bob);
+    await settle([alice, bob]);
+
+    const before = backend.remoteFingerprint();
+    for (let round = 0; round < 3; round++) await settle([alice, bob]);
+    expect(backend.remoteFingerprint()).toBe(before);
+    expect(await conflictCount(alice)).toBe(1);
+  }, 30_000);
+
+  it('drops a conflict the other device settled by coming round to the same answer', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await edit(alice, 'a', { title: 'Agreed in the end' });
+    await edit(bob, 'a', { title: 'Bob’s title' });
+    await sync(bob);
+    await sync(alice);
+    expect(await conflictCount(alice)).toBe(1);
+
+    // Nothing is left to choose between, so nothing is left to ask about.
+    await edit(bob, 'a', { title: 'Agreed in the end' });
+    await settle([bob, alice]);
+
+    expect(await conflictCount(alice)).toBe(0);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+
+  it('holds an edit-versus-delete when the deleting device undoes it, so the edit is not overwritten', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await remove(alice, 'a');
+    await edit(bob, 'a', { title: 'Still wanted' });
+    await sync(bob);
+    await sync(alice);
+    expect(await conflictCount(alice)).toBe(1);
+
+    // Alice's copy comes back as it was before Bob's edit. Both sides are live again, but hers
+    // holds the old title, and against Bob's version that reads as a change — so the record stays,
+    // and the edit stays on the remote, until somebody chooses.
+    await restore(alice, 'a');
+    await add(bob, 'b', 'Beta');
+    await sync(bob);
+    await settle([alice, bob]);
+
+    expect(titles(bob)['a']).toBe('Still wanted');
+    expect(await conflictCount(alice)).toBe(1);
+    useDevice(alice);
+    const [conflict] = await listConflicts(alice.repo);
+    expect(conflict?.theirs.title).toBe('Still wanted');
+    expect(conflict?.mine.deleted).toBeUndefined();
   }, 30_000);
 
   it('raises an edit-versus-delete rather than discarding either', async () => {

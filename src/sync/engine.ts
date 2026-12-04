@@ -36,7 +36,7 @@ import type { BaseMeta, EncryptedVault, ItemMap, VaultHeader } from '../vault/ty
 import { loadBase, loadConflicts, saveBase, saveConflicts } from './base.js';
 import { ChromeSyncProvider } from './chrome-provider.js';
 import { DriveSyncProvider } from './drive/provider.js';
-import { merge, outboundView, sameItems, type Conflict } from './merge.js';
+import { merge, outboundView, pendingAfter, sameItems, type Conflict } from './merge.js';
 import {
   AuthRequired,
   CorruptRemote,
@@ -468,7 +468,7 @@ async function reconcile(
     remoteDevice: pulled.header.deviceId,
   });
 
-  const conflicts = mergeConflictSets(pending, result.conflicts);
+  const conflicts = pendingAfter(pending, result, remoteItems);
   const outbound = outboundView(result.merged, conflicts);
 
   // Preferences merge last-writer-wins per field and never raise a conflict (PLAN §9 Phase 10):
@@ -573,22 +573,6 @@ function adoptHeader(local: VaultHeader, remote: VaultHeader, rev: number): Vaul
     createdAt: Math.min(local.createdAt, remote.createdAt),
     vaultRev: rev,
   };
-}
-
-/**
- * Fold freshly detected conflicts into the ones already waiting.
- *
- * Keyed by item id, newest wins: a second disagreement about the same bookmark supersedes the
- * first, because the record carries whole versions and the older pair is a snapshot of a state
- * neither device is in any more.
- */
-function mergeConflictSets(
-  pending: readonly Conflict[],
-  fresh: readonly Conflict[],
-): readonly Conflict[] {
-  const byId = new Map(pending.map((conflict) => [conflict.id, conflict]));
-  for (const conflict of fresh) byId.set(conflict.id, conflict);
-  return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /* ------------------------------------------------------------------ adopting a synced vault */
