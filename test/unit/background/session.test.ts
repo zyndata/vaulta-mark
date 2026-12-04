@@ -315,6 +315,76 @@ describe('surviving a service-worker restart', () => {
     // No password was needed, and no KDF ran.
   }, 30_000);
 
+  describe('when several callers wake it at once', () => {
+    /*
+     * Messages are not queued: a cold worker that receives two at once runs both handlers, and both
+     * used to find no cached vault and rebuild one each. The last rebuild to finish was cached; the
+     * other handler wrote through an instance nothing else would see again. Each instance writes
+     * the header from its own bucket table, so the cached one's next write put back a tag for a
+     * bucket the first had already rewritten — and the vault refused to open on the next restart.
+     */
+    beforeEach(async () => {
+      await session.unlock(PASSWORD);
+      await restartWorker();
+    }, 30_000);
+
+    it('hands every one of them the same vault, and caches that one', async () => {
+      const [first, second] = await Promise.all([
+        session.currentRepository(),
+        session.currentRepository(),
+      ]);
+      expect(first).not.toBeNull();
+      expect(second).toBe(first);
+      await expect(session.currentRepository()).resolves.toBe(first);
+    }, 30_000);
+
+    it('leaves a vault the next worker opens with what each of them wrote', async () => {
+      const [first, second] = await Promise.all([
+        session.currentRepository(),
+        session.currentRepository(),
+      ]);
+      // The stored bookmark renamed through one, a new one added through the other. Two instances
+      // made the second write either reseal the first's bucket from its own copy — the rename lost
+      // — or keep the old tag for it in the header, and then the vault did not open at all.
+      const stored = first!.getAll()[0]!;
+      await first!.apply([{ kind: 'update', id: stored.id, patch: { title: 'Renamed' } }]);
+      await first!.flush();
+      await second!.apply([
+        { kind: 'add', input: { type: 'bookmark', parentId: ROOT_ID, title: 'Added', url: URL } },
+      ]);
+      await second!.flush();
+
+      await restartWorker();
+      const titles = (await session.currentRepository())?.getAll().map((item) => item.title);
+      expect(titles?.sort()).toEqual(['Added', 'Renamed']);
+    }, 30_000);
+
+    it('does not displace a vault an unlock opened while it was still rebuilding', async () => {
+      // Hold the rebuild at its first `storage.local` read, and let an unlock finish in the gap.
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const local = chrome.storage.local as unknown as {
+        get: (keys: string) => Promise<Record<string, unknown>>;
+      };
+      const get = local.get.bind(local);
+      const spy = vi.spyOn(local, 'get').mockImplementationOnce(async (keys) => {
+        await gate;
+        return await get(keys);
+      });
+
+      const rebuilding = session.currentRepository();
+      await vi.waitFor(() => {
+        expect(spy).toHaveBeenCalled();
+      });
+      await session.unlock(PASSWORD);
+      const live = await session.currentRepository();
+      release();
+
+      await expect(rebuilding).resolves.toBe(live);
+      await expect(session.currentRepository()).resolves.toBe(live);
+    }, 30_000);
+  });
+
   it('locks instead of rehydrating once the deadline has passed', async () => {
     const unlockedUntil = await session.unlock(PASSWORD);
     await restartWorker();

@@ -97,6 +97,20 @@ export interface LockOptions {
 let repository: VaultRepository | null = null;
 
 /**
+ * The rebuild a cold worker is running, shared by every caller that asks while it runs.
+ *
+ * Messages are not queued, so the first thing a woken worker often sees is two or three at once —
+ * a list and a preview, an open and a sync. Each building its own vault would leave one cached and
+ * the others in the hands of handlers about to write through them, and a repository writes the
+ * header from *its* bucket table: the next write through the cached one puts back a tag for a
+ * bucket another instance has rewritten, and the vault no longer opens. One worker, one vault.
+ */
+let rebuilding: {
+  readonly generation: number;
+  readonly vault: Promise<VaultRepository | null>;
+} | null = null;
+
+/**
  * Bumped synchronously on the way into every lock.
  *
  * A read-modify-write of the session record (`touch`, `rememberFocusHolder`) awaits between the
@@ -401,6 +415,21 @@ export async function currentRepository(): Promise<VaultRepository | null> {
   const cached = repository;
   if (cached !== null && !cached.locked) return cached;
 
+  // Joined only under the same generation: a rebuild that began before a lock is about to discard
+  // itself, and a caller that read the record after it must not be handed that `null`.
+  let pending = rebuilding;
+  if (pending?.generation !== generation) {
+    pending = { generation, vault: rebuild(record, generation) };
+    rebuilding = pending;
+  }
+  try {
+    return await pending.vault;
+  } finally {
+    if (rebuilding === pending) rebuilding = null;
+  }
+}
+
+async function rebuild(record: SessionRecord, generation: number): Promise<VaultRepository | null> {
   const next = await openFromRecord(record);
   if (next === null) return null;
   // Rebuilding derives keys, which takes long enough for a lock to start and finish around it.
@@ -408,6 +437,13 @@ export async function currentRepository(): Promise<VaultRepository | null> {
   if (lockIntervened(generation)) {
     await next.lock({ flush: false });
     return null;
+  }
+  // An unlock or an adoption opened the vault while this one was decrypting. Theirs is the newer
+  // and the one already handed out; replacing it would be two writers on one header again.
+  const live = repository;
+  if (live !== null && !live.locked) {
+    await next.lock({ flush: false });
+    return live;
   }
   repository = next;
   return next;

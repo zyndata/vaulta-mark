@@ -1474,6 +1474,13 @@ crash). Everything must survive that.
 | Sync state | yes | derived from `vm.baseMeta` + local buckets + a fresh `peek()` |
 | In-flight sync | no | restartable by design (§6.3) |
 
+**One decrypted vault per worker.** A cold worker often wakes to several messages at once — a list
+and a preview, an open and the freshness probe — and every one of them that needs the vault waits
+on the same rebuild rather than starting its own. A `VaultRepository` writes the header from its own
+bucket table, so two of them are two writers on one header: the second puts back the tag of a bucket
+the first has rewritten, and the vault no longer opens. A rebuild that finishes after an unlock has
+opened the vault defers to that one for the same reason.
+
 **Why not memory-only keys.** A memory-only DEK dies with the worker, i.e. roughly every 30 seconds
 of inactivity, which means a password prompt every time the user opens the popup. That is not a
 security posture, it is an abandoned product. `chrome.storage.session` is the platform's answer:
