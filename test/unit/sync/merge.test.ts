@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   edited,
+  foldConflicts,
   merge,
   outboundView,
   pendingAfter,
@@ -720,6 +721,55 @@ describe('pendingAfter', () => {
     const vault = itemMap(bookmark('a', { title: 'Mine' }));
     const remote = itemMap(bookmark('a', { title: 'Mine', note: 'Unrelated' }));
     expect(pendingAfter([imported], run(vault, vault, remote), remote)).toEqual([imported]);
+  });
+});
+
+describe('foldConflicts', () => {
+  const fromSync = (id: string, theirs: string, detectedAt = T0): Conflict => ({
+    id,
+    kind: 'field',
+    fields: ['title'],
+    mine: bookmark(id, { title: 'Mine' }),
+    theirs: bookmark(id, { title: theirs }),
+    base: bookmark(id),
+    detectedAt,
+  });
+  const fromFile = (id: string, theirs: string): Conflict => ({
+    ...fromSync(id, theirs),
+    kind: 'add-add',
+    base: null,
+    origin: 'import',
+  });
+  const summary = (conflicts: readonly Conflict[]) =>
+    conflicts.map(({ id, theirs, origin }) => `${id}:${theirs.title}:${origin ?? 'sync'}`);
+
+  it('lets the newer of two records about one bookmark stand, and keeps the rest, sorted', () => {
+    const folded = foldConflicts(
+      [fromSync('b', 'Older'), fromSync('c', 'Kept')],
+      [fromSync('b', 'Newer'), fromSync('a', 'New')],
+    );
+    expect(summary(folded)).toEqual(['a:New:sync', 'b:Newer:sync', 'c:Kept:sync']);
+  });
+
+  it('never lets a file’s record take the place of a sync record on the same bookmark', () => {
+    // The sync record is what keeps the other device's answer off the push. Swapped for the
+    // file's, this device's side goes out over that answer and the other device takes it as an
+    // edit — the version nobody chose between, gone from both.
+    const folded = foldConflicts([fromSync('a', 'Other device')], [fromFile('a', 'From the file')]);
+    expect(summary(folded)).toEqual(['a:Other device:sync']);
+    expect(outboundView(itemMap(bookmark('a', { title: 'Mine' })), folded).get('a')?.title).toBe(
+      'Other device',
+    );
+  });
+
+  it('lets a sync record replace a file’s, which protects nothing', () => {
+    const folded = foldConflicts([fromFile('a', 'From the file')], [fromSync('a', 'Other device')]);
+    expect(summary(folded)).toEqual(['a:Other device:sync']);
+  });
+
+  it('lets a second import replace the first one’s record', () => {
+    const folded = foldConflicts([fromFile('a', 'First file')], [fromFile('a', 'Second file')]);
+    expect(summary(folded)).toEqual(['a:Second file:import']);
   });
 });
 

@@ -91,8 +91,9 @@ export interface Conflict {
   /**
    * Where the other side came from. Absent means a sync peer; `'import'` means a `.vmv` file.
    *
-   * It changes nothing about how the conflict is merged or shown, and exactly one thing about what
-   * is pushed — see {@link outboundView}.
+   * It changes nothing about how the conflict is merged or shown, and two things about what is
+   * pushed: whether the item is held back ({@link outboundView}), and that a file's record never
+   * takes the place of a sync record that is holding one back ({@link foldConflicts}).
    */
   readonly origin?: 'import';
 }
@@ -564,14 +565,28 @@ function valueOf(item: VaultItem, field: ConflictField): string {
 }
 
 /**
- * Fold freshly detected conflicts into the ones already waiting.
+ * Fold freshly detected conflicts into the ones already waiting — after a sync merge, and after a
+ * merge import.
  *
  * Keyed by item id, newest wins: a second disagreement about the same bookmark supersedes the
- * first, because it was measured against the remote as it is now.
+ * first, because it was measured against the vault as it is now. With one exception: a file's
+ * record never takes a sync record's place. They are not two measurements of one disagreement but
+ * two different ones, and only the sync record keeps the other device's answer off the push
+ * ({@link outboundView}) — with the file's in its place, this device's side goes out over that
+ * answer, the other device takes it as an edit, and the version nobody chose between is gone from
+ * both. The file is still on disk; importing it again once the sync conflict is settled offers it.
  */
-function foldConflicts(pending: readonly Conflict[], fresh: readonly Conflict[]): Conflict[] {
+export function foldConflicts(
+  pending: readonly Conflict[],
+  fresh: readonly Conflict[],
+): Conflict[] {
   const byId = new Map(pending.map((conflict) => [conflict.id, conflict]));
-  for (const conflict of fresh) byId.set(conflict.id, conflict);
+  for (const conflict of fresh) {
+    const waiting = byId.get(conflict.id);
+    const holdingBack = waiting !== undefined && waiting.origin === undefined;
+    if (holdingBack && conflict.origin === 'import') continue;
+    byId.set(conflict.id, conflict);
+  }
   return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 

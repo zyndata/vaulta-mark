@@ -34,7 +34,7 @@ import { subkey, unwrapDek } from '../crypto/keys.js';
 import { zero } from '../crypto/wipe.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { saveConflicts, loadConflicts } from '../sync/base.js';
-import { merge, type Conflict } from '../sync/merge.js';
+import { foldConflicts, merge } from '../sync/merge.js';
 import { migrate } from '../vault/migrate.js';
 import { toItemMap } from '../vault/model.js';
 import {
@@ -319,7 +319,8 @@ export async function applyImport(
   options.onProgress?.(imported.size, imported.size);
 
   const changes = countChanges(local, result.merged);
-  const conflicts = mergeIntoPending(pending, result.conflicts);
+  // Into whatever sync left pending — and a sync record already standing on an id stays there.
+  const conflicts = foldConflicts(pending, result.conflicts);
 
   await repo.replaceAll(result.merged, { ...header, vaultRev: header.vaultRev + 1 });
   await saveConflicts(repo.cipher(), conflicts);
@@ -331,21 +332,6 @@ export async function applyImport(
     conflicts: result.conflicts.length,
     rollback: false,
   };
-}
-
-/**
- * Fold import conflicts into whatever sync had already left pending.
- *
- * Keyed by id and newest wins, exactly as `sync/engine.ts` does it: a record carries whole versions,
- * so an older pair describes a state the vault is no longer in.
- */
-function mergeIntoPending(
-  pending: readonly Conflict[],
-  fresh: readonly Conflict[],
-): readonly Conflict[] {
-  const byId = new Map(pending.map((conflict) => [conflict.id, conflict]));
-  for (const conflict of fresh) byId.set(conflict.id, conflict);
-  return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 function countChanges(

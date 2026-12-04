@@ -22,6 +22,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Bytes } from '../../src/crypto/codec.js';
+import { applyImport } from '../../src/io/import-encrypted.js';
 import { readSettings, writeHeader, writeSettings } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import {
@@ -517,6 +518,32 @@ describe('two devices, one vault', () => {
 
     expect(await conflictCount(alice)).toBe(0);
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+
+  it('keeps a sync conflict standing through a merge import of the same bookmark', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    useDevice(alice);
+    const backup = new Map(alice.repo.items());
+
+    await edit(alice, 'a', { title: 'Alice’s title' });
+    await edit(bob, 'a', { title: 'Bob’s title' });
+    await sync(bob);
+    await sync(alice);
+    expect(await conflictCount(alice)).toBe(1);
+
+    // An older backup still says "Alpha", which is a disagreement with the file too. Its record
+    // must not take the sync record's place: that is the one keeping Bob's title off her pushes.
+    useDevice(alice);
+    await applyImport(alice.repo, backup, 'merge', { now: () => clock.now() });
+    await settle([alice, bob]);
+
+    expect(titles(bob)['a']).toBe('Bob’s title');
+    useDevice(alice);
+    const [conflict] = await listConflicts(alice.repo);
+    expect(conflict?.origin).toBeUndefined();
+    expect(conflict?.theirs.title).toBe('Bob’s title');
+    expect(titles(alice)['a']).toBe('Alice’s title');
   }, 30_000);
 
   it('holds an edit-versus-delete when the deleting device undoes it, so the edit is not overwritten', async () => {

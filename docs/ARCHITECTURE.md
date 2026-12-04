@@ -2079,11 +2079,20 @@ Import modes:
   alive, the vault says it was deleted, and that is an `edit-delete` conflict for the user to settle
   — a merge import never silently undoes a deletion. Restoring is what **Replace** is for.
   Conflicts raised this way carry `origin: 'import'`, which changes nothing about how they are merged
-  or shown and exactly one thing about what is pushed: `outboundView` (§6.5) withholds a conflicted
+  or shown and two things about what is pushed. First, `outboundView` (§6.5) withholds a conflicted
   item so a push cannot overwrite *the other device's* answer, and a file is not a device with an
   answer to protect. Substituting the file's version would propagate a backup's copy of a bookmark to
   every device — a version the user has not chosen — so imported conflicts are pushed as the merged
   vault holds them, which is this device's side, the one on screen.
+  Second, **a file's record never takes the place of a sync record on the same bookmark**
+  (`foldConflicts`). They are not two measurements of one disagreement but two different ones, and
+  only the sync record keeps the other device's answer off the push. Folded newest-wins, as they used
+  to be, a merge import of an older backup swapped the sync record out; this device's side went out
+  over the other device's, which took it as an edit, and the version nobody had been asked to choose
+  between was gone from both. The sync record stays, and the file's version of that one bookmark is
+  not offered — it is still in the file, and importing again once the sync conflict is settled offers
+  it. The other way round is the ordinary rule: a sync conflict found later replaces an import
+  record, which was protecting nothing.
 - **Replace** — double confirmation (a typed `REPLACE MY VAULT`, then a second dialog that says how
   many bookmarks are about to go), plus a one-shot rollback snapshot of the previous vault in
   `storage.local` for 24 hours. The snapshot is **sealed** (`purpose: 'rollback'`) — it is a complete
