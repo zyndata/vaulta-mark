@@ -22,6 +22,7 @@
 import { fromBase64Url, toBase64Url } from '../crypto/codec.js';
 import { zero } from '../crypto/wipe.js';
 import {
+  clearVault,
   readHeader,
   readOnboarding,
   readSettings,
@@ -132,6 +133,12 @@ let lockGeneration = 0;
  * scope that outlived the lock (INV-7). While this is non-zero, nothing reads the record as "open".
  */
 let locking = 0;
+
+/**
+ * The locks counted in `locking`, as something to wait for. Only {@link destroyVault} does: a lock
+ * that landed in the middle of a destroy may still be saving, and the erase has to come after that.
+ */
+const locksUnderWay = new Set<Promise<void>>();
 
 /** A lock started after `generation` was read, or one is under way now. Check in the write's tick. */
 function lockIntervened(generation: number): boolean {
@@ -351,9 +358,12 @@ export async function settingsArrived(): Promise<void> {
 export async function lock(options: LockOptions = {}): Promise<void> {
   lockGeneration += 1;
   locking += 1;
+  const running = lockNow(options);
+  locksUnderWay.add(running);
   try {
-    await lockNow(options);
+    await running;
   } finally {
+    locksUnderWay.delete(running);
     locking -= 1;
   }
 }
@@ -652,21 +662,40 @@ export async function changePassword(current: string, next: string): Promise<voi
 }
 
 /**
- * Erase the vault from this profile, irreversibly.
+ * Erase the vault from this profile, irreversibly, once `beforeErase` has run — which is how the
+ * router deals with the synced copy first (ARCHITECTURE §5.1).
+ *
+ * **Open, or refused before anything is touched.** The check used to come after the synced copy had
+ * already gone, so a destroy that arrived on a locked vault was refused with that copy removed.
+ *
+ * **Then finished, whatever locks in the meantime.** `beforeErase` is a round trip — Drive's, or a
+ * slow `storage.sync` — and a lock landing in it (idle, blur, the panic shortcut) made the erase
+ * refuse with `VAULT_LOCKED`: the synced copy gone, the vault here kept, and a manager that could
+ * only say the vault was locked. A lock is not a change of mind, and erasing needs no key, so the
+ * erase goes ahead without one. The repository is asked for again rather than held across the
+ * round trip, where it would be a key outliving that lock; and the lock is let finish first, because
+ * it saves what is pending, and a save landing after the erase would leave a bucket and a header
+ * on a profile just told it had none.
  *
  * Ordered so that a failure part-way through cannot leave a usable key beside an erased vault: the
  * repository drops its keys and clears `storage.local` first, then the session record goes, then
  * the alarms. The UI is told with `SESSION_LOCKED` — from every open page's point of view the
  * difference between "locked" and "gone" is a `GET_STATE` away, and `exists` will answer it.
  */
-export async function destroyVault(): Promise<void> {
-  const repo = await currentRepository();
-  if (repo === null) throw new VaultLockedError('destroying the vault');
+export async function destroyVault<T>(beforeErase: () => Promise<T>): Promise<T> {
+  if ((await currentRepository()) === null) throw new VaultLockedError('destroying the vault');
+  const before = await beforeErase();
+  let repo: VaultRepository | null;
+  do {
+    await Promise.allSettled([...locksUnderWay]);
+    repo = await currentRepository();
+  } while (locksUnderWay.size > 0);
   lockGeneration += 1;
   locking += 1;
   try {
     repository = null;
-    await repo.destroy();
+    // `null` when a lock has closed it: nothing left to drop keys from, only bytes on disk.
+    await (repo === null ? clearVault() : repo.destroy());
     await chrome.storage.session.clear();
   } finally {
     locking -= 1;
@@ -674,6 +703,7 @@ export async function destroyVault(): Promise<void> {
   await clearAutolock();
   forgetIncognitoAccess();
   await broadcast({ type: 'SESSION_LOCKED', reason: 'manual' });
+  return before;
 }
 
 /**

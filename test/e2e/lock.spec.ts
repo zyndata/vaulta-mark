@@ -294,6 +294,110 @@ test('a lock under the preview-picture offer leaves it still to be made', async 
 });
 
 /**
+ * A destroy and a lock, in either order (ARCHITECTURE §5.1).
+ *
+ * The synced copy goes first, and the vault only had to be open for the local erase after it. So a
+ * lock landing in between — the panic shortcut here, or an idle timeout during Drive's round trip —
+ * left the synced copy gone and the vault here kept, and the manager, repainted by that lock, said
+ * only "the vault is locked". Now a locked vault is refused before anything is touched, and saying
+ * so; and a destroy that has started finishes.
+ */
+test('a destroy is refused before it starts on a locked vault, and finished once it has', async () => {
+  const driver = await openPage('manager.html');
+  await unlockFrom(driver);
+  await driver.evaluate(() =>
+    chrome.runtime.sendMessage({
+      type: 'ADD_URL',
+      url: 'https://vaultamark-e2e.invalid/synced',
+      title: 'Synced away',
+    }),
+  );
+  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'SYNC_NOW' }));
+  const worker = await serviceWorker();
+  const syncedKeys = async (): Promise<string[]> =>
+    await worker.evaluate(async () =>
+      Object.keys(await chrome.storage.sync.get(null)).filter((key) => key.startsWith('vm.s.')),
+    );
+  const synced = await syncedKeys();
+  expect(synced.length).toBeGreaterThan(0);
+
+  async function armDestroy(): Promise<{ manager: Page; press: () => Promise<void> }> {
+    const manager = await openPage('manager.html#settings');
+    const zone = manager.locator('.vm-danger-zone');
+    await zone.getByLabel('Type the phrase to confirm').fill('destroy my vault');
+    const button = zone.getByRole('button', { name: 'Destroy this vault' });
+    await button.click();
+    await expect(zone.getByText('Last chance.')).toBeVisible();
+    return {
+      manager,
+      press: async () => {
+        await button.click();
+      },
+    };
+  }
+
+  // Locked before the press reaches the worker. Clearing the session is a lock this page has not
+  // heard about, so the settings screen is still up to be pressed on.
+  const refused = await armDestroy();
+  await worker.evaluate(() => chrome.storage.session.clear());
+  await refused.press();
+  await expect(refused.manager.getByRole('alert')).toContainText(
+    'The vault was locked before it could be destroyed. Nothing has been erased',
+  );
+  expect(await syncedKeys()).toEqual(synced);
+  expect(
+    await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'GET_STATE' })),
+  ).toMatchObject({ exists: true, locked: true });
+  await refused.manager.close();
+
+  // Locked while the synced copy is being removed: held at its first read of the sync area until
+  // the panic shortcut has landed.
+  await unlockFrom(driver);
+  const started = await armDestroy();
+  await worker.evaluate(() => {
+    const sync = chrome.storage.sync as unknown as { get: (keys: unknown) => Promise<unknown> };
+    const read = sync.get.bind(sync);
+    const hold = globalThis as unknown as { __vmHeld?: boolean; __vmRelease?: boolean };
+    sync.get = async (keys: unknown) => {
+      if (keys === null) {
+        sync.get = read;
+        hold.__vmHeld = true;
+        while (hold.__vmRelease !== true) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return await read(keys);
+    };
+  });
+  await started.press();
+  await expect
+    .poll(() => worker.evaluate(() => (globalThis as { __vmHeld?: boolean }).__vmHeld === true))
+    .toBe(true);
+  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK', panic: true }));
+  await worker.evaluate(() => {
+    (globalThis as { __vmRelease?: boolean }).__vmRelease = true;
+  });
+
+  await expect(started.manager.getByText('There is no vault on this device yet.')).toBeVisible();
+  await expect(
+    started.manager.getByText('The vault has been erased, here and from sync.'),
+  ).toBeVisible();
+  expect(await syncedKeys()).toEqual([]);
+  expect(
+    await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'GET_STATE' })),
+  ).toMatchObject({ exists: false, adoptable: false });
+  await started.manager.close();
+
+  // A vault for the test after this one, locked the way it expects to find it.
+  expect(
+    await driver.evaluate(
+      (password) => chrome.runtime.sendMessage({ type: 'CREATE_VAULT', password }),
+      PASSWORD,
+    ),
+  ).toEqual({ type: 'OK' });
+  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK' }));
+  await driver.close();
+});
+
+/**
  * Destroying the vault says what became of the synced copy (ARCHITECTURE §5.1): three sentences,
  * because there are three outcomes.
  *

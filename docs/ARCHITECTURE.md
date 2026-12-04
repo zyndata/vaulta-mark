@@ -771,6 +771,17 @@ sentences was ever on screen. "Could not be reached" stays up until something el
 other two are confirmations and clear themselves. Unticking the box is offered for the case
 it is actually for: another computer is still using the vault and its copy should survive.
 
+**A lock does not split a destroy in two.** The vault has to be open, and that is checked **before**
+the synced copy is touched; past that check the destroy finishes, whatever locks in the meantime.
+Both halves used to hang on the local erase alone, which ran last and refused a locked vault, so a
+destroy arriving on one was refused with its synced copy already gone, and a lock landing while that
+copy was being removed — Drive's round trip, an idle timeout, the panic shortcut — left the same
+half: nothing in sync, the vault still here, and a manager that could only say it was locked. A lock
+is not a change of mind and an erase needs no key, so the erase goes ahead without one — after that
+lock has finished, because a lock saves what is pending and a save landing after the erase would
+leave a bucket and a header on a profile just told it had none. A destroy refused for a locked vault
+says that nothing was erased, here or from sync, on the same live region.
+
 `chrome.storage.local` has a ~10 MB quota unless `unlimitedStorage` is requested. We deliberately do
 **not** request it: VaultaMark's permission set produces no install-time warning today, and we intend
 to keep it that way.

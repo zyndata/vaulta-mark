@@ -1239,6 +1239,14 @@ function destroyVault(deps: SettingsDeps): HTMLElement {
     void (async () => {
       button.disabled = true;
       const response = await send({ type: 'DESTROY_VAULT', deleteRemote: alsoRemote.checked });
+      // Locked before the destroy could start, which leaves everything as it was, the synced copy
+      // included — and the lock that refused it repaints this screen away, before this answer or
+      // just after it. So it is said where the outcomes are, and says that nothing happened: the
+      // page's own "the vault is locked" reads like the end of a destroy that went through.
+      if (response.type === 'ERROR' && response.code === 'VAULT_LOCKED') {
+        deps.say(msg('settingsDestroyLocked'), 'danger');
+        return;
+      }
       if (response.type === 'ERROR') {
         status.textContent = errorText(response.code);
         button.disabled = false;

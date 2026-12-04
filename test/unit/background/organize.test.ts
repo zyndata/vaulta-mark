@@ -860,6 +860,121 @@ describe('destroying the vault', () => {
 
     expect(await send({ type: 'SYNC_NOW' })).toMatchObject({ error: null });
   }, 60_000);
+
+  /*
+   * A destroy and a lock, in either order.
+   *
+   * The synced copy goes first, and the vault only had to be open for the local erase that came
+   * after it. So a destroy that arrived on a locked vault was refused having already removed the
+   * synced copy, and a lock landing while that copy was being removed — Drive's round trip, an idle
+   * timeout, the panic shortcut — left the same half: the synced copy gone, the vault here kept, and
+   * an answer of VAULT_LOCKED that the manager could only report as "the vault is locked".
+   */
+
+  function localVaultKeys(): string[] {
+    return Object.keys(mock.storage.local.snapshot()).filter((key) => key.startsWith('vm.'));
+  }
+
+  interface Held {
+    readonly reached: Promise<void>;
+    readonly release: () => void;
+  }
+
+  /** Stop the next call to `area[name]` that `matches` until `release`; `reached` says it got there. */
+  function holdNext(area: object, name: 'get' | 'set', matches: (arg: unknown) => boolean): Held {
+    const calls = area as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const original = calls[name]!;
+    let arrive: () => void = () => undefined;
+    let release: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    calls[name] = async (...args: unknown[]): Promise<unknown> => {
+      if (matches(args[0])) {
+        calls[name] = original;
+        arrive();
+        await held;
+      }
+      return await original(...args);
+    };
+    return { reached, release };
+  }
+
+  /** The Chrome provider's removal starts by listing the sync area: `get(null)`. */
+  function holdRemoteRemoval(): Held {
+    return holdNext(mock.storage.sync, 'get', (keys) => keys === null);
+  }
+
+  it('refuses a locked vault before the synced copy is touched', async () => {
+    await addBookmark('https://example.com/a', 'A secret bookmark');
+    await send({ type: 'SYNC_NOW' });
+    const synced = syncedKeys();
+    expect(synced.length).toBeGreaterThan(0);
+    await send({ type: 'LOCK' });
+
+    expect(await send({ type: 'DESTROY_VAULT' })).toEqual({ type: 'ERROR', code: 'VAULT_LOCKED' });
+
+    expect(syncedKeys()).toEqual(synced);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: true, locked: true });
+  }, 30_000);
+
+  it.each([
+    ['the lock button', { type: 'LOCK' }],
+    ['the panic shortcut', { type: 'LOCK', panic: true }],
+  ])(
+    'finishes once begun, when %s locks the vault while the synced copy is being removed',
+    async (_, lock) => {
+      await addBookmark('https://example.com/a', 'A secret bookmark');
+      await send({ type: 'SYNC_NOW' });
+      expect(syncedKeys().length).toBeGreaterThan(0);
+
+      const remote = holdRemoteRemoval();
+      const destroyed = send({ type: 'DESTROY_VAULT' });
+      await remote.reached;
+      expect(await send(lock)).toEqual({ type: 'OK' });
+      remote.release();
+
+      expect(await destroyed).toEqual({ type: 'DESTROYED', remoteRemoved: true });
+      expect(syncedKeys()).toEqual([]);
+      expect(localVaultKeys()).toEqual([]);
+      expect(mock.storage.session.snapshot()).toEqual({});
+      expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false, adoptable: false });
+    },
+    30_000,
+  );
+
+  it('lets a lock that is still saving finish before erasing, so nothing it saves survives', async () => {
+    await addBookmark('https://example.com/a', 'A secret bookmark');
+    await send({ type: 'SYNC_NOW' });
+
+    const remote = holdRemoteRemoval();
+    const destroyed = send({ type: 'DESTROY_VAULT' });
+    await remote.reached;
+
+    // An add whose save is held, and a lock that waits for that save — the lock's own flush — so
+    // the lock is still under way when the synced copy is done with. The save is let go only after
+    // the destroy has had every chance to erase underneath it, which would leave its bucket and
+    // header standing on an erased profile.
+    const save = holdNext(mock.storage.local, 'set', (items) =>
+      Object.keys(items as Record<string, unknown>).some((key) => key.startsWith('vm.buckets.')),
+    );
+    const adding = send({ type: 'ADD_URL', url: 'https://example.com/b', title: 'Added just then' });
+    await save.reached;
+    const locked = send({ type: 'LOCK' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    remote.release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    save.release();
+
+    await adding;
+    expect(await locked).toEqual({ type: 'OK' });
+    expect(await destroyed).toEqual({ type: 'DESTROYED', remoteRemoved: true });
+    expect(localVaultKeys()).toEqual([]);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false });
+  }, 30_000);
 });
 
 /* ------------------------------------------------------------------ tracking parameters */

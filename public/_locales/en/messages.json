@@ -1873,6 +1873,10 @@
     "message": "The vault has been erased from this device, but the synced copy could not be reached and is still there. Connect and try again, or destroy it from the computer that can reach it.",
     "description": "Shown after a destroy whose remote deletion failed."
   },
+  "settingsDestroyLocked": {
+    "message": "The vault was locked before it could be destroyed. Nothing has been erased, here or from sync.",
+    "description": "Shown when a destroy was refused because the vault locked first. Nothing was changed, the synced copy included."
+  },
   "errorSyncFailed": {
     "message": "That could not be synced. See the sync status for what went wrong.",
     "description": "Error shown when a request that involved syncing failed."

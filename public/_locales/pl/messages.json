@@ -1955,6 +1955,9 @@
   "settingsDestroyedRemoteFailed": {
     "message": "Sejf został skasowany z tego urządzenia, ale zsynchronizowana kopia była nieosiągalna i nadal tam jest. Połącz się i spróbuj ponownie albo zniszcz ją z komputera, który ma do niej dostęp."
   },
+  "settingsDestroyLocked": {
+    "message": "Sejf został zablokowany, zanim można go było zniszczyć. Nic nie zostało skasowane, ani tutaj, ani z synchronizacji."
+  },
   "errorSyncFailed": {
     "message": "Tego nie udało się zsynchronizować. Sprawdź stan synchronizacji, aby zobaczyć, co poszło nie tak."
   },

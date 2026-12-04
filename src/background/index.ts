@@ -253,10 +253,11 @@ export async function handleRequest(request: Request): Promise<Response> {
         // The synced copy goes first, and has to: on Drive the file ids and the sealed refresh token
         // live under `vm.drive` in `storage.local`, which the local erase removes along with
         // everything else. Doing it the other way round would leave a folder in the user's Drive
-        // that nothing here could still find.
-        const remoteRemoved =
-          request.deleteRemote === false ? null : await syncing.destroyRemoteVault();
-        await session.destroyVault();
+        // that nothing here could still find. Handed to the destroy rather than run before it, so
+        // a locked vault is refused before its synced copy is touched.
+        const remoteRemoved = await session.destroyVault(async () =>
+          request.deleteRemote === false ? null : await syncing.destroyRemoteVault(),
+        );
         return { type: 'DESTROYED', remoteRemoved };
       }
 
