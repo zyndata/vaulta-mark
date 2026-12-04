@@ -1290,11 +1290,18 @@ Neither is ever something the engine decides on its own, at any confidence.
    what only one side has is kept, and an item both have and disagree about — an edit or a delete on
    either computer since they last shared a backend — is a conflict for the device connecting, with
    the folder's version held back until it is answered (§6.5). Asked rather than guessed, because
-   the guess would be a coin toss between two people's work. **One exception:** a copy whose header
-   carries this device's own `deviceId` was last written here and not touched since, so it is an
-   ancestor of everything this device holds, and it is the base. That is a computer that left Drive
-   and is coming back; it takes the folder over as an upload would, a delete made in between
-   included, and is asked nothing about its own old copy.
+   the guess would be a coin toss between two people's work.
+
+   **There is no exception for a copy this device wrote last**, though one was made for a while: a
+   header carrying this device's own `deviceId`, read as "nobody has touched it since, so it is an
+   ancestor of everything here". It is not. What a device pushes is the outbound view (§6.5), with
+   the other side of every conflict it is holding back in place of its own, so that copy is an
+   ancestor only together with those records — and a record can be gone by the time the device
+   comes back, settled against another backend whose copy agreed with it (`pendingAfter`). Measured
+   against the copy, this device's side then read as an edit made since, and it replaced the other
+   computer's edit on every computer with no conflict anywhere. A failed attempt retried leads to
+   the same place: the first one may have uploaded before it stopped. So a computer coming back to
+   its own old copy is asked about what it changed while away, a delete included, like any other.
 
    That refusal has the same two answers §6.5 gives, reachable from the screen that reported it —
    and it needs its own wiring for both, because the migration refuses *before* flipping anything.

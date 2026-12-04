@@ -29,7 +29,7 @@ import {
   syncNow,
 } from '../../src/sync/engine.js';
 import { migrateProvider, type MigrationResult } from '../../src/sync/migration.js';
-import type { ProviderId, SyncProvider } from '../../src/sync/provider.js';
+import { Offline, type ProviderId, type SyncProvider } from '../../src/sync/provider.js';
 import { WriteBudget, type BudgetStore } from '../../src/sync/rate.js';
 import { isDeleted, type VaultHeader } from '../../src/vault/types.js';
 import {
@@ -105,18 +105,45 @@ async function sync(device: Device): Promise<void> {
 /** How many times the last {@link connect} told open pages to reload. */
 let reloads = 0;
 
-async function connect(device: Device, target: ProviderId): Promise<MigrationResult> {
+async function connect(
+  device: Device,
+  target: ProviderId,
+  provider: (id: ProviderId) => SyncProvider = providers(),
+): Promise<MigrationResult> {
   use(device);
   resetSync();
   reloads = 0;
   return await migrateProvider(target, {
     repository: () => Promise.resolve(device.repo),
-    provider: providers(),
+    provider,
     onVaultChanged: () => {
       reloads++;
     },
     now: () => clock.now(),
   });
+}
+
+/** Providers whose Drive connection drops once something has been uploaded: the read-back fails. */
+function droppingAfterUpload(): (id: ProviderId) => SyncProvider {
+  const real = providers();
+  let uploaded = false;
+  return (id) => {
+    const provider = real(id);
+    if (id !== 'drive') return provider;
+    const push = provider.pushLight.bind(provider);
+    const peek = provider.peek.bind(provider);
+    return Object.assign(provider, {
+      pushLight: async (...args: Parameters<SyncProvider['pushLight']>) => {
+        const stamp = await push(...args);
+        uploaded = true;
+        return stamp;
+      },
+      peek: async () => {
+        if (uploaded) throw new Offline('The connection dropped.');
+        return await peek();
+      },
+    });
+  };
 }
 
 async function settle(...devices: Device[]): Promise<void> {
@@ -324,11 +351,11 @@ describe('a second computer connecting Drive', () => {
   }, 60_000);
 
   /**
-   * Coming back to a Drive file this computer wrote last. Nobody has touched it since, so it is an
-   * ancestor of everything here and the merge can measure against it — which makes this computer's
-   * changes changes, a delete included, rather than questions about its own old copy.
+   * Coming back to a Drive file this computer wrote last is a first sync like any other. Being the
+   * last writer does not make that file an ancestor of this vault (see the cases below), so what
+   * changed here while away is asked about, a delete included, and reaches Drive once answered.
    */
-  it('takes over, quietly, a Drive copy this computer was the last to write', async () => {
+  it('asks a computer coming back to its own Drive copy about what it changed while away', async () => {
     expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
     expect((await connect(alice, 'chrome')).ok).toBe(true);
     await rename(alice, 'a', 'Alpha, renamed on Chrome');
@@ -336,9 +363,94 @@ describe('a second computer connecting Drive', () => {
     await sync(alice);
 
     expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
-    expect(await conflictIds(alice)).toEqual([]);
+    expect(await conflictIds(alice)).toEqual(['a', 'b']);
     expect(titles(alice)).toEqual({ a: 'Alpha, renamed on Chrome' });
+    expect(await onDrive(alice)).toEqual({ a: 'Alpha', b: 'Beta' });
+
+    await keepMine(alice, 'a');
+    await keepMine(alice, 'b');
+    expect(await conflictIds(alice)).toEqual([]);
     expect(await onDrive(alice)).toEqual({ a: 'Alpha, renamed on Chrome' });
+  }, 60_000);
+});
+
+/**
+ * A Drive file whose header carries this computer's own `deviceId` is not an ancestor of its vault.
+ * What a computer pushes is the outbound view: every conflict it is holding back goes out with the
+ * other computer's side in place of its own. That copy is an ancestor only together with the
+ * record, and the record can be gone by the time the computer comes back — dropped as settled
+ * against another backend whose copy agreed with it. Measured against that copy, the computer's
+ * own side read as an edit made since, and it replaced the other computer's edit on every computer
+ * without anyone being asked. Carol never leaves Chrome sync, so there is always a copy there.
+ */
+describe('a computer coming back to Drive after another backend', () => {
+  let carol: Device;
+
+  beforeEach(async () => {
+    carol = await makeDevice('carol');
+    await settle(alice, bob, carol);
+  });
+
+  async function aliceRenamesOnDrive(): Promise<void> {
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    // Carol publishes her copy to the Chrome sync Alice emptied, and Bob agrees with it.
+    await sync(carol);
+    await sync(bob);
+    await rename(alice, 'b', 'Beta, renamed on Drive');
+    await sync(alice);
+  }
+
+  it('is asked again about a conflict it left Drive holding back', async () => {
+    await aliceRenamesOnDrive();
+    expect(await connect(bob, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    expect(await conflictIds(bob)).toEqual(['b']);
+    // Bob's move emptied Chrome sync too, and Carol publishes there again.
+    await sync(carol);
+    // Bob is now the last to write to Drive, and what he wrote carries Alice's `b`, not his.
+    await add(bob, 'q', 'Q');
+    await sync(bob);
+    await sync(alice);
+
+    // Carol's `b` agrees with his, so on Chrome sync the record is settled.
+    expect(await connect(bob, 'chrome')).toEqual({ ok: true, providerId: 'chrome' });
+    expect(await conflictIds(bob)).toEqual([]);
+
+    expect(await connect(bob, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await settle(alice, bob);
+
+    expect(titles(alice)['b']).toBe('Beta, renamed on Drive');
+    expect((await onDrive(alice))['b']).toBe('Beta, renamed on Drive');
+    expect(await conflictIds(bob)).toEqual(['b']);
+  }, 60_000);
+
+  it('is asked again after a first attempt that stopped once it had uploaded', async () => {
+    await aliceRenamesOnDrive();
+    await add(bob, 'y', 'Ypsilon');
+    await sync(bob);
+
+    expect(await connect(bob, 'drive', droppingAfterUpload())).toEqual({
+      ok: false,
+      providerId: 'chrome',
+      reason: 'offline',
+    });
+    expect(await conflictIds(bob)).toEqual(['b']);
+
+    // Still on Chrome sync, where Carol's next write makes Bob merge, and her `b` agrees with his.
+    await add(carol, 'w', 'W');
+    await sync(carol);
+    await sync(bob);
+    await sync(alice);
+
+    expect(await connect(bob, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await settle(alice, bob);
+
+    expect(titles(alice)).toEqual({
+      a: 'Alpha',
+      b: 'Beta, renamed on Drive',
+      w: 'W',
+      y: 'Ypsilon',
+    });
+    expect(await conflictIds(bob)).toEqual(['b']);
   }, 60_000);
 });
 

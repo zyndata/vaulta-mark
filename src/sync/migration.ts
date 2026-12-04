@@ -256,10 +256,15 @@ async function placeVault(
  * seen by the target. Measured against it, this device's own adds read as purged there and its own
  * edits as the target putting the old value back. Nothing here records where the two last agreed,
  * so the merge is a first sync (§6.4): what one side alone has is kept, and what both have and
- * disagree about is asked about. The exception is a copy this device was the last to write — its
- * `deviceId` is on the header — which nobody has touched since and every change here was made on
- * top of. Measured against that, a delete here is a delete, and coming back asks nothing about
- * this device's own old copy.
+ * disagree about is asked about.
+ *
+ * That holds for a copy this device was the last to write, too, though its `deviceId` on the header
+ * makes it look like an ancestor. What a device pushes is the outbound view, with the other side of
+ * every conflict it is holding back in place of its own, so that copy is an ancestor of this vault
+ * only together with those records — and a record can be gone by the time the device comes back,
+ * settled against another backend whose copy happened to agree with it. Measured against the copy,
+ * this device's side then reads as an edit made since, and it replaces the other computer's edit
+ * everywhere without anyone having been asked.
  */
 async function adopt(
   repo: VaultRepository,
@@ -269,9 +274,8 @@ async function adopt(
   expect: RemoteStamp | null,
   deps: MigrationDeps,
 ): Promise<Placed> {
-  const base = header.deviceId === repo.header().deviceId ? found.items : null;
   const pending = await loadConflicts(repo.cipher());
-  const settled = await mergeRemote(repo, to, base, header, found, pending, expect);
+  const settled = await mergeRemote(repo, to, null, header, found, pending, expect);
   if (settled.changed) await deps.onVaultChanged?.();
   return { items: settled.outbound, vaultRev: settled.vaultRev, remoteHash: settled.remoteHash };
 }
