@@ -12,7 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { writeSettings } from '../../../src/storage/local.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
-import { DEFAULT_SETTINGS } from '../../../src/vault/types.js';
+import { DEFAULT_SETTINGS, type VaultHeader } from '../../../src/vault/types.js';
 import {
   LOCAL_CHANGE_DEBOUNCE_MS,
   PROBE_INTERVAL_MS,
@@ -24,6 +24,7 @@ import {
   status,
   syncNow,
   toSyncErrorCode,
+  wrapSide,
 } from '../../../src/sync/engine.js';
 import {
   AuthRequired,
@@ -341,6 +342,32 @@ describe('failure', () => {
     useProvider(stubProvider());
     expect((await syncNow()).error).toBeNull();
     expect((await status()).error).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------ the wrapped key */
+
+describe('wrapSide', () => {
+  /** A header with only the two things the decision may read: the wrapping's salt and the revision. */
+  function header(salt: string, vaultRev: number): VaultHeader {
+    const own = repo.header();
+    return { ...own, kdf: { ...own.kdf, salt }, vaultRev };
+  }
+
+  // `O` was the wrapping when the two last agreed; each side is [salt, vaultRev], and the revisions
+  // are there to show they are not what decides.
+  it.each([
+    { base: 'O', local: ['O', 9], remote: ['N', 3], kept: 'remote', why: 'the other device changed it' },
+    { base: 'O', local: ['N', 3], remote: ['O', 9], kept: 'local', why: 'this one did, against more edits' },
+    { base: 'O', local: ['N', 4], remote: ['O', 4], kept: 'local', why: 'this one did, against as many' },
+    { base: 'O', local: ['A', 9], remote: ['B', 3], kept: 'remote', why: 'both did: the synced one stands' },
+    { base: 'O', local: ['A', 3], remote: ['B', 9], kept: 'remote', why: 'both did, whatever the edits' },
+    { base: 'O', local: ['S', 3], remote: ['S', 9], kept: 'remote', why: 'the same wrapping on both' },
+    { base: null, local: ['A', 3], remote: ['B', 9], kept: 'remote', why: 'none recorded: higher rev' },
+    { base: null, local: ['A', 9], remote: ['B', 3], kept: 'local', why: 'none recorded: higher rev here' },
+    { base: null, local: ['A', 4], remote: ['B', 4], kept: 'local', why: 'none recorded: a tie stays' },
+  ] as const)('$why → $kept', ({ base, local, remote, kept }) => {
+    expect(wrapSide(base, header(local[0], local[1]), header(remote[0], remote[1]))).toBe(kept);
   });
 });
 

@@ -22,8 +22,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Bytes } from '../../src/crypto/codec.js';
+import { WrongPasswordError } from '../../src/crypto/errors.js';
 import { applyImport } from '../../src/io/import-encrypted.js';
-import { readSettings, writeHeader, writeSettings } from '../../src/storage/local.js';
+import { readHeader, readSettings, writeHeader, writeSettings } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import {
   configureSync,
@@ -242,6 +243,45 @@ async function settingsOf(device: Device): Promise<VaultSettings> {
 async function conflictCount(device: Device): Promise<number> {
   useDevice(device);
   return (await listConflicts(device.repo)).length;
+}
+
+/** Change the master password on one device, and say which salt the new wrapping has. */
+async function changePassword(device: Device, from: string, to: string): Promise<string> {
+  useDevice(device);
+  await device.repo.changePassword(from, to);
+  return device.repo.header().kdf.salt;
+}
+
+/**
+ * The salt of the wrapped key a device has stored, and the one the remote holds.
+ *
+ * Every wrapping draws a fresh salt, so the salt says which password a header opens with without
+ * spending a key derivation to find out.
+ */
+async function storedSalt(device: Device): Promise<string | undefined> {
+  useDevice(device);
+  return (await readHeader())?.kdf.salt;
+}
+
+async function remoteSalt(device: Device): Promise<string | undefined> {
+  useDevice(device);
+  const provider = backend.provider();
+  await provider.init();
+  return (await provider.pullLight())?.header.kdf.salt;
+}
+
+/** Whether a password opens what this device has stored — the unlock the next lock screen does. */
+async function opensWith(device: Device, password: string): Promise<boolean> {
+  useDevice(device);
+  const fresh = new VaultRepository();
+  try {
+    await fresh.unlock(password);
+    await fresh.lock({ flush: false });
+    return true;
+  } catch (error) {
+    if (error instanceof WrongPasswordError) return false;
+    throw error;
+  }
 }
 
 /* ---------------------------------------------------------------- setup */
@@ -795,6 +835,70 @@ describe('a push that lands while the other device is merging', () => {
     await settle([alice, bob]);
 
     expect(liveIds(bob)).toEqual(['a', 'x']);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+});
+
+/* ---------------------------------------------------------------- the master password */
+
+describe('a master password changed on one device', () => {
+  const NEW_PASSWORD = 'a new and equally long master password';
+  const OTHER_PASSWORD = 'a third, different master password';
+
+  /** The new wrapping everywhere, and the old password nowhere: on Bob, who never typed either. */
+  async function expectEverywhere(salt: string, password: string, gone: readonly string[]): Promise<void> {
+    expect(await storedSalt(alice), 'alice').toBe(salt);
+    expect(await storedSalt(bob), 'bob').toBe(salt);
+    expect(await remoteSalt(bob), 'remote').toBe(salt);
+    expect(await opensWith(bob, password)).toBe(true);
+    for (const old of gone) expect(await opensWith(bob, old), old).toBe(false);
+  }
+
+  it('is kept when the other device pushes an edit before it is synced', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    // Bob's push carries his header, old wrapping and all, and Alice's merge finds her items and
+    // his agreeing: the remote "already has" everything she would send, except the password.
+    const salt = await changePassword(alice, PASSWORD, NEW_PASSWORD);
+    await add(bob, 'b', 'Beta');
+    await sync(bob);
+    await settle([alice, bob]);
+
+    expect(liveIds(alice)).toEqual(['a', 'b']);
+    await expectEverywhere(salt, NEW_PASSWORD, [PASSWORD]);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+
+  // One edit ties the revision a password change makes; three outnumber it. Neither says which
+  // wrapping is newer, which is what the revision used to be asked.
+  it.each([1, 3])('is kept against a device that made %i edits meanwhile', async (edits) => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    const salt = await changePassword(alice, PASSWORD, NEW_PASSWORD);
+    await sync(alice);
+    for (let i = 0; i < edits; i++) await add(bob, `b${String(i)}`, `Offline ${String(i)}`);
+    await settle([bob, alice]);
+
+    expect(liveIds(alice)).toHaveLength(1 + edits);
+    await expectEverywhere(salt, NEW_PASSWORD, [PASSWORD]);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+
+  it('settles two changed at once on the one that reached the sync area first', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    // Two new passwords nobody has reconciled. Neither device can know which was typed last, and
+    // the one already synced is the one every later merge will also agree on.
+    const salt = await changePassword(alice, PASSWORD, NEW_PASSWORD);
+    await sync(alice);
+    await changePassword(bob, PASSWORD, OTHER_PASSWORD);
+    await add(bob, 'b', 'Beta');
+    await settle([bob, alice]);
+
+    await expectEverywhere(salt, NEW_PASSWORD, [PASSWORD, OTHER_PASSWORD]);
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
   }, 30_000);
 });

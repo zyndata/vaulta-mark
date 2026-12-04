@@ -15,7 +15,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Bytes } from '../../src/crypto/codec.js';
-import { readSettings, writeHeader } from '../../src/storage/local.js';
+import { readHeader, readSettings, writeHeader } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import { ChromeSyncProvider } from '../../src/sync/chrome-provider.js';
 import { DriveApi } from '../../src/sync/drive/api.js';
@@ -236,6 +236,25 @@ async function conflictIds(device: Device): Promise<string[]> {
   return (await listConflicts(device.repo)).map((conflict) => conflict.id).sort();
 }
 
+/** The salt of the wrapped key this device has stored, and the one on Drive: which password each opens with. */
+async function storedSalt(device: Device): Promise<string | undefined> {
+  use(device);
+  return (await readHeader())?.kdf.salt;
+}
+
+async function driveSalt(device: Device): Promise<string | undefined> {
+  use(device);
+  const provider = providers()('drive');
+  await provider.init();
+  return (await provider.pullLight())?.header.kdf.salt;
+}
+
+async function changePassword(device: Device, to: string): Promise<string> {
+  use(device);
+  await device.repo.changePassword(PASSWORD, to);
+  return device.repo.header().kdf.salt;
+}
+
 /** "Keep mine" as `syncing.resolve` spells it: the item already holds it, so drop the record. */
 async function keepMine(device: Device, id: string): Promise<void> {
   use(device);
@@ -438,6 +457,43 @@ describe('a second computer connecting Drive', () => {
     await keepMine(alice, 'b');
     expect(await conflictIds(alice)).toEqual([]);
     expect(await onDrive(alice)).toEqual({ a: 'Alpha, renamed on Chrome' });
+  }, 60_000);
+
+  /**
+   * A password changed on the second computer and not yet synced, then Drive connected there.
+   *
+   * The copy found on Drive holds the wrapping this computer last synced, and three bookmarks more
+   * than it: its revision is the higher, and its items are everything the merge would push. Either
+   * used to hand it the header, and the old password opened the vault on both computers again.
+   */
+  it('keeps a password the second computer changed before connecting', async () => {
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    for (const id of ['x', 'y', 'z']) await add(alice, id, id.toUpperCase());
+    await sync(alice);
+
+    const salt = await changePassword(bob, 'a new and equally long master password');
+    expect(await connect(bob, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await settle(alice, bob);
+
+    expect(await storedSalt(bob)).toBe(salt);
+    expect(await driveSalt(bob)).toBe(salt);
+    expect(await storedSalt(alice)).toBe(salt);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  it('takes a password the first computer changed on Drive, against more edits here', async () => {
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    const salt = await changePassword(alice, 'a new and equally long master password');
+    await sync(alice);
+
+    for (const id of ['x', 'y', 'z']) await add(bob, id, id.toUpperCase());
+    expect(await connect(bob, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await settle(alice, bob);
+
+    expect(await storedSalt(bob)).toBe(salt);
+    expect(await driveSalt(alice)).toBe(salt);
+    expect(await storedSalt(alice)).toBe(salt);
+    expect(titles(alice)).toMatchObject({ x: 'X', y: 'Y', z: 'Z' });
   }, 60_000);
 });
 

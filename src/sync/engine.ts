@@ -422,7 +422,7 @@ async function run(
     }
   }
 
-  return await reconcile(repo, provider, providerId, conflicts, seen);
+  return await reconcile(repo, provider, providerId, conflicts, seen, meta?.kdfSalt ?? null);
 }
 
 /**
@@ -441,6 +441,9 @@ async function run(
  * compare-and-swap; recorded in the base, it tells the next run there is nothing new to pull. A
  * stamp from before the pull can only be as new as what was pulled or older, and older fails safe —
  * a refused push, or one more merge.
+ *
+ * `baseSalt` is the other half of the base: which wrapping of the key the remote held when it was
+ * written. See {@link wrapSide}.
  */
 async function reconcile(
   repo: VaultRepository,
@@ -448,6 +451,7 @@ async function reconcile(
   providerId: ProviderId,
   pending: readonly Conflict[],
   seen: RemoteStamp | null,
+  baseSalt: string | null,
 ): Promise<boolean> {
   phase = 'pulling';
   const cipher = repo.cipher();
@@ -491,12 +495,22 @@ async function reconcile(
   }
 
   const base = await loadBase(cipher);
-  const settled = await mergeRemote(repo, provider, base, pulled.header, remote, pending, seen);
+  const settled = await mergeRemote(
+    repo,
+    provider,
+    base,
+    baseSalt,
+    pulled.header,
+    remote,
+    pending,
+    seen,
+  );
   await saveBase(cipher, settled.outbound, {
     lastSyncedRev: settled.vaultRev,
     providerId,
     syncedAt: now(),
     remoteHash: settled.remoteHash,
+    kdfSalt: settled.kdfSalt,
   });
   return settled.changed;
 }
@@ -506,6 +520,8 @@ export interface Settled {
   readonly outbound: ItemMap;
   readonly vaultRev: number;
   readonly remoteHash: string;
+  /** The salt of the wrapping the remote now holds, for the next base. See {@link wrapSide}. */
+  readonly kdfSalt: string;
   /** Whether the local item set changed, so open pages reload. */
   readonly changed: boolean;
 }
@@ -569,11 +585,18 @@ export function planMerge(
  * and nothing is awaited between reading this vault and writing the merge over it. `onWritten` is
  * told between the conflicts and the push, for a migration that has to know a push failing after
  * that point leaves this vault changed.
+ *
+ * `baseSalt` is the wrapping of the key the base was written against (see {@link wrapSide}). A
+ * migration passes the one in `vm.baseMeta` although its item base is null: that salt belongs to the
+ * backend being left, but a wrapping this device has moved away from is older than its own wherever
+ * it turns up, so a password changed here and not yet synced is still not undone by a copy that
+ * holds the old one.
  */
 export async function mergeRemote(
   repo: VaultRepository,
   provider: SyncProvider,
   base: ItemMap | null,
+  baseSalt: string | null,
   remoteHeader: VaultHeader,
   remote: { readonly items: ItemMap; readonly settings: SyncedSettings },
   pending: readonly Conflict[],
@@ -585,6 +608,7 @@ export async function mergeRemote(
   const plan = planMerge(repo, base, remoteHeader, remote, pending);
   const { merged, conflicts, outbound, settings, settingsMoved, changed } = plan;
   const done = conflicts.length > 0 ? 'conflict' : 'idle';
+  const wrap = wrapSide(baseSalt, header, remoteHeader);
 
   /*
    * The remote already holds what we were about to send it.
@@ -594,24 +618,44 @@ export async function mergeRemote(
    * at a fresher one, and the two would trade revisions forever without a single bookmark
    * changing. Adopting the remote's `vaultRev` verbatim here — rather than inventing a higher one —
    * is what lets both sides agree they are done.
+   *
+   * A password changed here and not there is the one difference the items cannot show, and adopting
+   * the remote's header over it put the old wrapping back: the new password stopped opening the
+   * vault and the old one opened it again. That is a push, like any other change of ours.
    */
-  if (sameItems(outbound, remote.items) && sameSyncedSettings(settings, remote.settings)) {
+  if (
+    wrap === 'remote' &&
+    sameItems(outbound, remote.items) &&
+    sameSyncedSettings(settings, remote.settings)
+  ) {
     await repo.replaceAll(merged, remoteHeader, settings);
     if (settingsMoved) await adoptSettings(settings);
     await saveConflicts(cipher, conflicts);
     await onWritten?.(plan);
     phase = done;
-    return { outbound, vaultRev: remoteHeader.vaultRev, remoteHash: seen?.contentHash ?? '', changed };
+    return {
+      outbound,
+      vaultRev: remoteHeader.vaultRev,
+      remoteHash: seen?.contentHash ?? '',
+      kdfSalt: remoteHeader.kdf.salt,
+      changed,
+    };
   }
 
   const rev = Math.max(header.vaultRev, remoteHeader.vaultRev) + 1;
-  await repo.replaceAll(merged, adoptHeader(header, remoteHeader, rev), settings);
+  await repo.replaceAll(merged, adoptHeader(header, remoteHeader, rev, wrap), settings);
   if (settingsMoved) await adoptSettings(settings);
   await saveConflicts(cipher, conflicts);
   await onWritten?.(plan);
-  const stamp = await push(repo, provider, outbound, rev, seen);
+  const pushed = await push(repo, provider, outbound, rev, seen);
   phase = done;
-  return { outbound, vaultRev: rev, remoteHash: stamp.contentHash, changed };
+  return {
+    outbound,
+    vaultRev: rev,
+    remoteHash: pushed.stamp.contentHash,
+    kdfSalt: pushed.kdfSalt,
+    changed,
+  };
 }
 
 /**
@@ -631,16 +675,27 @@ async function publish(
   expect: RemoteStamp | null,
 ): Promise<void> {
   const outbound = outboundView(items, conflicts);
-  const stamp = await push(repo, provider, outbound, vaultRev, expect);
+  const pushed = await push(repo, provider, outbound, vaultRev, expect);
 
   const meta: BaseMeta = {
     lastSyncedRev: vaultRev,
     providerId,
     syncedAt: now(),
-    remoteHash: stamp.contentHash,
+    remoteHash: pushed.stamp.contentHash,
+    kdfSalt: pushed.kdfSalt,
   };
   await saveBase(repo.cipher(), outbound, meta);
   phase = conflicts.length > 0 ? 'conflict' : 'idle';
+}
+
+/** What a push sent, as far as the next base needs to know. */
+interface Pushed {
+  readonly stamp: RemoteStamp;
+  /**
+   * The salt of the wrapping that went out: read off the header as sealed rather than as it was
+   * when the run began, because a password change landing in between goes out with the push.
+   */
+  readonly kdfSalt: string;
 }
 
 async function push(
@@ -649,9 +704,10 @@ async function push(
   outbound: ItemMap,
   vaultRev: number,
   expect: RemoteStamp | null,
-): Promise<RemoteStamp> {
+): Promise<Pushed> {
   phase = 'pushing';
-  return await provider.pushLight(await repo.sealSnapshot(outbound, vaultRev), expect);
+  const vault = await repo.sealSnapshot(outbound, vaultRev);
+  return { stamp: await provider.pushLight(vault, expect), kdfSalt: vault.header.kdf.salt };
 }
 
 /**
@@ -671,19 +727,53 @@ async function adoptSettings(settings: SyncedSettings): Promise<void> {
  * The header the merged vault commits under.
  *
  * `kdf` and `wrappedDek` are vault-global rather than per-device — they are how a password changed
- * on one machine reaches the others — so they come from whichever side is further along. Everything
+ * on one machine reaches the others — and they come from the side {@link wrapSide} chose. Everything
  * else that identifies *this install*, `deviceId` above all, is preserved by `replaceAll`.
  */
-function adoptHeader(local: VaultHeader, remote: VaultHeader, rev: number): VaultHeader {
-  const authoritative = remote.vaultRev > local.vaultRev ? remote : local;
+function adoptHeader(
+  local: VaultHeader,
+  remote: VaultHeader,
+  rev: number,
+  wrap: 'local' | 'remote',
+): VaultHeader {
+  const keyed = wrap === 'remote' ? remote : local;
   return {
     ...local,
-    kdf: authoritative.kdf,
-    wrappedDek: authoritative.wrappedDek,
-    bucketCount: authoritative.bucketCount,
+    kdf: keyed.kdf,
+    wrappedDek: keyed.wrappedDek,
+    bucketCount: (remote.vaultRev > local.vaultRev ? remote : local).bucketCount,
     createdAt: Math.min(local.createdAt, remote.createdAt),
     vaultRev: rev,
   };
+}
+
+/**
+ * Which side's wrapping of the data key a merge keeps.
+ *
+ * Only a password change moves it, and every one draws a fresh salt, so the salt names the
+ * wrapping. Which of two is newer is asked the way it is of an item (§6.4): against the base. The
+ * side still holding the salt the base was written with did not change the password, and the other
+ * did. Both having changed it is two new passwords nobody has reconciled, and the one already in the
+ * sync area stands, as a conflicted item's remote side does (§6.5) — which is also what every later
+ * merge of the two concludes, so they converge.
+ *
+ * In a migration's adoption (§6.6) the salt was recorded against the backend being left, so a copy
+ * found in the other one that differs from it may hold a change made on either side since the two
+ * parted. Nothing here can tell which, and it gets the same answer as both having changed.
+ *
+ * It used to be the side with the higher `vaultRev`, which counts edits. A device with as many
+ * since the last sync as a password change makes, or more, put the old wrapping back on every
+ * device, and the old password opened the vault while the new one was refused. It is still the
+ * answer when nothing was recorded to measure against — a base an older build wrote, or no base.
+ */
+export function wrapSide(
+  baseSalt: string | null,
+  local: VaultHeader,
+  remote: VaultHeader,
+): 'local' | 'remote' {
+  if (local.kdf.salt === remote.kdf.salt) return 'remote';
+  if (baseSalt === null) return remote.vaultRev > local.vaultRev ? 'remote' : 'local';
+  return remote.kdf.salt === baseSalt ? 'local' : 'remote';
 }
 
 /* ------------------------------------------------------------------ adopting a synced vault */
@@ -748,14 +838,15 @@ export async function markAdopted(
   repo: VaultRepository,
   items: ItemMap,
   stamp: RemoteStamp,
-  vaultRev: number,
+  header: VaultHeader,
 ): Promise<void> {
   const settings = await readSettings();
   await saveBase(repo.cipher(), items, {
-    lastSyncedRev: vaultRev,
+    lastSyncedRev: header.vaultRev,
     providerId: settings.providerId,
     syncedAt: now(),
     remoteHash: stamp.contentHash,
+    kdfSalt: header.kdf.salt,
   });
 }
 

@@ -444,9 +444,10 @@ export const DEFAULT_SETTINGS: VaultSettings = {
 /**
  * `vm.baseMeta` — the plaintext bookkeeping beside the encrypted merge base.
  *
- * Deliberately contentless: a revision number, a provider id, a timestamp and a hash of the remote
- * *header*. It is read before the vault is unlocked, so a lock screen can say when the vault last
- * synced without a key — which is only defensible because none of it describes a bookmark.
+ * Deliberately contentless: a revision number, a provider id, a timestamp, a hash of the remote
+ * *header* and a salt out of it. It is read before the vault is unlocked, so a lock screen can say
+ * when the vault last synced without a key — which is only defensible because none of it describes
+ * a bookmark.
  */
 export interface BaseMeta {
   readonly lastSyncedRev: number;
@@ -460,6 +461,14 @@ export interface BaseMeta {
    * genuinely divergent remote straight past the merge.
    */
   readonly remoteHash: string;
+  /**
+   * `kdf.salt` of the header the remote held then: which wrapping of the data key it had, and so
+   * which password. A password change is a header-only change the item base cannot see, and this is
+   * what a merge measures one against (§6.3). Public already — it is in `vm.meta` beside it.
+   *
+   * Optional because a base written before it existed does not have it; every base written now does.
+   */
+  readonly kdfSalt?: string;
 }
 
 /**

@@ -277,7 +277,7 @@ export async function adoptRemoteVault(
   // The merge base, for the same reason the empty-profile adoption records one: without it the next
   // sync reads every item as a local add and pushes the whole vault back where it came from.
   const repo = await requireVault();
-  await markAdopted(repo, repo.items(), remote.stamp, remote.vault.header.vaultRev);
+  await markAdopted(repo, repo.items(), remote.stamp, remote.vault.header);
 
   // Every open page is now showing another vault's bookmarks. `VAULT_CHANGED` is what makes the
   // manager reload its list, and `settingsArrived` is the same call a merge makes when preferences

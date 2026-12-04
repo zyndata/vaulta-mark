@@ -25,7 +25,7 @@
  */
 
 import { CorruptVaultError } from '../crypto/errors.js';
-import { clearBase, readSettings, writeSettings } from '../storage/local.js';
+import { clearBase, readBaseMeta, readSettings, writeSettings } from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { BLOCK_RATIO, SYNC_QUOTA_BYTES, projectSyncUsage } from '../storage/quota.js';
 import type { SyncedSettings } from '../vault/settings-sync.js';
@@ -182,6 +182,7 @@ async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationR
       providerId: target,
       syncedAt: now(deps),
       remoteHash: placed.remoteHash,
+      kdfSalt: placed.kdfSalt,
     });
 
     const clearSource = deps.clearSource ?? target === 'drive';
@@ -208,6 +209,7 @@ interface Placed {
   readonly items: ItemMap;
   readonly vaultRev: number;
   readonly remoteHash: string;
+  readonly kdfSalt: string;
 }
 
 /** Whether an adoption has changed this vault yet: see {@link MigrationResult.merged}. */
@@ -276,7 +278,7 @@ async function placeVault(
   const vaultRev = repo.header().vaultRev;
   const vault = await repo.sealSnapshot(items, vaultRev);
   const stamp = await to.pushLight(vault, expect);
-  return { items, vaultRev, remoteHash: stamp.contentHash };
+  return { items, vaultRev, remoteHash: stamp.contentHash, kdfSalt: vault.header.kdf.salt };
 }
 
 /**
@@ -327,13 +329,31 @@ async function adopt(
     if (!room.fits) return tooLarge(room, true);
   }
   const asked = new Set(pending.map((conflict) => conflict.id));
-  const settled = await mergeRemote(repo, to, null, header, found, pending, expect, async (plan) => {
-    // New bookmarks, or a new question about one: either is something on screen that was not.
-    const fresh = plan.conflicts.some((conflict) => !asked.has(conflict.id));
-    if (plan.changed || fresh) adoption.merged = true;
-    if (plan.changed) await deps.onVaultChanged?.();
-  });
-  return { items: settled.outbound, vaultRev: settled.vaultRev, remoteHash: settled.remoteHash };
+  // Not null like the items: a password changed here since the last sync is newer than anything that
+  // copy can hold unchanged, wherever the base was recorded (see `mergeRemote`).
+  const baseSalt = (await readBaseMeta())?.kdfSalt ?? null;
+  const settled = await mergeRemote(
+    repo,
+    to,
+    null,
+    baseSalt,
+    header,
+    found,
+    pending,
+    expect,
+    async (plan) => {
+      // New bookmarks, or a new question about one: either is something on screen that was not.
+      const fresh = plan.conflicts.some((conflict) => !asked.has(conflict.id));
+      if (plan.changed || fresh) adoption.merged = true;
+      if (plan.changed) await deps.onVaultChanged?.();
+    },
+  );
+  return {
+    items: settled.outbound,
+    vaultRev: settled.vaultRev,
+    remoteHash: settled.remoteHash,
+    kdfSalt: settled.kdfSalt,
+  };
 }
 
 /**

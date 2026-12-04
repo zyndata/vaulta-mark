@@ -666,7 +666,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.meta` | `VaultHeader` | no (by necessity) |
 | `vm.buckets.<i>` | sealed bucket payload (single value, no part splitting locally) | yes (`k_items`) |
 | `vm.base` | sealed merge base (item set as of the last successful sync) | yes (`k_items`) |
-| `vm.baseMeta` | `{ lastSyncedRev, providerId, syncedAt }` | no (no content) |
+| `vm.baseMeta` | `{ lastSyncedRev, providerId, syncedAt, remoteHash, kdfSalt }` (§6.2) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -974,6 +974,7 @@ Error taxonomy: `QuotaExceeded`, `RateLimited(retryAfterMs)`, `PreconditionFaile
 | `header.vaultRev` | per vault | monotonic counter, incremented on every committed local change |
 | `vm.baseMeta.lastSyncedRev` | local only | the `vaultRev` of the last state successfully synced |
 | `vm.baseMeta.remoteHash` | local only | `contentHash` of the remote stamp the base was written against |
+| `vm.baseMeta.kdfSalt` | local only | `kdf.salt` of that remote header: which wrapping of the DEK it held |
 | `vm.base` | local only | the encrypted item set as of `lastSyncedRev` — the merge base |
 
 Wall clocks are never trusted for correctness. `updatedAt` breaks ties in the UI ("which looks newer")
@@ -983,6 +984,12 @@ but every merge decision is made from the base comparison, not from timestamps.
 can both reach revision 7 with entirely different contents, and a revision number that matched would
 wave a genuinely divergent remote straight past the merge. The hash is over the remote **header**,
 which already carries every bucket's tag, so comparing it costs one `peek()` and no decryption.
+
+`kdfSalt` is the base for the one thing in the header that is not about items: the wrapped DEK, which
+a password change replaces and nothing else touches (§4.1). Every wrapping draws a fresh salt, so the
+salt names it, and it is public already — it is in `vm.meta` beside it. A base written before the
+field existed lacks it, and every base written since carries it; an older build reading one ignores
+it.
 
 ### 6.3 The sync state machine
 
@@ -1041,6 +1048,32 @@ the pull can only be as new as what was pulled, or older — and older fails saf
 with `PRECONDITION_FAILED` and the next trigger merges again (on Chrome sync the other device's
 write *is* that trigger, through `storage.onChanged`), or the next run sees a moved remote and merges
 once more.
+
+**A password change is merged against the base, not counted.** `kdf` and `wrappedDek` are
+vault-global — they are how a password changed on one device reaches the others — so a merge has to
+choose whose to keep. It used to take them from the side with the higher `vaultRev`, and to adopt the
+remote's header outright whenever the remote already held the merged items. Neither knows anything
+about passwords. `vaultRev` counts edits, so a device with as many since the last sync as a password
+change makes, or more, put the old wrapping back; and a change that touched nothing but the header
+was invisible to "the remote already has it". The change was reported as done and then undone on
+every device and in the synced copy: the new password refused, the old one — perhaps the reason for
+the change — opening the vault again.
+
+So the merge asks what it asks of an item (§6.4), against `vm.baseMeta.kdfSalt`: the side still
+holding the base's salt did not change the password, and the other did. A wrapping changed here and
+not there is pushed even when the items agree. Both having changed it is two new passwords nobody has
+reconciled, and the one already in the sync area stands, as a conflicted item's remote side does
+(§6.5). Every later merge of the two reaches the same answer, so they converge. The device whose new
+password was undone is not told — nothing says so yet, and it takes two devices changing the password
+while out of touch with each other to get there. With no salt recorded — a base an older build wrote,
+or no base — there is nothing to measure against, and the higher revision is still the guess.
+
+A migration's adoption (§6.6) measures against the same salt although it merges items against no
+base. The salt was recorded against the backend being left, and that is enough for this device's own
+side: a wrapping it has moved away from is older than its own wherever it turns up, so a password
+changed here and not yet synced is kept over a copy that still holds the old one. It is not enough
+for the copy's side. A copy whose wrapping differs from the salt may hold a change made on either
+backend since the two parted, and that gets the answer both-changed gets: the copy's stands.
 
 **A torn remote is repaired, not merged.** A puller whose bucket bytes do not match the tags in the
 header it read has found a push that was interrupted, and raises `CorruptRemote`. The engine's answer
@@ -1142,7 +1175,9 @@ top level — the minimum number of links, so a placement the user *did* ask for
 other device as a moved remote, merged, and pushed back at a fresher one, forever, without a single
 bookmark changing. So after merging, the engine compares the item set it was about to send against the
 one it just pulled; if they are the same, it adopts the remote's `vaultRev` verbatim and pushes
-nothing. That comparison is the reason two peers ever agree they are done.
+nothing. That comparison is the reason two peers ever agree they are done. The one thing it cannot see
+is a password changed on this side only, which is pushed all the same (§6.3) — once, after which the
+other side has it and the comparison holds again.
 
 ### 6.5 Conflicts
 

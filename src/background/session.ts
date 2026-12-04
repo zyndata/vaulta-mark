@@ -219,7 +219,7 @@ async function adoptSyncedVault(repo: VaultRepository, password: string): Promis
     throw new VaultStateError('There is no vault on this profile, and none in sync, to unlock.');
   }
   await repo.adopt(remote.vault, password);
-  await markAdopted(repo, repo.items(), remote.stamp, remote.vault.header.vaultRev);
+  await markAdopted(repo, repo.items(), remote.stamp, remote.vault.header);
 }
 
 /**
