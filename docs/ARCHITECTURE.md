@@ -20,6 +20,10 @@ disagree, one of them is a bug. Phases that change anything here must update it 
 13. [Drive integration](#13-drive-integration)
 14. [Thumbnails](#14-thumbnails)
 15. [Dependencies policy](#15-dependencies-policy)
+16. [Toolbar appearance](#16-toolbar-appearance)
+17. [QR code for one address](#17-qr-code-for-one-address)
+18. [Localisation](#18-localisation)
+19. [The quick menu's folders](#19-the-quick-menus-folders)
 
 ---
 
@@ -58,7 +62,7 @@ src/
 │                                            (generated, `npm run update-psl`)
 ├─ io/                  export-encrypted.ts  import-encrypted.ts  rollback.ts
 ├─ content/             og-capture.ts   (injected on demand, never declared in the manifest)
-├─ popup/               popup.ts (shell + create/unlock)  vault.ts (the unlocked screen)
+├─ popup/               popup.ts (shell + create/unlock)  vault.ts (the unlocked screen, §19)
 ├─ manager/             manager.ts (entry/router)  app.ts (the shell)
 │  ├─ state.ts          what the tab is looking at; the only thing that fetches
 │  ├─ sidebar.ts  list.ts  detail.ts  settings.ts  dnd.ts  sync.ts  io.ts
@@ -67,7 +71,7 @@ src/
 ├─ ui/                  dom.ts  favicon.ts  incognito-prompt.ts  virtual-list.ts  strings.ts
 │                       dialog.ts  create-form.ts  address.ts  history-cleanup.ts
 │                       tracking.ts  export-gate.ts  thumb.ts  diagnostics.ts  qr.ts
-│                       styles.css
+│                       highlight.ts  plural.ts  styles.css
 ├─ vendor/              third-party source, byte-identical to upstream (§15.1)
 │  └─ qrcode-generator/ qrcode.js  ← MIT, unminified, loaded by import() from ui/qr.ts
 └─ shared/              messages.ts  settings.ts  result.ts  time.ts  url.ts  appearance.ts
@@ -682,8 +686,9 @@ of quota per byte of ciphertext, and a silent shape change on the way out.
 `vm.settings` holds `theme`, `idleTimeoutMinutes`, `providerId`, `lockOnBrowserBlur`,
 `stripTrackingParams`, `reuseIncognitoWindow`, `clearHistoryOnLock`, `quickClose`,
 `localThumbnails`, `thumbnailsOffered`, `sortBy`, the toolbar's appearance (`toolbarIcon`,
-`toolbarTitle` — §16) and the
-manager's two column widths (`sidebarWidth`, `detailWidth`). It is deliberately plaintext and
+`toolbarTitle` — §16), the
+manager's two column widths (`sidebarWidth`, `detailWidth`) and the quick menu's tab (`popupView` —
+§19). It is deliberately plaintext and
 deliberately incapable of holding vault content: the lock screen has to honour the theme, and the
 auto-lock alarm has to be armed, before any key exists.
 
@@ -691,8 +696,8 @@ It is **half** of the settings, and the other half travels with the vault (§6.7
 that describe how the *vault* behaves — theme, idle timeout, lock-on-blur, the tracking strip, the
 incognito-window reuse, the two history toggles and the sort order — are recorded inside the
 ciphertext, so a second Chrome profile that adopts the synced vault arrives with them already set.
-`sidebarWidth`, `detailWidth`, `providerId`, `localThumbnails`, `thumbnailsOffered`, `toolbarIcon`
-and `toolbarTitle` stay here and
+`sidebarWidth`, `detailWidth`, `providerId`, `localThumbnails`, `thumbnailsOffered`, `toolbarIcon`,
+`toolbarTitle` and `popupView` stay here and
 only here, because a column width describes a screen, a provider id describes this profile's
 connection, "keep preview pictures on this device only" describes this computer's disk, and a
 toolbar button describes a screen again: a laptop
@@ -898,7 +903,10 @@ is the whole point.
   // When the last freshness probe ran (§13.4). Here rather than in a module variable because the
   // module variable is what is being defended against: MV3 tears the worker down every ~30 s, so a
   // module-scope timestamp would reset as often as the events it is coalescing arrive.
-  "vm.probedAt": 1750000550000
+  "vm.probedAt": 1750000550000,
+  // The folder the quick menu last showed (§19). An id, never a title; it lasts exactly as long as
+  // the key does, which is the point of keeping it beside the key.
+  "vm.popupFolder": "6f1c…"
 }
 ```
 
@@ -1260,8 +1268,8 @@ worth publishing in the clear when encrypting it is free.
 
 **What travels:** `theme`, `idleTimeoutMinutes`, `lockOnBrowserBlur`, `stripTrackingParams`,
 `reuseIncognitoWindow`, `clearHistoryOnLock`, `quickClose`, `sortBy`.
-**What does not:** `sidebarWidth`, `detailWidth`, `providerId` — a screen and a connection, not a
-vault.
+**What does not:** `sidebarWidth`, `detailWidth`, `providerId`, `popupView` — a screen, a
+connection and a habit, not a vault.
 
 **Merge rules.** Last writer wins **per field**, on the field's own `at`; never a conflict, and no
 UI. Two devices disagreeing about a theme is not a disagreement worth interrupting anybody over, and
@@ -3041,6 +3049,79 @@ a Phase-18 item at all.
 locales 40 % and 200 % longer than English. The 200 % case fails against the pre-Phase-18 screen,
 which is why the others are worth believing. The Polish run carries the axe pass as well: an
 accessible name is a translated string like any other.
+
+---
+
+## 19. The quick menu's folders
+
+Added after 1.2.3, at the maintainer's request and from a choice between three mock-ups. **The popup
+has two lists behind two tabs, and one filter over both.**
+
+- **Recent** is the list the popup always had: every bookmark, newest first (`LIST_ITEMS`). It stays
+  the default, so someone who keeps no folders meets no new step.
+- **Folders** walks the manager's tree one folder at a time (`BROWSE_FOLDER`): subfolders first, then
+  bookmarks, in the manager's sort order (`sortBy`, read by the worker — the popup has no sort
+  control, and the same folder in two orders reads as two folders). Breadcrumbs above the list, with
+  a way up. The popup *browses*; renaming, moving and deleting folders stay in the manager. A path
+  deeper than four crumbs folds its middle into "…" — the top, the parent and the folder on screen
+  stay, and the folded names are the "…"'s tooltip and its screen-reader text. Moving to another
+  folder or tab starts the list at its top.
+
+### 19.1 What is remembered, and where
+
+| | Where | How long | Why there |
+| --- | --- | --- | --- |
+| Which tab | `vm.settings.popupView` (§5.1) | until changed | A habit. A tab that reset at every lock would be a click on every unlock. Per device, like the column widths (§6.7). |
+| Which folder | `vm.popupFolder` in `storage.session` (§5.5) | until the vault locks | A place in the vault. `lock()`'s `clear()` takes it with the key, so a locked vault keeps no trace of where anyone was looking. |
+
+The folder is written by the worker, never by the popup, and under the same guard as every write of
+the session record (§7): the lock generation is read before the vault, and checked again in the
+write's own tick, so a `BROWSE_FOLDER` that was answered across a lock cannot put the id back into an
+area whose emptiness is INV-7. `BROWSE_FOLDER` with no id means "the remembered one". A folder that
+is no longer a live folder — deleted in the manager or by a sync since the popup drew it, or an id
+that was never a folder — is answered with the top level rather than an error: the popup asked for
+somewhere to look, and the top level always is somewhere.
+
+Choosing a tab writes a setting, and a setting change is broadcast to every open page — this popup
+included — as `SETTINGS_CHANGED`. The popup shell repaints for that broadcast, which would throw away
+the filter being typed into and the undo toast to draw the tab the screen had just switched to, so
+the shell lets through a broadcast that differs from what it drew **only** in `popupView`.
+
+### 19.2 The filter searches the whole vault
+
+Whichever tab is showing. The alternative — a search scoped to the folder on screen, as the
+manager's is — was offered and declined: in a 26-rem popup, "I know it is in here somewhere" is the
+common case and "somewhere in this folder" the rare one. So a result has to say where it is:
+`LIST_ITEMS` rows carry the titles of the folders above them (`ItemSummary.folder`), drawn after the
+address as `· 📁 Work › Projects`, and read to a screen reader as "in folder Work › Projects". The
+walk is memoised per folder, not per row — the list is unbounded and most of a vault sits in a
+handful of folders.
+
+The answer also carries the query's folded terms (`ItemsResponse.terms`), and the popup marks them in
+the titles with the manager's own `highlight()` (`ui/highlight.ts`), so a search reads the same in
+both places.
+
+### 19.3 "Add this page" saves into the folder on screen
+
+**Only on the Folders tab**, and only into the folder its breadcrumbs name. On Recent, and from the
+shortcut and the context menu, a page is saved at the top level as before. The button's tooltip
+names the folder, and so does the notice after the save. A folder that went away while the popup was
+open fails the add (`ITEM_NOT_FOUND` / `INVALID_MUTATION`) instead of saving somewhere else — a
+bookmark saved anywhere but where the user pointed is one they will not find — and the list falls
+back to the top level. The popup forgets the folder rather than asking for it again by id: with a
+search in the filter the list would otherwise go straight to the results, and the breadcrumbs — and
+the next add — would go on naming the folder that had just been reported gone.
+
+### 19.4 Keyboard
+
+The tabs are a WAI-ARIA tab list with automatic activation (← → Home End, unmodified only). Enter on
+a folder goes in with the keyboard on its first row; Alt+← goes up from anywhere on the screen, onto
+the folder that was left — except from a filter with text in it, where Option+← is macOS's "back one
+word"; Backspace in an empty filter goes up and leaves the keyboard in the filter — but not on a held
+key, which would otherwise keep climbing after clearing a long search. A move made with the mouse
+puts focus on the panel rather than a row, because a focused row is drawn highlighted and after a
+click that reads as the pointer resting somewhere it is not; going up by mouse scrolls the folder
+that was left into view instead.
 
 ---
 

@@ -14,25 +14,74 @@
  *   is real and written through immediately — a popup that closes must not lose it — and undo
  *   restores the tombstone under the same id, so it stays one bookmark rather than becoming two on
  *   the next device.
+ *
+ * And two lists behind two tabs (ARCHITECTURE §19): **Recent**, newest first, which is what the
+ * popup always was, and **Folders**, the manager's tree walked one folder at a time. The filter is
+ * the same box over both and always searches the whole vault — a result says which folder it is in
+ * instead. "Add this page" saves into the folder on screen, and only while the Folders tab is the
+ * one showing it: a save that depended on a folder the user could no longer see would be a save
+ * they could not find.
  */
 
 import {
   send,
+  type Crumb,
   type ErrorCode,
   type ItemSummary,
+  type ListRow,
   type StateResponse,
 } from '../shared/messages.js';
 import { confirmDialog, dialogText } from '../ui/dialog.js';
 import { append, h, msg, render } from '../ui/dom.js';
 import { displayHost, faviconImage } from '../ui/favicon.js';
+import { highlight } from '../ui/highlight.js';
+import { plural } from '../ui/plural.js';
 import { ThumbPopover } from '../ui/thumb.js';
-import type { VaultSettings } from '../vault/types.js';
+import { ROOT_ID, type PopupView, type VaultSettings } from '../vault/types.js';
 
 /** How long the undo toast stays up, per PLAN §9 Phase 5. */
 const UNDO_MS = 8_000;
 
 /** Keystrokes settle before the vault is searched again. Short enough to feel instant. */
 const FILTER_DEBOUNCE_MS = 120;
+
+/**
+ * What a bookmark row needs, from either list.
+ *
+ * `LIST_ITEMS` answers with summaries and `BROWSE_FOLDER` with the manager's `ListRow`s, whose
+ * `url` is optional because a folder has none. Narrowing both to this keeps one row builder, one
+ * delete and one undo for the two tabs.
+ */
+interface BookmarkRow {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+  readonly hasPreview: boolean;
+  readonly folder?: readonly string[];
+}
+
+/**
+ * Where focus goes once a folder is drawn: its first row, a row by id, the panel, or nowhere new.
+ *
+ * Rows only when the move was made from the keyboard. A row with focus is drawn highlighted, and
+ * after a mouse click that reads as the pointer resting on a row it is nowhere near — so a click
+ * puts focus on the panel instead, which draws nothing and still keeps the keyboard in the list
+ * rather than dropping it back at the top of the document. `reveal` scrolls a row into view
+ * without focusing it: the folder a mouse user just came up out of.
+ */
+type FocusAfter =
+  | { readonly kind: 'first' }
+  | { readonly kind: 'row'; readonly id: string }
+  | { readonly kind: 'panel'; readonly reveal?: string }
+  | null;
+
+/** Breadcrumbs longer than this lose their middle to a "…": the top, the parent and here stay. */
+const MAX_CRUMBS = 4;
+
+/** Whether a click came from the keyboard. Enter and Space on a button click with `detail` 0. */
+function fromKeyboard(event: Event): boolean {
+  return event instanceof UIEvent && event.detail === 0;
+}
 
 export interface VaultScreenDeps {
   readonly state: StateResponse;
@@ -74,6 +123,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
 
   const notice = h('p', { class: 'vm-notice', role: 'status', hidden: true });
   const listBox = h('ul', { class: 'vm-list' });
+  const crumbsBox = h('nav', { class: 'vm-crumbs', 'aria-label': msg('popupFolderPath') });
   const summary = h('p', { class: 'vm-small vm-muted vm-count', role: 'status' });
   const toastBox = h('div', { class: 'vm-toast-slot' });
   const filter = h('input', {
@@ -101,6 +151,47 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
   /** Guards against a slower earlier query landing on top of a later one. */
   let latestList = 0;
 
+  /** Which tab is showing. Starts where the last popup left it: a setting, so it outlives a lock. */
+  let view: PopupView = deps.state.settings.popupView;
+  /**
+   * The folder the Folders tab is showing, or null until the worker has said.
+   *
+   * Null on the way in on purpose: the worker remembers the folder until the vault locks, and the
+   * popup is a new document every time it opens, so the first `BROWSE_FOLDER` asks for "wherever I
+   * was" and learns the answer from the breadcrumbs that come back.
+   */
+  let folderId: string | null = null;
+  /** The breadcrumbs of {@link folderId}, outermost first. Empty at the top level. */
+  let folderPath: readonly Crumb[] = [];
+  let focusAfter: FocusAfter = null;
+  /**
+   * Set by a move to another folder or tab, so the new list starts at its top. The list box is the
+   * same element whatever it shows, and its scroll position would otherwise carry over — leaving
+   * the subfolders, which come first, above the fold of a folder that was just opened.
+   */
+  let moved = false;
+
+  const tabs: Record<PopupView, HTMLButtonElement> = {
+    recent: tabButton('recent', msg('popupTabRecent')),
+    folders: tabButton('folders', msg('popupTabFolders')),
+  };
+  const tabList = h(
+    'div',
+    { class: 'vm-tabs', role: 'tablist', 'aria-label': msg('popupTabsLabel') },
+    tabs.recent,
+    tabs.folders,
+  );
+  /*
+   * One panel for both tabs: what is in it changes, the box does not. The list cannot be the panel
+   * itself — a `ul` given `role="tabpanel"` stops being a list, and its rows stop being list items.
+   */
+  const panel = h(
+    'div',
+    { class: 'vm-tab-panel', role: 'tabpanel', id: 'vm-tab-panel', tabindex: '-1' },
+    crumbsBox,
+    listBox,
+  );
+
   function showNotice(text: string | null, kind: 'info' | 'danger' = 'info'): void {
     render(notice, text);
     notice.hidden = text === null;
@@ -120,6 +211,28 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     popover.close();
     const token = ++latestList;
     const query = filter.value.trim();
+
+    // The Folders tab asks for its folder when there is no search to show instead — and once even
+    // with one, if it has never asked, so the breadcrumbs and "Add this page" know where they are.
+    if (view === 'folders' && (query === '' || folderId === null)) {
+      const response = await send({
+        type: 'BROWSE_FOLDER',
+        ...(folderId === null ? {} : { folderId }),
+      });
+      if (token !== latestList) return;
+      if (response.type === 'ERROR') {
+        failed(response.code);
+        return;
+      }
+      folderPath = response.path;
+      folderId = folderPath.at(-1)?.id ?? ROOT_ID;
+      paintCrumbs();
+      if (query === '') {
+        paintFolder(response.items);
+        return;
+      }
+    }
+
     const response = await send({
       type: 'LIST_ITEMS',
       ...(query === '' ? {} : { query }),
@@ -127,11 +240,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     if (token !== latestList) return;
 
     if (response.type === 'ERROR') {
-      // A locked vault here means the idle window expired while the popup was open; the shell
-      // re-renders on the broadcast, so this only has to not show a stale list.
-      render(listBox);
-      summary.textContent = '';
-      showNotice(deps.errorText(response.code), 'danger');
+      failed(response.code);
       return;
     }
 
@@ -146,17 +255,292 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
               query === '' ? msg('vaultEmpty') : msg('vaultNoMatches', [query]),
             ),
           ]
-        : response.items.map((item) => row(item))),
+        : response.items.map((item) => row(item, response.terms))),
     );
     summary.textContent =
       response.total > response.items.length
         ? msg('vaultShowingCount', [String(response.items.length), String(response.total)])
         : '';
+    settle();
+  }
+
+  /** A list that could not be read. */
+  function failed(code: ErrorCode): void {
+    // A locked vault here means the idle window expired while the popup was open; the shell
+    // re-renders on the broadcast, so this only has to not show a stale list.
+    render(listBox);
+    summary.textContent = '';
+    showNotice(deps.errorText(code), 'danger');
+  }
+
+  /* ---------------------------------------------------------------- the folders tab */
+
+  /**
+   * One folder: its subfolders first, then its bookmarks, in the manager's order.
+   *
+   * The first bookmark after a run of folders carries a rule above it, so the two kinds read as two
+   * groups — the folder rows are places to go and the others are pages to open, and a click means a
+   * different thing on each.
+   */
+  function paintFolder(rows: readonly ListRow[]): void {
+    summary.textContent = '';
+    if (rows.length === 0) {
+      render(
+        listBox,
+        h(
+          'li',
+          { class: 'vm-empty' },
+          // An empty folder is somewhere to put things; an empty vault is where to start.
+          folderPath.length === 0 ? msg('vaultEmpty') : msg('popupFolderEmpty'),
+        ),
+      );
+    } else {
+      let folders = 0;
+      render(
+        listBox,
+        ...rows.map((entry, index) => {
+          if (entry.type === 'folder') {
+            folders += 1;
+            return folderRow(entry);
+          }
+          const { id, title, url, hasPreview } = entry;
+          const element = row({ id, title, url: url ?? '', hasPreview }, []);
+          if (index > 0 && index === folders) element.classList.add('vm-row--after-folders');
+          return element;
+        }),
+      );
+    }
+    settle();
+  }
+
+  /**
+   * A folder row: a button that goes into it.
+   *
+   * Named by what it shows, like the manager's tree: the title and the number beside it, with the
+   * word the number counts — "Recipes, 9 bookmarks" — so the name a screen reader announces
+   * contains the text on screen (WCAG 2.5.3). The space between the two spans is what makes that
+   * true for the accessibility check as well: without it the visible text is "Recipes9".
+   */
+  function folderRow(entry: ListRow): HTMLElement {
+    const count = entry.descendants ?? 0;
+    return h(
+      'li',
+      { class: 'vm-row vm-row--folder' },
+      h(
+        'button',
+        {
+          class: 'vm-row-open',
+          type: 'button',
+          'data-id': entry.id,
+          'aria-label': plural('navCountedLabel', count, [entry.title, String(count)]),
+          onclick: (event: Event) => {
+            void showFolder(entry.id, fromKeyboard(event) ? { kind: 'first' } : { kind: 'panel' });
+          },
+        },
+        h('span', { class: 'vm-row-folder-icon', 'aria-hidden': 'true' }, '📁'),
+        h('span', { class: 'vm-row-text' }, h('span', { class: 'vm-row-title' }, entry.title)),
+        ' ',
+        h('span', { class: 'vm-row-count vm-small' }, String(count)),
+        h('span', { class: 'vm-row-chevron', 'aria-hidden': 'true' }, '›'),
+      ),
+    );
+  }
+
+  /**
+   * Where the folder on screen is, and the way back out.
+   *
+   * Hidden on the Recent tab. On the Folders tab it stays up during a search as well: the results
+   * come from the whole vault and say so on each row, but the breadcrumbs still answer "where will
+   * Add this page put it", which a search does not change.
+   */
+  function paintCrumbs(): void {
+    crumbsBox.hidden = view !== 'folders';
+    const here = folderPath.at(-1);
+    addButton.title =
+      view === 'folders' && here !== undefined ? msg('popupAddInto', [here.title]) : '';
+    if (crumbsBox.hidden) return;
+
+    const parts: Node[] = [];
+    if (here !== undefined) {
+      parts.push(
+        h(
+          'button',
+          {
+            class: 'vm-crumbs-up',
+            type: 'button',
+            'aria-label': msg('popupFolderUp'),
+            title: msg('popupFolderUp'),
+            onclick: (event: Event) => {
+              void goUp(fromKeyboard(event) ? 'row' : 'panel');
+            },
+          },
+          '←',
+        ),
+      );
+    }
+    const trail: Crumb[] = [{ id: ROOT_ID, title: msg('navAllBookmarks') }, ...folderPath];
+    // A deep path keeps its ends and folds its middle: past four, every ancestor would be squeezed
+    // to a letter and the folder on screen — the one crumb that answers "where am I" — with them.
+    const hidden = trail.length > MAX_CRUMBS ? trail.slice(1, -2) : [];
+    trail.forEach((crumb, index) => {
+      const next = trail[index + 1];
+      if (hidden.includes(crumb)) {
+        if (crumb !== hidden[0]) return;
+        const names = hidden.map((folder) => folder.title).join(' › ');
+        parts.push(
+          h('span', { class: 'vm-crumb-sep', 'aria-hidden': 'true' }, '›'),
+          h(
+            'span',
+            { class: 'vm-crumb-gap', title: names },
+            h('span', { 'aria-hidden': 'true' }, '…'),
+            h('span', { class: 'vm-visually-hidden' }, names),
+          ),
+        );
+        return;
+      }
+      if (index > 0) parts.push(h('span', { class: 'vm-crumb-sep', 'aria-hidden': 'true' }, '›'));
+      parts.push(
+        next === undefined
+          ? h(
+              'span',
+              { class: 'vm-crumb vm-crumb--here', 'aria-current': 'location', title: crumb.title },
+              crumb.title,
+            )
+          : h(
+              'button',
+              {
+                class: 'vm-crumb',
+                type: 'button',
+                title: crumb.title,
+                onclick: (event: Event) => {
+                  // Back up to an ancestor with the keyboard on the folder that was left, which is
+                  // the row a person retracing their steps is looking for; a mouse user gets it
+                  // scrolled into view instead.
+                  void showFolder(
+                    crumb.id,
+                    fromKeyboard(event)
+                      ? { kind: 'row', id: next.id }
+                      : { kind: 'panel', reveal: next.id },
+                  );
+                },
+              },
+              crumb.title,
+            ),
+      );
+    });
+    render(crumbsBox, ...parts);
+  }
+
+  /**
+   * Show another folder.
+   *
+   * Going somewhere is a new question, so a search in the filter is dropped rather than carried
+   * into a folder it would hide.
+   */
+  async function showFolder(id: string, focus: FocusAfter): Promise<void> {
+    folderId = id;
+    focusAfter = focus;
+    moved = true;
+    filter.value = '';
+    await reload();
+  }
+
+  /**
+   * One level up. `focus` says what to do with focus, which depends on where it was: on the rows
+   * or the breadcrumbs about to be redrawn (`row`, back onto the folder that was left), on them by
+   * mouse (`panel`), or somewhere that survives the redraw, like the filter (`stay`).
+   */
+  async function goUp(focus: 'row' | 'panel' | 'stay'): Promise<void> {
+    const here = folderPath.at(-1);
+    if (here === undefined) return;
+    await showFolder(
+      folderPath.at(-2)?.id ?? ROOT_ID,
+      focus === 'row'
+        ? { kind: 'row', id: here.id }
+        : focus === 'panel'
+          ? { kind: 'panel', reveal: here.id }
+          : null,
+    );
+  }
+
+  /**
+   * After a list is drawn: back to its top if it is a new place, and focus where it belongs.
+   *
+   * The button that was pressed has just been replaced along with every other row, and focus on a
+   * removed element falls to the document — Tab would then start again from the top of the popup.
+   * A folder with nothing in it hands focus to the way back out instead.
+   */
+  function settle(): void {
+    if (moved) {
+      listBox.scrollTop = 0;
+      moved = false;
+    }
+    const target = focusAfter;
+    focusAfter = null;
+    if (target === null) return;
+    const buttons = [...listBox.querySelectorAll<HTMLButtonElement>('.vm-row-open')];
+    const byId = (id: string): HTMLButtonElement | undefined =>
+      buttons.find((candidate) => candidate.dataset['id'] === id);
+    if (target.kind === 'panel') {
+      if (target.reveal !== undefined) byId(target.reveal)?.scrollIntoView({ block: 'nearest' });
+      panel.focus({ preventScroll: true });
+      return;
+    }
+    const button = target.kind === 'first' ? buttons[0] : byId(target.id);
+    (button ?? crumbsBox.querySelector<HTMLButtonElement>('button') ?? filter).focus();
+  }
+
+  /* ---------------------------------------------------------------- the tabs */
+
+  function tabButton(which: PopupView, label: string): HTMLButtonElement {
+    return h(
+      'button',
+      {
+        class: 'vm-tab',
+        type: 'button',
+        role: 'tab',
+        id: `vm-tab-${which}`,
+        'aria-controls': 'vm-tab-panel',
+        onclick: () => {
+          void switchView(which, false);
+        },
+      },
+      label,
+    );
+  }
+
+  /** Mark the tab that is showing — selected, and the one Tab reaches (a roving tab stop). */
+  function paintTabs(): void {
+    for (const which of ['recent', 'folders'] as const) {
+      const selected = which === view;
+      tabs[which].setAttribute('aria-selected', String(selected));
+      tabs[which].tabIndex = selected ? 0 : -1;
+    }
+    panel.setAttribute('aria-labelledby', tabs[view].id);
+    paintCrumbs();
+  }
+
+  /**
+   * Switch tabs, and remember the choice.
+   *
+   * Remembered as a setting rather than in the session: which list someone reaches for is a habit,
+   * and a habit that reset at every lock would be a tab clicked on every unlock. Sent directly
+   * rather than through the shell's `patchSettings`, which repaints the whole popup after it
+   * writes — the shell lets the broadcast this causes go by for the same reason (`popup.ts`).
+   */
+  async function switchView(next: PopupView, moveFocus: boolean): Promise<void> {
+    if (moveFocus) tabs[next].focus();
+    if (next === view) return;
+    view = next;
+    moved = true;
+    paintTabs();
+    void send({ type: 'SET_SETTINGS', settings: { popupView: next } });
+    await reload();
   }
 
   /* ---------------------------------------------------------------- one row */
 
-  function row(item: ItemSummary): HTMLElement {
+  function row(item: BookmarkRow, terms: readonly string[]): HTMLElement {
     const open = h(
       'button',
       {
@@ -171,8 +555,13 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
       h(
         'span',
         { class: 'vm-row-text' },
-        h('span', { class: 'vm-row-title' }, item.title),
-        h('span', { class: 'vm-row-host vm-small vm-muted' }, displayHost(item.url)),
+        h('span', { class: 'vm-row-title' }, ...highlight(item.title, terms)),
+        h(
+          'span',
+          { class: 'vm-row-host vm-small vm-muted' },
+          displayHost(item.url),
+          ...whereItIs(item.folder),
+        ),
       ),
     );
 
@@ -194,6 +583,27 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
   }
 
   /**
+   * "· 📁 Work › Projects" after the address, for a bookmark that is in a folder.
+   *
+   * On the Recent tab and in every search, which is where a row's folder is not already on screen
+   * in the breadcrumbs. The folder glyph and the dot are drawn, not read; what a screen reader hears
+   * instead is "in folder Work › Projects", after the address.
+   */
+  function whereItIs(folder: readonly string[] | undefined): Node[] {
+    if (folder === undefined || folder.length === 0) return [];
+    return [
+      document.createTextNode(' '),
+      h(
+        'span',
+        { class: 'vm-row-path' },
+        h('span', { 'aria-hidden': 'true' }, '· 📁 '),
+        h('span', { class: 'vm-visually-hidden' }, `${msg('popupInFolder')} `),
+        folder.join(' › '),
+      ),
+    ];
+  }
+
+  /**
    * The eye that opens a row's preview — nothing at all when there is none to open.
    *
    * Deliberately **not** the manager's arrangement, where an empty same-width `span` sits on every
@@ -207,7 +617,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
    * a focused button answers Enter and Space with the same click that pins the card, so the popup
    * needs no equivalent of the manager's separate `p` binding.
    */
-  function eye(item: ItemSummary): HTMLElement[] {
+  function eye(item: BookmarkRow): HTMLElement[] {
     if (!item.hasPreview) return [];
     const button = h(
       'button',
@@ -233,7 +643,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
 
   /* ---------------------------------------------------------------- actions */
 
-  async function openItem(item: ItemSummary): Promise<void> {
+  async function openItem(item: BookmarkRow): Promise<void> {
     const response = await send({ type: 'OPEN_ITEM', id: item.id });
     if (response.type === 'ERROR') {
       showNotice(deps.errorText(response.code), 'danger');
@@ -250,13 +660,36 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     window.close();
   }
 
+  /**
+   * Save the tab behind the popup — into the folder on screen when the Folders tab is showing one.
+   *
+   * The notice names the folder, because a bookmark that went somewhere other than the top level is
+   * one the user has to be able to find again. A folder that went away while the popup was open (a
+   * sync, the manager in another window) fails the add instead of quietly saving it somewhere else,
+   * and the list goes back to wherever is still there.
+   */
   async function addCurrentPage(): Promise<void> {
     addButton.disabled = true;
     showNotice(null);
-    const response = await send({ type: 'ADD_ACTIVE_TAB' });
+    const target = view === 'folders' ? (folderPath.at(-1) ?? null) : null;
+    const response = await send({
+      type: 'ADD_ACTIVE_TAB',
+      ...(target === null ? {} : { parentId: target.id }),
+    });
     addButton.disabled = false;
 
     if (response.type === 'ERROR') {
+      const gone = response.code === 'ITEM_NOT_FOUND' || response.code === 'INVALID_MUTATION';
+      if (target !== null && gone) {
+        showNotice(msg('popupFolderGone', [target.title]), 'danger');
+        // Forget the folder rather than re-ask for it by id: with a search in the filter, `reload`
+        // would otherwise go straight to the results and leave the breadcrumbs — and the next add —
+        // pointing at the folder that has just been reported gone. Asked for afresh, the worker
+        // answers with wherever is still there.
+        folderId = null;
+        await reload();
+        return;
+      }
       showNotice(deps.errorText(response.code), 'danger');
       return;
     }
@@ -264,7 +697,11 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
       showAlreadySaved(response.item);
       return;
     }
-    showNotice(msg('vaultAdded', [response.item.title]));
+    showNotice(
+      target === null
+        ? msg('vaultAdded', [response.item.title])
+        : msg('vaultAddedTo', [response.item.title, target.title]),
+    );
     filter.value = '';
     await reload();
     if (response.offerThumbnails === true) await offerThumbnails();
@@ -372,7 +809,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     await deps.patchSettings({ thumbnailsOffered: true, localThumbnails: accepted });
   }
 
-  async function deleteItem(item: ItemSummary): Promise<void> {
+  async function deleteItem(item: BookmarkRow): Promise<void> {
     // The same question, in the same words, as the manager's delete. A "×" beside every row is a
     // target the pointer finds by accident on its way to the row itself, and the undo toast below
     // only helps someone who was looking at the popup when it happened.
@@ -393,7 +830,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     showUndoToast(item);
   }
 
-  function showUndoToast(item: ItemSummary): void {
+  function showUndoToast(item: BookmarkRow): void {
     const toast = h(
       'div',
       // The window the undo is open for is drawn rather than described: `--vm-undo-ms` drives the
@@ -434,6 +871,55 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     }, FILTER_DEBOUNCE_MS);
   });
 
+  /*
+   * Backspace in an empty filter goes up a folder, the way it does in a file dialog. Not on a held
+   * key: someone holding Backspace to clear a long search would otherwise keep going, up through
+   * every folder above them, once the text ran out.
+   */
+  filter.addEventListener('keydown', (event: KeyboardEvent) => {
+    if (event.key !== 'Backspace' || event.repeat || filter.value !== '') return;
+    if (view !== 'folders' || folderPath.length === 0) return;
+    event.preventDefault();
+    void goUp('stay');
+  });
+
+  // Alt+← goes up from anywhere on the screen — the browser's own "back", which a popup has no use
+  // for. The keyboard follows only if it was on the rows being replaced.
+  //
+  // Not from a filter with text in it: on macOS Option+← is "back one word" in every text field,
+  // and taking it over would empty the search being edited.
+  screen.addEventListener('keydown', (event: KeyboardEvent) => {
+    if (!event.altKey || event.key !== 'ArrowLeft') return;
+    if (view !== 'folders' || folderPath.length === 0) return;
+    if (event.target === filter && filter.value !== '') return;
+    event.preventDefault();
+    const active = document.activeElement;
+    const onRows = active !== null && (listBox.contains(active) || crumbsBox.contains(active));
+    void goUp(onRows ? 'row' : 'stay');
+  });
+
+  // The arrows move between the two tabs and switch as they go (WAI-ARIA tabs, automatic
+  // activation: drawing a list is cheap, so there is no reason to make the keyboard press Enter as
+  // well).
+  // Unmodified keys only — Alt+← belongs to "up a folder" below, and must reach it unchanged.
+  tabList.addEventListener('keydown', (event: KeyboardEvent) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const next: PopupView | null =
+      event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+        ? view === 'recent'
+          ? 'folders'
+          : 'recent'
+        : event.key === 'Home'
+          ? 'recent'
+          : event.key === 'End'
+            ? 'folders'
+            : null;
+    if (next === null) return;
+    event.preventDefault();
+    void switchView(next, true);
+  });
+
+  paintTabs();
   void reload();
   void announceIfSaved();
 
@@ -451,7 +937,8 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     h('h2', { class: 'vm-visually-hidden' }, msg('unlockedHeading')),
     notice,
     h('div', { class: 'vm-field vm-field--filter' }, filter),
-    listBox,
+    tabList,
+    panel,
     summary,
     toastBox,
     footer(deps),

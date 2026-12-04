@@ -12,6 +12,17 @@ below.
 
 ## [Unreleased]
 
+### Added
+
+- **Folders in the toolbar menu.** The menu now has two tabs: **Recent**, the list it always showed,
+  and **Folders**, which walks your folders one at a time, with a path above the list and a way back
+  up. "Add this page" saves into the folder you are looking at, and says so. The menu opens on the
+  tab you used last, and in the folder you were in until the vault locks. Rename, move and delete
+  folders in the manager, as before.
+- **The toolbar menu's search marks what it found, and says where it is.** Matching words are
+  highlighted in the titles, as in the manager, and a bookmark that is in a folder shows the folder
+  after its address — the search covers the whole vault from either tab.
+
 ### Security
 
 - **Locking is not undone by anything that happens while the lock is still running.** A lock

@@ -197,6 +197,24 @@ describe('parseRequest', () => {
     }
   });
 
+  it('takes an optional folder on BROWSE_FOLDER and ADD_ACTIVE_TAB, and never an empty one', () => {
+    // Absent means something on both — "where I was", "the top level" — and an empty id neither.
+    expect(parseRequest({ type: 'BROWSE_FOLDER' })).toEqual({ type: 'BROWSE_FOLDER' });
+    expect(parseRequest({ type: 'BROWSE_FOLDER', folderId: 'f' })).toEqual({
+      type: 'BROWSE_FOLDER',
+      folderId: 'f',
+    });
+    expect(parseRequest({ type: 'ADD_ACTIVE_TAB', parentId: 'f' })).toEqual({
+      type: 'ADD_ACTIVE_TAB',
+      parentId: 'f',
+    });
+    for (const bad of ['', 7, null, ['f']]) {
+      const label = JSON.stringify(bad);
+      expect(parseRequest({ type: 'BROWSE_FOLDER', folderId: bad }), label).toBeNull();
+      expect(parseRequest({ type: 'ADD_ACTIVE_TAB', parentId: bad }), label).toBeNull();
+    }
+  });
+
   it('requires a non-empty id list on every bulk request', () => {
     for (const type of ['DELETE_ITEMS', 'RESTORE_ITEMS', 'TAG_ITEMS', 'MOVE_ITEMS'] as const) {
       const extra = type === 'MOVE_ITEMS' ? { parentId: 'root' } : {};
@@ -428,6 +446,14 @@ describe('parseSettingsPatch', () => {
     // Non-numbers are still a bug in the caller, not a gesture, and are refused with the patch.
     expect(parseSettingsPatch({ detailWidth: '400' })).toBeNull();
     expect(parseSettingsPatch({ sidebarWidth: Number.NaN })).toBeNull();
+  });
+
+  it("takes the quick menu's tab by name only", () => {
+    expect(parseSettingsPatch({ popupView: 'folders' })).toEqual({ popupView: 'folders' });
+    expect(parseSettingsPatch({ popupView: 'recent' })).toEqual({ popupView: 'recent' });
+    for (const bad of ['tree', '', 1, true]) {
+      expect(parseSettingsPatch({ popupView: bad }), JSON.stringify(bad)).toBeNull();
+    }
   });
 
   it('takes a toolbar icon by name and nothing else', () => {

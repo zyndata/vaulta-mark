@@ -248,7 +248,26 @@ describe('lock — INV-7', () => {
       await locking;
       expect(mock.storage.session.snapshot()).toEqual({});
     }, 30_000);
+
+    it("does not remember the quick menu's folder", async () => {
+      await session.rememberPopupFolder('a-folder', session.currentLockGeneration());
+      expect(mock.storage.session.snapshot()).not.toHaveProperty(session.POPUP_FOLDER_KEY);
+    }, 30_000);
   });
+
+  it("does not remember the quick menu's folder for a vault that locked after it was read", async () => {
+    await session.unlock(PASSWORD);
+    const generation = session.currentLockGeneration();
+    await session.rememberPopupFolder('before', generation);
+    expect(await session.popupFolder()).toBe('before');
+
+    // The lock's `clear()` takes the folder with everything else; a write that was already on its
+    // way, under the generation it read before the lock, must not put it back.
+    await session.lock();
+    expect(mock.storage.session.snapshot()).toEqual({});
+    await session.rememberPopupFolder('after', generation);
+    expect(mock.storage.session.snapshot()).toEqual({});
+  }, 30_000);
 
   it('is not undone by a touch that was already in flight', async () => {
     await session.unlock(PASSWORD);
@@ -484,6 +503,7 @@ describe('settings', () => {
     await session.updateSettings({ idleTimeoutMinutes: 1 });
     expect(mock.storage.session.snapshot()).toEqual({});
   });
+
 });
 
 describe('housekeep', () => {

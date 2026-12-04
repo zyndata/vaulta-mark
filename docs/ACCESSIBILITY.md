@@ -52,8 +52,18 @@ sense.
 
 ### 2.2 The popup
 
-The popup is a single tab ring, top to bottom: the filter, each row, the row's delete button, then
-the three footer buttons. **Escape** closes it, as it does any Chrome popup.
+The popup is a single tab ring, top to bottom: the filter, the selected tab, the folder path when
+there is one, each row, the row's delete button, then the three footer buttons. **Escape** closes
+it, as it does any Chrome popup.
+
+- The two tabs — **Recent** and **Folders** — are one tab stop. **←** and **→** (or **Home** and
+  **End**) switch between them as they move.
+- On **Folders**, **Enter** on a folder goes into it and puts the keyboard on its first row.
+  **Alt+←** goes back up from anywhere in the popup, onto the folder you left; **Backspace** in the
+  empty filter goes up too and leaves you in the filter. A folder row is announced with its count —
+  "Recipes, 9 bookmarks" — and the path above the list is a navigation landmark, "Folder path".
+- A search covers the whole vault from either tab. A result in a folder is read with it, after the
+  address: "in folder Work › Projects".
 
 - **Tab** to the filter and type. The list narrows as you type; the count below it is a live region,
   so a screen reader hears how many matched without moving.

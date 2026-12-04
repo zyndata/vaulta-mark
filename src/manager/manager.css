@@ -557,13 +557,6 @@ body.vm-manager {
   white-space: nowrap;
 }
 
-.vm-row mark {
-  padding: 0 1px;
-  border-radius: 2px;
-  background: var(--vm-warning);
-  color: var(--vm-bg);
-}
-
 .vm-row-tags {
   display: flex;
   flex: none;

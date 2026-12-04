@@ -23,6 +23,7 @@ import {
   SIDEBAR_WIDTH,
   VAULT_MAGIC,
   clampPaneWidth,
+  isPopupView,
   isSortKey,
   isToolbarIconId,
   normalizeToolbarTitle,
@@ -508,6 +509,7 @@ export async function readSettings(): Promise<VaultSettings> {
         : DEFAULT_SETTINGS.toolbarTitle,
     sidebarWidth: paneWidth(stored.sidebarWidth, SIDEBAR_WIDTH),
     detailWidth: paneWidth(stored.detailWidth, DETAIL_WIDTH),
+    popupView: isPopupView(stored.popupView) ? stored.popupView : DEFAULT_SETTINGS.popupView,
   };
 }
 

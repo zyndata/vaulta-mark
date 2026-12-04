@@ -231,6 +231,68 @@
       }
     }
   },
+  "vaultAddedTo": {
+    "message": "Saved “$TITLE$” to “$FOLDER$”.",
+    "description": "Confirmation after the current page was added to the folder the popup's Folders tab is showing.",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Example Domain"
+      },
+      "folder": {
+        "content": "$2",
+        "example": "Recipes"
+      }
+    }
+  },
+  "popupTabsLabel": {
+    "message": "Bookmark lists",
+    "description": "Accessible name of the pair of tabs (Recent / Folders) on the unlocked popup."
+  },
+  "popupTabRecent": {
+    "message": "Recent",
+    "description": "Popup tab listing every bookmark, newest first."
+  },
+  "popupTabFolders": {
+    "message": "Folders",
+    "description": "Popup tab for walking the folder tree one folder at a time."
+  },
+  "popupFolderPath": {
+    "message": "Folder path",
+    "description": "Accessible name of the breadcrumb bar above the popup's folder list."
+  },
+  "popupFolderUp": {
+    "message": "Up one folder",
+    "description": "Accessible name and tooltip of the back-arrow button in the popup's breadcrumb bar."
+  },
+  "popupFolderEmpty": {
+    "message": "This folder is empty. “Add this page” saves the tab you are on right here.",
+    "description": "Shown instead of the list when the folder open in the popup's Folders tab has nothing in it."
+  },
+  "popupAddInto": {
+    "message": "Saves the tab you are on to “$FOLDER$”.",
+    "description": "Tooltip of “Add this page” while the Folders tab shows a folder, saying where the page will go.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Recipes"
+      }
+    }
+  },
+  "popupInFolder": {
+    "message": "in folder",
+    "description": "Read by screen readers before a bookmark's folder path on a popup row; not shown on screen. Followed by the path, e.g. “in folder Work › Projects”."
+  },
+  "popupFolderGone": {
+    "message": "“$FOLDER$” is no longer in the vault, so nothing was saved.",
+    "description": "Shown when “Add this page” targeted a folder that was deleted (here or on another device) while the popup was open.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Recipes"
+      }
+    }
+  },
   "vaultAlreadySaved": {
     "message": "This page is already in your vault.",
     "description": "Shown when adding a page whose address is already vaulted."

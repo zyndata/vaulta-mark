@@ -143,7 +143,7 @@ export async function handleRequest(request: Request): Promise<Response> {
         // The offer is read *before* the add, because a successful capture would be the thing that
         // makes it stop applying — and the popup asks about the next page, not this one.
         const offer = await items.thumbnailOffer();
-        const result = await items.addActiveTab();
+        const result = await items.addActiveTab(request.parentId);
         return {
           type: 'ADDED',
           status: result.status,
@@ -170,7 +170,7 @@ export async function handleRequest(request: Request): Promise<Response> {
           ...(request.query === undefined ? {} : { query: request.query }),
           ...(request.limit === undefined ? {} : { limit: request.limit }),
         });
-        return { type: 'ITEMS', items: result.items, total: result.total };
+        return { type: 'ITEMS', items: result.items, total: result.total, terms: result.terms };
       }
       case 'OPEN_ITEM':
         return {
@@ -201,6 +201,8 @@ export async function handleRequest(request: Request): Promise<Response> {
           ...(request.sort === undefined ? {} : { sort: request.sort }),
           ...(request.untagged === undefined ? {} : { untagged: request.untagged }),
         });
+      case 'BROWSE_FOLDER':
+        return await organize.browse(request.folderId);
       case 'LIST_DUPLICATES':
         return await organize.duplicates();
       case 'GET_ITEM':

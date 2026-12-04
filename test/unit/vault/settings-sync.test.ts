@@ -36,6 +36,8 @@ describe('what travels', () => {
     expect(keys).not.toContain('sidebarWidth');
     expect(keys).not.toContain('detailWidth');
     expect(keys).not.toContain('providerId');
+    // Which list the quick menu opens on is a habit of one browser, like the column widths.
+    expect(keys).not.toContain('popupView');
     expect(keys).toContain('theme');
     expect(keys).toContain('idleTimeoutMinutes');
   });

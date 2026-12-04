@@ -234,6 +234,23 @@ describe('settings', () => {
     expect((await readSettings()).sidebarWidth).toBe(SIDEBAR_WIDTH.initial);
   });
 
+  it("reads the quick menu's tab back, and anything else as the Recent list", async () => {
+    await mock.storage.local.set({
+      [LOCAL_KEYS.settings]: { ...DEFAULT_SETTINGS, popupView: 'folders' },
+    });
+    expect((await readSettings()).popupView).toBe('folders');
+    // A profile written before the tab existed has no field at all.
+    const older = Object.fromEntries(
+      Object.entries(DEFAULT_SETTINGS).filter(([key]) => key !== 'popupView'),
+    );
+    await mock.storage.local.set({ [LOCAL_KEYS.settings]: older });
+    expect((await readSettings()).popupView).toBe('recent');
+    await mock.storage.local.set({
+      [LOCAL_KEYS.settings]: { ...DEFAULT_SETTINGS, popupView: 'tree' },
+    });
+    expect((await readSettings()).popupView).toBe('recent');
+  });
+
   it('holds no vault content', async () => {
     await writeSettings(DEFAULT_SETTINGS);
     const stored = JSON.stringify(mock.storage.local.snapshot()[LOCAL_KEYS.settings]);

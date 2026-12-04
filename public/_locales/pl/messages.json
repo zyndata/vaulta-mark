@@ -182,6 +182,58 @@
       }
     }
   },
+  "vaultAddedTo": {
+    "message": "Zapisano „$TITLE$” w folderze „$FOLDER$”.",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Example Domain"
+      },
+      "folder": {
+        "content": "$2",
+        "example": "Recipes"
+      }
+    }
+  },
+  "popupTabsLabel": {
+    "message": "Listy zakładek"
+  },
+  "popupTabRecent": {
+    "message": "Ostatnie"
+  },
+  "popupTabFolders": {
+    "message": "Foldery"
+  },
+  "popupFolderPath": {
+    "message": "Ścieżka folderu"
+  },
+  "popupFolderUp": {
+    "message": "Folder wyżej"
+  },
+  "popupFolderEmpty": {
+    "message": "Ten folder jest pusty. „Dodaj tę stronę” zapisze tutaj kartę, na której jesteś."
+  },
+  "popupAddInto": {
+    "message": "Zapisuje kartę, na której jesteś, w folderze „$FOLDER$”.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Recipes"
+      }
+    }
+  },
+  "popupInFolder": {
+    "message": "w folderze"
+  },
+  "popupFolderGone": {
+    "message": "Folderu „$FOLDER$” nie ma już w sejfie, więc nic nie zostało zapisane.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Recipes"
+      }
+    }
+  },
   "vaultAlreadySaved": {
     "message": "Ta strona już jest w Twoim sejfie."
   },

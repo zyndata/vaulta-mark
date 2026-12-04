@@ -21,7 +21,7 @@
 
 import { h, msg } from '../ui/dom.js';
 import { displayHost, faviconImage } from '../ui/favicon.js';
-import { matchRanges } from '../vault/search.js';
+import { highlight } from '../ui/highlight.js';
 import { VirtualList } from '../ui/virtual-list.js';
 import { reorderZone, startItemDrag, type DropPlacement } from './dnd.js';
 import type { ListRow } from '../shared/messages.js';
@@ -329,22 +329,6 @@ export class BookmarkList {
     });
     return eye;
   }
-}
-
-/** Wrap every match in `<mark>`, leaving the rest of the string as text nodes. */
-export function highlight(text: string, terms: readonly string[]): (Node | string)[] {
-  const ranges = matchRanges(text, terms);
-  if (ranges.length === 0) return [text];
-
-  const out: (Node | string)[] = [];
-  let at = 0;
-  for (const range of ranges) {
-    if (range.start > at) out.push(text.slice(at, range.start));
-    out.push(h('mark', null, text.slice(range.start, range.end)));
-    at = range.end;
-  }
-  if (at < text.length) out.push(text.slice(at));
-  return out;
 }
 
 /**

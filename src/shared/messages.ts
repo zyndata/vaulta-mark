@@ -27,6 +27,7 @@ import {
   DETAIL_WIDTH,
   SIDEBAR_WIDTH,
   clampPaneWidth,
+  isPopupView,
   isToolbarIconId,
   normalizeToolbarTitle,
   type VaultSettings,
@@ -80,6 +81,11 @@ export interface SetSettingsRequest {
  */
 export interface AddActiveTabRequest {
   readonly type: 'ADD_ACTIVE_TAB';
+  /**
+   * The folder to save into — the one the quick menu's folder view is showing (ARCHITECTURE §19).
+   * Absent means the top level, which is where every other entry point saves.
+   */
+  readonly parentId?: string;
 }
 
 /** Vault a URL the user pointed at — the "Add link to VaultaMark" context-menu entry. */
@@ -143,6 +149,22 @@ export interface ListViewRequest {
   readonly sort?: SortKey;
   /** Only bookmarks carrying no tags. The sidebar's one built-in filter that needs the vault. */
   readonly untagged?: boolean;
+}
+
+/**
+ * One folder's contents, for the quick menu's folder view (ARCHITECTURE §19).
+ *
+ * A `LIST_VIEW` with two differences that are the reason it is a message of its own: the worker
+ * remembers which folder was shown until the vault locks, so the next popup opens where this one
+ * was left, and an absent `folderId` means "that one" rather than the top level. A folder that has
+ * gone in the meantime — deleted here, or by a sync — is answered with the top level, not an error:
+ * the popup asked for a place to look, and the top level is always one.
+ *
+ * Sorted by the manager's own sort order, read in the worker, so the two lists agree.
+ */
+export interface BrowseFolderRequest {
+  readonly type: 'BROWSE_FOLDER';
+  readonly folderId?: string;
 }
 
 /** One item in full, for the detail pane. The only message that carries a note. */
@@ -619,6 +641,7 @@ export type Request =
   | LookupActiveTabRequest
   | GetTreeRequest
   | ListViewRequest
+  | BrowseFolderRequest
   | ListDuplicatesRequest
   | GetItemRequest
   | CreateFolderRequest
@@ -748,6 +771,14 @@ export interface ItemSummary {
    * same source as {@link ListRow.hasPreview}.
    */
   readonly hasPreview: boolean;
+  /**
+   * The folders the bookmark is in, outermost first, by title. Absent at the top level.
+   *
+   * Only `LIST_ITEMS` sets it: the quick menu prints it beside the address, so a search across the
+   * whole vault says where each result lives (ARCHITECTURE §19). Titles rather than crumbs because
+   * nothing on that line is a link — going to the folder is what the Folders tab is for.
+   */
+  readonly folder?: readonly string[];
 }
 
 export interface AddedResponse {
@@ -841,6 +872,11 @@ export interface ItemsResponse {
   readonly items: readonly ItemSummary[];
   /** How many matched before `limit` was applied, so the list can say "showing 20 of 143". */
   readonly total: number;
+  /**
+   * The folded free-text terms the query came down to, for marking them in the titles — the same
+   * field, from the same parser, as {@link ViewResponse.terms}. Empty when nothing was searched for.
+   */
+  readonly terms: readonly string[];
 }
 
 export interface OpenedResponse {
@@ -1347,6 +1383,7 @@ export interface ResponseMap {
   readonly LOOKUP_ACTIVE_TAB: ActiveTabResponse;
   readonly GET_TREE: TreeResponse;
   readonly LIST_VIEW: ViewResponse;
+  readonly BROWSE_FOLDER: ViewResponse;
   readonly LIST_DUPLICATES: DuplicatesResponse;
   readonly GET_ITEM: ItemResponse;
   readonly CREATE_FOLDER: CreatedResponse;
@@ -1512,7 +1549,11 @@ export function parseRequest(raw: unknown): Request | null {
       const settings = parseSettingsPatch(raw['settings']);
       return settings === null ? null : { type, settings };
     }
-    case 'ADD_ACTIVE_TAB':
+    case 'ADD_ACTIVE_TAB': {
+      const parentId = raw['parentId'];
+      if (parentId === undefined) return { type };
+      return isNonEmptyString(parentId) ? { type, parentId } : null;
+    }
     case 'LOOKUP_ACTIVE_TAB':
       return { type };
     case 'GET_ICON':
@@ -1659,6 +1700,11 @@ export function parseRequest(raw: unknown): Request | null {
         ...(sort === undefined ? {} : { sort }),
         ...(untagged === undefined ? {} : { untagged }),
       };
+    }
+    case 'BROWSE_FOLDER': {
+      const folderId = raw['folderId'];
+      if (folderId === undefined) return { type };
+      return isNonEmptyString(folderId) ? { type, folderId } : null;
     }
     case 'GET_ITEM':
     case 'GET_THUMB':
@@ -1921,6 +1967,12 @@ export function parseSettingsPatch(raw: unknown): SettingsPatch | null {
   if (detailWidth !== undefined) {
     if (typeof detailWidth !== 'number' || !Number.isFinite(detailWidth)) return null;
     patch.detailWidth = clampPaneWidth(detailWidth, DETAIL_WIDTH);
+  }
+
+  const popupView = raw['popupView'];
+  if (popupView !== undefined) {
+    if (!isPopupView(popupView)) return null;
+    patch.popupView = popupView;
   }
 
   return patch;

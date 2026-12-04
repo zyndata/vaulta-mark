@@ -224,6 +224,20 @@ export function isSortKey(value: unknown): value is SortKey {
 }
 
 /**
+ * The quick menu's two lists (ARCHITECTURE §19): newest first, or the folder tree.
+ *
+ * `recent` is the default because it is the list the popup always showed, and someone who keeps no
+ * folders should not meet a tab with nothing in it.
+ */
+export const POPUP_VIEWS = ['recent', 'folders'] as const;
+
+export type PopupView = (typeof POPUP_VIEWS)[number];
+
+export function isPopupView(value: unknown): value is PopupView {
+  return typeof value === 'string' && (POPUP_VIEWS as readonly string[]).includes(value);
+}
+
+/**
  * The toolbar button's picture (PLAN §9 Phase 14, §16).
  *
  * `default` is the mark the extension ships with — a bookmark ribbon with a keyhole through it,
@@ -343,6 +357,14 @@ export interface VaultSettings {
    */
   readonly sidebarWidth: number;
   readonly detailWidth: number;
+  /**
+   * Which of the quick menu's two lists it opens on (ARCHITECTURE §19).
+   *
+   * A habit rather than a place, so it outlives a lock where the folder being looked at does not —
+   * that one is in `storage.session`. Per device, like the column widths: it describes how somebody
+   * uses this browser, not how the vault behaves.
+   */
+  readonly popupView: PopupView;
 }
 
 /** Bounds and starting width for a resizable manager column, in CSS pixels. */
@@ -416,6 +438,7 @@ export const DEFAULT_SETTINGS: VaultSettings = {
   toolbarTitle: '',
   sidebarWidth: SIDEBAR_WIDTH.initial,
   detailWidth: DETAIL_WIDTH.initial,
+  popupView: 'recent',
 };
 
 /**

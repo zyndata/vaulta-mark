@@ -24,9 +24,10 @@ import {
 } from '../shared/messages.js';
 import { scheduleSync } from '../sync/engine.js';
 import { ItemNotFoundError, VaultLockedError } from '../vault/errors.js';
-import type { Mutation } from '../vault/model.js';
+import { pathOf, type Mutation } from '../vault/model.js';
+import { parseQuery } from '../vault/search.js';
 import { sortItems } from '../vault/sort.js';
-import { isBookmark, isDeleted, type Bookmark } from '../vault/types.js';
+import { ROOT_ID, isBookmark, isDeleted, type Bookmark, type ItemMap } from '../vault/types.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { runUploads, type Upload } from '../thumbs/store.js';
 import {
@@ -67,6 +68,7 @@ export interface ListOptions {
 export interface ListResult {
   readonly items: readonly ItemSummary[];
   readonly total: number;
+  readonly terms: readonly string[];
 }
 
 export interface OpenOptions {
@@ -97,11 +99,19 @@ export interface OpenOptions {
  * pushes. That is deliberate for now — a push left running after the answer is a push an MV3
  * teardown can cut off, and nothing pushes an icon again later — and it is the next thing to move
  * if a slow Drive makes the button feel stuck.
+ *
+ * `parentId` comes from the quick menu's folder view and from nowhere else (ARCHITECTURE §19): the
+ * shortcut and the context menu have no folder in front of them, so they save at the top level. A
+ * folder that has gone since the popup drew it fails the add rather than redirecting it — a bookmark
+ * saved somewhere other than where the user pointed is one they will not find.
  */
-export async function addActiveTab(): Promise<AddResult> {
+export async function addActiveTab(parentId?: string): Promise<AddResult> {
   const repo = await requireVault();
   const tab = await activeTab();
-  const result = await addUrlTo(repo, tab, await addOptions());
+  const result = await addUrlTo(repo, tab, {
+    ...(await addOptions()),
+    ...(parentId === undefined ? {} : { parentId }),
+  });
   if (result.status !== 'added') {
     await announce(result);
     return result;
@@ -218,7 +228,11 @@ async function announce(result: AddResult): Promise<void> {
  *
  * Newest first when there is no query, by relevance when there is — a search whose best match is
  * third because it happens to be older is a search that failed. Folders are excluded either way:
- * the popup lists bookmarks, and folders arrive with the manager in Phase 6.
+ * this is the quick menu's *Recent* list and its search, and a folder is browsed in the Folders tab
+ * (`BROWSE_FOLDER`), not found by name here.
+ *
+ * Each row carries the titles of the folders it is in, because a search covers the whole vault and
+ * a result with no "where" is one the user has to open the manager to place (ARCHITECTURE §19).
  */
 export async function list(options: ListOptions = {}): Promise<ListResult> {
   const repo = await requireVault();
@@ -231,16 +245,46 @@ export async function list(options: ListOptions = {}): Promise<ListResult> {
   // millisecond — a bulk add, or a fast pair of clicks — tie on the timestamp, and a comparator
   // that returns 0 for them leaves their order to `Array.prototype.sort`. The shared comparators
   // fall back to title and then id, so the same vault always lists the same way round.
+  const parsed = query === '' ? null : parseQuery(query);
   const matches: Bookmark[] =
-    query === ''
+    parsed === null
       ? sortItems(repo.getAll().filter(isBookmark), 'added').filter(isBookmark)
       : repo
-          .search(query)
+          .search(parsed)
           .map((hit) => hit.item)
           .filter(isBookmark);
 
   const limited = options.limit === undefined ? matches : matches.slice(0, options.limit);
-  return { items: limited.map(summarize), total: matches.length };
+  const folderOf = folderTitles(repo.items());
+  return {
+    items: limited.map((item) => {
+      const folder = folderOf(item.parentId);
+      return folder === null ? summarize(item) : { ...summarize(item), folder };
+    }),
+    total: matches.length,
+    terms: parsed?.terms ?? [],
+  };
+}
+
+/**
+ * The titles of the folders above a bookmark, worked out once per folder.
+ *
+ * The list is unbounded and most of a vault sits in a handful of folders, so a walk per *row* would
+ * repeat the same few walks thousands of times; a walk per *folder* is as many as there are folders
+ * the rows are in. Null at the top level, and for a parent that is not in the map — a row the merge
+ * has not re-homed yet is a row with nothing to say about where it is, not a reason to fail the list.
+ */
+function folderTitles(items: ItemMap): (parentId: string) => readonly string[] | null {
+  const cache = new Map<string, readonly string[] | null>();
+  return (parentId) => {
+    if (parentId === ROOT_ID) return null;
+    let titles = cache.get(parentId);
+    if (titles === undefined) {
+      titles = items.has(parentId) ? pathOf(items, parentId).map((folder) => folder.title) : null;
+      cache.set(parentId, titles);
+    }
+    return titles;
+  };
 }
 
 /* ------------------------------------------------------------------ opening */

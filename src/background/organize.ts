@@ -113,6 +113,33 @@ export async function tree(): Promise<TreeResponse> {
 }
 
 /**
+ * One folder of the quick menu's folder view, and remember it until the vault locks (ARCHITECTURE
+ * §19).
+ *
+ * `folderId` absent means the folder this session last showed. Whichever was asked for, a folder
+ * that is not a live folder any more — deleted in the manager, or by a sync, since the popup drew
+ * it — is answered with the top level: the popup asked for somewhere to look, and an error would
+ * leave it nowhere. The breadcrumbs say which folder the answer is about, so the popup never has to
+ * guess.
+ *
+ * Sorted the way the manager is, folders first, by the setting rather than by anything the popup
+ * says: the quick menu has no sort control, and two lists of the same folder in two orders would
+ * read as two different folders.
+ */
+export async function browse(folderId?: string): Promise<ViewResponse> {
+  const generation = session.currentLockGeneration();
+  const repo = await requireVault();
+  const wanted = folderId ?? (await session.popupFolder()) ?? ROOT_ID;
+  const item = wanted === ROOT_ID ? undefined : repo.getItem(wanted);
+  const shown = item !== undefined && isFolder(item) && !isDeleted(item) ? item.id : ROOT_ID;
+
+  const { sortBy } = await session.settings();
+  const view = await listView({ folderId: shown, sort: sortBy });
+  await session.rememberPopupFolder(shown, generation);
+  return view;
+}
+
+/**
  * The main list: a folder's contents, a search, or the untagged filter.
  *
  * A search with free-text terms comes back ranked; anything else comes back in the requested sort

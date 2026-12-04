@@ -168,7 +168,13 @@ body.vm-popup {
   list-style: none;
 }
 
+/* `position: relative` makes the row the containing block of anything absolutely placed inside it
+   — the visually hidden "in folder" before a bookmark's path, above all. Without it that 1 px span
+   is placed against `.vm-vault`, outside the scrolling list, at its row's *unscrolled* position;
+   forty rows down, that is far below the popup, and `#vm-root` grew a scrollbar of its own and
+   carried the filter and the footer away with the wheel. */
 .vm-row {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 0.25rem;
@@ -251,6 +257,174 @@ body.vm-popup {
 
 .vm-row-delete:hover {
   color: var(--vm-danger);
+}
+
+/* ------------------------------------------------------------------ the two tabs */
+
+/*
+ * Recent | Folders, as one segmented control under the filter (ARCHITECTURE §19).
+ *
+ * A track with the selected tab raised out of it rather than two underlined labels: the popup has no
+ * room for a tab strip's own row of whitespace, and the control has to read as "which list" at the
+ * size of the filter beside it.
+ */
+.vm-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 0 0 0.5rem;
+  padding: 2px;
+  border: 1px solid var(--vm-border);
+  border-radius: var(--vm-radius);
+  background: var(--vm-surface);
+}
+
+.vm-tab {
+  flex: 1 1 0;
+  padding: 0.15rem 0.5rem;
+  border: 0;
+  border-radius: calc(var(--vm-radius) - 2px);
+  background: none;
+  color: var(--vm-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.vm-tab[aria-selected='true'] {
+  background: var(--vm-bg);
+  color: var(--vm-fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+/* The box the list used to be: it takes what the filter, the tabs and the footer leave, and the
+   list inside it scrolls exactly as before — same edges, so the scrollbar stays in the filter's
+   column (`test/e2e/focus-ring.spec.ts`). */
+.vm-tab-panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ------------------------------------------------------------------ breadcrumbs */
+
+/*
+ * One line, always. A path deeper than four folds its middle into "…" (vault.ts), every ancestor
+ * left shrinks and truncates on its own, and the folder being shown keeps up to half the line — it is
+ * the one crumb that answers "where am I". Each carries its full name as a tooltip.
+ */
+.vm-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  min-width: 0;
+  margin: 0 0 0.35rem;
+  font-size: 0.8125rem;
+}
+
+/* `display: flex` above beats the UA's `[hidden]`, so it has to be spelled out. */
+.vm-crumbs[hidden] {
+  display: none;
+}
+
+.vm-crumbs-up {
+  flex: none;
+  margin-right: 0.25rem;
+  padding: 0 0.45rem;
+  border: 1px solid var(--vm-border);
+  border-radius: var(--vm-radius);
+  background: var(--vm-bg);
+  color: var(--vm-fg);
+  font: inherit;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.vm-crumb {
+  flex: 0 1 auto;
+  min-width: 1.5rem;
+  padding: 0 0.15rem;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--vm-accent);
+  font: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+button.vm-crumb:hover {
+  text-decoration: underline;
+}
+
+.vm-crumb--here {
+  flex-shrink: 0;
+  max-width: 55%;
+  color: var(--vm-fg);
+  font-weight: 600;
+  cursor: default;
+}
+
+.vm-crumb-gap {
+  flex: none;
+  color: var(--vm-muted);
+  cursor: default;
+}
+
+.vm-crumb-sep {
+  flex: none;
+  color: var(--vm-muted);
+}
+
+/* ------------------------------------------------------------------ folder rows */
+
+.vm-row--folder .vm-row-text {
+  flex: 1 1 auto;
+}
+
+.vm-row-folder-icon {
+  flex: none;
+  width: 16px;
+  line-height: 1;
+  text-align: center;
+}
+
+/* The bookmarks in the folder's whole subtree, as a pill — the manager's tree says the same number. */
+.vm-row-count {
+  flex: none;
+  padding: 0 0.45rem;
+  border-radius: 99px;
+  background: var(--vm-surface);
+  color: var(--vm-muted);
+}
+
+.vm-row:hover .vm-row-count,
+.vm-row:focus-within .vm-row-count {
+  background: var(--vm-bg);
+}
+
+.vm-row-chevron {
+  flex: none;
+  color: var(--vm-muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+
+/* A rule between the folders and the bookmarks after them. On the `li` rather than as a separator
+   item of its own: a `ul` may hold list items and nothing else. */
+.vm-row--after-folders {
+  margin-top: 0.35rem;
+}
+
+.vm-row--after-folders::before {
+  position: absolute;
+  top: -0.2rem;
+  right: 0.4rem;
+  left: 0.4rem;
+  border-top: 1px solid var(--vm-border);
+  content: '';
 }
 
 .vm-empty {

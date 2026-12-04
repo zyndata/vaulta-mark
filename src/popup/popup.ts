@@ -55,6 +55,27 @@ let unlockedScreen: 'vault' | 'settings' = 'vault';
 /** Whether the stored-icon lookup is in place for this unlocked session (§10.1). */
 let iconsInstalled = false;
 
+/**
+ * The settings the vault screen on display was drawn from, or null when another screen is up — what
+ * a `SETTINGS_CHANGED` is compared with.
+ */
+let drawnSettings: VaultSettings | null = null;
+
+/**
+ * Whether a settings change is one the vault screen has already drawn.
+ *
+ * The quick menu's tab is remembered as a setting (`popupView`, ARCHITECTURE §19), so choosing one
+ * comes back as a `SETTINGS_CHANGED` like any other — and repainting the shell for it would throw away
+ * the filter being typed into and the undo toast, to draw the tab the screen had just switched to on
+ * its own. Every other field still repaints: a theme or a timeout changed in the manager is news.
+ */
+function onlyTabChanged(before: VaultSettings | null, after: VaultSettings): boolean {
+  if (before === null) return false;
+  return (Object.keys(after) as (keyof VaultSettings)[]).every(
+    (key) => key === 'popupView' || before[key] === after[key],
+  );
+}
+
 /* ------------------------------------------------------------------ shared pieces */
 
 function field(labelKey: string, input: HTMLElement): HTMLElement {
@@ -229,6 +250,7 @@ async function refresh(): Promise<void> {
   // in; anything left over from the screen before would be a button acting on a vault that is no
   // longer open.
   render(headerAction);
+  drawnSettings = null;
   if (response.type === 'ERROR') {
     render(
       root,
@@ -274,6 +296,7 @@ async function refresh(): Promise<void> {
       useStoredIcons(storedIconLookup());
       iconsInstalled = true;
     }
+    drawnSettings = response.settings;
     render(
       root,
       vaultScreen({
@@ -327,8 +350,13 @@ onBroadcast((message) => {
       }
       lastLockReason = message.reason;
       break;
-    case 'SESSION_UNLOCKED':
     case 'SETTINGS_CHANGED':
+      if (onlyTabChanged(drawnSettings, message.settings)) {
+        drawnSettings = message.settings;
+        return;
+      }
+      break;
+    case 'SESSION_UNLOCKED':
       break;
   }
   void refresh();

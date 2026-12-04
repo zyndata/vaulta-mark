@@ -538,6 +538,40 @@ export async function touch(): Promise<number | null> {
   return unlockedUntil;
 }
 
+/* ------------------------------------------------------------------ the quick menu's folder */
+
+/**
+ * `storage.session` key for the folder the quick menu last showed (ARCHITECTURE §19).
+ *
+ * In the session area, beside the key, because it is meant to last exactly as long as the key does:
+ * the lock's `clear()` takes it with everything else, so a locked vault keeps no trace of where
+ * anyone was looking. An id and never a title — nothing readable about the vault is in it.
+ */
+export const POPUP_FOLDER_KEY = 'vm.popupFolder';
+
+/** Which lock the caller is reading under, for {@link rememberPopupFolder}. */
+export function currentLockGeneration(): number {
+  return lockGeneration;
+}
+
+/** The folder the quick menu last showed in this unlocked session, if it showed one. */
+export async function popupFolder(): Promise<string | null> {
+  const raw = (await chrome.storage.session.get(POPUP_FOLDER_KEY))[POPUP_FOLDER_KEY];
+  return typeof raw === 'string' && raw !== '' ? raw : null;
+}
+
+/**
+ * Remember the folder the quick menu is showing — unless a lock began after `generation` was read.
+ *
+ * The same guard as every write of the record, checked in the write's own tick: the caller read the
+ * vault, sorted a folder and awaited the settings in between, and a write that landed after a lock's
+ * `clear()` would leave the session area holding something on a locked vault (INV-7).
+ */
+export async function rememberPopupFolder(folderId: string, generation: number): Promise<void> {
+  if (lockIntervened(generation)) return;
+  await chrome.storage.session.set({ [POPUP_FOLDER_KEY]: folderId });
+}
+
 /**
  * The auto-lock alarm fired. Lock if the deadline really has passed, otherwise re-arm.
  *
@@ -687,6 +721,7 @@ export async function updateSettings(patch: SettingsPatch): Promise<VaultSetting
     toolbarTitle: patch.toolbarTitle ?? current.toolbarTitle,
     sidebarWidth: patch.sidebarWidth ?? current.sidebarWidth,
     detailWidth: patch.detailWidth ?? current.detailWidth,
+    popupView: patch.popupView ?? current.popupView,
   };
   await writeSettings(next);
   applyIdleDetection(next);

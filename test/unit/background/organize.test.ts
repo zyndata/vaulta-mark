@@ -944,6 +944,7 @@ describe('a locked vault', () => {
     for (const request of [
       { type: 'GET_TREE' },
       { type: 'LIST_VIEW' },
+      { type: 'BROWSE_FOLDER' },
       { type: 'LIST_DUPLICATES' },
       { type: 'GET_ITEM', id },
       { type: 'CREATE_FOLDER', title: 'Work' },
@@ -964,6 +965,153 @@ describe('a locked vault', () => {
         code: 'VAULT_LOCKED',
       });
     }
+  });
+});
+
+/* ------------------------------------------------------------------ the quick menu's folders */
+
+/**
+ * The popup's Folders tab and what came with it (ARCHITECTURE §19): one folder at a time, the
+ * folder remembered until the vault locks, "Add this page" saving into it, and every row of the
+ * Recent list and of a search saying which folder it is in.
+ */
+describe("the quick menu's folders", () => {
+  interface Browsed {
+    items: Row[];
+    path: { id: string; title: string }[];
+  }
+
+  async function browse(folderId?: string): Promise<Browsed> {
+    const response = await send({
+      type: 'BROWSE_FOLDER',
+      ...(folderId === undefined ? {} : { folderId }),
+    });
+    expect(response['type'], JSON.stringify(response)).toBe('VIEW');
+    return response as unknown as Browsed;
+  }
+
+  function onTab(url: string, title: string): void {
+    mock.openTabs.splice(0, mock.openTabs.length, { id: 7, url, title, active: true });
+    // No page to read a preview from; the add must not depend on there being one.
+    mock.injectionFails = true;
+  }
+
+  it("starts at the top level, folders first, in the manager's own order", async () => {
+    await send({ type: 'SET_SETTINGS', settings: { sortBy: 'title' } });
+    await addBookmark('https://example.com/a', 'Alpha page');
+    await addFolder('Zulu');
+    await addFolder('Bravo');
+
+    const top = await browse();
+    expect(top.path).toEqual([]);
+    expect(top.items.map((row) => row.title)).toEqual(['Bravo', 'Zulu', 'Alpha page']);
+  });
+
+  it('remembers the folder across a worker restart, and forgets it at a lock', async () => {
+    const work = await addFolder('Work');
+    const projects = await addFolder('Projects', work);
+    expect((await browse(projects)).path.map((crumb) => crumb.title)).toEqual(['Work', 'Projects']);
+
+    // MV3 tore the worker down. `storage.session` outlives that, which is the point of keeping the
+    // folder there rather than in module scope.
+    await startWorker();
+    expect((await browse()).path.map((crumb) => crumb.id)).toEqual([work, projects]);
+
+    await send({ type: 'LOCK' });
+    expect(mock.storage.session.snapshot()).not.toHaveProperty('vm.popupFolder');
+    await send({ type: 'UNLOCK', password: PASSWORD });
+    expect((await browse()).path).toEqual([]);
+  }, 30_000);
+
+  it('does not remember a folder for a vault that locked while the folder was being listed', async () => {
+    const work = await addFolder('Work');
+
+    // Hold the listing at its last await — the idle alarm being re-armed by the touch — and lock in
+    // the gap. What stops the write today is the repository refusing to be read once locked, ahead
+    // of the generation check in `rememberPopupFolder`; this pins the outcome both of them protect,
+    // so a refactor that writes the folder earlier, or straight to `storage.session`, fails here.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const held = new Promise<void>((resolve) => (entered = resolve));
+    const alarms = chrome.alarms as unknown as {
+      create: (name: string, info: unknown) => Promise<void>;
+    };
+    const create = alarms.create.bind(alarms);
+    let armed = true;
+    alarms.create = async (name, info) => {
+      if (armed) {
+        armed = false;
+        entered();
+        await gate;
+      }
+      await create(name, info);
+    };
+
+    const browsing = mock.sendMessage({ type: 'BROWSE_FOLDER', folderId: work });
+    await held;
+    await send({ type: 'LOCK', panic: true });
+    release();
+    expect(await browsing).toEqual({ type: 'ERROR', code: 'VAULT_LOCKED' });
+    expect(mock.storage.session.snapshot()).not.toHaveProperty('vm.popupFolder');
+  });
+
+  it('answers with the top level when there is no such folder any more', async () => {
+    const work = await addFolder('Work');
+    await browse(work);
+    await send({ type: 'DELETE_FOLDER', id: work, mode: 'recursive' });
+
+    expect((await browse()).path, 'the remembered folder').toEqual([]);
+    expect((await browse(work)).path, 'asked for by id').toEqual([]);
+    const page = await addBookmark('https://example.com/p', 'A page');
+    expect((await browse(page)).path, 'a bookmark is not a place').toEqual([]);
+    expect((await browse('no-such-id')).path, 'an id nothing has').toEqual([]);
+  });
+
+  it('saves "Add this page" into the folder on screen', async () => {
+    const recipes = await addFolder('Recipes');
+    onTab('https://cooking.test/soup', 'Soup');
+
+    const added = await send({ type: 'ADD_ACTIVE_TAB', parentId: recipes });
+    expect(added['status']).toBe('added');
+    expect(await titles({ folderId: recipes })).toEqual(['Soup']);
+  });
+
+  it('fails the add rather than saving elsewhere when that folder has gone', async () => {
+    const gone = await addFolder('Gone');
+    await send({ type: 'DELETE_FOLDER', id: gone, mode: 'recursive' });
+    onTab('https://cooking.test/soup', 'Soup');
+
+    expect(await send({ type: 'ADD_ACTIVE_TAB', parentId: gone })).toEqual({
+      type: 'ERROR',
+      code: 'INVALID_MUTATION',
+    });
+    expect(await titles()).not.toContain('Soup');
+  });
+
+  it('says which folder each listed bookmark is in, and what a search searched for', async () => {
+    const work = await addFolder('Work');
+    const projects = await addFolder('Projects', work);
+    const deep = await addBookmark('https://intranet.test/plan', 'Quarterly planning');
+    await send({ type: 'MOVE_ITEMS', ids: [deep], parentId: projects });
+    await addBookmark('https://example.com/top', 'Top-level plan');
+
+    interface Listed {
+      title: string;
+      folder?: string[];
+    }
+    const all = await send({ type: 'LIST_ITEMS' });
+    const byTitle = new Map((all['items'] as Listed[]).map((row) => [row.title, row]));
+    expect(byTitle.get('Quarterly planning')?.folder).toEqual(['Work', 'Projects']);
+    expect(byTitle.get('Top-level plan')).not.toHaveProperty('folder');
+    expect(all['terms']).toEqual([]);
+
+    const found = await send({ type: 'LIST_ITEMS', query: 'Plan' });
+    expect(found['terms']).toEqual(['plan']);
+    expect((found['items'] as Listed[]).map((row) => row.title).sort()).toEqual([
+      'Quarterly planning',
+      'Top-level plan',
+    ]);
   });
 });
 

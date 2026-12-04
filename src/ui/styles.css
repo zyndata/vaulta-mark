@@ -130,6 +130,14 @@ body {
  * keeps that pixel from occupying a line of its own in a flex column. `white-space: nowrap` stops a
  * sentence wrapping inside a 1px box, which some engines then read a word at a time.
  */
+/* A search hit in a row's title (`ui/highlight.ts`), the same in the manager and the quick menu. */
+.vm-row mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--vm-warning);
+  color: var(--vm-bg);
+}
+
 .vm-visually-hidden {
   position: absolute;
   width: 1px;
