@@ -12,7 +12,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { AUTOLOCK_ALARM, NEVER_EXPIRES } from '../../../src/background/autolock.js';
 import { LOCAL_KEYS, readSettings } from '../../../src/storage/local.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
-import { ROOT_ID, isDeleted, TOMBSTONE_TTL_MS } from '../../../src/vault/types.js';
+import {
+  ROOT_ID,
+  isDeleted,
+  TOMBSTONE_TTL_MS,
+  type VaultHeader,
+} from '../../../src/vault/types.js';
 import {
   installChromeMock,
   uninstallChromeMock,
@@ -527,6 +532,38 @@ describe('settings', () => {
 
     await session.updateSettings({ lockOnBrowserBlur: false });
     expect(holder()).toBeNull();
+  }, 30_000);
+});
+
+describe('changePassword', () => {
+  const NEW_PASSWORD = 'an entirely different long passphrase';
+
+  /**
+   * A password change is a revision like any other, and other devices only hear of one through a
+   * push. Left for the next edit to carry, the synced copy goes on opening with the old password —
+   * which may be the very reason it was changed.
+   */
+  it('schedules a sync, so the synced copy takes the new wrapping without waiting for an edit', async () => {
+    await session.unlock(PASSWORD);
+    const engine = await import('../../../src/sync/engine.js');
+    engine.configureSync({ repository: () => session.currentRepository() });
+    const synced = (): string | undefined =>
+      (mock.storage.sync.snapshot()['vm.s.meta'] as VaultHeader | undefined)?.kdf.salt;
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await session.changePassword(PASSWORD, NEW_PASSWORD);
+      const salt = (mock.storage.local.snapshot()[LOCAL_KEYS.meta] as VaultHeader).kdf.salt;
+      expect(synced()).toBeUndefined();
+
+      await vi.advanceTimersByTimeAsync(engine.LOCAL_CHANGE_DEBOUNCE_MS);
+      await vi.waitFor(() => {
+        expect(synced()).toBe(salt);
+      });
+    } finally {
+      vi.useRealTimers();
+      engine.resetSync();
+    }
   }, 30_000);
 });
 

@@ -602,11 +602,16 @@ export async function enforceDeadline(): Promise<void> {
  * that is the entire point of the two-level hierarchy (D10). Thirty-two bytes are re-encrypted, no
  * bucket moves, and the vault stays open under the session it was already open under. A user who
  * changes their password mid-session should not be thrown back to a lock screen for it.
+ *
+ * It is pushed like any other change. It used to wait for the next edit, or for another device's
+ * push, to carry it — and until then the synced copy, and every other device, went on opening with
+ * the old password, which may be the reason it was changed.
  */
 export async function changePassword(current: string, next: string): Promise<void> {
   const repo = await currentRepository();
   if (repo === null) throw new VaultLockedError('changing the master password');
   await repo.changePassword(current, next);
+  scheduleSync();
   await touch();
 }
 

@@ -1068,6 +1068,10 @@ password was undone is not told — nothing says so yet, and it takes two device
 while out of touch with each other to get there. With no salt recorded — a base an older build wrote,
 or no base — there is nothing to measure against, and the higher revision is still the guess.
 
+A password change is also pushed like any other local change, on the same debounce. It used to wait
+for the next edit, or another device's push, to carry it, and until then the synced copy and every
+other device went on opening with the old password.
+
 A migration's adoption (§6.6) measures against the same salt although it merges items against no
 base. The salt was recorded against the backend being left, and that is enough for this device's own
 side: a wrapping it has moved away from is older than its own wherever it turns up, so a password
