@@ -47,6 +47,10 @@ below.
 - **"Clear this site's history" works for addresses with a port**, such as a NAS at
   `192.168.1.10:5000` or a development server. The port made the site's name one that no history
   entry could match, so those visits stayed in history.
+- **"Lock when this window loses focus" stays with the window you unlocked in.** Changing any
+  setting — the theme, the idle timeout, the toolbar menu's tab — from another Chrome window used to
+  move the vault to that window, so going back to the first one locked it. Only switching the
+  setting on picks the window now.
 - **Adding a page when the vault locks during the add no longer reports a failure.** The page was
   saved, but the toolbar showed the lock badge, and with Drive sync the page's icon was never sent
   to your other devices.

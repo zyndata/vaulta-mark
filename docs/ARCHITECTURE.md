@@ -1355,8 +1355,10 @@ So the policy asks two questions, from state rather than from events:
    drops every claim and pings each beacon, and the settle below is the window the answers arrive in.
 2. **Is the focused window the one this session belongs to?** `SessionRecord.focusWindowId` is
    recorded when the vault is unlocked (from `getLastFocused()`, because the popup that unlocked it
-   is covering every window at that moment) and never moves afterwards — under this policy, the focus
-   leaving that window ends the session, so there is nothing to move it to.
+   is covering every window at that moment), or when the setting is switched on during a session,
+   and never moves afterwards — under this policy, the focus leaving that window ends the session, so
+   there is nothing to move it to. Any other settings change keeps it: `updateSettings` rewrites the
+   record and used to re-ask, which handed the session to whichever window a theme was changed from.
 
 A "no" to both starts a **750 ms settle** and asks again. The settle is not a tolerance for switching
 windows; it is there because the popup's claim and Chrome's focus event are two messages in flight at
@@ -3086,6 +3088,11 @@ Choosing a tab writes a setting, and a setting change is broadcast to every open
 included — as `SETTINGS_CHANGED`. The popup shell repaints for that broadcast, which would throw away
 the filter being typed into and the undo toast to draw the tab the screen had just switched to, so
 the shell lets through a broadcast that differs from what it drew **only** in `popupView`.
+
+A setting change also rewrites the session record (§7.3). With the blur lock on, that rewrite keeps
+the window the session is bound to and re-asks Chrome which window is in front **only when the lock
+is being switched on** — otherwise a tab clicked in the popup, or any other setting changed from a
+second window, would hand the session to whichever window that was.
 
 ### 19.2 The filter searches the whole vault
 

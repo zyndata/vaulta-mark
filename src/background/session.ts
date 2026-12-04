@@ -748,7 +748,16 @@ export async function updateSettings(patch: SettingsPatch): Promise<VaultSetting
     // Switching the blur lock on has to start the watch that implements it, and bind the session to
     // the window it was switched on in — the toggle is a live one, not something that waits for the
     // next unlock.
-    const focusWindowId = next.lockOnBrowserBlur ? await owningWindowId() : null;
+    //
+    // *Only* switching it on. Every other change — a theme, an idle timeout, the quick menu's tab,
+    // which is a click and not a decision about windows — keeps the window the session is already
+    // bound to: re-asking Chrome which window is in front would hand the session to whichever one
+    // the settings happened to be changed from (ARCHITECTURE §7.3).
+    const focusWindowId = !next.lockOnBrowserBlur
+      ? null
+      : current.lockOnBrowserBlur && record.focusWindowId !== null
+        ? record.focusWindowId
+        : await owningWindowId();
     // Checked again in the write's own tick: a lock that cleared the record while the window was
     // being looked up — the idle alarm, the panic shortcut — would otherwise get its DEK back.
     if (!lockIntervened(generation)) {

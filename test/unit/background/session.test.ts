@@ -504,6 +504,30 @@ describe('settings', () => {
     expect(mock.storage.session.snapshot()).toEqual({});
   });
 
+  it('binds the blur lock to a window when it is switched on, and keeps it through other changes', async () => {
+    mock.openWindows.push(
+      { id: 1, incognito: false, type: 'normal' },
+      { id: 2, incognito: false, type: 'normal' },
+    );
+    await session.unlock(PASSWORD);
+    const holder = (): unknown =>
+      (mock.storage.session.snapshot()['vm.session'] as { focusWindowId: number | null })
+        .focusWindowId;
+
+    mock.triggerFocusChanged(1);
+    await session.updateSettings({ lockOnBrowserBlur: true });
+    expect(holder()).toBe(1);
+
+    // The quick menu's tab — or any other setting — changed while Chrome reports another window
+    // in front. The session stays with the window it was bound to.
+    mock.triggerFocusChanged(2);
+    await session.updateSettings({ popupView: 'folders' });
+    await session.updateSettings({ theme: 'dark' });
+    expect(holder()).toBe(1);
+
+    await session.updateSettings({ lockOnBrowserBlur: false });
+    expect(holder()).toBeNull();
+  }, 30_000);
 });
 
 describe('housekeep', () => {
