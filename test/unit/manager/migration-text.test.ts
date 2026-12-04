@@ -52,4 +52,26 @@ describe('migrationFailureText', () => {
     expect(MESSAGES[key]?.message).toContain('$ITEMS$');
     expect(MESSAGES['syncMigrateFailedTooLargeJoined_one']).toBeDefined();
   });
+
+  /**
+   * A vault found in the target is merged in before the upload, the read-back and the switch, and
+   * the merge stays when any of those fails. These four sentences used to end "so nothing was
+   * changed" — said over a list that had just grown by the other computer's bookmarks and a
+   * conflict banner.
+   */
+  it.each([
+    ['auth', 'syncMigrateFailedAuth'],
+    ['offline', 'syncMigrateFailedOffline'],
+    ['verify', 'syncMigrateFailedVerify'],
+    ['unknown', 'syncMigrateFailedUnknown'],
+  ] as const)('after a merge, a %s failure says the merge stays', (reason, key) => {
+    expect(migrationFailureText(failed({ reason, merged: true }))).toBe(
+      `${key} syncMigrateFailedMerged`,
+    );
+    expect(migrationFailureText(failed({ reason }))).toBe(key);
+    for (const named of [key, 'syncMigrateFailedMerged']) {
+      expect(MESSAGES[named]?.message, named).toBeDefined();
+      expect(MESSAGES[named]?.message, named).not.toMatch(/nothing (was|has been) changed/i);
+    }
+  });
 });

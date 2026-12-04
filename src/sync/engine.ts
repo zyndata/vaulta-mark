@@ -566,7 +566,9 @@ export function planMerge(
  * backend it is moving to (§6.6) answers both differently: the stored base describes the backend
  * being left, and the next one must not be written until the flip to the new one has happened.
  * The order of writes is the engine's either way — local first, conflicts next, then the push —
- * and nothing is awaited between reading this vault and writing the merge over it.
+ * and nothing is awaited between reading this vault and writing the merge over it. `onWritten` is
+ * told between the conflicts and the push, for a migration that has to know a push failing after
+ * that point leaves this vault changed.
  */
 export async function mergeRemote(
   repo: VaultRepository,
@@ -576,16 +578,12 @@ export async function mergeRemote(
   remote: { readonly items: ItemMap; readonly settings: SyncedSettings },
   pending: readonly Conflict[],
   seen: RemoteStamp | null,
+  onWritten?: (plan: MergePlan) => void | Promise<void>,
 ): Promise<Settled> {
   const cipher = repo.cipher();
   const header = repo.header();
-  const { merged, conflicts, outbound, settings, settingsMoved, changed } = planMerge(
-    repo,
-    base,
-    remoteHeader,
-    remote,
-    pending,
-  );
+  const plan = planMerge(repo, base, remoteHeader, remote, pending);
+  const { merged, conflicts, outbound, settings, settingsMoved, changed } = plan;
   const done = conflicts.length > 0 ? 'conflict' : 'idle';
 
   /*
@@ -601,6 +599,7 @@ export async function mergeRemote(
     await repo.replaceAll(merged, remoteHeader, settings);
     if (settingsMoved) await adoptSettings(settings);
     await saveConflicts(cipher, conflicts);
+    await onWritten?.(plan);
     phase = done;
     return { outbound, vaultRev: remoteHeader.vaultRev, remoteHash: seen?.contentHash ?? '', changed };
   }
@@ -609,6 +608,7 @@ export async function mergeRemote(
   await repo.replaceAll(merged, adoptHeader(header, remoteHeader, rev), settings);
   if (settingsMoved) await adoptSettings(settings);
   await saveConflicts(cipher, conflicts);
+  await onWritten?.(plan);
   const stamp = await push(repo, provider, outbound, rev, seen);
   phase = done;
   return { outbound, vaultRev: rev, remoteHash: stamp.contentHash, changed };

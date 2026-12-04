@@ -3712,16 +3712,16 @@
     "message": "Sprzątanie starej kopii…"
   },
   "syncMigrateFailedAuth": {
-    "message": "Google nie udzielił dostępu, więc nic nie zostało zmienione."
+    "message": "Google nie udzielił dostępu, więc Twój sejf się nie przeniósł."
   },
   "syncMigrateFailedOffline": {
-    "message": "Nie ma połączenia, więc nic nie zostało zmienione."
+    "message": "Nie ma połączenia, więc Twój sejf się nie przeniósł."
   },
   "syncMigrateFailedLocked": {
     "message": "Najpierw odblokuj sejf."
   },
   "syncMigrateFailedVerify": {
-    "message": "Kopia nie odczytała się jako to, co zostało wysłane, więc nic nie zostało zmienione. Twój sejf jest dokładnie tam, gdzie był."
+    "message": "Kopia nie odczytała się jako to, co zostało wysłane, więc Twój sejf się nie przeniósł: nadal synchronizuje się dokładnie tam, gdzie dotąd."
   },
   "syncMigrateFailedMismatch": {
     "message": "W tym folderze na Dysku jest już inny sejf. Niekoniecznie z innym hasłem — sejf utworzony po raz drugi to nowy sejf, cokolwiek mu nadano do otwierania, więc komputer, który stracił swoją kopię i zaczął od nowa, też tu trafia. Tych dwóch nie da się scalić i nic nie zostało zmienione. Wybierz poniżej, który z nich zachować."
@@ -3831,6 +3831,9 @@
     }
   },
   "syncMigrateFailedUnknown": {
-    "message": "To nie zadziałało, więc nic nie zostało zmienione."
+    "message": "To nie zadziałało, więc Twój sejf się nie przeniósł."
+  },
+  "syncMigrateFailedMerged": {
+    "message": "To, co już tam było, zostało jednak z nim scalone i tak zostaje."
   }
 }

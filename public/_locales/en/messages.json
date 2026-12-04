@@ -3485,20 +3485,20 @@
     "description": "Migration progress."
   },
   "syncMigrateFailedAuth": {
-    "message": "Google did not grant access, so nothing was changed.",
-    "description": "Migration failed: authorization."
+    "message": "Google did not grant access, so your vault has not moved.",
+    "description": "Migration failed: authorization. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
   },
   "syncMigrateFailedOffline": {
-    "message": "There is no connection, so nothing was changed.",
-    "description": "Migration failed: offline."
+    "message": "There is no connection, so your vault has not moved.",
+    "description": "Migration failed: offline. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
   },
   "syncMigrateFailedLocked": {
     "message": "Unlock the vault first.",
     "description": "Migration failed: the vault is locked."
   },
   "syncMigrateFailedVerify": {
-    "message": "The copy did not read back as what was sent, so nothing was changed. Your vault is exactly where it was.",
-    "description": "Migration failed: verification."
+    "message": "The copy did not read back as what was sent, so your vault has not moved: it still syncs exactly where it did.",
+    "description": "Migration failed: verification. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
   },
   "syncMigrateFailedMismatch": {
     "message": "There is already a different vault in that Drive folder. Not a different password, necessarily — a vault created a second time is a new vault whatever it was given to open it, so a computer that lost its copy and started again lands here too. The two cannot be merged and nothing was changed. Choose below which of them to keep.",
@@ -3561,7 +3561,11 @@
     }
   },
   "syncMigrateFailedUnknown": {
-    "message": "That did not work, so nothing was changed.",
-    "description": "Migration failed: anything else."
+    "message": "That did not work, so your vault has not moved.",
+    "description": "Migration failed: anything else. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
+  },
+  "syncMigrateFailedMerged": {
+    "message": "What was already there has been merged into it all the same, and stays.",
+    "description": "Follows a migration failure sentence (auth, offline, verify or unknown) when the vault already in the target — another computer's copy of this same vault — was merged into this one before the failure. The merge is not undone: its bookmarks are now in the list, and anything the two disagreed about is in the conflict banner. \"It\" is the vault named in the sentence before."
   }
 }

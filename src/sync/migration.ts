@@ -81,6 +81,12 @@ export interface MigrationResult {
    * and {@link items} counts the two together.
    */
   readonly joined?: boolean;
+  /**
+   * Failures only: the vault found in the target was merged into this one before the migration
+   * stopped, and the merge stays. Whatever says the migration failed must not also say nothing
+   * changed.
+   */
+  readonly merged?: boolean;
 }
 
 export interface MigrationDeps {
@@ -138,6 +144,14 @@ async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationR
 
   const to = providerFor(target, deps);
   const items = repo.items();
+  // Set once an adoption has written what it found here, and every failure after that says so.
+  const adoption: Adoption = { merged: false };
+  const failed = (reason: MigrationFailure): MigrationResult => ({
+    ok: false,
+    providerId: from,
+    reason,
+    ...(adoption.merged ? { merged: true } : {}),
+  });
 
   try {
     await repo.flush();
@@ -151,13 +165,11 @@ async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationR
     await to.init();
 
     deps.onPhase?.('uploading');
-    const placed = await placeVault(repo, to, items, deps);
+    const placed = await placeVault(repo, to, items, deps, adoption);
     if ('reason' in placed) return { ok: false, providerId: from, ...placed };
 
     deps.onPhase?.('verifying');
-    if (!(await verify(repo, to, placed))) {
-      return { ok: false, providerId: from, reason: 'verify' };
-    }
+    if (!(await verify(repo, to, placed))) return failed('verify');
 
     // Everything above this line is reversible by doing nothing. An adopted vault's merge is no
     // exception: it is more of the same vault, and it travels through the backend still in force if
@@ -187,7 +199,7 @@ async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationR
     deps.onPhase?.('done');
     return { ok: true, providerId: target };
   } catch (error) {
-    return { ok: false, providerId: from, reason: failureOf(error) };
+    return failed(failureOf(error));
   }
 }
 
@@ -196,6 +208,11 @@ interface Placed {
   readonly items: ItemMap;
   readonly vaultRev: number;
   readonly remoteHash: string;
+}
+
+/** Whether an adoption has changed this vault yet: see {@link MigrationResult.merged}. */
+interface Adoption {
+  merged: boolean;
 }
 
 /** A target left as it was found, and why, in the result's own terms. */
@@ -231,6 +248,7 @@ async function placeVault(
   to: SyncProvider,
   items: ItemMap,
   deps: MigrationDeps,
+  adoption: Adoption,
 ): Promise<Placed | Refused> {
   // Read before the pull, and the only stamp anything here pushes against: a device writing in the
   // gap is refused rather than overwritten (§6.3).
@@ -250,7 +268,9 @@ async function placeVault(
         else await to.deleteRemote();
         expect = null;
       }
-      if (found !== null) return await adopt(repo, to, pulled.header, found, expect, deps);
+      if (found !== null) {
+        return await adopt(repo, to, pulled.header, found, expect, deps, adoption);
+      }
     }
   }
   const vaultRev = repo.header().vaultRev;
@@ -286,6 +306,10 @@ async function placeVault(
  * Into Chrome sync, what is measured against the quota is the merge, before any of it is written:
  * this vault on its own can fit and the two together not, and Chrome refusing the push only after
  * the merge had been written here answered "that did not work" instead of how much would fit.
+ *
+ * Once the merge is written here it stays, whatever happens to the push, the read-back and the
+ * flip. Open pages are told then rather than after the push, which a failure skipped, and so is
+ * the result: settings used to report such a failure as "nothing was changed".
  */
 async function adopt(
   repo: VaultRepository,
@@ -294,6 +318,7 @@ async function adopt(
   found: { readonly items: ItemMap; readonly settings: SyncedSettings },
   expect: RemoteStamp | null,
   deps: MigrationDeps,
+  adoption: Adoption,
 ): Promise<Placed | Refused> {
   const pending = await loadConflicts(repo.cipher());
   if (to.id === 'chrome') {
@@ -301,8 +326,13 @@ async function adopt(
     const room = await fitsInChromeSync(repo, plan.outbound, plan.settings);
     if (!room.fits) return tooLarge(room, true);
   }
-  const settled = await mergeRemote(repo, to, null, header, found, pending, expect);
-  if (settled.changed) await deps.onVaultChanged?.();
+  const asked = new Set(pending.map((conflict) => conflict.id));
+  const settled = await mergeRemote(repo, to, null, header, found, pending, expect, async (plan) => {
+    // New bookmarks, or a new question about one: either is something on screen that was not.
+    const fresh = plan.conflicts.some((conflict) => !asked.has(conflict.id));
+    if (plan.changed || fresh) adoption.merged = true;
+    if (plan.changed) await deps.onVaultChanged?.();
+  });
   return { items: settled.outbound, vaultRev: settled.vaultRev, remoteHash: settled.remoteHash };
 }
 

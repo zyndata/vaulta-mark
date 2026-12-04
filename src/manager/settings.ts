@@ -827,6 +827,13 @@ const MIGRATION_FAILURE_KEYS: Record<
 };
 
 export function migrationFailureText(response: MigrationResponse): string {
+  const why = failureSentence(response);
+  // A vault found in the target is merged in before the upload, and stays when what follows fails:
+  // the list has grown, and the text has to say why rather than leave it unexplained.
+  return response.merged === true ? `${why} ${msg('syncMigrateFailedMerged')}` : why;
+}
+
+function failureSentence(response: MigrationResponse): string {
   const reason = response.reason ?? 'unknown';
   if (reason !== 'too-large') return msg(MIGRATION_FAILURE_KEYS[reason]);
   // Named rather than read back out of the table above: `plural()` takes a family base, and a base

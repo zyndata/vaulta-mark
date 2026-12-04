@@ -147,6 +147,18 @@ function droppingAfterUpload(): (id: ProviderId) => SyncProvider {
   };
 }
 
+/** Providers whose Drive connection is gone by the time anything is uploaded to it. */
+function offlineAtUpload(): (id: ProviderId) => SyncProvider {
+  const real = providers();
+  return (id) => {
+    const provider = real(id);
+    if (id !== 'drive') return provider;
+    return Object.assign(provider, {
+      pushLight: () => Promise.reject(new Offline('The connection dropped.')),
+    });
+  };
+}
+
 function nextTurn(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -359,6 +371,38 @@ describe('a second computer connecting Drive', () => {
     expect(await conflictIds(bob)).toEqual(['b']);
   }, 60_000);
 
+  /**
+   * The merge is written here before the upload, and stays when the upload fails. The result used
+   * to say nothing of it, so settings reported "nothing was changed" over a list that had just
+   * grown — and open pages were not told either, because that came after the upload.
+   */
+  it('says the vault took in what it found when the upload then fails', async () => {
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await add(alice, 'z', 'Zeta');
+    await sync(alice);
+    await sync(bob);
+    await add(bob, 'y', 'Ypsilon');
+    await sync(bob);
+
+    expect(await connect(bob, 'drive', offlineAtUpload())).toEqual({
+      ok: false,
+      providerId: 'chrome',
+      reason: 'offline',
+      merged: true,
+    });
+    expect(titles(bob)['z']).toBe('Zeta');
+    expect(reloads).toBe(1);
+  }, 60_000);
+
+  it('says nothing of a merge when there was nothing there to merge', async () => {
+    expect(await connect(alice, 'drive', offlineAtUpload())).toEqual({
+      ok: false,
+      providerId: 'chrome',
+      reason: 'offline',
+    });
+    expect(reloads).toBe(0);
+  }, 60_000);
+
   it('writes nothing to Drive when the two computers already agree', async () => {
     expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
     const before = drive.vaultFile()?.version;
@@ -455,6 +499,7 @@ describe('a computer coming back to Drive after another backend', () => {
       ok: false,
       providerId: 'chrome',
       reason: 'offline',
+      merged: true,
     });
     expect(await conflictIds(bob)).toEqual(['b']);
 

@@ -1264,6 +1264,8 @@ export interface MigrationResponse {
   readonly items?: number;
   /** `too-large` only: `items` counts this vault together with the one already in Chrome sync. */
   readonly joined?: boolean;
+  /** Failures only: the vault found in the target was merged into this one first, and stays. */
+  readonly merged?: boolean;
 }
 
 /* --- onboarding and history hygiene (Phase 9) ------------------------------ */

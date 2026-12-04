@@ -1343,7 +1343,11 @@ Neither is ever something the engine decides on its own, at any confidence.
 
 Rollback: if verification fails at any point, the original provider stays active and nothing is
 flipped. An adoption's merge is already written locally by then and stays: it only brings the
-target's vault into this one, and it travels through the provider still in force.
+target's vault into this one, and it travels through the provider still in force. So open pages are
+told as soon as it is written — before the push, not after it, which a failed push skipped — and a
+failure from then on carries `merged` in its result. The sentence that reports it says the vault has
+not moved and that what was there was merged in all the same; every one of them used to end "so
+nothing was changed", over a list that had just grown by the other computer's bookmarks.
 
 **A migration has the engine to itself** (`holdSync`): it starts once the sync in flight is over,
 and a sync asked for while it runs waits and then goes through whichever provider it left in force.
