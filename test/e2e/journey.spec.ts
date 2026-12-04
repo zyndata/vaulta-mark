@@ -189,7 +189,7 @@ test('a fresh profile, from first run to a restored backup, without touching the
   await page.getByRole('textbox', { name: 'Tags' }).fill('recipes');
   await page.getByRole('textbox', { name: 'Tags' }).press('Enter');
   await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByRole('button', { name: /Show bookmarks tagged recipes/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^recipes, \d+ bookmarks?$/ })).toBeVisible();
 
   // Search narrows the list, and says why each result is one.
   await page.getByLabel('Search your vault').fill('risotto');
@@ -198,7 +198,7 @@ test('a fresh profile, from first run to a restored backup, without touching the
 
   // The tag in the sidebar is the same question by another route.
   await page.getByLabel('Search your vault').fill('');
-  await page.getByRole('button', { name: /Show bookmarks tagged recipes/ }).click();
+  await page.getByRole('button', { name: /^recipes, \d+ bookmarks?$/ }).click();
   await expect(row(page, 'Mushroom risotto')).toBeVisible();
   await expect(row(page, 'Overnight bread')).toHaveCount(0);
 

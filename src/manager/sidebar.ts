@@ -24,6 +24,7 @@
  */
 
 import { h, msg, render } from '../ui/dom.js';
+import { plural } from '../ui/plural.js';
 import type { FolderNode, TagCount, TreeResponse } from '../shared/messages.js';
 import { ROOT_ID } from '../vault/types.js';
 import { dropZone, reorderZone, startItemDrag, type DropPlacement } from './dnd.js';
@@ -265,6 +266,9 @@ function treeItem(
     { class: 'vm-tree-row', draggable: 'true' },
     twisty,
     h('span', { class: 'vm-tree-title' }, node.title),
+    // A space for the text, not the layout: whitespace between flex items is not rendered, but
+    // without it the row's text reads "Kitchen2", which no accessible name can contain.
+    ' ',
     h('span', { class: 'vm-count vm-small vm-muted' }, String(node.descendants)),
     edit,
   );
@@ -283,7 +287,8 @@ function treeItem(
       role: 'treeitem',
       // Explicit, so the pencil's own label does not become part of the folder's name. See the note
       // at the top of this file; the count is in the label because it used to be in the name.
-      'aria-label': msg('navFolderLabel', [node.title, String(node.descendants)]),
+      // Name, comma, numeral — the visible text word for word (see `countedLabel`).
+      'aria-label': countedLabel(node.title, node.descendants),
       'aria-level': level,
       'aria-selected': selected ? 'true' : 'false',
       tabindex: selected ? 0 : -1,
@@ -454,6 +459,20 @@ function buildTree(folders: readonly FolderNode[]): TreeNode[] {
   return roots;
 }
 
+/**
+ * The accessible name of a row that shows a name and a count: "Kitchen, 2 bookmarks".
+ *
+ * It has to **contain what is on screen** — the name, then the numeral — or speech control cannot
+ * reach the row by what it says (WCAG 2.5.3, axe's `label-content-name-mismatch`). That is why the
+ * count stays a numeral in every plural form and only a comma sits between the two: "Kitchen (2)"
+ * failed once axe 4.14 began reading a parenthesis as an aside, and "Show bookmarks tagged dinner"
+ * never said "1" at all. The words after the number are what "(2)" left ambiguous: a folder called
+ * "Kitchen 2" holding five bookmarks read "Kitchen 2 (5)".
+ */
+function countedLabel(name: string, count: number): string {
+  return plural('navCountedLabel', count, [name, String(count)]);
+}
+
 /* ------------------------------------------------------------------ tags */
 
 function tagList(deps: SidebarDeps, tags: readonly TagCount[]): HTMLElement {
@@ -472,12 +491,16 @@ function tagList(deps: SidebarDeps, tags: readonly TagCount[]): HTMLElement {
           {
             type: 'button',
             class: `vm-tag${deps.query === tagQuery(entry.tag) ? ' is-current' : ''}`,
-            'aria-label': msg('tagFilterBy', [entry.tag]),
+            // The name is what the button shows; what pressing it does rides as the description,
+            // which a screen reader reads after the name and a pointer gets as a tooltip.
+            'aria-label': countedLabel(entry.tag, entry.count),
+            title: msg('tagFilterBy', [entry.tag]),
             onclick: () => {
               deps.searchFor(tagQuery(entry.tag));
             },
           },
           h('span', { class: 'vm-tag-name' }, entry.tag),
+          ' ', // see the folder row: "dinner 1", not "dinner1"
           h('span', { class: 'vm-count vm-small vm-muted' }, String(entry.count)),
         ),
         h(

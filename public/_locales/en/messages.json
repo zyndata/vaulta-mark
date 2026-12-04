@@ -729,11 +729,25 @@
     "message": "Untagged",
     "description": "Sidebar filter showing bookmarks that carry no tags."
   },
-  "navFolderLabel": {
-    "message": "$FOLDER$ ($COUNT$)",
-    "description": "Accessible name of a folder in the sidebar tree. Explicit, because the row also holds a button whose label would otherwise be read as part of the folder's name.",
+  "navCountedLabel_one": {
+    "message": "$NAME$, $COUNT$ bookmark",
+    "description": "Accessible name of a folder in the sidebar tree and of a tag in the tag list: the name, then how many bookmarks it holds. It must contain the visible text — the name followed by the number — word for word, so the number stays a numeral in every form and nothing goes between the name and it but a comma (WCAG 2.5.3, axe `label-content-name-mismatch`). Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
-      "folder": {
+      "name": {
+        "content": "$1",
+        "example": "Recipes"
+      },
+      "count": {
+        "content": "$2",
+        "example": "12"
+      }
+    }
+  },
+  "navCountedLabel_other": {
+    "message": "$NAME$, $COUNT$ bookmarks",
+    "description": "Accessible name of a folder in the sidebar tree and of a tag in the tag list: the name, then how many bookmarks it holds. It must contain the visible text — the name followed by the number — word for word, so the number stays a numeral in every form and nothing goes between the name and it but a comma (WCAG 2.5.3, axe `label-content-name-mismatch`). Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "name": {
         "content": "$1",
         "example": "Recipes"
       },
@@ -1481,7 +1495,7 @@
   },
   "tagFilterBy": {
     "message": "Show bookmarks tagged $TAG$",
-    "description": "Accessible name for a tag in the sidebar.",
+    "description": "Tooltip and accessible description of a tag in the sidebar — what pressing it does. The tag's accessible name is navCountedLabel, which has to match what is on screen.",
     "placeholders": {
       "tag": {
         "content": "$1",

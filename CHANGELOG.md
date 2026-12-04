@@ -12,6 +12,13 @@ below.
 
 ## [Unreleased]
 
+### Changed
+
+- **Folders and tags in the manager's sidebar are named by what they show.** A screen reader now
+  hears "Kitchen, 2 bookmarks" rather than "Kitchen (2)", and a tag reads as its name and count
+  — "dinner, 1 bookmark" — with "Show bookmarks tagged dinner" as its description. Voice control
+  can reach both by the words on screen.
+
 ## [1.2.3] - 2026-11-26
 
 ### Fixed

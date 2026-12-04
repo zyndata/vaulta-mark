@@ -172,7 +172,7 @@ test('creates a folder, tags an item, finds it, bulk-moves it, and undoes a dele
   await page.getByRole('textbox', { name: 'Tags' }).fill('dinner');
   await page.getByRole('textbox', { name: 'Tags' }).press('Enter');
   await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByRole('button', { name: /Show bookmarks tagged dinner/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^dinner, \d+ bookmarks?$/ })).toBeVisible();
 
   // ---------------------------------------------------------------- search finds it
   await page.getByLabel('Search your vault').fill('risotto');
@@ -183,7 +183,7 @@ test('creates a folder, tags an item, finds it, bulk-moves it, and undoes a dele
 
   // …including through the tag filter in the sidebar, which is the same query by another route.
   await page.getByLabel('Search your vault').fill('');
-  await page.getByRole('button', { name: /Show bookmarks tagged dinner/ }).click();
+  await page.getByRole('button', { name: /^dinner, \d+ bookmarks?$/ }).click();
   await expect(row(page, 'Overnight bread')).toHaveCount(0);
   await expect(row(page, 'Mushroom risotto')).toBeVisible();
 
@@ -596,7 +596,7 @@ test('a tag filter and Untagged are alternatives, not layers', async () => {
   await page.getByRole('textbox', { name: 'Tags' }).press('Enter');
   await page.getByRole('button', { name: 'Save changes' }).click();
 
-  await page.getByRole('button', { name: /Show bookmarks tagged scoped/ }).click();
+  await page.getByRole('button', { name: /^scoped, \d+ bookmarks?$/ }).click();
   await expect(row(page, 'Scoped tagged')).toBeVisible();
   await expect(row(page, 'Scoped plain')).toHaveCount(0);
 
@@ -615,7 +615,7 @@ test('a tag filter and Untagged are alternatives, not layers', async () => {
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('cannot be empty');
   await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByRole('button', { name: /Show bookmarks tagged scoped/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^scoped, \d+ bookmarks?$/ })).toBeVisible();
 
   await page.close();
 });
@@ -637,7 +637,7 @@ test('the tag panel can take a tag off everything without deleting a bookmark', 
   await page.getByRole('button', { name: 'Tag…' }).click();
   await page.getByLabel('Add these tags').fill('doomed');
   await page.getByRole('button', { name: 'Apply' }).click();
-  await expect(page.getByRole('button', { name: /Show bookmarks tagged doomed/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^doomed, \d+ bookmarks?$/ })).toBeVisible();
 
   await page.getByRole('button', { name: /tag doomed/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete the tag' }).click();
@@ -645,7 +645,7 @@ test('the tag panel can take a tag off everything without deleting a bookmark', 
   await expect(page.getByRole('dialog')).toContainText('2 bookmarks');
   await page.getByRole('dialog').getByRole('button', { name: 'Delete the tag' }).click();
 
-  await expect(page.getByRole('button', { name: /Show bookmarks tagged doomed/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^doomed, \d+ bookmarks?$/ })).toHaveCount(0);
   await expect(row(page, 'Tagged one')).toBeVisible();
   await expect(row(page, 'Tagged two')).toBeVisible();
   await page.close();

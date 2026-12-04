@@ -651,10 +651,49 @@
   "navUntagged": {
     "message": "Bez etykiet"
   },
-  "navFolderLabel": {
-    "message": "$FOLDER$ ($COUNT$)",
+  "navCountedLabel_one": {
+    "message": "$NAME$, $COUNT$ zakładka",
     "placeholders": {
-      "folder": {
+      "name": {
+        "content": "$1",
+        "example": "Recipes"
+      },
+      "count": {
+        "content": "$2",
+        "example": "12"
+      }
+    }
+  },
+  "navCountedLabel_few": {
+    "message": "$NAME$, $COUNT$ zakładki",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Recipes"
+      },
+      "count": {
+        "content": "$2",
+        "example": "12"
+      }
+    }
+  },
+  "navCountedLabel_many": {
+    "message": "$NAME$, $COUNT$ zakładek",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Recipes"
+      },
+      "count": {
+        "content": "$2",
+        "example": "12"
+      }
+    }
+  },
+  "navCountedLabel_other": {
+    "message": "$NAME$, $COUNT$ zakładki",
+    "placeholders": {
+      "name": {
         "content": "$1",
         "example": "Recipes"
       },
