@@ -376,18 +376,22 @@ async function run(
     return false;
   }
 
+  let seen: RemoteStamp | null = remote;
   if (!remoteMoved) {
     try {
       await publish(repo, provider, providerId, repo.items(), conflicts, header.vaultRev, remote);
       return false;
     } catch (error) {
       // Someone wrote between the peek and the push. Their stamp is on the error, so there is
-      // nothing to re-read: fall straight through to the merge.
+      // nothing to re-read: fall straight through to the merge. A refusal with no stamp on it is
+      // asked once more — Drive's `If-Match` 412 cannot say what it found, and a merge pushed
+      // against "nothing there" would only be refused again.
       if (!(error instanceof PreconditionFailed)) throw error;
+      seen = error.current ?? (await provider.peek());
     }
   }
 
-  return await reconcile(repo, provider, providerId, conflicts);
+  return await reconcile(repo, provider, providerId, conflicts, seen);
 }
 
 /**
@@ -398,12 +402,21 @@ async function run(
  * case where it does not — a pending conflict, where the local side deliberately differs from what
  * was last pushed — is exactly the case where overwriting local would discard the user's version.
  * The merge is cheap and it is right in both cases.
+ *
+ * `seen` is a stamp read **before** the pull, and it is the only stamp this merge may push against
+ * or record. Everything after the pull — decrypting, merging, rewriting every bucket locally — is
+ * long enough for another device to push, and a stamp read after that describes a remote this merge
+ * never saw: pushed against, it waves an overwrite of that device's work through the
+ * compare-and-swap; recorded in the base, it tells the next run there is nothing new to pull. A
+ * stamp from before the pull can only be as new as what was pulled or older, and older fails safe —
+ * a refused push, or one more merge.
  */
 async function reconcile(
   repo: VaultRepository,
   provider: SyncProvider,
   providerId: ProviderId,
   pending: readonly Conflict[],
+  seen: RemoteStamp | null,
 ): Promise<boolean> {
   phase = 'pulling';
   const cipher = repo.cipher();
@@ -485,7 +498,7 @@ async function reconcile(
       lastSyncedRev: pulled.header.vaultRev,
       providerId,
       syncedAt: now(),
-      remoteHash: (await provider.peek())?.contentHash ?? '',
+      remoteHash: seen?.contentHash ?? '',
     });
     phase = conflicts.length > 0 ? 'conflict' : 'idle';
     return result.changed.length > 0;
@@ -495,7 +508,7 @@ async function reconcile(
   await repo.replaceAll(result.merged, adoptHeader(header, pulled.header, rev), settings);
   if (settingsMoved) await adoptSettings(settings);
   await saveConflicts(cipher, conflicts);
-  await publish(repo, provider, providerId, result.merged, conflicts, rev, await provider.peek());
+  await publish(repo, provider, providerId, result.merged, conflicts, rev, seen);
   return result.changed.length > 0;
 }
 

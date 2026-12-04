@@ -24,7 +24,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Bytes } from '../../src/crypto/codec.js';
 import { readSettings, writeHeader, writeSettings } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
-import { configureSync, forgetConflicts, listConflicts, resetSync, syncNow } from '../../src/sync/engine.js';
+import {
+  configureSync,
+  forgetConflicts,
+  listConflicts,
+  resetSync,
+  syncNow,
+  type SyncStatus,
+} from '../../src/sync/engine.js';
 import type { SyncProvider } from '../../src/sync/provider.js';
 import { stampSettings } from '../../src/vault/settings-sync.js';
 import { DEFAULT_SETTINGS, ROOT_ID, type VaultHeader, type VaultSettings } from '../../src/vault/types.js';
@@ -95,15 +102,57 @@ async function makeDevice(name: string): Promise<Device> {
   return device;
 }
 
-async function sync(device: Device, options: { force?: boolean } = {}): Promise<void> {
+async function sync(device: Device, options: { force?: boolean } = {}): Promise<SyncStatus> {
   useDevice(device);
   const provider = backend.provider();
+  configure(device, provider);
+  return await syncNow(options);
+}
+
+function configure(device: Device, provider: SyncProvider): void {
   configureSync({
     repository: () => Promise.resolve(device.repo),
     provider: () => provider,
     now: () => clock.now(),
   });
-  await syncNow(options);
+}
+
+/**
+ * Sync `device`, with `meanwhile` happening after its pull has been read and before anything the
+ * pull leads to.
+ *
+ * That is the window a second computer really does land in. The pull is one read; what follows it
+ * — decrypting, merging, rewriting every bucket locally, saving conflicts — is long enough for
+ * another device's whole sync to fit. The engine is single-flight per worker and the devices here
+ * share one module, so the run in flight is set aside for the other device's and put back after it:
+ * the one liberty this takes with what two real workers would do.
+ */
+async function syncAround(device: Device, meanwhile: () => Promise<void>): Promise<SyncStatus> {
+  useDevice(device);
+  const inner = backend.provider();
+  let pending = true;
+  const provider: SyncProvider = new Proxy(inner, {
+    get(target, key) {
+      const value: unknown = Reflect.get(target, key, target);
+      if (key === 'pullLight') {
+        return async () => {
+          const pulled = await target.pullLight();
+          if (pending) {
+            pending = false;
+            resetSync();
+            await meanwhile();
+            useDevice(device);
+            configure(device, provider);
+          }
+          return pulled;
+        };
+      }
+      // Bound to the real provider, whose private fields a proxy receiver cannot reach.
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  configure(device, provider);
+  return await syncNow();
 }
 
 /** Sync each device twice, round-robin, which is what it takes for two peers to agree (§6.3). */
@@ -402,7 +451,9 @@ describe('two devices, one vault', () => {
     // The remote is left holding a header that promises bucket contents which are not there. A
     // device pulling now must *notice* — that is what the tags are for — rather than merge a
     // half-vault and push the result back as the truth.
-    await backend.tear(() => sync(alice));
+    await backend.tear(async () => {
+      await sync(alice);
+    });
 
     await sync(bob);
     await settle([alice, bob]);
@@ -420,6 +471,58 @@ describe('two devices, one vault', () => {
     await sync(alice);
     await sync(bob);
     expect(backend.remoteFingerprint()).toBe(before);
+  }, 30_000);
+});
+
+/* ---------------------------------------------------------------- a push inside a sync */
+
+describe('a push that lands while the other device is merging', () => {
+  it('is merged rather than overwritten by the push that follows the merge', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await edit(bob, 'a', { title: 'Edited on Bob' });
+    await sync(bob);
+    await add(alice, 'c', 'Gamma');
+
+    // Alice pulls Bob's edit, and Bob adds and pushes again before her merge goes out. Her push
+    // has to be refused — the remote moved past what she merged — rather than replace a vault she
+    // never saw, which Bob's next merge would read as `x` having been purged.
+    const refused = await syncAround(alice, async () => {
+      await add(bob, 'x', 'Added on Bob meanwhile');
+      await sync(bob);
+    });
+    expect(refused.error).toBe('PRECONDITION_FAILED');
+    await settle([alice, bob]);
+
+    expect(liveIds(alice)).toEqual(['a', 'c', 'x']);
+    expect(liveIds(bob)).toEqual(['a', 'c', 'x']);
+    expect(titles(alice)['a']).toBe('Edited on Bob');
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+
+  it('records the base against what was pulled, so the later push is still fetched', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await edit(bob, 'a', { title: 'Edited on Bob' });
+    await sync(bob);
+
+    // Nothing to send from Alice, so her merge ends in adopting what she pulled — and Bob pushes
+    // again in the middle of it. A base that claimed his second push would leave her idle over a
+    // remote she never read, and her next edit would go out over it.
+    await syncAround(alice, async () => {
+      await add(bob, 'x', 'Added on Bob meanwhile');
+      await sync(bob);
+    });
+    await settle([alice, bob]);
+    expect(liveIds(alice)).toEqual(['a', 'x']);
+
+    await edit(alice, 'a', { note: 'Annotated by Alice' });
+    await settle([alice, bob]);
+
+    expect(liveIds(bob)).toEqual(['a', 'x']);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
   }, 30_000);
 });
 

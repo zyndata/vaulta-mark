@@ -1029,6 +1029,19 @@ push. The merge base is written **last, and only after the push succeeded**, bec
 exactly one thing — *this is what the remote has* — and writing it earlier would be a lie the next
 merge believes.
 
+**A merge pushes against the stamp it pulled at, and records that one — never a fresher stamp.**
+It is the stamp of the `peek()` that started the run, or the one carried by the `PreconditionFailed`
+that sent the run to the merge: read *before* the pull either way. Decrypting, merging and rewriting
+every local bucket is long enough for another device to push, and a stamp read after all that
+describes a remote this merge never saw. As the push's `expect` it waves an overwrite of the other
+device's work through the compare-and-swap, and the other device's next merge then reads everything
+that was overwritten as purged. As `remoteHash` in the base it tells the next run there is nothing
+to pull, and that device's next edit goes out over the push it never fetched. A stamp from before
+the pull can only be as new as what was pulled, or older — and older fails safe: the push is refused
+with `PRECONDITION_FAILED` and the next trigger merges again (on Chrome sync the other device's
+write *is* that trigger, through `storage.onChanged`), or the next run sees a moved remote and merges
+once more.
+
 **A torn remote is repaired, not merged.** A puller whose bucket bytes do not match the tags in the
 header it read has found a push that was interrupted, and raises `CorruptRemote`. The engine's answer
 is to push its own copy over it. That loses nothing: a torn remote is by definition a *partial* copy
