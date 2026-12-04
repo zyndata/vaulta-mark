@@ -707,6 +707,31 @@ describe('pendingAfter', () => {
     expect(pending[0]?.theirs.title).toBe('Theirs, again');
   });
 
+  it('keeps holding the field a record was about when a disagreement on another replaces it', () => {
+    // Raised about the titles. The base holds theirs from then on, so the next merge reads this
+    // device's title as a change only it made, and what it raises is about the notes alone.
+    const mine = bookmark('a', { title: 'Mine' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    const second = later(
+      conflict,
+      base,
+      itemMap(bookmark('a', { title: 'Mine', note: 'My note' })),
+      itemMap(bookmark('a', { title: 'Theirs', note: 'Their note' })),
+    );
+    expect(second.pending).toHaveLength(1);
+    expect([...(second.pending[0]?.fields ?? [])].sort()).toEqual(['note', 'title']);
+
+    // The other side comes round on the note. Nobody has chosen between the titles.
+    const third = later(
+      second.pending[0]!,
+      second.outbound,
+      second.result.merged,
+      itemMap(bookmark('a', { title: 'Theirs', note: 'My note' })),
+    );
+    expect(third.pending).toHaveLength(1);
+    expect(third.outbound.get('a')?.title).toBe('Theirs');
+  });
+
   it('leaves an imported conflict exactly as it was — a file’s side is not on the remote', () => {
     const imported: Conflict = {
       id: 'a',
@@ -762,9 +787,25 @@ describe('foldConflicts', () => {
     );
   });
 
+  it('carries the fields a replaced sync record was holding back into the one that replaces it', () => {
+    // The newer record was measured against a base that already held the other device's side, so
+    // it cannot see the older disagreement — this device's answer there reads as a plain edit.
+    const folded = foldConflicts(
+      [fromSync('a', 'Older')],
+      [{ ...fromSync('a', 'Newer'), fields: ['note'] }],
+    );
+    expect(summary(folded)).toEqual(['a:Newer:sync']);
+    expect(folded[0]?.fields).toEqual(['note', 'title']);
+  });
+
   it('lets a sync record replace a file’s, which protects nothing', () => {
-    const folded = foldConflicts([fromFile('a', 'From the file')], [fromSync('a', 'Other device')]);
+    const folded = foldConflicts(
+      [{ ...fromFile('a', 'From the file'), fields: ['url'] }],
+      [fromSync('a', 'Other device')],
+    );
     expect(summary(folded)).toEqual(['a:Other device:sync']);
+    // And takes nothing from it: what a file disagreed about is not held back from any push.
+    expect(folded[0]?.fields).toEqual(['title']);
   });
 
   it('lets a second import replace the first one’s record', () => {

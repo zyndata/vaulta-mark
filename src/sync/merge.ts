@@ -74,7 +74,11 @@ export type ConflictKind =
 export interface Conflict {
   readonly id: string;
   readonly kind: ConflictKind;
-  /** The fields that disagree. Empty for `edit-delete`, where the whole item is the disagreement. */
+  /**
+   * The fields that disagree, including those of an earlier record on the item that this one
+   * replaced ({@link foldConflicts}). Empty for `edit-delete`, where the whole item is the
+   * disagreement.
+   */
   readonly fields: readonly ConflictField[];
   /** This device's version — the one the merged vault provisionally holds. */
   readonly mine: VaultItem;
@@ -569,12 +573,15 @@ function valueOf(item: VaultItem, field: ConflictField): string {
  * merge import.
  *
  * Keyed by item id, newest wins: a second disagreement about the same bookmark supersedes the
- * first, because it was measured against the vault as it is now. With one exception: a file's
- * record never takes a sync record's place. They are not two measurements of one disagreement but
- * two different ones, and only the sync record keeps the other device's answer off the push
- * ({@link outboundView}) — with the file's in its place, this device's side goes out over that
- * answer, the other device takes it as an edit, and the version nobody chose between is gone from
- * both. The file is still on disk; importing it again once the sync conflict is settled offers it.
+ * first, because its two sides are the vault and the remote as they are now. But a sync record
+ * that supersedes another also takes over what that one was holding back ({@link succeeding}).
+ *
+ * And a file's record never takes a sync record's place. They are not two measurements of one
+ * disagreement but two different ones, and only the sync record keeps the other device's answer
+ * off the push ({@link outboundView}) — with the file's in its place, this device's side goes out
+ * over that answer, the other device takes it as an edit, and the version nobody chose between is
+ * gone from both. The file is still on disk; importing it again once the sync conflict is settled
+ * offers it.
  */
 export function foldConflicts(
   pending: readonly Conflict[],
@@ -583,11 +590,28 @@ export function foldConflicts(
   const byId = new Map(pending.map((conflict) => [conflict.id, conflict]));
   for (const conflict of fresh) {
     const waiting = byId.get(conflict.id);
-    const holdingBack = waiting !== undefined && waiting.origin === undefined;
-    if (holdingBack && conflict.origin === 'import') continue;
-    byId.set(conflict.id, conflict);
+    if (waiting === undefined || waiting.origin !== undefined) {
+      byId.set(conflict.id, conflict);
+    } else if (conflict.origin === undefined) {
+      byId.set(conflict.id, succeeding(waiting, conflict));
+    }
   }
   return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * A sync record found on an item another one was already holding back.
+ *
+ * The merge that found it could not see the older disagreement. The base has held the other
+ * device's side since then, so this device's provisional answer reads as a change only it made,
+ * and the new record names only what disagrees on top of that. {@link settled} compares the two
+ * sides on the fields a record names and no others, so the older record's carry over — or the
+ * newer disagreement going away would drop the record while the older one still stands, and this
+ * device's side of it would go out as an ordinary edit.
+ */
+function succeeding(waiting: Conflict, fresh: Conflict): Conflict {
+  if (fresh.kind === 'edit-delete') return fresh;
+  return { ...fresh, fields: [...new Set([...fresh.fields, ...waiting.fields])] };
 }
 
 /* ------------------------------------------------------------------ comparisons */

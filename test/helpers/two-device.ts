@@ -520,6 +520,39 @@ describe('two devices, one vault', () => {
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
   }, 30_000);
 
+  it('keeps the first disagreement on a bookmark standing when a second one settles', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await edit(alice, 'a', { title: 'Alice’s title' });
+    await edit(bob, 'a', { title: 'Bob’s title' });
+    await sync(bob);
+    await sync(alice);
+    expect(await conflictCount(alice)).toBe(1);
+
+    // A second disagreement about the same bookmark, before anyone has chosen. Alice's base holds
+    // Bob's title by now, so this merge reads her own as a change only she made — the record it
+    // raises about the notes has to go on holding the titles back too.
+    await edit(alice, 'a', { note: 'Alice’s note' });
+    await edit(bob, 'a', { note: 'Bob’s note' });
+    await sync(bob);
+    await sync(alice);
+    expect(await conflictCount(alice)).toBe(1);
+
+    // Bob comes round on the note. The titles still disagree, and nobody has chosen between them.
+    await edit(bob, 'a', { note: 'Alice’s note' });
+    await sync(bob);
+    await settle([alice, bob]);
+
+    expect(titles(bob)['a']).toBe('Bob’s title');
+    expect(await conflictCount(alice)).toBe(1);
+    useDevice(alice);
+    const [conflict] = await listConflicts(alice.repo);
+    expect(conflict?.fields).toContain('title');
+    expect(conflict?.theirs.title).toBe('Bob’s title');
+    expect(titles(alice)['a']).toBe('Alice’s title');
+  }, 30_000);
+
   it('keeps a sync conflict standing through a merge import of the same bookmark', async () => {
     await add(alice, 'a', 'Alpha');
     await settle([alice, bob]);

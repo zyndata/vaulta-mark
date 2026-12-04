@@ -1174,6 +1174,15 @@ that device's copy of the item it deleted never took the other side's edits, the
 older values as changes, and pushing them would undo an edit nobody chose to undo. Only sync records
 are re-measured: an imported file's side is not on the remote and does not move (§11.1).
 
+**A second disagreement inherits the first.** One found on an item whose record is still pending
+replaces that record — its two sides are the current ones — but takes over what it was holding back
+(`foldConflicts`): the older record's `fields` join the newer one's. The merge that found the second
+cannot see the first. The base has held the other device's side since then, so this device's
+provisional answer reads as a change only it made, and the new record names only what disagrees on
+top of it. Replaced outright, as it used to be, the record was dropped the moment the *second*
+disagreement went away, and the answer to the first — which nobody had chosen — went out as an
+ordinary edit and was taken by the other device.
+
 Resolution offers, per conflict: *keep mine*, *keep theirs*, *keep both* (duplicates the item with a
 new id and a `(conflicted copy)` title suffix), plus batch versions of each. *Keep both* is withheld
 when one side is a deletion — keeping both would mean keeping a deletion. Resolving builds the same
@@ -2091,8 +2100,8 @@ Import modes:
   over the other device's, which took it as an edit, and the version nobody had been asked to choose
   between was gone from both. The sync record stays, and the file's version of that one bookmark is
   not offered — it is still in the file, and importing again once the sync conflict is settled offers
-  it. The other way round is the ordinary rule: a sync conflict found later replaces an import
-  record, which was protecting nothing.
+  it. The other way round, a sync conflict found later replaces an import record and takes nothing
+  from it: that record was protecting nothing (§6.5 is about one sync record replacing another).
 - **Replace** — double confirmation (a typed `REPLACE MY VAULT`, then a second dialog that says how
   many bookmarks are about to go), plus a one-shot rollback snapshot of the previous vault in
   `storage.local` for 24 hours. The snapshot is **sealed** (`purpose: 'rollback'`) — it is a complete
