@@ -880,11 +880,24 @@ one per keystroke. An edit that changes nothing returns no changed items, marks 
 costs no write — otherwise a no-op would spend one of the 120 writes a minute buys and manufacture a
 merge conflict out of nothing.
 
-**Buckets are written before the header, always.** A crash between the two leaves a header pointing
-at the previous revision of a bucket that has already been superseded, which the integrity tag
-detects; the other order leaves a header pointing at buckets that do not exist. A write that fails
+**The buckets and the header are written in one `storage.local.set`.** Each bucket has one key,
+overwritten in place, so there is no previous revision of it for a lagging header to point at: a
+bucket stored without its header fails the integrity tag on every later open, a header stored
+without its bucket lists one that is not there, and a vault that will not open cannot be unlocked,
+adopted over or destroyed from inside the extension. Chrome writes the keys of one `set` as a single
+LevelDB batch, so a worker that dies mid-flush leaves the old revision whole or the new one whole.
+This section used to say "buckets before the header", on the reasoning that the tag would detect
+the gap — which it does, by refusing the vault for good.
+
+Buckets that became empty are **removed after** that call, because no single call both sets and
+removes. Stopped in between, the header already says the bucket is empty, so no open reads it, and
+the stale bytes are overwritten or removed the next time that bucket is written. A write that fails
 leaves its buckets dirty rather than dropping them, so the next flush retries instead of leaving
 `storage.local` a revision behind permanently.
+
+The push to a provider is a different write with a different answer (§6.3): a torn remote is
+repaired from the device that still holds the whole of it, so there the order stays buckets first,
+header last.
 
 `lock()` flushes pending writes first by default — losing the last thing a user typed to a lock timer
 is a bug, not a security feature. Panic-lock (Phase 4) passes `flush: false`, where being immediate
@@ -2613,9 +2626,9 @@ work: what is inside those base64url strings is the same sealed bucket that goes
 `chrome.storage.sync`. Drive's `md5Checksum` is computed over these bytes, which is what makes it a
 usable cross-check against `appProperties.vmRev`.
 
-A push is **one request**, so the "buckets before the header" ordering §5.4.1 exists for has nothing
-to do here: Drive replaces a file's contents atomically and a failed upload leaves the previous
-revision intact. A file that arrives truncated anyway — a connection that dropped mid-upload, a tool
+A push is **one request**, so the "buckets before the header" ordering a Chrome-sync push keeps
+(§6.3) has nothing to do here — the same reason `storage.local` writes both in one call (§5.4.1):
+Drive replaces a file's contents atomically and a failed upload leaves the previous revision intact. A file that arrives truncated anyway — a connection that dropped mid-upload, a tool
 that mangled it — is rejected by the container reader as `CorruptRemote`, and the engine repairs it
 by pushing this device's copy (§6.3).
 

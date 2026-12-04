@@ -18,7 +18,7 @@ import {
   readSettings,
   rememberPastSalt,
   writeBase,
-  writeBuckets,
+  writeBucketsWithHeader,
   writeHeader,
   writeSettings,
 } from '../../../src/storage/local.js';
@@ -98,7 +98,7 @@ describe('header', () => {
 describe('buckets', () => {
   it('round-trips sealed bytes as base64url', async () => {
     const bytes = new Uint8Array([1, 2, 3, 250]);
-    await writeBuckets(new Map([[3, bytes]]));
+    await writeBucketsWithHeader(new Map([[3, bytes]]), HEADER);
     expect([...(await readBucket(3))!]).toEqual([...bytes]);
     // Stored as a string: `storage.local` JSON-encodes its values, so a Uint8Array would come
     // back as {"0":1,…} at five bytes of quota per byte of ciphertext.
@@ -111,25 +111,48 @@ describe('buckets', () => {
   });
 
   it('removes a bucket when it is written as null', async () => {
-    await writeBuckets(new Map([[3, new Uint8Array([1])]]));
-    await writeBuckets(new Map([[3, null]]));
+    await writeBucketsWithHeader(new Map([[3, new Uint8Array([1])]]), HEADER);
+    await writeBucketsWithHeader(new Map([[3, null]]), HEADER);
     expect(await readBucket(3)).toBeNull();
   });
 
-  it('writes a whole batch in one set call', async () => {
-    const calls: unknown[] = [];
-    const original = mock.storage.local.set;
+  it('writes the buckets and their header in one set call, and removes emptied ones after', async () => {
+    // One call is the crash safety, not an optimisation: storage keeps one copy of a bucket, so a
+    // header that landed without its buckets — or the other way round — describes nothing stored.
+    await writeBucketsWithHeader(new Map([[2, new Uint8Array([9])]]), HEADER);
+    const calls: string[][] = [];
+    const { set, remove } = mock.storage.local;
     mock.storage.local.set = (items) => {
-      calls.push(items);
-      return original(items);
+      calls.push(['set', ...Object.keys(items)]);
+      return set(items);
     };
-    await writeBuckets(
+    mock.storage.local.remove = (keys) => {
+      calls.push(['remove', ...(typeof keys === 'string' ? [keys] : keys)]);
+      return remove(keys);
+    };
+    await writeBucketsWithHeader(
       new Map([
         [0, new Uint8Array([1])],
         [1, new Uint8Array([2])],
+        [2, null],
       ]),
+      { ...HEADER, vaultRev: 2 },
     );
-    expect(calls).toHaveLength(1);
+    expect(calls).toEqual([
+      ['set', bucketKey(0), bucketKey(1), LOCAL_KEYS.meta],
+      ['remove', bucketKey(2)],
+    ]);
+    expect((await readHeader())?.vaultRev).toBe(2);
+  });
+
+  it('leaves nothing changed when that one call fails', async () => {
+    await writeBucketsWithHeader(new Map([[0, new Uint8Array([1])]]), HEADER);
+    const before = structuredClone(mock.storage.local.snapshot());
+    mock.storage.local.set = () => Promise.reject(new Error('IO error'));
+    await expect(
+      writeBucketsWithHeader(new Map([[0, new Uint8Array([2])]]), { ...HEADER, vaultRev: 2 }),
+    ).rejects.toThrow('IO error');
+    expect(mock.storage.local.snapshot()).toEqual(before);
   });
 
   it('reports a bucket of the wrong stored type as corruption', async () => {
@@ -295,8 +318,7 @@ describe('settings', () => {
 
 describe('clearVault', () => {
   it('removes every vm. key, including ones this phase does not write', async () => {
-    await writeHeader(HEADER);
-    await writeBuckets(new Map([[0, new Uint8Array([1])]]));
+    await writeBucketsWithHeader(new Map([[0, new Uint8Array([1])]]), HEADER);
     await writeSettings(DEFAULT_SETTINGS);
     await mock.storage.local.set({ 'vm.thumbs.abc': 'sealed', 'unrelated.key': 'kept' });
 

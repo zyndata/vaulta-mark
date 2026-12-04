@@ -182,20 +182,32 @@ export async function readBuckets(indices: Iterable<number>): Promise<Map<number
 }
 
 /**
- * Write sealed buckets, and delete the ones that became empty, in as few operations as possible.
+ * Write sealed buckets **and the header that describes them in one `set`**, then delete the
+ * buckets that became empty (ARCHITECTURE §5.4.1).
  *
- * One `set` for the whole batch is not just an optimisation: `chrome.storage` charges write
- * operations against a rate budget on the sync tier, and the local tier shares this code path with
- * it in Phase 7.
+ * One call is what lets a flush survive the worker dying in the middle of it. Storage keeps one
+ * copy of a bucket, overwritten in place, so a header that lags behind its buckets points at
+ * nothing that still exists: a bucket stored without its header, or a header without its bucket,
+ * fails the integrity check on every later open, and a vault that will not open cannot be unlocked,
+ * adopted over or destroyed from inside the extension. Chrome writes the keys of one `set` as a
+ * single LevelDB batch, so either the revision lands whole or the previous one is still there.
+ *
+ * Removals come after, because nothing sets and removes in one call. Stopped between the two, the
+ * header already says the bucket is empty and an open never reads it; the bytes stay until that
+ * bucket is next written.
  */
-export async function writeBuckets(sealed: ReadonlyMap<number, Bytes | null>): Promise<void> {
-  const updates: Record<string, string> = {};
+export async function writeBucketsWithHeader(
+  sealed: ReadonlyMap<number, Bytes | null>,
+  header: VaultHeader,
+): Promise<void> {
+  const updates: Record<string, unknown> = {};
   const removals: string[] = [];
   for (const [index, bytes] of sealed) {
     if (bytes === null) removals.push(bucketKey(index));
     else updates[bucketKey(index)] = toBase64Url(bytes);
   }
-  if (Object.keys(updates).length > 0) await area().set(updates);
+  updates[LOCAL_KEYS.meta] = header;
+  await area().set(updates);
   if (removals.length > 0) await area().remove(removals);
 }
 

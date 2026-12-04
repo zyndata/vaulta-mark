@@ -1,11 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { fromBase64Url, toBase64Url } from '../../../src/crypto/codec.js';
+import { fromBase64Url, toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import {
   CorruptVaultError,
   UnsupportedSchemaError,
   WrongPasswordError,
 } from '../../../src/crypto/errors.js';
+import { bucketOf } from '../../../src/storage/buckets.js';
 import { LOCAL_KEYS, bucketKey, readHeader, readPastSalts } from '../../../src/storage/local.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { VaultLockedError, VaultStateError, WeakPasswordError } from '../../../src/vault/errors.js';
@@ -287,7 +288,10 @@ describe('an unlocked vault', () => {
      */
     const add = (name: string) =>
       repo.apply([
-        { kind: 'add', input: { type: 'bookmark', url: `https://example.org/${name}`, title: name } },
+        {
+          kind: 'add',
+          input: { type: 'bookmark', url: `https://example.org/${name}`, title: name },
+        },
       ]);
     await add('first');
     const before = repo.header().vaultRev;
@@ -309,7 +313,10 @@ describe('an unlocked vault', () => {
      */
     const add = (name: string) =>
       repo.apply([
-        { kind: 'add', input: { type: 'bookmark', url: `https://example.org/${name}`, title: name } },
+        {
+          kind: 'add',
+          input: { type: 'bookmark', url: `https://example.org/${name}`, title: name },
+        },
       ]);
     await add('first');
     const header = repo.header();
@@ -317,7 +324,12 @@ describe('an unlocked vault', () => {
 
     await Promise.all([repo.replaceAll(repo.items(), adopted), add('second')]);
 
-    expect(repo.getAll().map((item) => item.title).sort()).toEqual(['first', 'second']);
+    expect(
+      repo
+        .getAll()
+        .map((item) => item.title)
+        .sort(),
+    ).toEqual(['first', 'second']);
     expect(repo.header().vaultRev).toBeGreaterThan(adopted.vaultRev);
     await repo.flush();
     expect((await readHeader())?.vaultRev).toBe(repo.header().vaultRev);
@@ -341,7 +353,10 @@ describe('an unlocked vault', () => {
     // bad mutation stops every later write in the worker's lifetime.
     await expect(repo.apply([{ kind: 'delete', id: 'no-such-item' }])).rejects.toThrow();
     const changed = await repo.apply([
-      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/after', title: 'After' } },
+      {
+        kind: 'add',
+        input: { type: 'bookmark', url: 'https://example.org/after', title: 'After' },
+      },
     ]);
     expect(changed).toHaveLength(1);
   });
@@ -405,8 +420,8 @@ describe('an unlocked vault', () => {
         }
         await fast.flush();
       });
-      // One `set` for the buckets and one for the header, however many mutations went in.
-      expect(writes.length).toBeLessThanOrEqual(2);
+      // One `set` for the buckets and the header together, however many mutations went in.
+      expect(writes).toHaveLength(1);
     } finally {
       await fast.lock({ flush: false });
       vi.useRealTimers();
@@ -613,7 +628,12 @@ describe('changePassword', () => {
     await repo.lock();
     const reopened = repository();
     await reopened.unlock('a different long passphrase');
-    expect(reopened.getAll().map((item) => item.title).sort()).toEqual(['A', 'B']);
+    expect(
+      reopened
+        .getAll()
+        .map((item) => item.title)
+        .sort(),
+    ).toEqual(['A', 'B']);
     await reopened.lock({ flush: false });
   }, 60_000);
 
@@ -749,4 +769,134 @@ describe('a vault that came off a provider', () => {
     const header: VaultHeader = { ...repo.header(), bucketCount: 0, buckets: [] };
     await expect(repo.openVault({ header, buckets: new Map() })).rejects.toThrow(CorruptVaultError);
   });
+});
+
+describe('a flush cut short', () => {
+  /*
+   * The worker can end between any two storage operations: Chrome closing, the extension reloading,
+   * an idle teardown after a write failed. A flush used to be three of them — the buckets, the
+   * removals, then the header — and storage keeps one copy of a bucket, overwritten in place. A
+   * bucket rewritten with no header to match, or removed while the header still listed it, failed
+   * the integrity check on every later open, and nothing in the extension could unlock, adopt over
+   * or destroy a vault that would not open.
+   *
+   * Whatever prefix of a flush's writes lands, the next open has to find the vault as it was before
+   * the edit or as it is after it.
+   */
+  const ADDED = 'added-later';
+  let dek: Bytes;
+  let before: StorageSnapshot;
+  let storedId: string;
+
+  /** A worker rebuilding from the DEK, as `background/session.ts` does: no KDF per case. */
+  function worker(): VaultRepository {
+    return new VaultRepository({ now: () => NOW, newId: () => ADDED, coalesceMs: 60_000 });
+  }
+
+  async function reset(): Promise<void> {
+    await mock.storage.local.clear();
+    await mock.storage.local.set(structuredClone(before));
+  }
+
+  /** Let `survive` storage writes through and fail every later one. Returns how many were tried. */
+  async function cutAfter(survive: number, run: () => Promise<unknown>): Promise<number> {
+    const area = mock.storage.local;
+    const { set, remove } = area;
+    let tried = 0;
+    const gone = (): Promise<void> => Promise.reject(new Error('The worker is gone.'));
+    area.set = (items) => (tried++ < survive ? set(items) : gone());
+    area.remove = (keys) => (tried++ < survive ? remove(keys) : gone());
+    try {
+      await run().catch(() => undefined);
+    } finally {
+      area.set = set;
+      area.remove = remove;
+    }
+    return tried;
+  }
+
+  async function titlesOnOpen(): Promise<string[]> {
+    const repo = worker();
+    await repo.unlockWithDek(dek);
+    try {
+      return repo.getAll().map((item) => item.title);
+    } finally {
+      await repo.lock({ flush: false });
+    }
+  }
+
+  beforeAll(async () => {
+    const bootstrap = installChromeMock();
+    await bootstrap.storage.local.set(structuredClone(seeded));
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    await repo.flush();
+    storedId = repo.getAll()[0]!.id;
+    dek = repo.exportDek();
+    before = structuredClone(bootstrap.storage.local.snapshot());
+    await repo.lock({ flush: false });
+    uninstallChromeMock();
+  }, 30_000);
+
+  const edits: readonly (readonly [string, (repo: VaultRepository) => Promise<unknown>])[] = [
+    [
+      'rewrites a stored bucket in place',
+      (repo) => repo.apply([{ kind: 'update', id: storedId, patch: { title: 'Renamed' } }]),
+    ],
+    [
+      'stores a bucket for the first time',
+      (repo) =>
+        repo.apply([
+          { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/b', title: 'B' } },
+        ]),
+    ],
+    [
+      'empties a stored bucket and removes it',
+      async (repo) => {
+        await repo.apply([{ kind: 'delete', id: storedId }]);
+        // Past any TTL at all, so the tombstone goes and the bucket is left with nothing in it.
+        await repo.purge(-1);
+      },
+    ],
+  ];
+
+  it.each(edits)(
+    'opens as it was or as it became, wherever a flush that %s stops',
+    async (_name, edit) => {
+      // The added item has to reach a bucket nothing is stored in, or the second row is the first.
+      expect(await bucketOf(ADDED, DEFAULT_BUCKET_COUNT)).not.toBe(
+        await bucketOf(storedId, DEFAULT_BUCKET_COUNT),
+      );
+
+      await reset();
+      const whole = worker();
+      await whole.unlockWithDek(dek);
+      const total = await cutAfter(Number.POSITIVE_INFINITY, async () => {
+        await edit(whole);
+        await whole.flush();
+      });
+      await whole.lock({ flush: false });
+      const outcomes = [['A'], await titlesOnOpen()];
+      expect(outcomes[1]).not.toEqual(outcomes[0]);
+
+      for (let survive = 0; survive < total; survive++) {
+        await reset();
+        const cut = worker();
+        await cut.unlockWithDek(dek);
+        await cutAfter(survive, async () => {
+          await edit(cut);
+          await cut.flush();
+        });
+        await cut.lock({ flush: false });
+        const opened = await titlesOnOpen().catch((error: unknown) => error);
+        expect(
+          outcomes,
+          `stopped after ${String(survive)} of ${String(total)} writes`,
+        ).toContainEqual(opened);
+      }
+    },
+  );
 });

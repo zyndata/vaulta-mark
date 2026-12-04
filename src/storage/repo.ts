@@ -10,9 +10,9 @@
  * - **Writes are dirty-tracked and coalesced.** A mutation marks the buckets its changed items
  *   belong to and returns; 300 ms later — or on the next `flush()` — only those buckets are
  *   re-sealed and written. Typing a note is one write, not one per keystroke.
- * - **Buckets are written before the header, always.** A crash between the two leaves a header
- *   pointing at the previous revision of a bucket that has already been superseded, which the
- *   integrity tag detects; the other order leaves a header pointing at buckets that do not exist.
+ * - **Buckets and the header are written in one `set`.** Storage keeps one copy of a bucket, so a
+ *   header that lagged behind its buckets would describe bytes that no longer exist, and the
+ *   integrity check would refuse the vault on every open after. Emptied buckets are removed after.
  * - **Lock forgets everything.** The DEK, the subkeys, the items and the search index all go. What
  *   `lock()` cannot do is prove the bytes are unrecoverable — see `crypto/wipe.ts`.
  *
@@ -76,7 +76,7 @@ import {
   readBuckets,
   readHeader,
   rememberPastSalt,
-  writeBuckets,
+  writeBucketsWithHeader,
   writeHeader,
 } from './local.js';
 import { partsFor } from './quota.js';
@@ -676,8 +676,8 @@ export class VaultRepository {
   /**
    * Write everything pending, now.
    *
-   * Buckets first, header last (§"Things that are easy to get wrong"): a crash between the two must
-   * leave a header pointing at the *old* revision, not at half-written buckets.
+   * The buckets and the header go out in one `set` (§5.4.1): a worker that dies mid-flush must leave
+   * the old revision whole or the new one whole, never a header and buckets from different writes.
    */
   async flush(): Promise<void> {
     this.#cancelTimer();
@@ -932,23 +932,24 @@ export class VaultRepository {
   async #writeBucketsAndHeader(header: VaultHeader, dirty: readonly number[]): Promise<void> {
     const { sealed, metas } = await this.#sealBuckets(this.#items, header, dirty);
 
-    if (sealed.size > 0) await writeBuckets(sealed);
-
+    // One write for the buckets and the header that describes them: there is no older copy of a
+    // bucket for a header left behind by a dead worker to point at.
     const buckets = header.buckets.map((meta) => metas.get(meta.i) ?? meta);
-    const next: VaultHeader = { ...header, buckets };
+    await writeBucketsWithHeader(sealed, { ...header, buckets });
+
     /*
      * In memory, only the bucket table is this write's to change. The header was captured before
      * the sealing await, and an `apply` may have landed in it — flushes and writes are two queues —
      * so putting the captured header back undid that write's `vaultRev`, and a sync seeing an
      * unchanged revision pushed nothing. A lock in the same gap left `#header` null, and that stays.
-     * The newer header is dirty and the next flush writes it; what goes to storage now is `next`,
-     * which describes exactly the buckets just written.
+     * The newer header is dirty and the next flush writes it; what went to storage just now
+     * describes exactly the buckets written with it. Patched only once that write has landed, so a
+     * failed one leaves the table describing what storage still holds.
      */
     const live = this.#header;
     if (live !== null) {
       this.#header = { ...live, buckets: live.buckets.map((meta) => metas.get(meta.i) ?? meta) };
     }
-    await writeHeader(next);
   }
 
   /**
