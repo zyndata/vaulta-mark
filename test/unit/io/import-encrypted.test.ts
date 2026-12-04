@@ -9,14 +9,17 @@
  * wrong way round wastes the one and loses the other.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { CorruptVaultError, UnsupportedSchemaError, WrongPasswordError } from '../../../src/crypto/errors.js';
 import { MIN_KDF_ITERATIONS } from '../../../src/crypto/kdf.js';
 import { VMV_MAGIC, exportVault, serializeVmv, type VmvFile } from '../../../src/io/export-encrypted.js';
-import { openVmv, parseVmv, previewOf } from '../../../src/io/import-encrypted.js';
+import { applyImport, openVmv, parseVmv, previewOf } from '../../../src/io/import-encrypted.js';
+import { restoreRollback } from '../../../src/io/rollback.js';
+import { VaultRepository } from '../../../src/storage/repo.js';
 import { SCHEMA_VERSION } from '../../../src/vault/types.js';
 import { T0, bookmark, deleted, folder, itemMap } from '../../helpers/items.js';
+import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
 const PASSWORD = 'a backup password worth typing';
 
@@ -203,5 +206,55 @@ describe('previewOf', () => {
     const file = await sample();
     const preview = previewOf(file, itemMap(folder('f9')), new Map());
     expect(preview).toMatchObject({ bookmarks: 0, folders: 1, oldest: null, newest: null });
+  }, 30_000);
+});
+
+describe('applyImport, with the vault in use', () => {
+  /*
+   * An import reads the vault, then awaits — the pending conflicts in a merge, the undo snapshot
+   * in a replace — then installs a set computed from what it read. A keyboard-shortcut add or an
+   * open landing in that await was not in the set, and disappeared with its add reported as done.
+   */
+  let repo: VaultRepository;
+
+  beforeEach(async () => {
+    installChromeMock();
+    repo = new VaultRepository({ coalesceMs: 0 });
+    await repo.create(PASSWORD);
+  }, 30_000);
+
+  afterEach(async () => {
+    await repo.lock({ flush: false });
+    uninstallChromeMock();
+  });
+
+  const addMeanwhile = () =>
+    repo.apply([
+      {
+        kind: 'add',
+        input: { type: 'bookmark', title: 'Added meanwhile', url: 'https://meanwhile.test/' },
+      },
+    ]);
+
+  it('keeps a bookmark added while a merge is being applied', async () => {
+    await Promise.all([
+      applyImport(repo, itemMap(bookmark('from-the-file')), 'merge'),
+      addMeanwhile(),
+    ]);
+
+    const titles = repo.getAll().map((item) => item.title);
+    expect(titles).toContain('Added meanwhile');
+    expect(titles).toContain('Bookmark from-the-file');
+  }, 30_000);
+
+  it('puts a bookmark added while a replace is being applied into its undo', async () => {
+    await Promise.all([
+      applyImport(repo, itemMap(bookmark('from-the-file')), 'replace', { now: () => T0 }),
+      addMeanwhile(),
+    ]);
+    expect(repo.getAll().map((item) => item.title)).toEqual(['Bookmark from-the-file']);
+
+    await restoreRollback(repo, T0);
+    expect(repo.getAll().map((item) => item.title)).toEqual(['Added meanwhile']);
   }, 30_000);
 });

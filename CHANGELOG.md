@@ -20,6 +20,17 @@ below.
   an icon, could reopen the vault in memory, and a settings change or a keep-alive could write the
   key back. Nothing reads the session as open while a lock is under way now.
 
+### Fixed
+
+- **A bookmark added while the vault is syncing or importing is kept and synced.** An add that
+  landed while sync was installing a merged vault was saved on this device but not sent to the
+  others until something else changed; one that landed during an import could disappear
+  altogether, although it had been reported as added. An import that replaces the vault now also
+  puts such a bookmark into its undo.
+- **Changing the master password while the vault is busy cannot make it impossible to open.** A
+  change saved during the few seconds the new password is being processed could leave the vault
+  describing its own storage wrongly, and the next unlock would refuse it as damaged.
+
 ### Changed
 
 - **Folders and tags in the manager's sidebar are named by what they show.** A screen reader now

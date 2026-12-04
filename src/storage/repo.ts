@@ -560,7 +560,14 @@ export class VaultRepository {
     // the stale copy would put back an old `wrappedDek` or bucket table along with the new revision.
     const latest = this.#header;
     if (latest === null) throw new VaultLockedError('applying mutations');
-    this.#header = { ...latest, vaultRev: Math.max(latest.vaultRev, rev), updatedAt: now };
+    /*
+     * Strictly above whatever is there now, not merely "at least `rev`". A sync's `replaceAll` can
+     * adopt a merged header in the gap, at a revision the engine is about to record as pushed — and
+     * the merged set it pushes was computed without this write. Keeping that revision would leave
+     * `vaultRev === lastSyncedRev`, and the next run would see nothing to send. When nothing moved,
+     * `latest.vaultRev + 1` is `rev` again, so the ordinary case is unchanged.
+     */
+    this.#header = { ...latest, vaultRev: Math.max(rev, latest.vaultRev + 1), updatedAt: now };
     this.#headerDirty = true;
     this.#index = null;
     this.#scheduleFlush();
@@ -640,11 +647,16 @@ export class VaultRepository {
     const kek = await deriveKek(newPassword, salt, RECOMMENDED_KDF_PARAMS);
     const wrappedDek = await wrapDek(kek, dek.value);
 
+    // Re-read after two PBKDF2 runs — seconds, in which a flush can re-seal a bucket and a sync can
+    // adopt a merged header. Spreading the copy taken at the top would put back the old bucket
+    // table, whose tags no longer match what is on disk, and the next unlock would refuse the vault.
+    const latest = this.#header;
+    if (latest === null) throw new VaultLockedError('changing the password');
     this.#header = {
-      ...header,
+      ...latest,
       kdf: { ...RECOMMENDED_KDF_PARAMS, salt: toBase64Url(salt) },
       wrappedDek,
-      vaultRev: header.vaultRev + 1,
+      vaultRev: latest.vaultRev + 1,
       updatedAt: this.#now(),
     };
     this.#headerDirty = true;
@@ -814,15 +826,23 @@ export class VaultRepository {
     this.#assertUnlocked('replacing the vault contents');
     const current = this.header();
 
+    /*
+     * Items and header change together, before the first await. They used to be split by the
+     * per-item `bucketOf` loop, and an `apply` landing in it built on the new items under the old
+     * header — then had its revision overwritten by the adopted one, which the sync engine records
+     * as pushed. The write was saved locally and never sent. Now anything that lands during the
+     * loop sees the adopted header and commits strictly above it.
+     */
     if (settings !== undefined) this.#settings = settings;
     this.#items = items;
-    this.#bucketByItem = new Map();
-    for (const item of items.values()) {
-      this.#bucketByItem.set(item.id, await bucketOf(item.id, header.bucketCount));
-    }
-    this.#index = null;
-
     this.#header = { ...header, deviceId: current.deviceId, updatedAt: this.#now() };
+    this.#index = null;
+    const bucketByItem = new Map<string, number>();
+    this.#bucketByItem = bucketByItem;
+    for (const item of items.values()) {
+      bucketByItem.set(item.id, await bucketOf(item.id, header.bucketCount));
+    }
+
     for (let i = 0; i < header.bucketCount; i++) this.#dirtyBuckets.add(i);
     this.#headerDirty = true;
     await this.flush();

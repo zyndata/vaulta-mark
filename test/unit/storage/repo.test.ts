@@ -299,6 +299,30 @@ describe('an unlocked vault', () => {
     expect((await readHeader())?.vaultRev).toBe(before + 1);
   });
 
+  it('commits a write that lands during a replaceAll above the revision it adopted', async () => {
+    /*
+     * The sync engine adopts a merged header with `replaceAll` and then records that revision as
+     * pushed. `replaceAll` used to install the items, await a `bucketOf` per item, and only then
+     * install the header — so an `apply` in that loop built on the new items under the old header
+     * and ended at the adopted revision. The write was on disk and `vaultRev === lastSyncedRev`
+     * said there was nothing to send.
+     */
+    const add = (name: string) =>
+      repo.apply([
+        { kind: 'add', input: { type: 'bookmark', url: `https://example.org/${name}`, title: name } },
+      ]);
+    await add('first');
+    const header = repo.header();
+    const adopted = { ...header, vaultRev: header.vaultRev + 5 };
+
+    await Promise.all([repo.replaceAll(repo.items(), adopted), add('second')]);
+
+    expect(repo.getAll().map((item) => item.title).sort()).toEqual(['first', 'second']);
+    expect(repo.header().vaultRev).toBeGreaterThan(adopted.vaultRev);
+    await repo.flush();
+    expect((await readHeader())?.vaultRev).toBe(repo.header().vaultRev);
+  });
+
   it('does not wedge the queue when one write in it fails', async () => {
     // The chain must swallow a rejection while still handing it to *that* caller — otherwise one
     // bad mutation stops every later write in the worker's lifetime.
@@ -526,6 +550,35 @@ describe('changePassword', () => {
     const reopened = repository();
     await reopened.unlock('a different long passphrase');
     expect(reopened.getAll()).toHaveLength(1);
+    await reopened.lock({ flush: false });
+  }, 60_000);
+
+  it('keeps the bucket table a write produced while the keys were being derived', async () => {
+    /*
+     * Two PBKDF2 runs are seconds. A write and its flush in that time re-seal a bucket and record
+     * its new tag in the header; spreading the header taken before the derivation put the old
+     * table back, and the next unlock met a bucket whose tag did not match — or skipped one the
+     * stale table said was empty.
+     */
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    await repo.flush();
+
+    const changing = repo.changePassword(PASSWORD, 'a different long passphrase');
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/b', title: 'B' } },
+    ]);
+    await repo.flush();
+    await changing;
+
+    await repo.lock();
+    const reopened = repository();
+    await reopened.unlock('a different long passphrase');
+    expect(reopened.getAll().map((item) => item.title).sort()).toEqual(['A', 'B']);
     await reopened.lock({ flush: false });
   }, 60_000);
 

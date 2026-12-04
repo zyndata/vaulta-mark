@@ -278,12 +278,26 @@ export async function applyImport(
   options: ApplyOptions = {},
 ): Promise<ImportResult> {
   const now = (options.now ?? Date.now)();
-  const local = repo.items();
-  const header = repo.header();
 
+  /*
+   * **No await between reading the vault and `replaceAll`.** `replaceAll` installs the set it is
+   * given in its first synchronous step, so anything written in an await between the two — a
+   * keyboard-shortcut add, an open bumping its counter — was simply not in that set, and vanished
+   * with the add having reported success. Everything asynchronous happens first; the snapshot, the
+   * merge and the replace run in one tick.
+   */
   if (mode === 'replace') {
     // Before anything: the way back. A replace that cannot be undone is a delete with extra steps.
-    await saveRollback(repo, local, now);
+    // Taken again if the vault moved while it was being written, so the undo restores what was
+    // actually replaced rather than what was there a moment before.
+    let local = repo.items();
+    for (;;) {
+      await saveRollback(repo, local, now);
+      const latest = repo.items();
+      if (latest === local) break;
+      local = latest;
+    }
+    const header = repo.header();
     const changes = countChanges(local, imported);
     await repo.replaceAll(imported, { ...header, vaultRev: header.vaultRev + 1 });
     options.onProgress?.(imported.size, imported.size);
@@ -296,12 +310,16 @@ export async function applyImport(
     };
   }
 
+  const pending = await loadConflicts(repo.cipher());
+  const local = repo.items();
+  const header = repo.header();
+
   options.onProgress?.(0, imported.size);
   const result = merge(null, local, imported, { now, origin: 'import' });
   options.onProgress?.(imported.size, imported.size);
 
   const changes = countChanges(local, result.merged);
-  const conflicts = mergeIntoPending(await loadConflicts(repo.cipher()), result.conflicts);
+  const conflicts = mergeIntoPending(pending, result.conflicts);
 
   await repo.replaceAll(result.merged, { ...header, vaultRev: header.vaultRev + 1 });
   await saveConflicts(repo.cipher(), conflicts);
