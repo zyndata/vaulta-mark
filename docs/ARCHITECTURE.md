@@ -667,6 +667,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.buckets.<i>` | sealed bucket payload (single value, no part splitting locally) | yes (`k_items`) |
 | `vm.base` | sealed merge base (item set as of the last successful sync) | yes (`k_items`) |
 | `vm.baseMeta` | `{ lastSyncedRev, providerId, syncedAt, remoteHash, kdfSalt }` (§6.2) | no (no content) |
+| `vm.pastSalts` | `kdf.salt` of each wrapping of the DEK this install has replaced, latest last, at most 32 (§6.3) | no (a salt is public) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -975,6 +976,7 @@ Error taxonomy: `QuotaExceeded`, `RateLimited(retryAfterMs)`, `PreconditionFaile
 | `vm.baseMeta.lastSyncedRev` | local only | the `vaultRev` of the last state successfully synced |
 | `vm.baseMeta.remoteHash` | local only | `contentHash` of the remote stamp the base was written against |
 | `vm.baseMeta.kdfSalt` | local only | `kdf.salt` of that remote header: which wrapping of the DEK it held |
+| `vm.pastSalts` | local only | `kdf.salt` of every wrapping this install held and replaced: older than its own (§6.3) |
 | `vm.base` | local only | the encrypted item set as of `lastSyncedRev` — the merge base |
 
 Wall clocks are never trusted for correctness. `updatedAt` breaks ties in the UI ("which looks newer")
@@ -1072,12 +1074,23 @@ A password change is also pushed like any other local change, on the same deboun
 for the next edit, or another device's push, to carry it, and until then the synced copy and every
 other device went on opening with the old password.
 
-A migration's adoption (§6.6) measures against the same salt although it merges items against no
-base. The salt was recorded against the backend being left, and that is enough for this device's own
-side: a wrapping it has moved away from is older than its own wherever it turns up, so a password
-changed here and not yet synced is kept over a copy that still holds the old one. It is not enough
-for the copy's side. A copy whose wrapping differs from the salt may hold a change made on either
-backend since the two parted, and that gets the answer both-changed gets: the copy's stands.
+A migration's adoption (§6.6) merges items against no base, but the wrapping has one it can name:
+the wrapping this device and the copy last had in common. When this device has held the copy's
+wrapping and replaced it since — by a password change here, or by taking another device's in a
+merge — that is the copy's own salt, and this device's wrapping is kept: a copy holding one it has
+moved away from is older, whichever backend it is in and whoever wrote it last. `vm.pastSalts`
+(§5.1) is what says so, written by the repository before the replacing header reaches `vm.meta`.
+Otherwise it is the salt recorded against the backend being left, which still tells a password
+changed here and not yet synced from a copy holding the one that backend had. A copy holding a
+wrapping this device has never had is another device's change, and gets the answer both-changed
+gets: the copy's stands. An ordinary sync has an exact base, and does not read `vm.pastSalts`.
+
+The recorded salt alone used to be the answer, and it describes the wrong backend. A change synced
+where this device was is in it — and a change is pushed right away, so it nearly always is — and a
+copy in the other backend still holding the wrapping from before read as a password changed there
+since. The move took the old wrapping and pushed it, and the old password opened the vault here and
+in the new backend while the new one was refused, with nothing said. One computer was enough: the
+Drive file a move to Chrome sync leaves behind by default, found again on the way back.
 
 **A torn remote is repaired, not merged.** A puller whose bucket bytes do not match the tags in the
 header it read has found a push that was interrupted, and raises `CorruptRemote`. The engine's answer

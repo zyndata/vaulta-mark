@@ -6,7 +6,7 @@ import {
   UnsupportedSchemaError,
   WrongPasswordError,
 } from '../../../src/crypto/errors.js';
-import { LOCAL_KEYS, bucketKey, readHeader } from '../../../src/storage/local.js';
+import { LOCAL_KEYS, bucketKey, readHeader, readPastSalts } from '../../../src/storage/local.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { VaultLockedError, VaultStateError, WeakPasswordError } from '../../../src/vault/errors.js';
 import {
@@ -323,6 +323,19 @@ describe('an unlocked vault', () => {
     expect((await readHeader())?.vaultRev).toBe(repo.header().vaultRev);
   });
 
+  // A merge taking another device's password change replaces this install's wrapping as surely as
+  // a change made here does, and a migration needs to know the one it replaced is the older.
+  it('remembers the wrapping a replaceAll takes over from, and nothing when it keeps it', async () => {
+    const header = repo.header();
+    await repo.replaceAll(repo.items(), { ...header, vaultRev: header.vaultRev + 1 });
+    expect(await readPastSalts()).toEqual([]);
+
+    const other = { ...header.kdf, salt: toBase64Url(new Uint8Array(32).fill(7)) };
+    await repo.replaceAll(repo.items(), { ...repo.header(), kdf: other });
+    expect(await readPastSalts()).toEqual([header.kdf.salt]);
+    expect(repo.header().kdf.salt).toBe(other.salt);
+  });
+
   it('does not wedge the queue when one write in it fails', async () => {
     // The chain must swallow a rejection while still handing it to *that* caller — otherwise one
     // bad mutation stops every later write in the worker's lifetime.
@@ -553,6 +566,28 @@ describe('changePassword', () => {
     await reopened.lock({ flush: false });
   }, 60_000);
 
+  /**
+   * A migration finding a copy that holds one of these knows it is older than this install's own
+   * wrapping (ARCHITECTURE §6.6). Once the change has been synced nothing else says so: the base
+   * holds the new wrapping, and a copy left in the other backend still holds the old one.
+   */
+  it('remembers each wrapping it replaces', async () => {
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    const first = repo.header().kdf.salt;
+    try {
+      await repo.changePassword(PASSWORD, 'a different long passphrase');
+      const second = repo.header().kdf.salt;
+      expect(await readPastSalts()).toEqual([first]);
+      await repo.changePassword('a different long passphrase', 'a third long passphrase');
+      expect(await readPastSalts()).toEqual([first, second]);
+      expect(await readPastSalts()).not.toContain(repo.header().kdf.salt);
+    } finally {
+      await repo.lock({ flush: false });
+    }
+  }, 60_000);
+
   it('keeps the bucket table a write produced while the keys were being derived', async () => {
     /*
      * Two PBKDF2 runs are seconds. A write and its flush in that time re-seal a bucket and record
@@ -591,6 +626,7 @@ describe('changePassword', () => {
       expect((await readHeader())!.kdf.salt).toBe(
         (seeded[LOCAL_KEYS.meta] as VaultHeader).kdf.salt,
       );
+      expect(await readPastSalts()).toEqual([]);
     } finally {
       await repo.lock({ flush: false });
     }
@@ -607,6 +643,7 @@ describe('changePassword', () => {
       expect((await readHeader())!.kdf.salt).toBe(
         (seeded[LOCAL_KEYS.meta] as VaultHeader).kdf.salt,
       );
+      expect(await readPastSalts()).toEqual([]);
     } finally {
       await repo.lock({ flush: false });
     }

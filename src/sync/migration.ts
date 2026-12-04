@@ -25,7 +25,13 @@
  */
 
 import { CorruptVaultError } from '../crypto/errors.js';
-import { clearBase, readBaseMeta, readSettings, writeSettings } from '../storage/local.js';
+import {
+  clearBase,
+  readBaseMeta,
+  readPastSalts,
+  readSettings,
+  writeSettings,
+} from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { BLOCK_RATIO, SYNC_QUOTA_BYTES, projectSyncUsage } from '../storage/quota.js';
 import type { SyncedSettings } from '../vault/settings-sync.js';
@@ -329,14 +335,11 @@ async function adopt(
     if (!room.fits) return tooLarge(room, true);
   }
   const asked = new Set(pending.map((conflict) => conflict.id));
-  // Not null like the items: a password changed here since the last sync is newer than anything that
-  // copy can hold unchanged, wherever the base was recorded (see `mergeRemote`).
-  const baseSalt = (await readBaseMeta())?.kdfSalt ?? null;
   const settled = await mergeRemote(
     repo,
     to,
     null,
-    baseSalt,
+    await sharedWrapping(header),
     header,
     found,
     pending,
@@ -354,6 +357,29 @@ async function adopt(
     remoteHash: settled.remoteHash,
     kdfSalt: settled.kdfSalt,
   };
+}
+
+/**
+ * The wrapping of the key this computer and the copy last had in common: what an adoption's merge
+ * measures a password change against (`wrapSide`). Not null like the item base — every wrapping
+ * draws a fresh salt, so for this one thing there is an ancestor to name.
+ *
+ * The copy's own, when this computer has held it and replaced it since: the copy then holds a
+ * wrapping older than this computer's, whichever backend it is in and whoever wrote it last, and a
+ * password changed here is kept whether it was synced elsewhere or not. Otherwise the salt recorded
+ * against the backend being left, which still tells a password changed here and not yet synced from
+ * a copy holding the one that backend had. A copy holding a wrapping this computer has never had is
+ * another computer's change, and its wrapping stands.
+ *
+ * The recorded salt alone used to be the answer, and it describes the wrong backend. A change synced
+ * where this computer was is in it, so a copy in the other backend still holding the wrapping from
+ * before read as a password changed there since: the move took the old wrapping and pushed it, and
+ * the old password opened the vault again while the new one was refused. One computer was enough —
+ * the Drive file a move to Chrome sync leaves behind by default.
+ */
+async function sharedWrapping(found: VaultHeader): Promise<string | null> {
+  if ((await readPastSalts()).includes(found.kdf.salt)) return found.kdf.salt;
+  return (await readBaseMeta())?.kdfSalt ?? null;
 }
 
 /**

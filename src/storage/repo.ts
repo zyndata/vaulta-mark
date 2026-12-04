@@ -71,7 +71,14 @@ import {
   sealBytes,
   sealJson,
 } from './codec.js';
-import { clearVault, readBuckets, readHeader, writeBuckets, writeHeader } from './local.js';
+import {
+  clearVault,
+  readBuckets,
+  readHeader,
+  rememberPastSalt,
+  writeBuckets,
+  writeHeader,
+} from './local.js';
 import { partsFor } from './quota.js';
 
 /** How long writes are held back so a burst of edits becomes one write. */
@@ -659,6 +666,9 @@ export class VaultRepository {
       vaultRev: latest.vaultRev + 1,
       updatedAt: this.#now(),
     };
+    // The wrapping just replaced is older than this one wherever a copy of it turns up, and a
+    // migration has no other way to know that once this one has been synced (§6.3).
+    await rememberPastSalt(latest.kdf.salt);
     this.#headerDirty = true;
     await this.flush();
   }
@@ -855,6 +865,8 @@ export class VaultRepository {
     this.#index = null;
     const bucketByItem = new Map<string, number>();
     this.#bucketByItem = bucketByItem;
+    // A merge taking another device's password change, most often. See `changePassword`.
+    if (header.kdf.salt !== current.kdf.salt) await rememberPastSalt(current.kdf.salt);
     for (const item of items.values()) {
       bucketByItem.set(item.id, await bucketOf(item.id, header.bucketCount));
     }

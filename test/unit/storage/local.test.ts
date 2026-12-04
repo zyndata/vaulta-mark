@@ -14,7 +14,9 @@ import {
   readBucket,
   readBuckets,
   readHeader,
+  readPastSalts,
   readSettings,
+  rememberPastSalt,
   writeBase,
   writeBuckets,
   writeHeader,
@@ -157,6 +159,39 @@ describe('merge base', () => {
   it('reports a base of the wrong stored type as corruption', async () => {
     await mock.storage.local.set({ [LOCAL_KEYS.base]: 42 });
     await expect(readBase()).rejects.toThrow(CorruptVaultError);
+  });
+});
+
+describe('replaced wrappings', () => {
+  it('remembers each salt once, the latest last', async () => {
+    expect(await readPastSalts()).toEqual([]);
+    await rememberPastSalt('one');
+    await rememberPastSalt('two');
+    await rememberPastSalt('one');
+    expect(await readPastSalts()).toEqual(['two', 'one']);
+  });
+
+  it('keeps the latest 32, so a record nothing prunes stays bounded', async () => {
+    for (let index = 0; index < 40; index++) await rememberPastSalt(`salt-${String(index)}`);
+    const kept = await readPastSalts();
+    expect(kept).toHaveLength(32);
+    expect(kept[0]).toBe('salt-8');
+    expect(kept.at(-1)).toBe('salt-39');
+  });
+
+  // Never a reason to fail a password change or a merge: the worst a damaged record costs is a
+  // later migration's knowledge of a wrapping, and that falls back to the base.
+  it('reads anything damaged as an empty record, or as the salts it can still read', async () => {
+    await mock.storage.local.set({ [LOCAL_KEYS.pastSalts]: 'one' });
+    expect(await readPastSalts()).toEqual([]);
+    await mock.storage.local.set({ [LOCAL_KEYS.pastSalts]: ['one', 7, null, 'two'] });
+    expect(await readPastSalts()).toEqual(['one', 'two']);
+  });
+
+  it('goes with everything else when the vault does', async () => {
+    await rememberPastSalt('one');
+    await clearVault();
+    expect(await readPastSalts()).toEqual([]);
   });
 });
 

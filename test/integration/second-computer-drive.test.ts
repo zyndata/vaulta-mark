@@ -495,6 +495,80 @@ describe('a second computer connecting Drive', () => {
     expect(await storedSalt(alice)).toBe(salt);
     expect(titles(alice)).toMatchObject({ x: 'X', y: 'Y', z: 'Z' });
   }, 60_000);
+
+  /**
+   * The same change, synced on Chrome sync before Drive is connected — which is how it goes, since a
+   * password change is pushed right away. The base Bob moves with then holds his new wrapping, and
+   * the copy on Drive differing from it read as a password changed there: Alice's old one was taken
+   * over his, on both computers and on Drive.
+   */
+  it('keeps a password the second computer changed, and synced, before connecting', async () => {
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await add(alice, 'x', 'X');
+    await sync(alice);
+    // Bob finds Chrome sync empty, Alice's move having taken the copy out, and publishes his.
+    await sync(bob);
+
+    const salt = await changePassword(bob, 'a new and equally long master password');
+    await sync(bob);
+    expect(await connect(bob, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await settle(alice, bob);
+
+    expect(await storedSalt(bob)).toBe(salt);
+    expect(await driveSalt(bob)).toBe(salt);
+    expect(await storedSalt(alice)).toBe(salt);
+    expect(titles(bob)['x']).toBe('X');
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+});
+
+/**
+ * A computer that left Drive for Chrome sync and comes back, with a password changed on one side of
+ * the gap. The copy it finds on Drive was last written by the other computer, so nothing on its
+ * header says this computer has seen that wrapping before — and the base it moves with describes
+ * Chrome sync, not Drive.
+ */
+describe('a password and a computer coming back to Drive', () => {
+  async function bothOnDriveThenAliceLeaves(): Promise<void> {
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    expect(await connect(bob, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    expect(await connect(alice, 'chrome')).toEqual({ ok: true, providerId: 'chrome' });
+  }
+
+  it('keeps a password it changed while away, over the old one the other computer wrote', async () => {
+    await bothOnDriveThenAliceLeaves();
+    // Bob is the last to write to Drive, under the wrapping both computers had.
+    await add(bob, 'q', 'Q');
+    await sync(bob);
+    const salt = await changePassword(alice, 'a new and equally long master password');
+    await sync(alice);
+
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await settle(alice, bob);
+
+    expect(await storedSalt(alice)).toBe(salt);
+    expect(await driveSalt(alice)).toBe(salt);
+    expect(await storedSalt(bob)).toBe(salt);
+    expect(titles(alice)['q']).toBe('Q');
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  /** The other way round, and the reason a copy that differs is not simply refused. */
+  it('takes a password the other computer changed on Drive while it was away', async () => {
+    await bothOnDriveThenAliceLeaves();
+    const salt = await changePassword(bob, 'a new and equally long master password');
+    await sync(bob);
+    await add(alice, 'y', 'Y');
+    await sync(alice);
+
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await settle(alice, bob);
+
+    expect(await storedSalt(alice)).toBe(salt);
+    expect(await driveSalt(alice)).toBe(salt);
+    expect(await storedSalt(bob)).toBe(salt);
+    expect(titles(bob)['y']).toBe('Y');
+  }, 60_000);
 });
 
 /**

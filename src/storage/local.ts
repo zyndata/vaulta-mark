@@ -53,6 +53,8 @@ export const LOCAL_KEYS = {
   rollback: 'vm.rollback',
   rollbackMeta: 'vm.rollbackMeta',
   onboarding: 'vm.onboarding',
+  /** The salts of wrappings of the data key this install has replaced (§6.3). */
+  pastSalts: 'vm.pastSalts',
 } as const;
 
 export function bucketKey(index: number): string {
@@ -218,6 +220,52 @@ export async function readBaseMeta(): Promise<BaseMeta | null> {
 /** Forget the merge base. The next sync then treats the remote as unrelated and merges from `null`. */
 export async function clearBase(): Promise<void> {
   await area().remove([LOCAL_KEYS.base, LOCAL_KEYS.baseMeta]);
+}
+
+/* ------------------------------------------------------------------ replaced wrappings */
+
+/** A password changes a handful of times in a vault's life; this bounds a record nothing prunes. */
+const PAST_SALTS_KEPT = 32;
+
+/**
+ * `vm.pastSalts` — the `kdf.salt` of every wrapping of the data key this install has held and then
+ * replaced, oldest first (ARCHITECTURE §6.3).
+ *
+ * Every wrapping draws a fresh salt, so a copy holding one of these is older than this install's own
+ * wrapping, whichever backend it turns up in and whoever wrote it last. That is the one thing a
+ * migration's adoption cannot read off the merge base, which describes the backend being left.
+ * Kept apart from `vm.baseMeta`, which every flip clears for the backend it moves to: this is about
+ * the install, not about a backend. Plaintext for the reason `vm.meta` is: a salt is public, and
+ * each of these sat in `vm.meta` once.
+ *
+ * Never throws, and anything unreadable is an empty record: what that costs is a later migration's
+ * knowledge of a wrapping, and it falls back to the base.
+ */
+export async function readPastSalts(): Promise<readonly string[]> {
+  try {
+    const raw = (await area().get(LOCAL_KEYS.pastSalts))[LOCAL_KEYS.pastSalts];
+    return Array.isArray(raw) ? raw.filter((salt): salt is string => typeof salt === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Note a wrapping this install is replacing, before the replacement reaches `vm.meta`: a crash
+ * between the two leaves the salt still in use on the record, which is harmless, because a copy
+ * holding the same wrapping as this install is never asked which is the newer.
+ *
+ * Never throws either. Failing a password change or a merge because the note beside it could not be
+ * written would cost more than the note is worth.
+ */
+export async function rememberPastSalt(salt: string): Promise<void> {
+  try {
+    const kept = (await readPastSalts()).filter((past) => past !== salt);
+    kept.push(salt);
+    await area().set({ [LOCAL_KEYS.pastSalts]: kept.slice(-PAST_SALTS_KEPT) });
+  } catch {
+    /* see readPastSalts: the record is a help to a migration, not something it depends on */
+  }
 }
 
 /* ------------------------------------------------------------------ conflicts (Phase 7) */

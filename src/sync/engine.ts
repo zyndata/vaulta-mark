@@ -587,10 +587,9 @@ export function planMerge(
  * that point leaves this vault changed.
  *
  * `baseSalt` is the wrapping of the key the base was written against (see {@link wrapSide}). A
- * migration passes the one in `vm.baseMeta` although its item base is null: that salt belongs to the
- * backend being left, but a wrapping this device has moved away from is older than its own wherever
- * it turns up, so a password changed here and not yet synced is still not undone by a copy that
- * holds the old one.
+ * migration passes one although its item base is null — the wrapping this device and the copy last
+ * had in common, which is not always the one in `vm.baseMeta`: that describes the backend being
+ * left (see `sharedWrapping` in migration.ts).
  */
 export async function mergeRemote(
   repo: VaultRepository,
@@ -757,9 +756,11 @@ function adoptHeader(
  * sync area stands, as a conflicted item's remote side does (§6.5) — which is also what every later
  * merge of the two concludes, so they converge.
  *
- * In a migration's adoption (§6.6) the salt was recorded against the backend being left, so a copy
- * found in the other one that differs from it may hold a change made on either side since the two
- * parted. Nothing here can tell which, and it gets the same answer as both having changed.
+ * A migration's adoption (§6.6) has no base for the copy it found, and passes the wrapping the two
+ * last had in common instead: the copy's own when this device has held it and replaced it since, so
+ * that this device's is kept, and otherwise the salt recorded against the backend being left. A copy
+ * that differs from that may hold a change made on either side since the two parted; nothing here
+ * can tell which, and it gets the same answer as both having changed.
  *
  * It used to be the side with the higher `vaultRev`, which counts edits. A device with as many
  * since the last sync as a password change makes, or more, put the old wrapping back on every

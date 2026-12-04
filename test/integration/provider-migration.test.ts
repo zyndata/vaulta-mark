@@ -9,7 +9,8 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { readSettings, writeSettings } from '../../src/storage/local.js';
+import { WrongPasswordError } from '../../src/crypto/errors.js';
+import { readHeader, readSettings, writeSettings } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import { ChromeSyncProvider } from '../../src/sync/chrome-provider.js';
 import { DriveApi } from '../../src/sync/drive/api.js';
@@ -321,5 +322,57 @@ describe('drive → chrome', () => {
     await writeSettings({ ...DEFAULT_SETTINGS, providerId: 'drive' });
 
     expect(await migrate('chrome')).toEqual({ ok: true, providerId: 'chrome' });
+  }, 60_000);
+});
+
+describe('a password changed between two moves', () => {
+  const NEW_PASSWORD = 'a new and equally long master password';
+
+  /** Whether a password opens what this profile has stored: the unlock the next lock screen does. */
+  async function opensWith(password: string): Promise<boolean> {
+    const fresh = new VaultRepository();
+    try {
+      await fresh.unlock(password);
+      await fresh.lock({ flush: false });
+      return true;
+    } catch (error) {
+      if (error instanceof WrongPasswordError) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * One computer, and the Drive file it left behind when it moved to Chrome sync — left by default,
+   * because it is a file in the user's own Drive. The password was changed on Chrome sync and synced
+   * there, so the base the move back has holds the new wrapping and the file the old one. Measured
+   * against that base, the file looked like a password changed on Drive since: its old wrapping was
+   * taken and pushed, the new password was refused here and on Drive, and the old one opened both.
+   */
+  it.each([
+    { edit: true, why: 'with an edit beside it' },
+    { edit: false, why: 'with nothing else changed' },
+  ])('is kept moving back to the Drive file left behind, $why', async ({ edit }) => {
+    await add('a', 'Alpha');
+    expect(await migrate('drive')).toEqual({ ok: true, providerId: 'drive' });
+    await sync();
+    expect(await migrate('chrome')).toEqual({ ok: true, providerId: 'chrome' });
+    await sync();
+    expect(drive.byName(VAULT_FILE_NAME)).toBeDefined();
+
+    await repo.changePassword(PASSWORD, NEW_PASSWORD);
+    const salt = repo.header().kdf.salt;
+    if (edit) await add('b', 'Beta');
+    await sync();
+
+    expect(await migrate('drive')).toEqual({ ok: true, providerId: 'drive' });
+    expect((await readHeader())?.kdf.salt).toBe(salt);
+    expect((await drives.pullLight())?.header.kdf.salt).toBe(salt);
+    expect(await opensWith(NEW_PASSWORD)).toBe(true);
+    expect(await opensWith(PASSWORD)).toBe(false);
+
+    // And the flip recorded the new wrapping as the base, so the next sync has nothing to undo.
+    await sync();
+    expect((await drives.pullLight())?.header.kdf.salt).toBe(salt);
+    expect(Object.keys(titles()).sort()).toEqual(edit ? ['a', 'b'] : ['a']);
   }, 60_000);
 });
