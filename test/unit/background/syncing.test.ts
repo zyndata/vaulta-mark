@@ -10,6 +10,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { onBroadcast } from '../../../src/shared/messages.js';
 import type { Conflict } from '../../../src/sync/merge.js';
 import type { VaultItem } from '../../../src/vault/types.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
@@ -157,19 +158,18 @@ describe('Drive', () => {
      * Phase 12, so settings said "Asking Google for permission…" through the authorization, the
      * upload of an entire vault, a verifying read-back and the switch. The assertion is on the
      * *sequence*, because that is the part that was missing: one phase is what the bug looked like.
+     *
+     * Heard through `onBroadcast`, the way settings hears it. The worker sent the full sequence from
+     * the day it was wired up; the page's parser did not know the type and dropped every one, and a
+     * test reading the raw wire could not tell the difference.
      */
-    const seen = mock.observeMessages();
     await addBookmark('https://example.com/one', 'One');
+    const phases: string[] = [];
+    const unsubscribe = onBroadcast((message) => {
+      if (message.type === 'MIGRATION_PROGRESS') phases.push(message.phase);
+    });
     await send({ type: 'DISCONNECT_DRIVE' });
-
-    const phases = seen
-      .filter(
-        (message): message is { type: string; phase: string } =>
-          typeof message === 'object' &&
-          message !== null &&
-          (message as { type?: unknown }).type === 'MIGRATION_PROGRESS',
-      )
-      .map((message) => message.phase);
+    unsubscribe();
 
     // `authorizing` is emitted in both directions — it wraps the *target* backend's `init()`, so
     // on a disconnect it is Chrome sync being prepared and nothing is asked of Google. Settings

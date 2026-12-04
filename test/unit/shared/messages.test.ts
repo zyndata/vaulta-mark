@@ -10,6 +10,7 @@ import {
   parseResponse,
   parseSettingsPatch,
   send,
+  type Broadcast,
   type Request,
   type Response,
 } from '../../../src/shared/messages.js';
@@ -559,14 +560,19 @@ describe('parseResponse / parseBroadcast', () => {
   });
 
   it('recognises every broadcast type and nothing else', () => {
-    for (const type of [
-      'SESSION_LOCKED',
-      'SESSION_UNLOCKED',
-      'SETTINGS_CHANGED',
-      'VAULT_CHANGED',
-      'IO_PROGRESS',
-    ]) {
-      expect(parseBroadcast({ type })).toEqual({ type });
+    // The same, for the same reason: the list this replaces never named `MIGRATION_PROGRESS`, and
+    // neither did the parser.
+    const every = {
+      SESSION_LOCKED: true,
+      SESSION_UNLOCKED: true,
+      SETTINGS_CHANGED: true,
+      VAULT_CHANGED: true,
+      SYNC_CHANGED: true,
+      IO_PROGRESS: true,
+      MIGRATION_PROGRESS: true,
+    } satisfies Record<Broadcast['type'], true>;
+    for (const type of Object.keys(every)) {
+      expect(parseBroadcast({ type }), type).toEqual({ type });
     }
     expect(parseBroadcast({ type: 'PONG' })).toBeNull();
     expect(parseBroadcast(42)).toBeNull();

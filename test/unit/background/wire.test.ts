@@ -1,22 +1,32 @@
 /**
  * Every answer the service worker gives, put through the half of the wire the pages run.
  *
- * A page never sees the worker's reply as such: `send()` hands it to `parseResponse`, which refuses
- * a `type` it does not know, and the refusal is silent — a perfect answer becomes `ERROR/UNKNOWN`
- * and "Something went wrong.". The suites beside this one read the worker's answers straight off
- * the mock, which skips that half, and that is how the popup's "already in your vault" notice
- * shipped dead through several releases with every test green.
+ * A page never sees the worker's reply as such: `send()` hands it to `parseResponse`, and a
+ * broadcast reaches a subscriber only through `parseBroadcast`. Both refuse a `type` they do not
+ * know, and the refusal is silent — a perfect answer becomes `ERROR/UNKNOWN` and "Something went
+ * wrong.", a perfect broadcast becomes nothing at all. The suites beside this one read the worker's
+ * answers straight off the mock, which skips that half, and that is how the popup's "already in your
+ * vault" notice and the Drive migration's progress line both shipped dead through several releases
+ * with every test green.
  *
  * So this file sends **every request the protocol has** — one row per `Request['type']`, which the
  * compiler holds complete, so a new request cannot be added without a row — and asserts that what
  * the page receives is the answer `ResponseMap` promises for it, not an `ERROR` that happened to
- * parse.
+ * parse. Whatever the worker broadcast on the way has to arrive at an `onBroadcast` subscriber
+ * exactly as it was sent, and every `Broadcast['type']` names a request that provokes it, so none
+ * of them is covered only by a list somebody remembered to extend.
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Conflict } from '../../../src/sync/merge.js';
-import { parseResponse, type Request, type ResponseMap } from '../../../src/shared/messages.js';
+import {
+  onBroadcast,
+  parseResponse,
+  type Broadcast,
+  type Request,
+  type ResponseMap,
+} from '../../../src/shared/messages.js';
 import { stubPublicSuffixAsset } from '../../helpers/psl.js';
 import {
   installChromeMock,
@@ -275,18 +285,46 @@ const ROWS: { readonly [K in RequestType]: Row<K> } = {
   },
 };
 
+/** Which request makes the worker send each broadcast. Also held complete by the compiler. */
+const PROVOKED_BY: Readonly<Record<Broadcast['type'], RequestType>> = {
+  SESSION_LOCKED: 'LOCK',
+  SESSION_UNLOCKED: 'UNLOCK',
+  SETTINGS_CHANGED: 'SET_SETTINGS',
+  VAULT_CHANGED: 'ADD_URL',
+  SYNC_CHANGED: 'SYNC_NOW',
+  IO_PROGRESS: 'IMPORT_VAULT',
+  MIGRATION_PROGRESS: 'DISCONNECT_DRIVE',
+};
+
 interface Exchange {
   /** What `send()` would hand the page: the parsed answer, or `null` where it says ERROR/UNKNOWN. */
   readonly received: unknown;
   readonly raw: Record<string, unknown>;
+  /** Every broadcast the worker sent while answering, as it went onto the wire. */
+  readonly sent: unknown[];
+  /** The same broadcasts as an `onBroadcast` subscriber — an open page — received them. */
+  readonly heard: Broadcast[];
 }
 
-/** Set a row up, then send its request the way a page does. */
+/** Set a row up, then send its request the way a page does and listen the way a page does. */
 async function exchange(type: RequestType): Promise<Exchange> {
   const row = ROWS[type];
   await row.before?.();
-  const raw = (await mock.sendMessage(row.request())) as Record<string, unknown>;
-  return { received: parseResponse(raw), raw };
+
+  const request = row.request();
+  const observed = mock.observeMessages();
+  const heard: Broadcast[] = [];
+  const unsubscribe = onBroadcast((message) => heard.push(message));
+  const raw = (await mock.sendMessage(request)) as Record<string, unknown>;
+  unsubscribe();
+
+  return {
+    received: parseResponse(raw),
+    raw,
+    // The observer hears the request itself too; everything else on the wire came from the worker.
+    sent: observed.filter((message) => message !== request),
+    heard,
+  };
 }
 
 beforeAll(async () => {
@@ -335,11 +373,19 @@ afterEach(async () => {
 
 describe('what a page receives', () => {
   it.each(Object.keys(ROWS) as RequestType[])('%s is answered with its own type', async (type) => {
-    const { received, raw } = await exchange(type);
+    const { received, raw, sent, heard } = await exchange(type);
 
     // Asserted on the worker's answer first, so a row that fails for its setup says which code it
     // was refused with rather than only that the page got nothing.
     expect(raw['type'], `${type} was answered ${JSON.stringify(raw)}`).toBe(ROWS[type].answer);
     expect(received, `${type}: the page could not read ${String(raw['type'])}`).toEqual(raw);
+    expect(heard, `${type}: a broadcast an open page never heard`).toEqual(sent);
+  });
+});
+
+describe('what an open page hears', () => {
+  it.each(Object.entries(PROVOKED_BY))('%s reaches a subscriber', async (broadcast, type) => {
+    const { heard } = await exchange(type);
+    expect(heard.map((message) => message.type)).toContain(broadcast);
   });
 });

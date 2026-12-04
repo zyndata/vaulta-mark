@@ -2054,14 +2054,21 @@ export function parseResponse(raw: unknown): Response | null {
   return raw as unknown as Response;
 }
 
-const BROADCAST_TYPES: ReadonlySet<string> = new Set([
-  'SESSION_LOCKED',
-  'SESSION_UNLOCKED',
-  'SETTINGS_CHANGED',
-  'VAULT_CHANGED',
-  'SYNC_CHANGED',
-  'IO_PROGRESS',
-]);
+/**
+ * Every broadcast type, as `parseBroadcast` checks a message against it.
+ *
+ * `MIGRATION_PROGRESS` was never in the list this replaced, so settings' Drive progress line — the
+ * whole of what that broadcast was added for — stayed on its first sentence through every upload.
+ */
+const BROADCAST_TYPES = namesOf<Broadcast['type']>({
+  SESSION_LOCKED: true,
+  SESSION_UNLOCKED: true,
+  SETTINGS_CHANGED: true,
+  VAULT_CHANGED: true,
+  SYNC_CHANGED: true,
+  IO_PROGRESS: true,
+  MIGRATION_PROGRESS: true,
+});
 
 export function parseBroadcast(raw: unknown): Broadcast | null {
   if (!isRecord(raw)) return null;
