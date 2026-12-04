@@ -25,6 +25,22 @@ below.
 
 ### Security
 
+- **A lock closes any dialog that was open.** Locking after the idle timeout, with the panic
+  shortcut, with *Lock now* or on switching away left an open dialog on screen over the locked page:
+  a bookmark's QR code that anyone could scan, the list of your folders, or a confirmation naming a
+  bookmark. Dialogs in the manager and the toolbar menu now close with the lock, as if you had
+  cancelled them. The one-time question about preview pictures goes away too, and is asked again
+  next time rather than counted as a "no".
+- **Locking while the vault is being destroyed no longer leaves it half destroyed.** If the vault
+  locked while its synced copy was being removed, the synced copy was deleted but the vault on this
+  computer was kept, and the manager said only that the vault was locked. The destroy now finishes;
+  one that arrives after the vault has already locked changes nothing and says so.
+- **A new master password stays changed on every computer.** If another computer synced before this
+  one had sent the change, or had made more edits offline, sync put the old password back: the new
+  one was refused as wrong, and the old one — perhaps the reason for changing it — opened the vault
+  again everywhere, the synced copy included. Moving the vault between Chrome sync and Google Drive
+  could do the same with the copy left behind. The change is now kept, and it goes to your other
+  computers right away instead of waiting for the next edit.
 - **Locking is not undone by anything that happens while the lock is still running.** A lock
   clears the key last, after cleaning vaulted sites from history and saving pending changes —
   which can take seconds. Anything that arrived in that time, such as an open manager asking for
@@ -33,6 +49,66 @@ below.
 
 ### Fixed
 
+- **A change made on one computer while another is syncing is kept.** If the other computer was in
+  the middle of combining the two vaults when the change was sent, it could send its own copy over
+  it without having seen it, and the next sync dropped the change on both: a new bookmark was
+  deleted, an edit was undone or a deleted bookmark came back, with no conflict and no error. That
+  computer now sees it has been overtaken, says "Another device wrote first" and syncs again.
+- **Connecting Google Drive on a second computer keeps what the first one did there.** The second
+  computer uploaded its own copy over the vault it found in Drive, so bookmarks added or changed on
+  the first computer after it moved to Drive disappeared from both. The two are now merged, and a
+  bookmark the two computers changed differently is shown as a conflict for you to settle — also for
+  a computer coming back to Drive after a spell on Chrome sync, and when another computer syncs
+  during the move. Moving back to Chrome sync while another computer still uses it is fixed the same
+  way.
+- **A move between Chrome sync and Drive that cannot finish says what happened.** Moving back to
+  Chrome sync when the two vaults together are too big for it now changes nothing and gives the
+  numbers, instead of "That did not work" after bringing in the other computer's bookmarks anyway;
+  the size check is exact now, so a vault with long notes that compress well is no longer refused
+  when it would fit. A move that fails after merging no longer says that nothing changed.
+- **A new, empty vault on another computer can no longer wipe this one through sync.** If another
+  computer replaced the synced copy with a vault of its own before adding anything to it, this
+  computer read that as its own vault emptied: it deleted every bookmark not changed since the last
+  sync, and could stop accepting its own password. It now reports two different vaults and offers
+  the usual two choices. Connecting Google Drive turns down such a folder the same way.
+- **Undoing a delete no longer asks your other computers about an edit nobody made.** If the undo
+  reached a computer after the delete already had, sync showed an "edited on one device, deleted on
+  the other" conflict there and kept the bookmark deleted until someone answered. Now the bookmark
+  simply comes back everywhere.
+- **A sync conflict no longer erases changes your other computer makes while it waits.** While a
+  conflict on a bookmark waited for your answer, every sync sent the other computer's version as it
+  was when the conflict was found, undoing any note, move or rename made there since, and "Keep
+  theirs" offered that old version. The conflict now follows the other computer's changes, and it
+  closes on its own once the two agree on everything they disagreed about.
+- **Merging in a backup no longer replaces a sync conflict on the same bookmark.** The import's own
+  question took the conflict's place, and this computer's version was then sent over the other's
+  without anyone choosing. The sync conflict now stays until you answer it; import the file again
+  afterwards to see its version of that bookmark.
+- **Changes made as the extension wakes up are kept, and the vault still opens afterwards.** Chrome
+  puts the extension to sleep after half a minute without use, and two requests that woke it at once
+  — opening a bookmark while the manager loaded previews — could each open their own copy of the
+  vault. A change saved through one of them could be lost, or leave the vault describing its own
+  storage wrongly, so that the next unlock refused it as damaged.
+- **Closing Chrome while a change is being saved can no longer make the vault impossible to open.**
+  A change was saved in two steps, and stopping between them made every later unlock refuse the
+  vault as damaged, with no way to restore or remove it from inside the extension. It is saved in
+  one step now: either the change is kept, or the vault is exactly as it was.
+- **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is
+  already in your vault", with *Refresh preview and icon* beside it, was meant to appear as soon as
+  the menu opened, and only ever showed up after *Add this page*. Deleting that page from the list
+  underneath takes the message down, and *Undo* brings it back. The refresh is offered only where
+  previews are kept: on Chrome sync without pictures kept on this computer it could not do anything.
+- **Connecting or disconnecting Google Drive shows each step as it happens.** The status line stayed
+  on "Asking Google for permission…" for the whole copy and check of your vault, and on "Getting
+  ready…" when disconnecting.
+- **Destroying the vault says what happened to its synced copy.** The message saying whether the
+  copy in sync was deleted, kept as you asked, or could not be reached never appeared. It now shows
+  at the bottom of the manager, and "could not be reached" stays on screen until something else
+  replaces it.
+- **"Delete the originals from Chrome" empties a ticked Bookmarks bar or Other bookmarks.** Ticking
+  one of Chrome's own folders, or every bookmark in it, deleted nothing and reported one failure, so
+  those addresses kept appearing as suggestions while you typed. Everything inside the folder is
+  removed now, the folder itself stays, and the confirmation counts only what will be deleted.
 - **A bookmark added while the vault is syncing or importing is kept and synced.** An add that
   landed while sync was installing a merged vault was saved on this device but not sent to the
   others until something else changed; one that landed during an import could disappear
