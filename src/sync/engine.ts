@@ -510,6 +510,53 @@ export interface Settled {
   readonly changed: boolean;
 }
 
+/** A merge worked out against the vault as it stands, with nothing written anywhere. */
+export interface MergePlan {
+  readonly merged: ItemMap;
+  readonly conflicts: readonly Conflict[];
+  /** What the remote is to hold: the merge, with the remote's side of every held conflict. */
+  readonly outbound: ItemMap;
+  readonly settings: SyncedSettings;
+  readonly settingsMoved: boolean;
+  readonly changed: boolean;
+}
+
+/**
+ * Work out what merging an opened remote into this vault would give, and write nothing.
+ *
+ * Exported for a migration to Chrome sync (§6.6), which has to know whether what it would push
+ * fits before anything is written. Measuring it means sealing it, which is an `await`, so the plan
+ * is for looking at and never for committing: an edit landing during that `await` would be lost
+ * by a commit built on a plan made before it. {@link mergeRemote} plans again at the moment it
+ * writes.
+ */
+export function planMerge(
+  repo: VaultRepository,
+  base: ItemMap | null,
+  remoteHeader: VaultHeader,
+  remote: { readonly items: ItemMap; readonly settings: SyncedSettings },
+  pending: readonly Conflict[],
+): MergePlan {
+  const result = merge(base, repo.items(), remote.items, {
+    now: now(),
+    remoteDevice: remoteHeader.deviceId,
+  });
+  const conflicts = pendingAfter(pending, result, remote.items);
+
+  // Preferences merge last-writer-wins per field and never raise a conflict (PLAN §9 Phase 10):
+  // two devices disagreeing about a theme is not a disagreement worth interrupting anybody over.
+  const localSettings = repo.syncedSettings();
+  const settings = mergeSyncedSettings(localSettings, remote.settings);
+  return {
+    merged: result.merged,
+    conflicts,
+    outbound: outboundView(result.merged, conflicts),
+    settings,
+    settingsMoved: !sameSyncedSettings(settings, localSettings),
+    changed: result.changed.length > 0,
+  };
+}
+
 /**
  * Merge an opened remote into this vault, write the result here, and push it there unless the
  * remote already holds it — everything {@link reconcile} does after the pull except choosing the
@@ -518,7 +565,8 @@ export interface Settled {
  * Those two are left to the caller because a provider migration adopting a vault it found in the
  * backend it is moving to (§6.6) answers both differently: the stored base describes the backend
  * being left, and the next one must not be written until the flip to the new one has happened.
- * The order of writes is the engine's either way — local first, conflicts next, then the push.
+ * The order of writes is the engine's either way — local first, conflicts next, then the push —
+ * and nothing is awaited between reading this vault and writing the merge over it.
  */
 export async function mergeRemote(
   repo: VaultRepository,
@@ -530,23 +578,14 @@ export async function mergeRemote(
   seen: RemoteStamp | null,
 ): Promise<Settled> {
   const cipher = repo.cipher();
-  const local = repo.items();
   const header = repo.header();
-
-  const result = merge(base, local, remote.items, {
-    now: now(),
-    remoteDevice: remoteHeader.deviceId,
-  });
-
-  const conflicts = pendingAfter(pending, result, remote.items);
-  const outbound = outboundView(result.merged, conflicts);
-
-  // Preferences merge last-writer-wins per field and never raise a conflict (PLAN §9 Phase 10):
-  // two devices disagreeing about a theme is not a disagreement worth interrupting anybody over.
-  const localSettings = repo.syncedSettings();
-  const settings = mergeSyncedSettings(localSettings, remote.settings);
-  const settingsMoved = !sameSyncedSettings(settings, localSettings);
-  const changed = result.changed.length > 0;
+  const { merged, conflicts, outbound, settings, settingsMoved, changed } = planMerge(
+    repo,
+    base,
+    remoteHeader,
+    remote,
+    pending,
+  );
   const done = conflicts.length > 0 ? 'conflict' : 'idle';
 
   /*
@@ -559,7 +598,7 @@ export async function mergeRemote(
    * is what lets both sides agree they are done.
    */
   if (sameItems(outbound, remote.items) && sameSyncedSettings(settings, remote.settings)) {
-    await repo.replaceAll(result.merged, remoteHeader, settings);
+    await repo.replaceAll(merged, remoteHeader, settings);
     if (settingsMoved) await adoptSettings(settings);
     await saveConflicts(cipher, conflicts);
     phase = done;
@@ -567,7 +606,7 @@ export async function mergeRemote(
   }
 
   const rev = Math.max(header.vaultRev, remoteHeader.vaultRev) + 1;
-  await repo.replaceAll(result.merged, adoptHeader(header, remoteHeader, rev), settings);
+  await repo.replaceAll(merged, adoptHeader(header, remoteHeader, rev), settings);
   if (settingsMoved) await adoptSettings(settings);
   await saveConflicts(cipher, conflicts);
   const stamp = await push(repo, provider, outbound, rev, seen);

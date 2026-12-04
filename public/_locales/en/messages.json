@@ -3532,6 +3532,34 @@
       }
     }
   },
+  "syncMigrateFailedTooLargeJoined_one": {
+    "message": "This vault and the one already in Chrome sync will not fit there together: between them they hold 1 bookmark, and about $FITS$ would fit. Export a backup and remove some, or stay on Drive.",
+    "description": "Migration failed: this vault merged with the one another computer keeps in chrome.storage.sync would be too large for it. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "syncMigrateFailedTooLargeJoined_other": {
+    "message": "This vault and the one already in Chrome sync will not fit there together: between them they hold $ITEMS$ bookmarks, and about $FITS$ would fit. Export a backup and remove some, or stay on Drive.",
+    "description": "Migration failed: this vault merged with the one another computer keeps in chrome.storage.sync would be too large for it. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
   "syncMigrateFailedUnknown": {
     "message": "That did not work, so nothing was changed.",
     "description": "Migration failed: anything else."

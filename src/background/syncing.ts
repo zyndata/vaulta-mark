@@ -321,6 +321,7 @@ async function migrate(
     ...(result.reason === undefined ? {} : { reason: result.reason }),
     ...(result.fits === undefined ? {} : { fits: result.fits }),
     ...(result.items === undefined ? {} : { items: result.items }),
+    ...(result.joined === undefined ? {} : { joined: result.joined }),
   };
 }
 

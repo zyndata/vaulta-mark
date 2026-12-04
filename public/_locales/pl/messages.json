@@ -3778,6 +3778,58 @@
       }
     }
   },
+  "syncMigrateFailedTooLargeJoined_one": {
+    "message": "Ten sejf razem z tym, który już jest w synchronizacji Chrome, się tam nie zmieści: łącznie to 1 zakładka, a zmieściłoby się około $FITS$. Zrób kopię zapasową i usuń część albo zostań przy Dysku.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "syncMigrateFailedTooLargeJoined_few": {
+    "message": "Ten sejf razem z tym, który już jest w synchronizacji Chrome, się tam nie zmieści: łącznie to $ITEMS$ zakładki, a zmieściłoby się około $FITS$. Zrób kopię zapasową i usuń część albo zostań przy Dysku.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "syncMigrateFailedTooLargeJoined_many": {
+    "message": "Ten sejf razem z tym, który już jest w synchronizacji Chrome, się tam nie zmieści: łącznie to $ITEMS$ zakładek, a zmieściłoby się około $FITS$. Zrób kopię zapasową i usuń część albo zostań przy Dysku.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "syncMigrateFailedTooLargeJoined_other": {
+    "message": "Ten sejf razem z tym, który już jest w synchronizacji Chrome, się tam nie zmieści: łącznie to $ITEMS$ zakładki, a zmieściłoby się około $FITS$. Zrób kopię zapasową i usuń część albo zostań przy Dysku.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
   "syncMigrateFailedUnknown": {
     "message": "To nie zadziałało, więc nic nie zostało zmienione."
   }

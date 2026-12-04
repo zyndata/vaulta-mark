@@ -1262,6 +1262,8 @@ export interface MigrationResponse {
   /** Roughly how many bookmarks Chrome sync would hold, when the answer is `too-large`. */
   readonly fits?: number;
   readonly items?: number;
+  /** `too-large` only: `items` counts this vault together with the one already in Chrome sync. */
+  readonly joined?: boolean;
 }
 
 /* --- onboarding and history hygiene (Phase 9) ------------------------------ */

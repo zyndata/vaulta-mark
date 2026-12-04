@@ -826,13 +826,18 @@ const MIGRATION_FAILURE_KEYS: Record<
   unknown: 'syncMigrateFailedUnknown',
 };
 
-function migrationFailureText(response: MigrationResponse): string {
+export function migrationFailureText(response: MigrationResponse): string {
   const reason = response.reason ?? 'unknown';
   if (reason !== 'too-large') return msg(MIGRATION_FAILURE_KEYS[reason]);
   // Named rather than read back out of the table above: `plural()` takes a family base, and a base
   // reached through a lookup is one `scripts/verify-strings.mjs` cannot see and so cannot check.
   const items = response.items ?? 0;
-  return plural('syncMigrateFailedTooLarge', items, [String(items), String(response.fits ?? 0)]);
+  const counts = [String(items), String(response.fits ?? 0)];
+  // The count of a vault joined with the one in Chrome sync is not the count on this screen, and a
+  // sentence claiming it was would read as a miscount.
+  return response.joined === true
+    ? plural('syncMigrateFailedTooLargeJoined', items, counts)
+    : plural('syncMigrateFailedTooLarge', items, counts);
 }
 
 function section(headingKey: string, children: HTMLElement[], extraClass?: string): HTMLElement {

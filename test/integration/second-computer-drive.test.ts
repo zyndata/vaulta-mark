@@ -32,6 +32,7 @@ import { migrateProvider, type MigrationResult } from '../../src/sync/migration.
 import { Offline, type ProviderId, type SyncProvider } from '../../src/sync/provider.js';
 import { WriteBudget, type BudgetStore } from '../../src/sync/rate.js';
 import { isDeleted, type VaultHeader } from '../../src/vault/types.js';
+import { incompressibleText } from '../helpers/bytes.js';
 import {
   createChromeMock,
   uninstallChromeMock,
@@ -173,6 +174,24 @@ async function rename(device: Device, id: string, title: string): Promise<void> 
 async function remove(device: Device, id: string): Promise<void> {
   use(device);
   await device.repo.apply([{ kind: 'delete', id }]);
+  await device.repo.flush();
+}
+
+/** `count` bookmarks, each with a note that does not compress — the size a quota is about. */
+async function addNoted(device: Device, prefix: string, count: number): Promise<void> {
+  use(device);
+  await device.repo.apply(
+    Array.from({ length: count }, (_, index) => ({
+      kind: 'add' as const,
+      input: {
+        type: 'bookmark' as const,
+        id: `${prefix}-${String(index)}`,
+        url: `https://example.com/${prefix}/${String(index)}`,
+        title: `${prefix} ${String(index)}`,
+        note: incompressibleText(`${prefix}-${String(index)}`, 2_000),
+      },
+    })),
+  );
   await device.repo.flush();
 }
 
@@ -548,5 +567,37 @@ describe('a computer moving back to Chrome sync', () => {
 
     expect(titles(alice)).toEqual({ a: 'Alpha', b: 'Beta', y: 'Ypsilon' });
     expect(fingerprint(bob)).toEqual(fingerprint(alice));
+  }, 60_000);
+
+  /**
+   * Measured before the merge, Alice's vault fitted and the two together did not. Chrome's quota
+   * refused the push after the merge had been written here, and the answer was "that did not work"
+   * rather than how much would fit.
+   */
+  it('refuses, saying how much would fit, when the two vaults together would not', async () => {
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await sync(bob);
+    await addNoted(alice, 'from-alice', 30);
+    await sync(alice);
+    await addNoted(bob, 'from-bob', 30);
+    await sync(bob);
+    const before = titles(alice);
+
+    const result = await connect(alice, 'chrome');
+    expect(result).toMatchObject({
+      ok: false,
+      providerId: 'drive',
+      reason: 'too-large',
+      items: 62,
+      joined: true,
+    });
+    expect(result.fits).toBeGreaterThan(30);
+    expect(result.fits).toBeLessThan(62);
+    // Refused before anything was written: neither vault has taken anything from the other.
+    expect(titles(alice)).toEqual(before);
+    expect(await conflictIds(alice)).toEqual([]);
+    expect(reloads).toBe(0);
+    use(alice);
+    expect((await readSettings()).providerId).toBe('drive');
   }, 60_000);
 });

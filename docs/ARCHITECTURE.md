@@ -1329,9 +1329,14 @@ Neither is ever something the engine decides on its own, at any confidence.
 **drive → chrome**
 1. Compute the light tier's projected `storage.sync` size. If it exceeds 95 % of quota, **refuse**
    with a message naming the number of bookmarks that would fit and offering to export first.
+   Projected means sealed exactly as the push would seal it, not estimated: the estimate this used
+   to be (a third of the plaintext, for compression) refused notes that compress well although they
+   fitted, and let through notes that do not, for Chrome's own quota to refuse at the push — which
+   reached the user as "that did not work" rather than as a number.
 2. Push to `storage.sync`, verify, flip `providerId`, reset the base. A vault already there that
    opens under this key is adopted exactly as in step 1 above — it is another computer that never
-   left Chrome sync.
+   left Chrome sync. What is measured then is the **merge**, before any of it is written: this vault
+   can fit on its own and the two together not, and the refusal says the count is of both.
 3. Keep existing thumbnails in the local cache but stop syncing them; warn that other devices will
    lose access to previews.
 4. Leave the Drive files untouched unless the user explicitly asks to delete them.

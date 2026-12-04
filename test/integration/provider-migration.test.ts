@@ -20,6 +20,7 @@ import { migrateProvider } from '../../src/sync/migration.js';
 import { WriteBudget, type BudgetStore } from '../../src/sync/rate.js';
 import type { ProviderId, SyncProvider } from '../../src/sync/provider.js';
 import { DEFAULT_SETTINGS } from '../../src/vault/types.js';
+import { incompressibleText } from '../helpers/bytes.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../mocks/chrome.js';
 import { DriveMock } from '../mocks/drive.js';
 
@@ -271,9 +272,9 @@ describe('drive → chrome', () => {
    * Migrating the part of it that fits is not a thing anyone wants.
    */
   it('refuses when the vault no longer fits, and says how much would', async () => {
-    const note = 'x'.repeat(4_000);
     for (let index = 0; index < 60; index++) {
-      await add(`big-${String(index)}`, `Bookmark ${String(index)}`, note);
+      const id = `big-${String(index)}`;
+      await add(id, `Bookmark ${String(index)}`, incompressibleText(id, 4_000));
     }
     await writeSettings({ ...DEFAULT_SETTINGS, providerId: 'drive' });
 
@@ -285,5 +286,20 @@ describe('drive → chrome', () => {
     expect(result.fits).toBeLessThan(60);
     // Nothing flipped: the vault is still on Drive, where it fits.
     expect((await readSettings()).providerId).toBe('drive');
+  }, 60_000);
+
+  /**
+   * The other half of measuring what a push would cost rather than guessing it: notes that repeat
+   * themselves seal to a fraction of their length, and an estimate that assumed a third refused
+   * this vault although it fitted with room to spare.
+   */
+  it('takes a vault whose notes are long but compress', async () => {
+    const note = 'x'.repeat(4_000);
+    for (let index = 0; index < 60; index++) {
+      await add(`long-${String(index)}`, `Bookmark ${String(index)}`, note);
+    }
+    await writeSettings({ ...DEFAULT_SETTINGS, providerId: 'drive' });
+
+    expect(await migrate('chrome')).toEqual({ ok: true, providerId: 'chrome' });
   }, 60_000);
 });

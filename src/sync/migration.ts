@@ -33,7 +33,7 @@ import { isDeleted, type ItemMap, type VaultHeader } from '../vault/types.js';
 import { loadConflicts, saveBase } from './base.js';
 import { ChromeSyncProvider } from './chrome-provider.js';
 import { DriveSyncProvider } from './drive/provider.js';
-import { holdSync, mergeRemote } from './engine.js';
+import { holdSync, mergeRemote, planMerge } from './engine.js';
 import { sameItems } from './merge.js';
 import {
   AuthRequired,
@@ -76,6 +76,11 @@ export interface MigrationResult {
   readonly fits?: number;
   /** How many the vault has, for the same message. */
   readonly items?: number;
+  /**
+   * `too-large` only: what did not fit is this vault joined with the one already in Chrome sync,
+   * and {@link items} counts the two together.
+   */
+  readonly joined?: boolean;
 }
 
 export interface MigrationDeps {
@@ -138,16 +143,8 @@ async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationR
     await repo.flush();
 
     if (target === 'chrome') {
-      const room = fitsInChromeSync(repo, items);
-      if (!room.fits) {
-        return {
-          ok: false,
-          providerId: from,
-          reason: 'too-large',
-          fits: room.capacity,
-          items: room.bookmarks,
-        };
-      }
+      const room = await fitsInChromeSync(repo, items);
+      if (!room.fits) return { ok: false, providerId: from, ...tooLarge(room, false) };
     }
 
     deps.onPhase?.('authorizing');
@@ -155,7 +152,7 @@ async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationR
 
     deps.onPhase?.('uploading');
     const placed = await placeVault(repo, to, items, deps);
-    if (placed === 'mismatch') return { ok: false, providerId: from, reason: 'mismatch' };
+    if ('reason' in placed) return { ok: false, providerId: from, ...placed };
 
     deps.onPhase?.('verifying');
     if (!(await verify(repo, to, placed))) {
@@ -201,6 +198,20 @@ interface Placed {
   readonly remoteHash: string;
 }
 
+/** A target left as it was found, and why, in the result's own terms. */
+type Refused = Pick<MigrationResult, 'fits' | 'items' | 'joined'> & {
+  readonly reason: MigrationFailure;
+};
+
+function tooLarge(room: ChromeSyncRoom, joined: boolean): Refused {
+  return {
+    reason: 'too-large',
+    fits: room.capacity,
+    items: room.bookmarks,
+    ...(joined ? { joined } : {}),
+  };
+}
+
 /**
  * Put the vault in the target backend, or adopt what is already there.
  *
@@ -220,7 +231,7 @@ async function placeVault(
   to: SyncProvider,
   items: ItemMap,
   deps: MigrationDeps,
-): Promise<Placed | 'mismatch'> {
+): Promise<Placed | Refused> {
   // Read before the pull, and the only stamp anything here pushes against: a device writing in the
   // gap is refused rather than overwritten (§6.3).
   let expect = await to.peek();
@@ -232,7 +243,7 @@ async function placeVault(
         found = await repo.openVault(pulled);
       } catch (error) {
         if (!(error instanceof CorruptVaultError)) throw error;
-        if (deps.replaceExisting !== true) return 'mismatch';
+        if (deps.replaceExisting !== true) return { reason: 'mismatch' };
         // "Clear the target", spelled the way each backend spells it: Drive keeps its files through
         // a disconnect and deletes them on request, `storage.sync` has only the destructive one.
         if (to.deleteRemote === undefined) await to.disconnect();
@@ -271,6 +282,10 @@ async function placeVault(
  * settled against another backend whose copy happened to agree with it. Measured against the copy,
  * this device's side then reads as an edit made since, and it replaces the other computer's edit
  * everywhere without anyone having been asked.
+ *
+ * Into Chrome sync, what is measured against the quota is the merge, before any of it is written:
+ * this vault on its own can fit and the two together not, and Chrome refusing the push only after
+ * the merge had been written here answered "that did not work" instead of how much would fit.
  */
 async function adopt(
   repo: VaultRepository,
@@ -279,8 +294,13 @@ async function adopt(
   found: { readonly items: ItemMap; readonly settings: SyncedSettings },
   expect: RemoteStamp | null,
   deps: MigrationDeps,
-): Promise<Placed> {
+): Promise<Placed | Refused> {
   const pending = await loadConflicts(repo.cipher());
+  if (to.id === 'chrome') {
+    const plan = planMerge(repo, null, header, found, pending);
+    const room = await fitsInChromeSync(repo, plan.outbound, plan.settings);
+    if (!room.fits) return tooLarge(room, true);
+  }
   const settled = await mergeRemote(repo, to, null, header, found, pending, expect);
   if (settled.changed) await deps.onVaultChanged?.();
   return { items: settled.outbound, vaultRev: settled.vaultRev, remoteHash: settled.remoteHash };
@@ -305,25 +325,37 @@ async function verify(repo: VaultRepository, to: SyncProvider, placed: Placed): 
   }
 }
 
+export interface ChromeSyncRoom {
+  readonly fits: boolean;
+  /** About how many bookmarks of this vault's own average size would fit. */
+  readonly capacity: number;
+  readonly bookmarks: number;
+}
+
 /**
- * Would this vault fit in `chrome.storage.sync`?
+ * Would this item set fit in `chrome.storage.sync`?
  *
- * Measured against the same 95 % block ratio the quota bar uses, and the capacity estimate is the
- * honest one: the average cost of *this vault's own* items, not a figure from the documentation. A
- * vault of 2,000 bookmarks with long notes and one of 2,000 bare URLs do not have the same answer.
+ * Measured against the same 95 % block ratio the quota bar uses, on the items sealed exactly as a
+ * push seals them. It used to be an estimate — the plaintext, a third of it for compression — and
+ * the guess was wrong both ways: notes that compress well were refused when they would have fitted,
+ * and notes that do not were let through to a push Chrome's quota refused, which reached the user as
+ * "that did not work". A migration happens once, and sealing the vault one extra time to answer
+ * exactly costs less than either. Rebuilt from the items rather than read off the header, because
+ * `BucketMeta.parts` counts provider items and means nothing about a vault that lived on Drive.
+ *
+ * The capacity is the honest one: the average cost of *this vault's own* items, not a figure from
+ * the documentation. A vault of 2,000 bookmarks with long notes and one of 2,000 bare URLs do not
+ * have the same answer.
  */
-export function fitsInChromeSync(
+export async function fitsInChromeSync(
   repo: VaultRepository,
   items: ItemMap,
-): { fits: boolean; capacity: number; bookmarks: number } {
-  // Rebuilt from the item set rather than read off the header: `BucketMeta.parts` counts provider
-  // items, which is a `storage.sync` unit and means nothing about a vault that has been living on
-  // Drive. The items themselves are the one thing that is exact on both tiers.
-  const projected = projectSyncUsage(
-    repo.header(),
-    estimatedBucketSizes(repo, items),
-    SYNC_QUOTA_BYTES,
-  );
+  settings?: SyncedSettings,
+): Promise<ChromeSyncRoom> {
+  const sealed = await repo.sealSnapshot(items, undefined, settings);
+  const sizes = new Map<number, number>();
+  for (const [index, bytes] of sealed.buckets) sizes.set(index, bytes.byteLength);
+  const projected = projectSyncUsage(sealed.header, sizes, SYNC_QUOTA_BYTES);
   const bookmarks = [...items.values()].filter((item) => !isDeleted(item)).length;
   const usable = SYNC_QUOTA_BYTES * BLOCK_RATIO;
   const perItem = bookmarks === 0 ? 0 : projected.totalBytes / bookmarks;
@@ -332,31 +364,6 @@ export function fitsInChromeSync(
     capacity: perItem === 0 ? bookmarks : Math.floor(usable / perItem),
     bookmarks,
   };
-}
-
-/** Sealed sizes per bucket, from the local working copy's own header. */
-function estimatedBucketSizes(
-  repo: VaultRepository,
-  items: ItemMap,
-): Map<number, number> {
-  const header = repo.header();
-  const perBucket = new Map<number, number>();
-  for (const meta of header.buckets) perBucket.set(meta.i, 0);
-
-  // Items are spread over the buckets by a hash of their id, so an even split is the right model at
-  // any size this matters at — and the *total* is what the ceiling is about, not its distribution.
-  const total = [...items.values()].reduce((sum, item) => sum + JSON.stringify(item).length, 0);
-  const share = header.bucketCount === 0 ? total : Math.ceil(total / header.bucketCount);
-  for (const index of perBucket.keys()) {
-    perBucket.set(index, share === 0 ? 0 : sealedEstimate(share));
-  }
-  return perBucket;
-}
-
-function sealedEstimate(plaintextBytes: number): number {
-  // Bookmark JSON compresses 3–4× reliably; a third is the conservative middle, and over-estimating
-  // is the safe direction for a "will it fit?" question.
-  return Math.ceil(plaintextBytes / 3) + 64;
 }
 
 function failureOf(error: unknown): MigrationFailure {
