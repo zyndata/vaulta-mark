@@ -208,8 +208,9 @@ the vault will refuse such as a `javascript:` bookmarklet or a `file://` link:
    read (INV-5).
 6. Now press *Delete the originals from Chrome*. Confirm, and check that exactly the ticked items are
    gone from `chrome://bookmarks` and nothing else is. Chrome refuses to delete its own permanent
-   folders, so a selection including *Bookmarks bar* should report those as failures and still
-   delete everything else.
+   folders, so a ticked *Bookmarks bar* is never asked for: everything inside it goes, the bar
+   itself stays, and no failure is reported. Tick the bar alone — and, separately, every bookmark in
+   it one by one, which ticks the bar too — and check the confirmation counts what is inside it.
 7. Type one of the deleted bookmarks' addresses into the omnibox: it should no longer be suggested.
    That is the whole point of the second step, and the only way to see it is to look.
 8. Take the permission back on `chrome://extensions` and confirm the screen returns to step 2.

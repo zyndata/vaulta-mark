@@ -2287,6 +2287,13 @@ button and its own summary. It is a separate message (`DELETE_NATIVE`) rather th
 import, because a flag would put "and delete the originals" one mis-click away from a copy, and
 VaultaMark cannot undo a bookmark deletion.
 
+The deletion names each ticked subtree once — `removeTree` takes a folder's contents with it — and
+**never names the top level of the tree**. Those are Chrome's own folders (*Bookmarks bar*, *Other
+bookmarks*, *Mobile bookmarks*), and Chrome refuses to remove any of them; a ticked one stands for its
+contents, which go, while the folder itself stays. Naming the folder instead deletes nothing, and the
+picker ticks a folder whenever everything in it is ticked, so that is what "delete my whole bar" used
+to send. The confirmation counts what will be removed, which is never one of those folders.
+
 The permission is requested **from the page**, during the click: `chrome.permissions.request` needs a
 user gesture and refuses to run in a service worker at all. Reading the tree is then the worker's
 job. Imported URLs go through the same allowlist as every other way into the vault

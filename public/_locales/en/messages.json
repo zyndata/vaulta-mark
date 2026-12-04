@@ -2679,6 +2679,10 @@
     "message": "Tick something first.",
     "description": "Shown when an import or delete is pressed with nothing selected."
   },
+  "ioNativeDeleteOnlyBuiltIn": {
+    "message": "Nothing to delete: only what is inside Chrome’s built-in folders can be removed, and the ones ticked are empty.",
+    "description": "Shown when the delete is pressed and everything ticked is one of Chrome's own top-level folders (Bookmarks bar, Other bookmarks) with nothing in it."
+  },
   "ioNativeImportedBookmarks_one": {
     "message": "Copied 1 bookmark.",
     "description": "After a native import: how many bookmarks were copied. Plural family (src/ui/plural.ts), the \"one\" form.",
@@ -2820,7 +2824,7 @@
     }
   },
   "ioNativeDeleteFailed_one": {
-    "message": "1 could not be removed — Chrome’s built-in folders cannot be deleted.",
+    "message": "1 could not be removed — it may already have been deleted elsewhere, or be managed by an administrator.",
     "description": "Second sentence when a native deletion was only partly possible. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "failed": {
@@ -2830,7 +2834,7 @@
     }
   },
   "ioNativeDeleteFailed_other": {
-    "message": "$FAILED$ could not be removed — Chrome’s built-in folders cannot be deleted.",
+    "message": "$FAILED$ could not be removed — they may already have been deleted elsewhere, or be managed by an administrator.",
     "description": "Second sentence when a native deletion was only partly possible. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "failed": {

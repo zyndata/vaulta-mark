@@ -749,10 +749,19 @@ async function runNativeDelete(
   // *and* the children that folder took with it is asking it to delete things that are already gone
   // — and it counts every one of those as a failure it could not explain.
   const ids = topmostSelection(nodes, checked);
+  if (ids.length === 0) {
+    // Everything ticked was one of Chrome's own folders, and empty: there is nothing that can go.
+    deps.say(msg('ioNativeDeleteOnlyBuiltIn'), 'danger');
+    return;
+  }
+  // Every ticked row goes except a built-in folder, which stays where it is with its contents gone.
+  // A ticked folder always has its whole subtree ticked (see `nativeTree`), so this is exactly what
+  // `removeTree` will take.
+  const count = checked.size - nodes.filter((root) => checked.has(root.id)).length;
   const confirmed = await confirmDialog({
-    heading: plural('ioNativeDeleteHeading', checked.size, [String(checked.size)]),
+    heading: plural('ioNativeDeleteHeading', count, [String(count)]),
     body: [
-      dialogPlural('ioNativeDeleteBody', checked.size, [String(checked.size)]),
+      dialogPlural('ioNativeDeleteBody', count, [String(count)]),
       dialogText('ioNativeDeleteWhy'),
       dialogText('ioNativeDeleteNoUndo'),
     ],

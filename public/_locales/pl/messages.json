@@ -2816,6 +2816,9 @@
   "ioNativeNothingSelected": {
     "message": "Najpierw coś zaznacz."
   },
+  "ioNativeDeleteOnlyBuiltIn": {
+    "message": "Nie ma czego usuwać: z wbudowanych folderów Chrome da się usunąć tylko ich zawartość, a zaznaczone są puste."
+  },
   "ioNativeImportedBookmarks_one": {
     "message": "Skopiowano 1 zakładkę.",
     "placeholders": {
@@ -3048,7 +3051,7 @@
     }
   },
   "ioNativeDeleteFailed_one": {
-    "message": "1 nie dała się usunąć — wbudowanych folderów Chrome nie da się skasować.",
+    "message": "1 nie dała się usunąć — być może usunięto ją już gdzie indziej albo zarządza nią administrator.",
     "placeholders": {
       "failed": {
         "content": "$1",
@@ -3057,7 +3060,7 @@
     }
   },
   "ioNativeDeleteFailed_few": {
-    "message": "$FAILED$ nie dało się usunąć — wbudowanych folderów Chrome nie da się skasować.",
+    "message": "$FAILED$ nie dały się usunąć — być może usunięto je już gdzie indziej albo zarządza nimi administrator.",
     "placeholders": {
       "failed": {
         "content": "$1",
@@ -3066,7 +3069,7 @@
     }
   },
   "ioNativeDeleteFailed_many": {
-    "message": "$FAILED$ nie dało się usunąć — wbudowanych folderów Chrome nie da się skasować.",
+    "message": "$FAILED$ nie dało się usunąć — być może usunięto je już gdzie indziej albo zarządza nimi administrator.",
     "placeholders": {
       "failed": {
         "content": "$1",
@@ -3075,7 +3078,7 @@
     }
   },
   "ioNativeDeleteFailed_other": {
-    "message": "$FAILED$ nie dało się usunąć — wbudowanych folderów Chrome nie da się skasować.",
+    "message": "$FAILED$ nie dało się usunąć — być może usunięto je już gdzie indziej albo zarządza nimi administrator.",
     "placeholders": {
       "failed": {
         "content": "$1",

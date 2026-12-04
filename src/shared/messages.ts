@@ -1220,7 +1220,7 @@ export interface NativeImportResponse {
 export interface NativeDeleteResponse {
   readonly type: 'NATIVE_DELETE';
   readonly removed: number;
-  /** Chrome refused these — its permanent folders cannot be deleted. */
+  /** Chrome refused these: already deleted elsewhere, or managed by an administrator. */
   readonly failed: number;
 }
 

@@ -166,8 +166,25 @@ describe('topmostSelection', () => {
   });
 
   it('drops the descendants of a selected folder, which removeTree takes anyway', () => {
-    // What the picker now produces when the "Work" folder is ticked: the folder and its contents.
-    expect(topmostSelection(tree, expandSelection(tree, ['11']))).toEqual(['1']);
+    // What the picker produces when the "Work" folder is ticked: the folder and its contents.
+    expect(topmostSelection(tree, ['11', '110', '111'])).toEqual(['11']);
+  });
+
+  it("never names one of Chrome's built-in folders, and names what is inside it instead", () => {
+    // What the picker produces when "Bookmarks bar" is ticked — and when each thing in it is ticked
+    // one by one, because a folder whose contents are all ticked is ticked itself. Chrome refuses
+    // `removeTree` on the bar, so a list naming only the bar deletes nothing at all.
+    expect(topmostSelection(tree, ['1', '10', '11', '110', '111'])).toEqual(['10', '11']);
+  });
+
+  it('lets a ticked built-in folder stand for all of its contents', () => {
+    expect(topmostSelection(tree, ['1'])).toEqual(['10', '11']);
+    expect(topmostSelection(tree, ['1', '2'])).toEqual(['10', '11', '20']);
+  });
+
+  it('has nothing to name in an empty built-in folder', () => {
+    const empty: NativeNode[] = [{ id: '3', title: 'Mobile bookmarks', children: [] }];
+    expect(topmostSelection(empty, ['3'])).toEqual([]);
   });
 
   it('keeps siblings that are selected separately', () => {
@@ -364,6 +381,15 @@ describe('deleteNative', () => {
     const result = await deleteNative(['10', '1', '110']);
     expect(result).toEqual({ removed: 2, failed: 1 });
     expect(mock.removedBookmarks).toEqual(['10', '110']);
+  });
+
+  it('empties a ticked built-in folder rather than asking Chrome to delete the folder', async () => {
+    // The whole bar, as the picker hands it over. Pruned to the bar alone, this was one refusal and
+    // every bookmark in it left in the omnibox.
+    const tree = await readNativeTree();
+    const result = await deleteNative(topmostSelection(tree, ['1', '10', '11', '110', '111']));
+    expect(result).toEqual({ removed: 2, failed: 0 });
+    expect(mock.removedBookmarks).toEqual(['10', '11']);
   });
 });
 

@@ -179,6 +179,14 @@ export function expandSelection(
  * went to `removeTree` unpruned would delete the folder and then ask Chrome to delete each of its
  * children again. Every one of those answers with a throw, and the caller counts throws as failures:
  * "removed 1, 20 could not be removed" for a deletion that removed all twenty-one.
+ *
+ * **The top level is never named.** Those are Chrome's own folders — {@link readNativeTree} promotes
+ * them — and Chrome refuses `removeTree` on every one of them, so pruning a ticked "Bookmarks bar"
+ * down to the bar alone sent the one id that cannot be deleted and none of the hundreds that could.
+ * The picker ticks a folder whenever all of its contents are ticked, so that was not a corner: it was
+ * "delete my whole bar", and the last bookmark in a built-in folder could not be deleted at all. A
+ * ticked built-in folder stands for its contents instead, each taken whole. Structural rather than a
+ * check on `folderType`, which Chrome only reports from 134 and the floor is 116.
  */
 export function topmostSelection(
   nodes: readonly NativeNode[],
@@ -186,14 +194,14 @@ export function topmostSelection(
 ): string[] {
   const wanted = new Set(selected);
   const out: string[] = [];
-  const walk = (list: readonly NativeNode[]): void => {
+  const walk = (list: readonly NativeNode[], whole: boolean): void => {
     for (const node of list) {
       // Taken, and its subtree left alone: `removeTree` takes the children with it.
-      if (wanted.has(node.id)) out.push(node.id);
-      else walk(node.children ?? []);
+      if (whole || wanted.has(node.id)) out.push(node.id);
+      else walk(node.children ?? [], false);
     }
   };
-  walk(nodes);
+  for (const root of nodes) walk(root.children ?? [], wanted.has(root.id));
   return out;
 }
 
@@ -360,8 +368,10 @@ function folderKey(parentId: string, title: string): string {
  * there is no undo for this one. Chrome's own trash is not ours to restore from.
  *
  * Failures are counted rather than thrown. Chrome refuses to remove its permanent folders
- * ("Bookmarks bar" and friends), and one refusal in the middle of four hundred deletions must not
- * abandon the other three hundred and ninety-nine.
+ * ("Bookmarks bar" and friends — {@link topmostSelection} never names one) and anything an
+ * administrator manages, and a bookmark deleted elsewhere since the tree was read is not there to
+ * remove. One refusal in the middle of four hundred deletions must not abandon the other three
+ * hundred and ninety-nine.
  */
 export async function deleteNative(
   ids: readonly string[],
