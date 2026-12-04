@@ -2807,7 +2807,9 @@ whether a page has an image means injecting a script into it, and the gate is th
 injected*: a build that injected on every add to decide whether to ask is a materially different
 product from one that does not, and it is what the phase's test asserts. The offer is marked as made
 whichever way it is answered, including by dismissal — a question that returns because it was ignored
-teaches people to ignore it — and the setting is in Settings → Browsing from then on. The two
+teaches people to ignore it — and the setting is in Settings → Browsing from then on. A lock is not a
+dismissal: it takes the dialog down unanswered (§17.2), panic lock included, and the offer is still to
+be made on the next save from the popup. The two
 gestures with no window to ask in (the keyboard shortcut, the context menu) never offer: their only
 channel is the toolbar badge, and a badge cannot carry a question.
 
@@ -3129,6 +3131,9 @@ that hears the lock now calls `closeDialogs()` (`src/ui/dialog.ts`), which takes
 down as a back-out: the manager page for whichever screen it is showing, the popup before it
 repaints. That covers every lock reason, panic included, and every dialog rather than this one —
 the move dialog's folder list and a confirmation naming its bookmark were the same leak.
+A back-out, not an answer, so no caller acts on a lock as if a button had been pressed; the one
+question whose back-out *is* an answer, the preview-picture offer (§14.4), asks through
+`offerDialog()` and hears a lock as no answer at all.
 
 ### 17.3 What it does not promise
 

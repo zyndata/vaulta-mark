@@ -22,6 +22,7 @@ import {
   confirmDialog,
   dialogField,
   dialogText,
+  offerDialog,
   openDialog,
   promptText,
 } from '../../../src/ui/dialog.js';
@@ -571,5 +572,28 @@ describe('closeDialogs', () => {
     const third = confirmDialog({ heading: 'Delete “C”?', body: [], confirmLabel: 'Delete' });
     submit();
     expect(await third).toBe(true);
+  });
+
+  /*
+   * The one question whose back-out is an answer: the preview-picture offer is recorded as made
+   * however it is dismissed (ARCHITECTURE §14.4). A lock taking it down looked like that same
+   * dismissal, and the popup wrote the offer down as declined — never to be asked again — for a
+   * question nobody had answered.
+   */
+  it('tells an offer taken down by a lock from one the user dismissed', async () => {
+    const options = { heading: 'Keep preview pictures?', body: [], confirmLabel: 'Keep them here' };
+
+    const accepted = offerDialog(options);
+    submit();
+    expect(await accepted).toBe(true);
+
+    const dismissed = offerDialog(options);
+    button('dialogCancel').click();
+    expect(await dismissed).toBe(false);
+
+    const withdrawn = offerDialog(options);
+    closeDialogs();
+    expect(await withdrawn).toBe(null);
+    expect(document.querySelectorAll('dialog')).toHaveLength(0);
   });
 });

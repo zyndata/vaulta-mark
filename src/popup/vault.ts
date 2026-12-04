@@ -31,7 +31,7 @@ import {
   type ListRow,
   type StateResponse,
 } from '../shared/messages.js';
-import { confirmDialog, dialogText } from '../ui/dialog.js';
+import { confirmDialog, dialogText, offerDialog } from '../ui/dialog.js';
 import { append, h, msg, render } from '../ui/dom.js';
 import { displayHost, faviconImage } from '../ui/favicon.js';
 import { highlight } from '../ui/highlight.js';
@@ -799,13 +799,18 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
    * **whichever way it is answered** — including by dismissing the dialog. A question that comes back
    * because it was ignored is a question that trains people to ignore it, and the setting is in
    * Settings → Privacy from then on either way.
+   *
+   * **Except by a lock**, which takes every dialog down (§17.2) and is nobody ignoring anything.
+   * Written down as declined, the offer was never made again — on a panic lock too, in the moment
+   * before the popup closed itself — so a lock leaves it to the next save from the popup.
    */
   async function offerThumbnails(): Promise<void> {
-    const accepted = await confirmDialog({
+    const accepted = await offerDialog({
       heading: msg('thumbOfferHeading'),
       body: [dialogText('thumbOfferBody'), dialogText('thumbOfferCost')],
       confirmLabel: msg('thumbOfferConfirm'),
     });
+    if (accepted === null) return;
     await deps.patchSettings({ thumbnailsOffered: true, localThumbnails: accepted });
   }
 

@@ -80,7 +80,9 @@ const showing = new Set<() => void>();
  *
  * A back-out and never an answer, because every call site already knows what "no" means and none of
  * them may act on a lock as if the button had been pressed. That includes an answer still being
- * worked out when the lock lands: whatever it was going to do next needs a vault that is shut.
+ * worked out when the lock lands: whatever it was going to do next needs a vault that is shut. The
+ * one question whose back-out *is* an answer asks through {@link offerDialog}, which hears the
+ * difference.
  *
  * Here rather than listening for the lock itself, because `src/ui/` stays free of the message
  * protocol; the pages call it.
@@ -90,20 +92,22 @@ export function closeDialogs(): void {
 }
 
 /**
- * Put a dialog up, and register how {@link closeDialogs} takes it down.
+ * Put a dialog up, and register how {@link closeDialogs} takes it down — settling with `withdrawn`,
+ * which is the back-out's `null` everywhere but {@link offerDialog}.
  *
  * The withdrawal settles the promise itself and takes the element out at once rather than leaving
  * both to the `close` listener: Chrome *queues* that event, and an async `onConfirm` resolving in
  * between would otherwise be the answer the caller got.
  */
-function present<T>(
+function present<T, W>(
   dialog: HTMLDialogElement,
-  resolve: (value: T | null) => void,
+  resolve: (value: T | null | W) => void,
   outcome: () => T | null,
+  withdrawn: W,
 ): void {
   const withdraw = (): void => {
     showing.delete(withdraw);
-    resolve(null);
+    resolve(withdrawn);
     dialog.close();
     dialog.remove();
   };
@@ -125,6 +129,11 @@ function present<T>(
  * in browse mode can still walk into.
  */
 export function openDialog<T>(options: DialogOptions<T>): Promise<T | null> {
+  return ask(options, null);
+}
+
+/** {@link openDialog}, settling with `withdrawn` when {@link closeDialogs} takes it down. */
+function ask<T, W>(options: DialogOptions<T>, withdrawn: W): Promise<T | null | W> {
   return new Promise((resolve) => {
     let outcome: T | null = null;
 
@@ -268,7 +277,7 @@ export function openDialog<T>(options: DialogOptions<T>): Promise<T | null> {
       if (deciding) event.preventDefault();
     });
 
-    present(dialog, resolve, () => outcome);
+    present(dialog, resolve, () => outcome, withdrawn);
     // The caller's field if it named one, and otherwise the confirming button — not Cancel, which is
     // what `showModal` picks on its own for being first in the DOM. With Cancel focused, Enter and
     // Escape both backed out and a question could only be answered with the mouse; Enter answering
@@ -301,21 +310,40 @@ export function dialogField(labelKey: string, control: HTMLElement, hint?: strin
  * and *OK* makes the reader reconstruct what OK meant from the sentence above it, and the readers
  * who do not reconstruct it are exactly the ones the dialog is there to stop.
  */
-export async function confirmDialog(options: {
+export async function confirmDialog(options: ConfirmOptions): Promise<boolean> {
+  return (await openDialog(confirming(options))) === true;
+}
+
+export interface ConfirmOptions {
   readonly heading: string;
   /** Lines of body copy. Say what will happen, and what will not.  */
   readonly body: Child[];
   readonly confirmLabel: string;
   readonly danger?: boolean;
-}): Promise<boolean> {
-  const answer = await openDialog<true>({
+}
+
+/**
+ * {@link confirmDialog} for an offer made once, which is recorded as made however it is answered —
+ * Cancel and Escape included, because a question that comes back for being ignored teaches people
+ * to ignore it (ARCHITECTURE §14.4).
+ *
+ * `true` and `false` as there, and `null` when {@link closeDialogs} took it down. A lock is not the
+ * user ignoring the question: read as the `false` a back-out is, the offer was written down as
+ * declined and never made again, panic lock included.
+ */
+export async function offerDialog(options: ConfirmOptions): Promise<boolean | null> {
+  const answer = await ask(confirming(options), 'withdrawn' as const);
+  return answer === 'withdrawn' ? null : answer === true;
+}
+
+function confirming(options: ConfirmOptions): DialogOptions<true> {
+  return {
     heading: options.heading,
     body: options.body,
     confirmLabel: options.confirmLabel,
     onConfirm: () => true,
     ...(options.danger === undefined ? {} : { danger: options.danger }),
-  });
-  return answer === true;
+  };
 }
 
 export interface Choice<T> {
@@ -377,7 +405,7 @@ export function chooseDialog<T>(options: {
         h('div', { class: 'vm-dialog-actions' }, cancel),
       ),
     );
-    present(dialog, resolve, () => outcome);
+    present(dialog, resolve, () => outcome, null);
     buttons[0]?.focus();
   });
 }

@@ -213,6 +213,87 @@ test('a lock takes down an open dialog, in the manager and in the popup', async 
 });
 
 /**
+ * A lock is not an answer to the one-time preview-picture offer (ARCHITECTURE §14.4).
+ *
+ * The offer is recorded as made whichever way it is answered, Cancel and Escape included. Taking the
+ * dialog down on a lock used to look like the same Cancel to the popup, which then wrote the offer
+ * down as made and declined — on a panic lock too, in the moment before the popup closed itself — so
+ * a question nobody had answered was never asked again.
+ *
+ * The add cannot succeed here (`activeTab` comes from the toolbar button, see `popup.spec.ts`), so
+ * the popup's request is answered with the worker's reply for a first save on Chrome sync.
+ */
+test('a lock under the preview-picture offer leaves it still to be made', async () => {
+  const driver = await openPage('manager.html');
+  await unlockFrom(driver);
+  const offered = async (): Promise<unknown> =>
+    await driver.evaluate(async () => {
+      const state = await chrome.runtime.sendMessage<
+        unknown,
+        { settings: { thumbnailsOffered: boolean; localThumbnails: boolean } }
+      >({ type: 'GET_STATE' });
+      return {
+        offered: state.settings.thumbnailsOffered,
+        local: state.settings.localThumbnails,
+      };
+    });
+  expect(await offered()).toEqual({ offered: false, local: false });
+
+  async function offerInPopup(): Promise<Page> {
+    const popup = await context.newPage();
+    await popup.addInitScript(() => {
+      const runtime = chrome.runtime as unknown as { sendMessage: (m: unknown) => Promise<unknown> };
+      const original = runtime.sendMessage.bind(runtime);
+      runtime.sendMessage = (message: unknown) =>
+        (message as { type?: unknown }).type === 'ADD_ACTIVE_TAB'
+          ? Promise.resolve({
+              type: 'ADDED',
+              status: 'added',
+              item: {
+                id: 'canned',
+                title: 'A page in front',
+                url: 'https://vaultamark-e2e.invalid/front',
+                createdAt: 0,
+                hasPreview: false,
+              },
+              offerThumbnails: true,
+            })
+          : original(message);
+    });
+    await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await popup.getByRole('button', { name: 'Add this page' }).click();
+    await expect(popup.getByRole('dialog')).toContainText('Keep preview pictures?');
+    return popup;
+  }
+
+  // The ordinary lock: the dialog goes, and the question is still to be asked.
+  const popup = await offerInPopup();
+  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK' }));
+  await expect(popup.getByRole('button', { name: 'Unlock' })).toBeVisible();
+  await expect(popup.getByRole('dialog')).toHaveCount(0);
+  expect(await offered()).toEqual({ offered: false, local: false });
+  await popup.close();
+
+  // The panic shortcut's. The popup closes itself, and nothing may go out on its way.
+  await unlockFrom(driver);
+  const panicked = await offerInPopup();
+  const closed = panicked.waitForEvent('close');
+  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK', panic: true }));
+  await closed;
+  expect(await offered()).toEqual({ offered: false, local: false });
+
+  // And a Cancel is still an answer: the offer is made, declined, and does not come back.
+  await unlockFrom(driver);
+  const dismissed = await offerInPopup();
+  await dismissed.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(dismissed.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(offered).toEqual({ offered: true, local: false });
+  await dismissed.close();
+  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK' }));
+  await driver.close();
+});
+
+/**
  * Destroying the vault says what became of the synced copy (ARCHITECTURE §5.1): three sentences,
  * because there are three outcomes.
  *
