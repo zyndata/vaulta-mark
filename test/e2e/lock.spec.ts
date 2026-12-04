@@ -211,3 +211,60 @@ test('a lock takes down an open dialog, in the manager and in the popup', async 
   await manager.close();
   await driver.close();
 });
+
+/**
+ * Destroying the vault says what became of the synced copy (ARCHITECTURE §5.1): three sentences,
+ * because there are three outcomes.
+ *
+ * None of them used to reach the screen. The destroy ends with a lock broadcast, which repainted the
+ * manager before the answer arrived, and the sentence was then written into a settings screen that
+ * was no longer on the page. "The synced copy could not be reached and is still there" is the one
+ * that matters, and nobody ever read it.
+ *
+ * Last in this file, because afterwards there is no vault to test anything else against.
+ */
+test('destroying the vault says what became of the synced copy', async () => {
+  async function destroy(beforeErase?: () => Promise<void>): Promise<Page> {
+    const manager = await openPage('manager.html#settings');
+    const zone = manager.locator('.vm-danger-zone');
+    await zone.getByLabel('Type the phrase to confirm').fill('destroy my vault');
+    await zone.getByRole('button', { name: 'Destroy this vault' }).click();
+    await expect(zone.getByText('Last chance.')).toBeVisible();
+    await beforeErase?.();
+    await zone.getByRole('button', { name: 'Destroy this vault' }).click();
+    await expect(manager.getByText('There is no vault on this device yet.')).toBeVisible();
+    return manager;
+  }
+
+  const driver = await openPage('manager.html');
+  await unlockFrom(driver);
+
+  const erased = await destroy();
+  await expect(erased.getByText('The vault has been erased, here and from sync.')).toBeVisible();
+  // And the sentence is true: nothing here, and nothing in the sync area for this profile to adopt.
+  expect(
+    await erased.evaluate(() => chrome.runtime.sendMessage({ type: 'GET_STATE' })),
+  ).toMatchObject({ exists: false, adoptable: false });
+  await erased.close();
+
+  // The sentence that asks for something to be done. Drive being offline is how it happens in the
+  // field; a sync area that cannot be read is the same answer from the worker's side. Broken only
+  // for the press itself, so the settings screen is built from a sync area that works.
+  expect(
+    await driver.evaluate(
+      (password) => chrome.runtime.sendMessage({ type: 'CREATE_VAULT', password }),
+      PASSWORD,
+    ),
+  ).toEqual({ type: 'OK' });
+  const worker = await serviceWorker();
+  const stranded = await destroy(async () => {
+    await worker.evaluate(() => {
+      const sync = chrome.storage.sync as unknown as { get: () => Promise<never> };
+      sync.get = () => Promise.reject(new Error('offline'));
+    });
+  });
+  await expect(stranded.getByRole('alert')).toContainText(
+    'the synced copy could not be reached and is still there',
+  );
+  await driver.close();
+});

@@ -164,7 +164,7 @@ fail if the claim stopped being true.
 | S3 | The history-cleanup queue never reaches disk — a vaulted URL's host is vault content | `vm.historyQueue` is in `storage.session`, ARCHITECTURE §9 |
 | S4 | A worker that dies mid-flush leaves the previous revision whole or the new one whole — never a header the stored buckets fail to match, which would refuse the vault on every open | `writeBucketsWithHeader` in `src/storage/local.ts`: the buckets and the header in one `storage.local.set`, emptied buckets removed after (ARCHITECTURE §5.4.1). `test/unit/storage/repo.test.ts` "a flush cut short" stops a flush after every possible write — verified to fail on the old buckets-then-header order, with `CorruptVaultError`. The Chrome-sync push keeps buckets first, header last, for a different reason (ARCHITECTURE §6.3) |
 | S5 | Two overlapping writes cannot lose one another | `apply` serialises (Phase 12); `test/unit/storage/repo.test.ts` — verified to fail without the fix, at revision 2 of an expected 21 |
-| S6 | Destroying a vault clears the synced copy too, or says plainly that it could not | `DESTROY_VAULT` carries `deleteRemote` (default true) and answers with `remoteRemoved: boolean \| null`; post-Phase-11 fix |
+| S6 | Destroying a vault clears the synced copy too, or says plainly that it could not | `DESTROY_VAULT` carries `deleteRemote` (default true) and answers with `remoteRemoved: boolean \| null`; post-Phase-11 fix. The sentence goes to the manager's live region, which the lock the destroy ends with does not repaint — `test/e2e/lock.spec.ts` |
 
 ### 5.4 Network and code loading
 

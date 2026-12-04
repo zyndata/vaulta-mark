@@ -68,8 +68,11 @@ export interface SettingsDeps {
   readonly settings: VaultSettings;
   /** Store a change, answering with whether it was stored. A refusal puts its control back. */
   readonly patch: (patch: Partial<VaultSettings>) => Promise<boolean>;
-  /** The page's live region. Used for outcomes that outlive this screen, like a bulk clean-up. */
-  readonly say: (text: string) => void;
+  /**
+   * The page's live region. Used for outcomes that outlive this screen, like a bulk clean-up or the
+   * vault being destroyed. A `danger` one stays until something else is said.
+   */
+  readonly say: (text: string, kind?: 'info' | 'danger') => void;
   readonly onBack: () => void;
   /**
    * Build this screen again from scratch.
@@ -1241,16 +1244,22 @@ function destroyVault(deps: SettingsDeps): HTMLElement {
         button.disabled = false;
         return;
       }
-      status.classList.remove('vm-danger');
       // Three different sentences, because they describe three different states of the world and a
       // single "your vault has been destroyed" would be a half-truth in two of them.
-      status.textContent = msg(
-        response.remoteRemoved === null
-          ? 'settingsDestroyedRemoteKept'
-          : response.remoteRemoved
-            ? 'settingsDestroyed'
-            : 'settingsDestroyedRemoteFailed',
-      );
+      //
+      // Said on the page's live region rather than in `status`, which none of the three ever reached:
+      // the destroy ends with a `SESSION_LOCKED`, the manager has repainted over this screen before
+      // the answer arrives, and `onDestroyed` repaints it again. The one that asks for something to
+      // be done stays up, the way a refusal does; the other two are confirmations.
+      if (response.remoteRemoved === false) {
+        deps.say(msg('settingsDestroyedRemoteFailed'), 'danger');
+      } else {
+        deps.say(
+          msg(
+            response.remoteRemoved === null ? 'settingsDestroyedRemoteKept' : 'settingsDestroyed',
+          ),
+        );
+      }
       deps.onDestroyed();
     })();
   });

@@ -764,7 +764,11 @@ backend **before** the local erase: on Drive the file ids and the sealed refresh
 that nothing here could still find. The remote step is best-effort and never blocks the local one —
 a destroy that could not be completed offline would be the wrong kind of safe — and the response
 reports which of the three things happened (removed / left on purpose / could not be reached) so the
-screen says a true sentence rather than a reassuring one. Unticking the box is offered for the case
+screen says a true sentence rather than a reassuring one. The manager says it on the page's live
+region, not on the settings screen the button is on: the destroy ends with a `SESSION_LOCKED`, which
+has repainted that screen away before the answer arrives, and for a long time none of the three
+sentences was ever on screen. "Could not be reached" stays up until something else is said; the
+other two are confirmations and clear themselves. Unticking the box is offered for the case
 it is actually for: another computer is still using the vault and its copy should survive.
 
 `chrome.storage.local` has a ~10 MB quota unless `unlimitedStorage` is requested. We deliberately do
