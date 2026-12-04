@@ -39,8 +39,8 @@ async function startWorker(): Promise<void> {
 /**
  * Send a request through the real router, and check the answer would survive the wire.
  *
- * `parseResponse` is the second half of the transport and it guards a **hand-maintained set** of
- * response type names (`RESPONSE_TYPES`). A worker that answers correctly with a type missing from
+ * `parseResponse` is the second half of the transport and it guards a **runtime set** of response
+ * type names (`RESPONSE_TYPES`). A worker that answers correctly with a type missing from
  * that set is turned into `ERROR/UNKNOWN` in every UI, and nothing in this file would notice —
  * these tests read the worker's answer directly, which is how Phase 16 shipped a new response type
  * with green unit tests and a screen that said "Something went wrong."

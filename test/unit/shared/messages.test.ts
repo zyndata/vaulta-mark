@@ -512,29 +512,47 @@ describe('parseSettingsPatch', () => {
 
 describe('parseResponse / parseBroadcast', () => {
   it('recognises every response type', () => {
-    for (const type of [
-      'PONG',
-      'STATE',
-      'OK',
-      'SETTINGS',
-      'TOUCHED',
-      'ADDED',
-      'ITEMS',
-      'OPENED',
-      'INCOGNITO_ACCESS_STATE',
-      'DUPLICATES',
-      'FILE',
-      'IMPORT_PREVIEW',
-      'IMPORT_RESULT',
-      'ROLLBACK',
-      'NATIVE_TREE_STATE',
-      'NATIVE_IMPORT',
-      'NATIVE_DELETE',
-      'ICON',
-      'THUMB',
-      'ERROR',
-    ]) {
-      expect(parseResponse({ type })).toEqual({ type });
+    // Keyed by the union rather than listed, so this cannot fall behind it either — the list it
+    // replaces never named `ACTIVE_TAB`, which was the one name the parser was missing too.
+    const every = {
+      PONG: true,
+      STATE: true,
+      OK: true,
+      DESTROYED: true,
+      SETTINGS: true,
+      TOUCHED: true,
+      ADDED: true,
+      ACTIVE_TAB: true,
+      THUMB: true,
+      ICON: true,
+      ITEMS: true,
+      OPENED: true,
+      TREE: true,
+      VIEW: true,
+      DUPLICATES: true,
+      ITEM: true,
+      CREATED: true,
+      COUNT: true,
+      INCOGNITO_ACCESS_STATE: true,
+      CONFLICTS: true,
+      SYNC_STATUS: true,
+      FILE: true,
+      IMPORT_PREVIEW: true,
+      IMPORT_RESULT: true,
+      ROLLBACK: true,
+      NATIVE_TREE_STATE: true,
+      NATIVE_IMPORT: true,
+      NATIVE_DELETE: true,
+      DRIVE_STATE: true,
+      DIAGNOSTICS: true,
+      MIGRATION: true,
+      ONBOARDING: true,
+      HISTORY_PREVIEW: true,
+      HISTORY_PRESENCE: true,
+      ERROR: true,
+    } satisfies Record<Response['type'], true>;
+    for (const type of Object.keys(every)) {
+      expect(parseResponse({ type }), type).toEqual({ type });
     }
     expect(parseResponse({ type: 'SESSION_LOCKED' })).toBeNull();
     expect(parseResponse(undefined)).toBeNull();

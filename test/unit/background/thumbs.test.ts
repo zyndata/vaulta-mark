@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 import { toBase64Url } from '../../../src/crypto/codec.js';
+import { parseResponse } from '../../../src/shared/messages.js';
 import { LOCAL_KEYS } from '../../../src/storage/local.js';
 import { CAPTURE_FILE } from '../../../src/background/thumbs.js';
 
@@ -31,8 +32,16 @@ async function startWorker(): Promise<void> {
   await import('../../../src/background/index.js');
 }
 
+/**
+ * Send through the real router, and check the answer would survive the page's half of the wire.
+ *
+ * Reading the worker's reply straight off the mock is how `LOOKUP_ACTIVE_TAB` passed here for
+ * several releases while the popup it exists for turned every answer into ERROR/UNKNOWN.
+ */
 async function send(message: unknown): Promise<Record<string, unknown>> {
-  return (await mock.sendMessage(message)) as Record<string, unknown>;
+  const raw = await mock.sendMessage(message);
+  expect(parseResponse(raw), `unparseable answer to ${JSON.stringify(message)}`).not.toBeNull();
+  return raw as Record<string, unknown>;
 }
 
 /** The active tab, as `activeTab` makes it readable. */

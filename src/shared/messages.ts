@@ -1982,42 +1982,66 @@ export function parseSettingsPatch(raw: unknown): SettingsPatch | null {
   return patch;
 }
 
-const RESPONSE_TYPES: ReadonlySet<string> = new Set([
-  'PONG',
-  'STATE',
-  'OK',
-  'SETTINGS',
-  'TOUCHED',
-  'ADDED',
-  'ITEMS',
-  'OPENED',
-  'INCOGNITO_ACCESS_STATE',
-  'THUMB',
-  'ICON',
-  'TREE',
-  'VIEW',
-  'DUPLICATES',
-  'ITEM',
-  'CREATED',
-  'COUNT',
-  'SYNC_STATUS',
-  'CONFLICTS',
-  'FILE',
-  'IMPORT_PREVIEW',
-  'IMPORT_RESULT',
-  'ROLLBACK',
-  'NATIVE_TREE_STATE',
-  'NATIVE_IMPORT',
-  'NATIVE_DELETE',
-  'ONBOARDING',
-  'HISTORY_PREVIEW',
-  'HISTORY_PRESENCE',
-  'DRIVE_STATE',
-  'DIAGNOSTICS',
-  'MIGRATION',
-  'DESTROYED',
-  'ERROR',
-]);
+/**
+ * The runtime set of a union's `type` names, from a `Record` the compiler holds to the union.
+ *
+ * A list would be a second copy that nothing keeps in step with the first, and a name missing from
+ * one of these sets fails silently and completely: the parser drops a message the worker sent
+ * perfectly well. Given the union as `T`, a name left out is a compile error, and so is a name the
+ * union does not have.
+ *
+ * Marked free of side effects because the service worker never parses a response or a broadcast.
+ * A `new Set` of literals is something the bundler can see is unused and drop; one built by a call
+ * it cannot see into, it keeps — in the bundle with the least room to spare.
+ */
+/* @__NO_SIDE_EFFECTS__ */
+function namesOf<T extends string>(names: Record<T, true>): ReadonlySet<string> {
+  return new Set(Object.keys(names));
+}
+
+/**
+ * Every response type, as `parseResponse` checks a reply against it.
+ *
+ * `ACTIVE_TAB` was never in the list this replaced, so every answer to `LOOKUP_ACTIVE_TAB` reached
+ * the popup as ERROR/UNKNOWN and the "already in your vault" notice it exists for never appeared.
+ */
+const RESPONSE_TYPES = namesOf<Response['type']>({
+  PONG: true,
+  STATE: true,
+  OK: true,
+  SETTINGS: true,
+  TOUCHED: true,
+  ADDED: true,
+  ACTIVE_TAB: true,
+  ITEMS: true,
+  OPENED: true,
+  INCOGNITO_ACCESS_STATE: true,
+  THUMB: true,
+  ICON: true,
+  TREE: true,
+  VIEW: true,
+  DUPLICATES: true,
+  ITEM: true,
+  CREATED: true,
+  COUNT: true,
+  SYNC_STATUS: true,
+  CONFLICTS: true,
+  FILE: true,
+  IMPORT_PREVIEW: true,
+  IMPORT_RESULT: true,
+  ROLLBACK: true,
+  NATIVE_TREE_STATE: true,
+  NATIVE_IMPORT: true,
+  NATIVE_DELETE: true,
+  ONBOARDING: true,
+  HISTORY_PREVIEW: true,
+  HISTORY_PRESENCE: true,
+  DRIVE_STATE: true,
+  DIAGNOSTICS: true,
+  MIGRATION: true,
+  DESTROYED: true,
+  ERROR: true,
+});
 
 /** Narrow a reply from the service worker. Shallow: it is our own worker on the other end. */
 export function parseResponse(raw: unknown): Response | null {

@@ -239,8 +239,8 @@ describe('answering a row', () => {
 
   it('answers a response the UI will accept', async () => {
     useProvider(fakeDrive());
-    // `RESPONSE_TYPES` is a hand-maintained runtime copy of the response union, and a type missing
-    // from it turns a perfect answer into "Something went wrong." in every screen.
+    // `RESPONSE_TYPES` is a runtime copy of the response union, and a type missing from it turns a
+    // perfect answer into "Something went wrong." in every screen.
     expect(parseResponse(await iconFor(repo, PAGE))).not.toBeNull();
   });
 });
