@@ -37,7 +37,7 @@ import { displayHost, faviconImage } from '../ui/favicon.js';
 import { highlight } from '../ui/highlight.js';
 import { plural } from '../ui/plural.js';
 import { ThumbPopover } from '../ui/thumb.js';
-import { ROOT_ID, type PopupView, type VaultSettings } from '../vault/types.js';
+import { ROOT_ID, capturesPreviews, type PopupView, type VaultSettings } from '../vault/types.js';
 
 /** How long the undo toast stays up, per PLAN §9 Phase 5. */
 const UNDO_MS = 8_000;
@@ -744,23 +744,34 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
    * three — an instruction that began "press Add this page" to *refresh* something was misread often
    * enough to be reported as the button not working.
    *
+   * **No button where nothing is captured** (§14.4) — Chrome sync, with the "keep thumbnails on this
+   * device" offer declined or never answered, which is the default. The worker turns that refresh
+   * away before the page is touched, and its answer reads exactly like a page with no card, so the
+   * button did nothing and then blamed the page: "This page offered no preview picture." The
+   * sentence about the page being saved is still true there, and still saves pressing *Add*. The
+   * settings are the ones this screen was drawn with, and turning the offer on repaints it.
+   *
    * Taken down when the row it is about is deleted from the list below, and put back by the undo.
    */
   function showAlreadySaved(item: ItemSummary): void {
-    showNoticeWith(
-      msg('vaultAlreadySaved'),
-      h(
-        'button',
-        {
-          class: 'vm-button vm-button--quiet vm-button--inline',
-          type: 'button',
-          onclick: () => {
-            void refreshPreview(item);
+    if (capturesPreviews(deps.state.settings)) {
+      showNoticeWith(
+        msg('vaultAlreadySaved'),
+        h(
+          'button',
+          {
+            class: 'vm-button vm-button--quiet vm-button--inline',
+            type: 'button',
+            onclick: () => {
+              void refreshPreview(item);
+            },
           },
-        },
-        msg('thumbRefresh'),
-      ),
-    );
+          msg('thumbRefresh'),
+        ),
+      );
+    } else {
+      showNotice(msg('vaultAlreadySaved'));
+    }
     noticeAbout = item.id;
   }
 

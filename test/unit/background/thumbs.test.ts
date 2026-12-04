@@ -19,7 +19,10 @@ import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../m
 import { toBase64Url } from '../../../src/crypto/codec.js';
 import { parseResponse } from '../../../src/shared/messages.js';
 import { LOCAL_KEYS } from '../../../src/storage/local.js';
-import { CAPTURE_FILE } from '../../../src/background/thumbs.js';
+import { CAPTURE_FILE, capturesThumbs } from '../../../src/background/thumbs.js';
+import { ChromeSyncProvider } from '../../../src/sync/chrome-provider.js';
+import { DriveSyncProvider } from '../../../src/sync/drive/provider.js';
+import { DEFAULT_SETTINGS, capturesPreviews } from '../../../src/vault/types.js';
 
 const PASSWORD = 'a reasonably long master password';
 const PAGE = 'https://example.com/articles/one';
@@ -191,6 +194,25 @@ describe('tier gating (ARCHITECTURE §14.4)', () => {
     ]);
     expect((await onlyRow())['hasPreview']).toBe(true);
   });
+
+  /*
+   * The pages cannot ask a provider, so they decide from settings whether to offer a refresh at
+   * all, and a page that offers one the worker will turn away is the button that did nothing and
+   * then blamed the page. The two rules are held together here, against the real backends.
+   */
+  it.each([
+    { providerId: 'chrome', localThumbnails: false },
+    { providerId: 'chrome', localThumbnails: true },
+    { providerId: 'drive', localThumbnails: false },
+    { providerId: 'drive', localThumbnails: true },
+  ] as const)(
+    'the pages and the worker agree on whether $providerId captures (opt-in $localThumbnails)',
+    ({ providerId, localThumbnails }) => {
+      const settings = { ...DEFAULT_SETTINGS, providerId, localThumbnails };
+      const provider = providerId === 'drive' ? new DriveSyncProvider() : new ChromeSyncProvider();
+      expect(capturesPreviews(settings)).toBe(capturesThumbs(settings, provider));
+    },
+  );
 });
 
 /* ------------------------------------------------------------------ the pipeline */

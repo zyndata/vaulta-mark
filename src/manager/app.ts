@@ -31,6 +31,7 @@ import {
   DETAIL_WIDTH,
   ROOT_ID,
   SIDEBAR_WIDTH,
+  capturesPreviews,
   clampPaneWidth,
   type VaultSettings,
 } from '../vault/types.js';
@@ -580,6 +581,7 @@ export function mountManager(
         refreshPreview: (item) => {
           void refreshPreview(item);
         },
+        capturing: capturesPreviews(settings),
         open: (id) => {
           void openItem(id);
         },

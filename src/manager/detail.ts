@@ -39,6 +39,14 @@ export interface DetailDeps {
    * whole answer, on the site it existed for, was a paragraph telling you to press the first one.
    */
   readonly refreshPreview: (item: ItemDetail) => void;
+  /**
+   * Whether this device captures previews at all (§14.4) — `capturesPreviews` over the settings.
+   *
+   * Where it does not, the refresh is not offered here: the button can only open the page and name
+   * the popup's *Refresh preview and icon* as the step that finishes the job, and the popup offers
+   * no such button on that tier, because there is nothing it could capture.
+   */
+  readonly capturing: boolean;
   readonly save: (patch: {
     title: string;
     url?: string;
@@ -284,18 +292,22 @@ function previewSection(item: ItemDetail, deps: DetailDeps): HTMLElement {
     { class: 'vm-detail-preview' },
     h('h3', { class: 'vm-small' }, msg('thumbHeading')),
     slot,
-    h('p', { class: 'vm-hint vm-small vm-muted' }, msg('thumbRefreshExplain')),
-    h(
-      'button',
-      {
-        type: 'button',
-        class: 'vm-button vm-button--quiet vm-button--inline',
-        onclick: () => {
-          deps.refreshPreview(item);
-        },
-      },
-      msg('thumbRefresh'),
-    ),
+    deps.capturing
+      ? h('p', { class: 'vm-hint vm-small vm-muted' }, msg('thumbRefreshExplain'))
+      : null,
+    deps.capturing
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'vm-button vm-button--quiet vm-button--inline',
+            onclick: () => {
+              deps.refreshPreview(item);
+            },
+          },
+          msg('thumbRefresh'),
+        )
+      : null,
   );
 }
 

@@ -2893,12 +2893,20 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
     ignores `VAULT_CHANGED`, so nothing else would — while the undo asks the lookup again and puts it
     back.
   - **The manager's detail pane** states plainly that re-capturing means opening the page, and on
-    click opens it — in an incognito window, through the ordinary open path — and names the three
-    steps that finish the job there: the toolbar button, *Add this page*, then *Refresh preview* on
-    the notice that says it is already saved. It cannot do more, and pretending otherwise would mean
-    a button that silently does nothing. The wording is load-bearing: an earlier version said only
-    "use the toolbar button", and the popup does not offer a refresh until the add reports a
-    duplicate — so the instruction ran out one step early and the feature was reported as broken.
+    click opens it — in an incognito window, through the ordinary open path — and names the two
+    steps that finish the job there: the toolbar button, then *Refresh preview and icon* on the
+    notice that says the page is already saved. It cannot do more, and pretending otherwise would
+    mean a button that silently does nothing. The wording is load-bearing: an earlier version said
+    only "use the toolbar button" while the popup offered a refresh only after an add reported a
+    duplicate, so the instruction ran out one step early and the feature was reported as broken.
+
+  **Neither is offered on a tier that captures nothing** (§14.4): Chrome sync with the "keep
+  thumbnails on this device only" offer declined or never answered, which is the default. The worker
+  turns such a refresh away before the page is touched, and its answer reads exactly like a page with
+  no card — so the popup's button did nothing and then said "This page offered no preview picture",
+  and the manager's sent people to that button. The popup's notice still says the page is saved; it
+  carries no button. Both pages decide with `capturesPreviews` (`vault/types.ts`), which a test holds
+  to the worker's own gate on every tier.
 
   **A refresh replaces; an add merely adds.** A re-capture writes down what the page publishes *now*,
   including that it publishes nothing: a page that has lost its `og:image` loses its stored picture

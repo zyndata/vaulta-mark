@@ -4,9 +4,13 @@
  * The popup's "already in your vault" notice (ARCHITECTURE §14.5), drawn by the real vault screen
  * against the real service worker.
  *
- * A worker test cannot see what this file holds down, because it is a decision the page makes about
- * answers the worker gives correctly:
+ * A worker test cannot see what this file holds down, because both are decisions the page makes
+ * about answers the worker gives correctly:
  *
+ * - **The refresh is offered only where it can do something.** On Chrome sync with the opt-in off —
+ *   the default — nothing is captured (§14.4), the worker turns the refresh away before the page is
+ *   touched, and its answer reads like a page with no card: the button did nothing and then said
+ *   "This page offered no preview picture." The notice still says the page is saved, without it.
  * - **The notice is about a bookmark, and goes when the bookmark does.** The popup ignores
  *   `VAULT_CHANGED`, so after deleting the row the notice sits on, nothing else would take it down:
  *   it went on saying the page was saved, above a toast saying it had just been deleted, and its
@@ -97,15 +101,17 @@ async function settle(): Promise<void> {
 async function openPopup(): Promise<HTMLElement> {
   const state = (await mock.sendMessage({ type: 'GET_STATE' })) as StateResponse;
   const { vaultScreen } = await import('../../../src/popup/vault.js');
+  // The header is the shell's, and *Add this page* is drawn into it.
+  const header = h('div', null);
   const screen = vaultScreen({
     state,
     refresh: () => Promise.resolve(),
     errorText: (code) => `error:${code}`,
     patchSettings: () => Promise.resolve(),
-    headerSlot: h('div', null),
+    headerSlot: header,
     openSettings: () => undefined,
   });
-  document.body.replaceChildren(screen);
+  document.body.replaceChildren(header, screen);
   // Settled once the rows are drawn and the lookup has had its answer.
   await vi.waitFor(() => {
     expect(screen.querySelector('.vm-row')).not.toBe(null);
@@ -159,6 +165,48 @@ afterAll(() => {
   delete globals.createImageBitmap;
   delete globals.OffscreenCanvas;
   uninstallChromeMock();
+});
+
+describe('the refresh, by tier', () => {
+  it('is not offered where nothing is captured, and the notice still says the page is saved', async () => {
+    // The default: Chrome sync, and "keep thumbnails on this device only" never accepted.
+    mock.captureResult = captured();
+    await mock.sendMessage({ type: 'ADD_ACTIVE_TAB' });
+    mock.injections.length = 0;
+
+    const screen = await openPopup();
+    expect(notice(screen).hidden).toBe(false);
+    expect(notice(screen).textContent).toBe('vaultAlreadySaved');
+    expect(refreshButton(screen)).toBe(null);
+    expect(mock.injections).toEqual([]);
+  });
+
+  it('is not offered there after *Add this page* finds a duplicate either', async () => {
+    await mock.sendMessage({ type: 'ADD_ACTIVE_TAB' });
+    const screen = await openPopup();
+
+    document.querySelector<HTMLButtonElement>('.vm-add-button')?.click();
+    await settle();
+    expect(notice(screen).textContent).toBe('vaultAlreadySaved');
+    expect(refreshButton(screen)).toBe(null);
+  });
+
+  it('is offered where pictures are kept, and reads the page when pressed', async () => {
+    await mock.sendMessage({ type: 'SET_SETTINGS', settings: { localThumbnails: true } });
+    mock.captureResult = captured();
+    await mock.sendMessage({ type: 'ADD_ACTIVE_TAB' });
+    mock.injections.length = 0;
+
+    const screen = await openPopup();
+    const button = refreshButton(screen);
+    expect(button).not.toBe(null);
+
+    button?.click();
+    await vi.waitFor(() => {
+      expect(notice(screen).textContent).toContain('thumbRefreshed');
+    });
+    expect(mock.injections).not.toEqual([]);
+  });
 });
 
 describe('deleting the page the notice is about', () => {

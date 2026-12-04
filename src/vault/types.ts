@@ -442,6 +442,22 @@ export const DEFAULT_SETTINGS: VaultSettings = {
 };
 
 /**
+ * Whether this device captures previews at all (§14.4): always on Drive, and on Chrome sync only
+ * with "keep thumbnails on this device only".
+ *
+ * The pages' copy of the worker's gate (`capturesThumbs` in `background/thumbs.ts`, which asks the
+ * provider's capabilities — a page has settings and no provider). They use it to decide whether to
+ * *offer* a refresh, which on a tier that keeps nothing was a button that reached the worker, was
+ * turned away before the page was touched, and then reported that the page had offered no picture.
+ * Here, beside {@link hasPreview}, for that function's reason: the popup and the manager both ask.
+ */
+export function capturesPreviews(
+  settings: Pick<VaultSettings, 'providerId' | 'localThumbnails'>,
+): boolean {
+  return settings.providerId === 'drive' || settings.localThumbnails;
+}
+
+/**
  * `vm.baseMeta` — the plaintext bookkeeping beside the encrypted merge base.
  *
  * Deliberately contentless: a revision number, a provider id, a timestamp, a hash of the remote
