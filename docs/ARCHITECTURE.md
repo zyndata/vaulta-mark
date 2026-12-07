@@ -1108,7 +1108,13 @@ the panic shortcut above all, can land anywhere in that, clear this area and tel
 vault is locked. So an unlock reads the same check before it tries the password, and asks it again
 in the tick of writing the record. A lock that landed in between wins: the repository the unlock
 opened is closed rather than cached, nothing is written here, nothing is broadcast, and the unlock
-answers `VAULT_LOCKED`. The same holds for creating a vault and for adopting one. What any of them
+answers `VAULT_LOCKED`. **Closed by whoever holds it.** The unlock caches the repository before it
+reads the settings, so a lock landing after that takes it like any open vault, and runs the history
+cleanup (§12.2) on it before closing it — reads of its own that can outlast the rest of the unlock.
+An unlock that closed the repository then would empty it under that cleanup, which would read no
+domain from it and delete nothing, on a lock that had promised to. So the unlock closes it only
+when no lock has taken it — the lock landed before it was cached, or another unlock replaced it —
+and otherwise leaves it to the lock, which closes it after the cleanup as it closes any vault. The same holds for creating a vault and for adopting one. What any of them
 wrote to `storage.local` on the way — a repair, an adoption, a new vault — stays: that is the vault,
 not the session, and the next unlock opens it. A repair overtaken so loses only its sentence.
 
