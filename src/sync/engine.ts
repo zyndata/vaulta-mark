@@ -182,9 +182,9 @@ export function scheduleSync(delayMs: number = LOCAL_CHANGE_DEBOUNCE_MS): void {
 /**
  * At most one freshness probe a minute, across every wake event (§13.4).
  *
- * The triggers are all the same question asked by different parts of the browser — the browser
- * started, the worker woke, the machine came back from idle — and on Drive each one costs a network
- * request. Sixty seconds is the ceiling §13.4 sets.
+ * The triggers are all the same question asked by different parts of the browser — the worker
+ * woke, the machine came back from idle — and on Drive each one costs a network request. Sixty
+ * seconds is the ceiling §13.4 sets. An unlock is the exception, and forces its probe past it.
  */
 export const PROBE_INTERVAL_MS = 60_000;
 
@@ -201,11 +201,11 @@ let probeTimer: ReturnType<typeof setTimeout> | null = null;
  * that fires into whatever world exists when it comes due — which in a test suite is the next
  * test's browser, and in Chrome is an extension that has been reloaded underneath it.
  */
-export function scheduleProbe(delayMs: number = LOCAL_CHANGE_DEBOUNCE_MS): void {
+export function scheduleProbe(delayMs: number = LOCAL_CHANGE_DEBOUNCE_MS, force = false): void {
   if (probeTimer !== null) clearTimeout(probeTimer);
   probeTimer = setTimeout(() => {
     probeTimer = null;
-    void probe();
+    void probe(force);
   }, delayMs);
 }
 

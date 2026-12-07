@@ -55,6 +55,10 @@ below.
   it without having seen it, and the next sync dropped the change on both: a new bookmark was
   deleted, an edit was undone or a deleted bookmark came back, with no conflict and no error. That
   computer now sees it has been overtaken, says "Another device wrote first" and syncs again.
+- **Unlocking brings in what your other computers changed.** Nothing checked for their changes at
+  the moment the vault opened — the check meant to run when the browser starts always found the
+  vault still locked — so they arrived only with the next edit here, or after pressing *Sync now*.
+  Unlocking now syncs straight away.
 - **Changes another computer has not finished sending are waited for, not overwritten.** Chrome
   sync delivers a computer's changes piece by piece, and while only part of them had arrived — or
   for good, if that computer was closed half way through — this one called the synced copy a

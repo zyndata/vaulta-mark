@@ -30,7 +30,13 @@ import {
   writeSettings,
 } from '../storage/local.js';
 import { VaultRepository } from '../storage/repo.js';
-import { fetchRemote, hasRemoteVault, markAdopted, scheduleSync } from '../sync/engine.js';
+import {
+  fetchRemote,
+  hasRemoteVault,
+  markAdopted,
+  scheduleProbe,
+  scheduleSync,
+} from '../sync/engine.js';
 import type { LockReason, OnboardingPatch, SettingsPatch } from '../shared/messages.js';
 import { broadcast } from '../shared/messages.js';
 import { VaultLockedError, VaultStateError } from '../vault/errors.js';
@@ -217,13 +223,21 @@ export async function createVault(password: string): Promise<number> {
  *
  * Throws `WrongPasswordError` on a failed DEK unwrap either way (D12), and `VaultStateError` when
  * there is no vault in either place.
+ *
+ * Ends by asking whether the remote moved (§13.4). Every trigger that fired while the vault was
+ * locked — a browser start, a wake, another computer's push arriving — found no key and did
+ * nothing, so this is the first moment what changed elsewhere can be taken in. Forced past the
+ * probe interval for that reason, and deferred rather than awaited so the unlock's answer does not
+ * wait on Drive's round trip.
  */
 export async function unlock(password: string): Promise<number> {
   const next = new VaultRepository();
   if (await next.exists()) await next.unlock(password);
   else await adoptSyncedVault(next, password);
   repository = next;
-  return await startSession(next);
+  const unlockedUntil = await startSession(next);
+  scheduleProbe(0, true);
+  return unlockedUntil;
 }
 
 /**

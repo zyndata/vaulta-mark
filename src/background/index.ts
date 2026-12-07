@@ -363,7 +363,8 @@ configureSync({
  * This is the whole of "zero-configuration sync": Chrome replicates the area between the profile's
  * devices and tells us it changed, so there is nothing to poll and nothing to configure. Filtered
  * to our own keys, because the area is shared with nothing but is still worth being explicit about,
- * and ignored while locked — there is no key to merge with, and the next unlock syncs anyway.
+ * and a no-op while locked — there is no key to merge with. Unlocking syncs (§13.4), which is what
+ * takes in a change that arrived meanwhile.
  */
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'sync') return;
@@ -376,10 +377,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
  *
  * Chrome sync tells us when its area changed; Drive does not, and there is nothing to subscribe to.
  * The answer is not polling but *asking whenever the browser was going to wake us anyway* — this
- * module being evaluated at all means a cold worker just started, `chrome.runtime.onStartup` means
- * the browser did, and `chrome.idle` reporting `active` means the machine came back. Each is a
- * metadata-only `peek()`, and {@link probe} allows at most one a minute across all of them, so a
- * busy morning costs one request rather than forty.
+ * module being evaluated at all means a cold worker just started, and `chrome.idle` reporting
+ * `active` means the machine came back. Each is a metadata-only `peek()`, and {@link probe} allows
+ * at most one a minute across all of them, so a busy morning costs one request rather than forty.
+ * The unlock probes too (`session.unlock`), and is the one that matters after a browser start.
  *
  * Deferred rather than awaited: the cold-start budget is measured to the first handled message
  * (§7.2), and a network round trip must not be in front of it.
@@ -498,9 +499,10 @@ function onStart(): void {
     await armHousekeeping();
     await installContextMenus();
     await clearBadge();
-    // A browser that was closed for a week is the most likely moment for the remote to be ahead.
-    // Forced past the probe interval, because a browser start is not one wake among many.
-    void probe(true);
+    // No probe here, though a browser closed for a week is the likeliest moment for the remote to
+    // be ahead: `storage.session` does not survive a start, an install or an update, so the vault is
+    // always locked at this point and a probe has no key to sync with. The unlock is where that
+    // week's changes are taken in (§13.4).
   })();
 }
 

@@ -218,6 +218,45 @@ describe('sync status', () => {
   });
 });
 
+/* ------------------------------------------------------------------ unlocking (§13.4) */
+
+describe('unlocking', () => {
+  /*
+   * A locked vault has nothing to sync with, so every trigger that fires while it is locked — the
+   * browser starting, the worker waking, another computer's push arriving — finds no key and does
+   * nothing. The unlock is the first moment there is one, and nothing used to fire then: what
+   * another computer had sent arrived only after the next edit here, or a press of "Sync now".
+   */
+  it('picks up what another computer sent while this one was locked, with nothing pressed', async () => {
+    await addBookmark('https://example.com/one', 'One');
+    await send({ type: 'SYNC_NOW' });
+    await send({ type: 'LOCK' });
+    const here = structuredClone(mock.storage.local.snapshot());
+
+    // The other computer: the same vault one bookmark further on, its push in the sync area.
+    await send({ type: 'UNLOCK', password: PASSWORD });
+    await addBookmark('https://example.com/two', 'Two');
+    await send({ type: 'SYNC_NOW' });
+    await send({ type: 'LOCK' });
+    await mock.storage.local.clear();
+    await mock.storage.local.set(here);
+
+    // A browser start: a cold worker, whose wake probe comes and goes long before anyone unlocks.
+    await startWorker();
+    const { scheduleProbe } = await import('../../../src/sync/engine.js');
+    scheduleProbe(60 * 60_000);
+
+    await send({ type: 'UNLOCK', password: PASSWORD });
+    await vi.waitFor(
+      async () => {
+        expect((await itemsOf()).map((item) => item.title).sort()).toEqual(['One', 'Two']);
+      },
+      { timeout: 2_000 },
+    );
+  });
+
+});
+
 /* ------------------------------------------------------------------ the wake probe and INV-7 */
 
 describe('the wake probe', () => {

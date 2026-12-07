@@ -616,6 +616,8 @@ describe('changePassword', () => {
   it('schedules a sync, so the synced copy takes the new wrapping without waiting for an edit', async () => {
     await session.unlock(PASSWORD);
     const engine = await import('../../../src/sync/engine.js');
+    // Unlocking schedules a sync of its own (§13.4). This test is about the one the change asks for.
+    engine.resetSync();
     engine.configureSync({ repository: () => session.currentRepository() });
     const synced = (): string | undefined =>
       (mock.storage.sync.snapshot()['vm.s.meta'] as VaultHeader | undefined)?.kdf.salt;

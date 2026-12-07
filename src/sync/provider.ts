@@ -9,7 +9,7 @@
  * The two contracts a provider has to honour, both of which the merge engine depends on:
  *
  * - **`peek()` must not download the payload.** It answers with a {@link RemoteStamp} and nothing
- *   else. The sync engine peeks on every trigger — a browser start, a wake, a change on another
+ *   else. The sync engine peeks on every trigger — an unlock, a wake, a change on another
  *   device — and a peek that fetched the vault would turn the cheap "is there anything new?"
  *   question into the expensive one.
  * - **`pushLight()` is a compare-and-swap.** It is given the stamp the caller last saw, and must

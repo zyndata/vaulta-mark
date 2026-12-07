@@ -20,6 +20,7 @@ import {
   holdSync,
   probe,
   resetSync,
+  scheduleProbe,
   scheduleSync,
   status,
   syncNow,
@@ -276,11 +277,26 @@ describe('probe', () => {
     expect(mock.storage.session.snapshot()['vm.probedAt']).toBeTypeOf('number');
   });
 
-  it('goes anyway when the caller says the wake was a browser start', async () => {
+  it('goes anyway when the caller says it must, as an unlock does', async () => {
     const provider = stubProvider();
     useProvider(provider);
     await probe();
     await probe(true);
+    expect(provider.peeks).toBe(2);
+  });
+
+  it('can be scheduled forced, so a deferred probe still goes past the interval', async () => {
+    vi.useFakeTimers();
+    const provider = stubProvider();
+    useProvider(provider);
+    await probe();
+
+    scheduleProbe(0, true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(provider.peeks).toBe(2);
+
+    scheduleProbe(0);
+    await vi.advanceTimersByTimeAsync(1);
     expect(provider.peeks).toBe(2);
   });
 
