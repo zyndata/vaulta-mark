@@ -2069,6 +2069,21 @@
   "syncMismatchReplaced": {
     "message": "Zsynchronizowana kopia to teraz ten sejf."
   },
+  "syncWaitedOutExplain": {
+    "message": "Zsynchronizowana kopia jest w tym stanie od ponad doby. Jeśli nic jej już nie dokończy — komputer, który ją wysyłał, został wyczyszczony albo nie jest już używany, albo plik został uszkodzony — jej miejsce może zająć kopia z tego komputera."
+  },
+  "syncWaitedOutReplace": {
+    "message": "Zastąp zsynchronizowaną kopię kopią z tego komputera"
+  },
+  "syncWaitedOutReplaceConfirm": {
+    "message": "To odrzuca wszystko, co niosło niedokończone wysyłanie, i wszystko, co jest tylko w zsynchronizowanej kopii. Pozostałe komputery dostaną zamiast tego kopię z tego komputera. Naciśnij ponownie, aby ją zastąpić."
+  },
+  "syncWaitedOutRefused": {
+    "message": "Nic nie zastąpiono: zsynchronizowana kopia zmieniła się, odkąd to zaproponowano, więc znów trwa oczekiwanie na nią."
+  },
+  "syncWaitedOutReplaced": {
+    "message": "Synchronizacja znów działa."
+  },
   "syncErrorVaultLocked": {
     "message": "Odblokuj sejf, aby go zsynchronizować."
   },

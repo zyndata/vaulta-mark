@@ -369,6 +369,7 @@ function sync(
     ...(status.error === 'VAULT_MISMATCH'
       ? mismatchChoices({ from: status.providerId, keepLocal: replaceRemote }, deps)
       : []),
+    ...(status.waitedOut ? waitedOutChoice(deps) : []),
     // Drive reports no ceiling for a Workspace account with pooled storage, and a bar with no
     // maximum is a bar that means nothing.
     ...(status.quotaBytes === 0 ? [] : [syncQuotaBar(status)]),
@@ -494,6 +495,66 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
     h('p', { class: 'vm-hint vm-small vm-muted' }, msg('syncMismatchReplaceHint')),
     status,
   ];
+}
+
+/**
+ * The way out of a synced copy nobody is going to finish (§6.3).
+ *
+ * Shown only once the worker says the copy has stayed unfinished or unreadable over one stamp for a
+ * day; before that, waiting is the answer and there is nothing to press. The replace is the one the
+ * mismatch has, sent as the same request, and the worker judges the copy again before it removes
+ * anything — this page may have been open since before another computer finished or pushed. So an
+ * answer that is still one of the two waiting errors means nothing was replaced and the wait has
+ * started again, and is said that way rather than as the error, which would read as the replace
+ * having broken something.
+ *
+ * Behind a second press, like every other button here that discards something, and the sentence
+ * that arms it says what goes: whatever the unfinished upload carried, and anything that is only
+ * in the synced copy. That is a real loss on another computer, which is why nothing does this on
+ * its own.
+ */
+function waitedOutChoice(deps: SettingsDeps): HTMLElement[] {
+  const status = h('p', { class: 'vm-small', role: 'status' });
+  const replace = h(
+    'button',
+    { type: 'button', class: 'vm-button vm-button--danger' },
+    msg('syncWaitedOutReplace'),
+  );
+
+  let armed = false;
+  replace.addEventListener('click', () => {
+    if (!armed) {
+      armed = true;
+      status.classList.add('vm-danger');
+      status.textContent = msg('syncWaitedOutReplaceConfirm');
+      return;
+    }
+    void (async () => {
+      replace.disabled = true;
+      status.classList.remove('vm-danger');
+      status.textContent = msg('syncMismatchReplaceWorking');
+      const next = await send({ type: 'REPLACE_REMOTE_VAULT' });
+      replace.disabled = false;
+      armed = false;
+
+      let failure: string | null = null;
+      if (next.type === 'ERROR') failure = errorText(next.code);
+      else if (next.error === 'REMOTE_UNFINISHED' || next.error === 'CORRUPT_REMOTE') {
+        failure = msg('syncWaitedOutRefused');
+      } else if (next.error !== null) failure = syncErrorText(next.error);
+      if (failure !== null) {
+        status.classList.add('vm-danger');
+        status.textContent = failure;
+        return;
+      }
+      // Replaced, or found finished and synced: either way sync works again, and the section that
+      // drew this button is out of date — including whether the button should be here at all.
+      deps.say(msg('syncWaitedOutReplaced'));
+      deps.reopen();
+    })();
+  });
+
+  return [h('p', { class: 'vm-small vm-muted' }, msg('syncWaitedOutExplain')), replace, status];
 }
 
 /**

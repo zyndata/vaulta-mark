@@ -1997,6 +1997,26 @@
     "message": "The synced copy is this vault now.",
     "description": "Shown after the remote vault was successfully replaced."
   },
+  "syncWaitedOutExplain": {
+    "message": "The synced copy has stayed like this for more than a day. If nothing is going to finish it — the computer that was sending it was reset or is no longer used, or the file was damaged — this computer's copy can take its place.",
+    "description": "Shown under the sync error once the synced copy has stayed unfinished or unreadable, unchanged, for a day. Explains when replacing it is the right answer."
+  },
+  "syncWaitedOutReplace": {
+    "message": "Replace the synced copy with this computer's",
+    "description": "Button that deletes the unfinished or unreadable synced copy and sends this computer's vault in its place."
+  },
+  "syncWaitedOutReplaceConfirm": {
+    "message": "This discards whatever the unfinished upload carried, and anything that is only in the synced copy. Your other computers get this computer's copy instead. Press again to replace it.",
+    "description": "Second confirmation before replacing an unfinished or unreadable synced copy. Must say what is lost: the unfinished upload's changes and anything only in the synced copy."
+  },
+  "syncWaitedOutRefused": {
+    "message": "Nothing was replaced: the synced copy has changed since this was offered, so it is waited for again.",
+    "description": "Shown when the replace was asked for but the synced copy changed in the meantime (another computer finished or sent something), so the extension replaced nothing and the day's wait starts again."
+  },
+  "syncWaitedOutReplaced": {
+    "message": "Sync is working again.",
+    "description": "Said after the unfinished or unreadable synced copy was replaced with this computer's, or turned out to be finished after all and synced."
+  },
   "syncErrorVaultLocked": {
     "message": "Unlock the vault to sync it.",
     "description": "Sync error: the vault is locked, so there is no key to sync with."

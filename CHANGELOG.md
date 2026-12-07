@@ -22,6 +22,11 @@ below.
 - **The toolbar menu's search marks what it found, and says where it is.** Matching words are
   highlighted in the titles, as in the manager, and a bookmark that is in a folder shows the folder
   after its address — the search covers the whole vault from either tab.
+- **A synced copy that stays unfinished or unreadable for a day can be replaced.** When the computer
+  that was sending changes was reset or is no longer used, or the copy in Google Drive was damaged,
+  sync waited for good. Once the synced copy has stayed so, unchanged, for a day, Settings → Sync
+  offers to replace it with this computer's copy, after a second press that says what is lost:
+  whatever the unfinished upload carried, and anything that is only in the synced copy.
 
 ### Security
 
