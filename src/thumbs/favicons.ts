@@ -22,8 +22,10 @@ import type { Bytes } from '../crypto/codec.js';
 import { equalBytes } from '../crypto/hash.js';
 import {
   deleteIcons,
+  forgetOnDrive,
   iconBytesInUse,
   listIconNames,
+  listOnDrive,
   oldestViewedFirst,
   readIcon,
   readIconsLru,
@@ -302,15 +304,21 @@ export async function dropIconsByName(
  * By comparison rather than by list, and that is not an optimisation: a **host** leaves the vault
  * when its last bookmark does, and no delete ever mentions a host. The same walk catches what a
  * merge, an import or a rollback left behind.
+ *
+ * What Drive is on record as holding is compared too, and not only for the icons stored here: one
+ * the cap evicted before its host left leaves an entry nothing else would ever forget (§14.6).
  */
 export async function sweepIcons(
   deps: IconStoreDeps,
   liveHosts: Iterable<string>,
 ): Promise<readonly string[]> {
   const stored = await listIconNames();
-  if (stored.length === 0) return [];
+  const noted = await listOnDrive('icon');
+  if (stored.length === 0 && noted.length === 0) return [];
   const live = new Set<string>();
   for (const host of new Set(liveHosts)) live.add(await deps.cipher.name(host));
+  const left = noted.filter((name) => !live.has(name));
+  if (left.length > 0) await forgetOnDrive('icon', ...left);
   const orphans = stored.filter((name) => !live.has(name));
   if (orphans.length === 0) return [];
   await dropIconsByName(deps, orphans);

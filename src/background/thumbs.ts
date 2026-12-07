@@ -22,7 +22,7 @@ import { fromBase64Url, toBase64Url, type Bytes } from '../crypto/codec.js';
 import { sha256 } from '../crypto/hash.js';
 import type { CaptureRequest, CaptureResult } from '../content/og.js';
 import type { ThumbResponse } from '../shared/messages.js';
-import { listThumbIds, readSettings } from '../storage/local.js';
+import { forgetOnDrive, listOnDrive, listThumbIds, readSettings } from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { currentProvider } from '../sync/engine.js';
 import type { SyncProvider } from '../sync/provider.js';
@@ -563,11 +563,17 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
  *
  * It sweeps by comparison rather than by list, so it also catches the orphans a merge, an import or a
  * rollback leaves behind — none of which passes through the delete path at all.
+ *
+ * What Drive is on record as holding is compared too, and not only for the pictures stored here: one
+ * the cap evicted before its item went, or whose bytes went while Drive was out of reach, leaves an
+ * entry nothing else would ever forget.
  */
 export async function sweepOrphans(repo: VaultRepository): Promise<readonly string[]> {
+  const live = repo.items();
+  const left = (await listOnDrive('thumb')).filter((id) => !live.has(id));
+  if (left.length > 0) await forgetOnDrive('thumb', ...left);
   const stored = await listThumbIds();
   if (stored.length === 0) return [];
-  const live = repo.items();
   const orphans = stored.filter((id) => !live.has(id));
   if (orphans.length === 0) return [];
   await dropThumbs(storeDeps(repo, await activeProvider()), orphans);

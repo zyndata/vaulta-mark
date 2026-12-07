@@ -795,16 +795,29 @@ export async function noteOnDrive(
 }
 
 /**
- * Forget one entry, before the file it describes is deleted from Drive. Throws when it cannot: the
- * delete then does not happen, and a record that still names a file Drive keeps is a true one.
+ * Forget entries, in one write: one before the file it describes is deleted from Drive, or every
+ * entry whose item or host the housekeeping sweep found gone from the vault (§14.6). Throws when it
+ * cannot: a delete then does not happen, and a record that still names a file Drive keeps is a true
+ * one; a sweep leaves them to the next.
  */
-export async function forgetOnDrive(kind: CachedKind, name: string): Promise<void> {
+export async function forgetOnDrive(kind: CachedKind, ...names: readonly string[]): Promise<void> {
   const key = ON_DRIVE[kind];
   await onDriveTurn(async () => {
     const held = readHeld((await area().get(key))[key]);
-    if (!held.delete(name)) return;
+    let forgot = false;
+    for (const name of names) if (held.delete(name)) forgot = true;
+    if (!forgot) return;
     await area().set({ [key]: Object.fromEntries(held) });
   });
+}
+
+/**
+ * The names one record holds an entry for: what the sweeps compare against the vault, for the
+ * entries whose picture or icon this computer no longer holds (§14.6).
+ */
+export async function listOnDrive(kind: CachedKind): Promise<string[]> {
+  const key = ON_DRIVE[kind];
+  return [...readHeld((await area().get(key))[key]).keys()];
 }
 
 /**

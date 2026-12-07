@@ -12,6 +12,7 @@ import {
   clearVault,
   clearWaitingOn,
   forgetOnDrive,
+  listOnDrive,
   listVaultKeys,
   localBytesInUse,
   makeRoomForRepair,
@@ -651,6 +652,31 @@ describe('what Drive is on record as holding', () => {
     await clearOnDrive();
     expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toBeUndefined();
     expect(mock.storage.local.snapshot()[LOCAL_KEYS.iconsOnDrive]).toBeUndefined();
+  });
+
+  it('lists the names it holds, and forgets several of them in one write', async () => {
+    for (const name of ['item-1', 'item-2', 'item-3']) {
+      await noteOnDrive('thumb', name, sealed, onDriveEpoch());
+    }
+    expect((await listOnDrive('thumb')).sort()).toEqual(['item-1', 'item-2', 'item-3']);
+    expect(await listOnDrive('icon')).toEqual([]);
+
+    const writes: string[][] = [];
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = (items) => {
+      writes.push(Object.keys(items));
+      return set(items);
+    };
+    try {
+      await forgetOnDrive('thumb', 'item-1', 'item-3', 'never-noted');
+      // Nothing of these is held: nothing to write.
+      await forgetOnDrive('thumb', 'never-noted');
+    } finally {
+      area.set = set;
+    }
+    expect(writes).toEqual([[LOCAL_KEYS.thumbsOnDrive]]);
+    expect(await listOnDrive('thumb')).toEqual(['item-2']);
   });
 
   it('is a vm. key, so a destroy takes it with everything else', async () => {
