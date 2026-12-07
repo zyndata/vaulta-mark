@@ -176,6 +176,14 @@ describe('lock — INV-7', () => {
     expect(mock.storage.session.snapshot()).toEqual({});
   });
 
+  // A reading of the clock for the day's wait (§6.3), in `storage.local` and nowhere else.
+  it('notes the clock, and puts nothing in storage.session', async () => {
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.clockSeen]).toBeUndefined();
+    await session.lock();
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.clockSeen]).toBeTypeOf('number');
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+
   it('flushes pending writes, because a lock timer must not eat the last edit', async () => {
     await session.unlock(PASSWORD);
     const repo = await session.currentRepository();
@@ -640,10 +648,18 @@ describe('changePassword', () => {
 });
 
 describe('housekeep', () => {
-  it('does nothing while locked', async () => {
+  /*
+   * The alarm fires every twelve hours whether the vault is open or not, and that makes it the one
+   * reading of the clock a vault locked for days still gets (§6.3): noted for the day's wait, and
+   * nothing else touched — nothing purged, nothing in `storage.session`.
+   */
+  it('purges nothing while locked, and notes only the clock', async () => {
     const before = mock.storage.local.snapshot();
     await session.housekeep();
-    expect(mock.storage.local.snapshot()).toEqual(before);
+    const { [LOCAL_KEYS.clockSeen]: noted, ...rest } = mock.storage.local.snapshot();
+    expect(rest).toEqual(before);
+    expect(noted).toBeTypeOf('number');
+    expect(mock.storage.session.snapshot()).toEqual({});
   });
 
   it('purges tombstones past the TTL', async () => {

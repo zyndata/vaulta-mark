@@ -59,7 +59,7 @@ export const LOCAL_KEYS = {
   pushStarted: 'vm.pushStarted',
   /** A synced copy this install's syncs have found torn or unreadable, and since when (§6.3). */
   waitingOn: 'vm.waitingOn',
-  /** The latest reading of this install's clock a sync has noted (§6.3). */
+  /** The latest reading of this install's clock the worker has noted (§6.3). */
   clockSeen: 'vm.clockSeen',
 } as const;
 
@@ -411,7 +411,7 @@ export async function clearWaitingOn(): Promise<void> {
 }
 
 /**
- * `vm.clockSeen` — the latest reading of this install's clock a sync has noted (§6.3).
+ * `vm.clockSeen` — the latest reading of this install's clock the worker has noted (§6.3).
  *
  * What a wait on a copy is started no earlier than, so that a clock set back and then put right
  * does not read as a day gone by. The engine decides when to note one; this only keeps it. Never
@@ -427,12 +427,12 @@ export async function readClockSeen(): Promise<number | null> {
   }
 }
 
-/** Never throws either: a sync is not to fail over a note about the time. */
+/** Never throws either: nothing that notes the time is to fail over it. */
 export async function writeClockSeen(at: number): Promise<void> {
   try {
     await area().set({ [LOCAL_KEYS.clockSeen]: at });
   } catch {
-    /* the next sync notes it again */
+    /* the next note takes it again */
   }
 }
 

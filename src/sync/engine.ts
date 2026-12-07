@@ -29,6 +29,7 @@ import {
   clearWaitingOn,
   readBaseMeta,
   readClockSeen,
+  readHeader,
   readPushStarted,
   readSettings,
   readWaitingOn,
@@ -125,9 +126,10 @@ export interface SyncStatus {
 export const WAIT_BEFORE_REPLACE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * How far the clock moves on before a sync notes it again (§6.3): a sync with nothing to do writes
- * nothing most of the time, and a clock set back past the note brings the offer forward by less than
- * this, never by the day.
+ * How far the clock moves on before the worker notes it again (§6.3), so that most of the times it
+ * runs write nothing. A clock set back brings the offer forward by at most the smaller of the
+ * set-back and the time from the last note before it to the sighting that starts the wait; this
+ * step is part of that time.
  */
 export const CLOCK_NOTE_STEP_MS = 60 * 60 * 1000;
 
@@ -269,6 +271,9 @@ export function scheduleProbe(delayMs: number = LOCAL_CHANGE_DEBOUNCE_MS, force 
 export async function probe(force = false): Promise<void> {
   try {
     const open = deps?.sessionWrites?.() ?? (() => true);
+    // Every start of the worker and every wake from idle comes through here, the vault locked or
+    // not, and each is a reading of the clock for the day's wait (§6.3). `storage.local` only.
+    await noteClock();
     // A locked vault has nothing to sync and no key to sync it with, and — the part that matters —
     // INV-7 says `storage.session` is *empty* after a lock. Writing a probe timestamp into it a few
     // seconds later would put a key back in an area whose emptiness is the invariant.
@@ -411,7 +416,7 @@ function keyOf(stamp: RemoteStamp | null): string | null {
  * exactly like a day going by: a copy that changed while it was behind was offered a minute after it
  * was first seen. The record being replaced holds the latest reading of its own wait, the last
  * successful sync's time is the latest of any wait that ended in one, and {@link noteClock}'s is the
- * latest any sync took, to within the hour.
+ * latest the worker took, to within the hour, whenever it ran.
  */
 async function noteWaiting(
   provider: SyncProvider,
@@ -452,17 +457,28 @@ async function noteWaiting(
  * Note what this clock reads, for a wait started later (§6.3) — once it has moved on
  * {@link CLOCK_NOTE_STEP_MS} from the last note, and never back.
  *
- * Every sync does, the ones with nothing to do included, because those are the readings nothing
- * else keeps. Without them the latest time known was written only by a run that found something,
- * and a computer idle for days, set back before it first met a torn copy, started its wait at the
- * backdated reading: the correction offered the copy a minute later, and a push its computer still
- * held the record to finish was replaced. The same for a sync that succeeded while the clock was
- * behind, which writes that reading as the last sync's.
+ * Whenever the worker runs, the vault locked or not: every sync, the ones with nothing to do and the
+ * ones that find the vault locked included; the probe every start of the worker and every wake from
+ * idle runs; the housekeeping alarm; every lock. Those are the readings nothing else keeps. Taken by
+ * syncs of an unlocked vault alone, a vault locked for days kept a note as old as its last sync, and
+ * a clock set back past it brought the offer forward by those days: the worker replaced a push its
+ * computer still held the record to finish. `storage.local` only, no network, and nothing on a
+ * profile with no vault — a destroy leaves no `vm.` key for a waking worker to put back.
+ *
+ * Never moved back, so a reading taken while the clock ran ahead postpones every later wait here
+ * until the clock passes it: a margin that lowered it would let a clock set back by more than that
+ * margin through, and the postponing side deletes nothing (§6.3). Never throws.
  */
-async function noteClock(): Promise<void> {
-  const at = now();
-  const noted = await readClockSeen();
-  if (noted === null || at >= noted + CLOCK_NOTE_STEP_MS) await writeClockSeen(at);
+export async function noteClock(): Promise<void> {
+  try {
+    const at = now();
+    const noted = await readClockSeen();
+    if (noted !== null && at < noted + CLOCK_NOTE_STEP_MS) return;
+    if ((await readHeader()) === null) return;
+    await writeClockSeen(at);
+  } catch {
+    // A note about the time is not worth failing whatever is running for: the next one notes it.
+  }
 }
 
 /**
@@ -598,6 +614,8 @@ async function usageOf(provider: SyncProvider): Promise<{ usedBytes: number; quo
  */
 async function attempt(force: boolean): Promise<SyncStatus> {
   try {
+    // Before the lock check: a sync that finds the vault locked is a reading of the clock too.
+    await noteClock();
     const repo = await deps?.repository();
     if (repo === null || repo === undefined) {
       phase = 'locked';
@@ -610,7 +628,6 @@ async function attempt(force: boolean): Promise<SyncStatus> {
     lastIncomplete = false;
     retryAfterMs = null;
     judged = null;
-    await noteClock();
 
     try {
       await provider.init();

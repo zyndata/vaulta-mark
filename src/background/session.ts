@@ -34,6 +34,7 @@ import {
   fetchRemote,
   hasRemoteVault,
   markAdopted,
+  noteClock,
   scheduleProbe,
   scheduleSync,
 } from '../sync/engine.js';
@@ -412,6 +413,10 @@ async function lockNow(options: LockOptions): Promise<void> {
   // rather than inheriting an answer from before the user was last sent to fix it.
   forgetIncognitoAccess();
   await broadcast({ type: 'SESSION_LOCKED', reason });
+  // A reading of the clock for the day's wait (§6.3): what a vault locked from here on is known to
+  // have reached. `storage.local` only, no key involved, and after the pages are told, so a panic
+  // lock reaches them no later for it.
+  await noteClock();
 }
 
 /**
@@ -738,6 +743,9 @@ export async function destroyVault<T>(beforeErase: () => Promise<T>): Promise<T>
  * repository through this file, so importing it back would be a cycle.
  */
 export async function housekeep(): Promise<void> {
+  // The alarm fires every twelve hours whether the vault is open or not, which makes it the one
+  // reading of the clock a vault locked for days still gets (§6.3).
+  await noteClock();
   const repo = await currentRepository();
   if (repo === null) return;
   await repo.purge();

@@ -634,10 +634,92 @@ describe('a copy waited on for a day', () => {
     expect((await syncNow()).waitedOut).toBe(true);
   });
 
-  it('notes nothing while the vault is locked', async () => {
-    useProvider(stubProvider(), false);
+  /*
+   * A vault locked for days used to keep a note as old as its last sync, and a clock set back past
+   * it brought the offer forward by those days. The worker notes the clock whenever it runs, locked
+   * or not — a sync that finds the vault locked, the probe every start of the worker and every wake
+   * from idle runs — and asks the network nothing and `storage.session` nothing for it.
+   */
+  it.each([
+    ['a sync', () => syncNow()],
+    ['a probe', () => probe()],
+  ] as const)('notes the clock on %s that finds the vault locked, and nothing else', async (_, run) => {
+    const provider = stubProvider();
+    configureSync({
+      repository: () => Promise.resolve(null),
+      provider: () => provider,
+      now: () => clock,
+    });
+    await chrome.storage.session.clear();
+    await run();
+    expect(await readClockSeen()).toBe(clock);
+    expect(provider.peeks).toBe(0);
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+
+  // Nothing to wait on, and nothing kept: a destroy leaves no `vm.` key for a waking worker to put back.
+  it('notes nothing on a profile with no vault', async () => {
+    const header = (await mock.storage.local.get('vm.meta'))['vm.meta'];
+    await mock.storage.local.remove('vm.meta');
+    try {
+      configureSync({ repository: () => Promise.resolve(null), now: () => clock });
+      await syncNow();
+      await probe();
+      expect(await readClockSeen()).toBeNull();
+    } finally {
+      await mock.storage.local.set({ 'vm.meta': header });
+    }
+  });
+
+  /*
+   * The reviewer's case: noted, then two days locked — the worker woken every twelve hours by the
+   * housekeeping alarm, or by anything else — and the clock set back to before the first note. The
+   * copy turns up, and the wait starts at the latest note, not at the one before the vault locked.
+   */
+  it('starts no earlier than a note taken while the vault was locked', async () => {
+    use(stubProvider());
     await syncNow();
-    expect(await readClockSeen()).toBeNull();
+    const locked = (): void => {
+      configureSync({ repository: () => Promise.resolve(null), now: () => clock });
+    };
+    locked();
+    for (let wake = 0; wake < 4; wake++) {
+      clock += DAY / 2;
+      await probe();
+    }
+    const latest = clock;
+    expect(await readClockSeen()).toBe(latest);
+
+    clock -= 2 * DAY + DAY / 2;
+    use(unreadable(() => 'torn'));
+    expect((await syncNow()).error).toBe('CORRUPT_REMOTE');
+    expect(await readWaitingOn()).toMatchObject({ since: latest });
+
+    clock = latest + 60_000;
+    expect((await syncNow()).waitedOut).toBe(false);
+    clock = latest + DAY;
+    expect((await syncNow()).waitedOut).toBe(true);
+  });
+
+  /*
+   * And the bound, exactly: what comes off the wait is never more than the time from the last note
+   * taken before the clock went back to the sighting — here a computer off for ten hours after it.
+   */
+  it('is brought forward by no more than the time since the last note', async () => {
+    use(stubProvider());
+    await syncNow();
+    const noted = clock;
+    clock += 10 * 60 * 60 * 1000;
+    const sighted = clock;
+
+    clock -= 2 * DAY;
+    use(unreadable(() => 'torn'));
+    expect((await syncNow()).error).toBe('CORRUPT_REMOTE');
+
+    clock = sighted + DAY - 10 * 60 * 60 * 1000 - 1;
+    expect((await syncNow()).waitedOut).toBe(false);
+    clock = noted + DAY;
+    expect((await syncNow()).waitedOut).toBe(true);
   });
 
   it('goes once a sync succeeds', async () => {

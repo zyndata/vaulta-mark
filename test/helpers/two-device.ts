@@ -40,6 +40,7 @@ import {
   fetchRemote,
   forgetConflicts,
   listConflicts,
+  probe,
   replaceRemote,
   resetSync,
   syncNow,
@@ -1684,6 +1685,20 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
     return backend.remoteFingerprint();
   }
 
+  /**
+   * The worker on `device` wakes with its vault locked — the housekeeping alarm, a start of the
+   * worker, a wake from idle — and runs the probe that every one of those runs.
+   */
+  async function wakeLocked(device: Device): Promise<void> {
+    useDevice(device);
+    configureSync({
+      repository: () => Promise.resolve(null),
+      provider: () => backend.provider(),
+      now: () => clock.now(),
+    });
+    await probe();
+  }
+
   /** The request Settings sends, answered by the worker on `device`. */
   async function replace(device: Device): Promise<SyncStatus> {
     useDevice(device);
@@ -1828,6 +1843,41 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
     expect((await sync(bob)).waitedOut).toBe(false);
     expect((await replace(bob)).error).toBe(chosen.cannotRead);
     expect(backend.remoteFingerprint()).toBe(torn);
+
+    expect((await sync(alice)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(titles(bob)).toEqual({ a: 'Alpha, Alice', z: 'Zeta, Bob' });
+    expect(titles(alice)).toEqual(titles(bob));
+  }, 60_000);
+
+  /*
+   * Bob's vault stays locked for three days while his browser runs, his worker woken every twelve
+   * hours by the housekeeping alarm. Then his clock goes back three and a half days — to before any
+   * sync he made — and Alice's push is cut short. Noted by syncs of an unlocked vault alone, the
+   * latest reading was three days old, and the correction offered the copy a minute after Bob first
+   * met it, over a push Alice still held the record to finish.
+   */
+  it('is not brought forward by a clock set back after days locked', async () => {
+    await add(alice, 'a', 'Alpha');
+    await add(bob, 'z', 'Zeta');
+    await settle([alice, bob]);
+    for (let wake = 0; wake < 6; wake++) {
+      clock.advance(12 * HOUR);
+      await wakeLocked(bob);
+    }
+
+    clock.advance(-3.5 * DAY);
+    const torn = await tornByAlice('Alpha, Alice');
+    // Something to send, so that on Chrome sync Bob meets the torn copy at all.
+    await edit(bob, 'z', { title: 'Zeta, Bob' });
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+
+    clock.advance(3.5 * DAY + 60_000);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    expect((await replace(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+    useDevice(alice);
+    expect(Object.keys(await chrome.storage.local.get('vm.pushStarted'))).toEqual(['vm.pushStarted']);
 
     expect((await sync(alice)).error).toBeNull();
     await settle([alice, bob]);
