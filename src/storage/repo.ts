@@ -805,6 +805,23 @@ export class VaultRepository {
   }
 
   /**
+   * Whether bucket bytes stored on a remote open under this vault's key and hold what `tag` says.
+   *
+   * The check a push makes on the buckets it leaves in place (§6.3): the header it writes vouches
+   * for them too. `false` for anything else, however it fails — the caller's answer is the same.
+   */
+  async bucketHolds(index: number, sealed: Bytes, tag: string): Promise<boolean> {
+    this.#assertUnlocked('checking a remote bucket');
+    try {
+      await openBucket(this.#requireItemsKey(), this.#requireHmacKey(), index, sealed, tag);
+      return true;
+    } catch (error) {
+      if (error instanceof CorruptVaultError) return false;
+      throw error;
+    }
+  }
+
+  /**
    * Whether anything in a pulled vault that {@link openVault} refused is this vault's (§6.3).
    *
    * An empty bucket carrying this vault's empty tag is, and so is a stored one that opens under this

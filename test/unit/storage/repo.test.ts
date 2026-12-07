@@ -769,6 +769,67 @@ describe('a vault that came off a provider', () => {
     const header: VaultHeader = { ...repo.header(), bucketCount: 0, buckets: [] };
     await expect(repo.openVault({ header, buckets: new Map() })).rejects.toThrow(CorruptVaultError);
   });
+
+  /*
+   * §6.3: what tells this vault caught half way through a push from another vault is whether
+   * *anything* in it is this vault's — not whether the bucket that failed opens, because one cut
+   * short by a push that changed its part count opens under no key at all.
+   */
+  it('recognises itself torn: a bucket under another tag, or cut short, beside ones that open', async () => {
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', id: 'a', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    const sealed = await repo.sealSnapshot(repo.items());
+    const stored = sealed.header.buckets.find((meta) => meta.parts > 0)!;
+    const bytes = sealed.buckets.get(stored.i)!;
+
+    const retagged: VaultHeader = {
+      ...sealed.header,
+      buckets: sealed.header.buckets.map((meta) =>
+        meta.i === stored.i ? { ...meta, tag: foreignTag } : meta,
+      ),
+    };
+    await expect(repo.openVault({ ...sealed, header: retagged })).rejects.toThrow(CorruptVaultError);
+    expect(await repo.recognises({ ...sealed, header: retagged })).toBe(true);
+
+    const cut = new Map(sealed.buckets).set(stored.i, bytes.subarray(0, bytes.length - 40));
+    await expect(repo.openVault({ ...sealed, buckets: cut })).rejects.toThrow(CorruptVaultError);
+    expect(await repo.recognises({ ...sealed, buckets: cut })).toBe(true);
+  });
+
+  it('does not recognise another vault: nothing opens and no empty tag is its own', async () => {
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', id: 'a', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    const sealed = await repo.sealSnapshot(repo.items());
+    const stored = sealed.header.buckets.find((meta) => meta.parts > 0)!;
+    const garbled = new Uint8Array(sealed.buckets.get(stored.i)!);
+    garbled[garbled.length - 1] = (garbled.at(-1) ?? 0) ^ 0x01;
+    const foreign: VaultHeader = {
+      ...sealed.header,
+      buckets: sealed.header.buckets.map((meta) => ({ ...meta, tag: foreignTag })),
+    };
+
+    expect(
+      await repo.recognises({ header: foreign, buckets: new Map([[stored.i, garbled]]) }),
+    ).toBe(false);
+    const untabled: VaultHeader = { ...foreign, bucketCount: 0, buckets: [] };
+    expect(await repo.recognises({ header: untabled, buckets: new Map() })).toBe(false);
+  });
+
+  it('says whether stored bucket bytes hold what a tag says, and throws for none that do not', async () => {
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', id: 'a', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    const sealed = await repo.sealSnapshot(repo.items());
+    const stored = sealed.header.buckets.find((meta) => meta.parts > 0)!;
+    const bytes = sealed.buckets.get(stored.i)!;
+
+    expect(await repo.bucketHolds(stored.i, bytes, stored.tag)).toBe(true);
+    expect(await repo.bucketHolds(stored.i, bytes, foreignTag)).toBe(false);
+    expect(await repo.bucketHolds(stored.i + 1, bytes, stored.tag)).toBe(false);
+    expect(await repo.bucketHolds(stored.i, bytes.subarray(0, 30), stored.tag)).toBe(false);
+  });
 });
 
 describe('a flush cut short', () => {

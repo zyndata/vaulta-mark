@@ -22,6 +22,7 @@ import {
   HeavyTierUnsupported,
   PreconditionFailed,
   QuotaExceeded,
+  RemoteUnfinished,
 } from '../../../src/sync/provider.js';
 import { WriteBudget, type BudgetStore } from '../../../src/sync/rate.js';
 import { SYNC_PART_CHARS, partsFor } from '../../../src/storage/quota.js';
@@ -241,6 +242,71 @@ describe('the record of a push in progress (§6.3)', () => {
       provider().pushLight(vault(new Map([[0, bytes(90_000)]]), 3), current),
     ).rejects.toBeInstanceOf(QuotaExceeded);
     expect(await readPushStarted()).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------ what a push vouches for */
+
+describe('the buckets a push leaves in place (§6.3)', () => {
+  const two = (first: Bytes) =>
+    new Map([
+      [0, first],
+      [1, bytes(21_000, 2)],
+    ]);
+
+  it('are checked, with the bytes stored and the tag the header gives them, and nothing else is', async () => {
+    const stamp = await provider().pushLight(vault(two(bytes(400, 1)), 1), null);
+    const asked: { index: number; length: number; tag: string }[] = [];
+
+    await provider().pushLight(vault(two(bytes(410, 1)), 2), stamp, (index, sealed, tag) => {
+      asked.push({ index, length: sealed.length, tag });
+      return Promise.resolve(true);
+    });
+
+    expect(asked).toEqual([{ index: 1, length: 21_000, tag: 'tag-21000-2' }]);
+  });
+
+  it('refuse the push, before anything is written or charged, when one holds other bytes', async () => {
+    const stamp = await provider().pushLight(vault(two(bytes(400, 1)), 1), null);
+    const before = JSON.stringify(mock.storage.sync.snapshot());
+    const spent = budgetLog.length;
+
+    await expect(
+      provider().pushLight(vault(two(bytes(410, 1)), 2), stamp, () => Promise.resolve(false)),
+    ).rejects.toBeInstanceOf(RemoteUnfinished);
+
+    expect(JSON.stringify(mock.storage.sync.snapshot())).toBe(before);
+    expect(budgetLog.length).toBe(spent);
+    expect(await readPushStarted()).toBeNull();
+  });
+
+  it('refuse it when a part the header lists is not there, without asking about the rest of it', async () => {
+    const stamp = await provider().pushLight(vault(two(bytes(400, 1)), 1), null);
+    await mock.storage.sync.remove(partKey(1, 2));
+    let asked = false;
+
+    await expect(
+      provider().pushLight(vault(two(bytes(410, 1)), 2), stamp, () => {
+        asked = true;
+        return Promise.resolve(true);
+      }),
+    ).rejects.toBeInstanceOf(RemoteUnfinished);
+    expect(asked).toBe(false);
+  });
+
+  it('are none on a first push, and none when every bucket is being written', async () => {
+    let asked = 0;
+    const verify = () => {
+      asked++;
+      return Promise.resolve(true);
+    };
+    const stamp = await provider().pushLight(vault(two(bytes(400, 1)), 1), null, verify);
+    await provider().pushLight(
+      vault(new Map([[0, bytes(410, 1)], [1, bytes(20_000, 2)]]), 2),
+      stamp,
+      verify,
+    );
+    expect(asked).toBe(0);
   });
 });
 

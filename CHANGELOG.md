@@ -60,7 +60,9 @@ below.
   different vault; on Google Drive, a copy cut short in upload was replaced with this computer's
   own, which undid the other computer's last changes everywhere. Sync now says another device has
   not finished sending its changes, writes nothing, and picks them up once they are complete; the
-  computer that was interrupted finishes sending on its next sync.
+  computer that was interrupted finishes sending on its next sync. Nor does a computer send its own
+  changes on top of the unfinished copy any more, which on Chrome sync left the two unable to sync
+  with each other until a bookmark in the unfinished part happened to be edited again.
 - **Connecting Google Drive on a second computer keeps what the first one did there.** The second
   computer uploaded its own copy over the vault it found in Drive, so bookmarks added or changed on
   the first computer after it moved to Drive disappeared from both. The two are now merged, and a

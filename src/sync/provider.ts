@@ -18,6 +18,7 @@
  *   idempotent: a lost race costs a re-merge, never a bookmark.
  */
 
+import type { Bytes } from '../crypto/codec.js';
 import type { EncryptedVault } from '../vault/types.js';
 
 /** A provider's answer to "has anything changed?", metadata only. */
@@ -42,6 +43,14 @@ export interface ProviderUsage {
 
 export type ProviderId = 'chrome' | 'drive';
 
+/**
+ * Whether stored bucket bytes hold what a header's tag says they do.
+ *
+ * A callback because the answer takes the vault key, which a provider never holds: the engine hands
+ * in a check that does, and the provider hands it bytes.
+ */
+export type BucketCheck = (index: number, sealed: Bytes, tag: string) => Promise<boolean>;
+
 export interface SyncProvider {
   readonly id: ProviderId;
   readonly capabilities: ProviderCapabilities;
@@ -50,8 +59,18 @@ export interface SyncProvider {
   /** Metadata-only freshness probe. MUST NOT download the payload. `null` means "no remote yet". */
   peek(): Promise<RemoteStamp | null>;
   pullLight(): Promise<EncryptedVault | null>;
-  /** Compare-and-swap: fails with {@link PreconditionFailed} if the remote moved past `expect`. */
-  pushLight(vault: EncryptedVault, expect: RemoteStamp | null): Promise<RemoteStamp>;
+  /**
+   * Compare-and-swap: fails with {@link PreconditionFailed} if the remote moved past `expect`.
+   *
+   * `verify` is asked about every bucket the push would leave in place on the remote, and a push
+   * with one that fails writes nothing and throws {@link RemoteUnfinished} (§6.3). A provider that
+   * rewrites the whole vault on every push leaves nothing in place, and has nothing to ask.
+   */
+  pushLight(
+    vault: EncryptedVault,
+    expect: RemoteStamp | null,
+    verify?: BucketCheck,
+  ): Promise<RemoteStamp>;
 
   getThumb(itemId: string): Promise<Uint8Array | null>;
   putThumb(itemId: string, blob: Uint8Array): Promise<void>;
@@ -162,7 +181,8 @@ export class CorruptRemote extends SyncError {}
  * The remote is torn or unreadable, and the push that left it so is not this device's to finish.
  *
  * Another computer's push is on its way or was cut short, and the engine writes nothing — no
- * merge, no push — until the computer whose push it is finishes it (§6.3).
+ * merge, no push — until the computer whose push it is finishes it (§6.3). Raised by the engine on
+ * a pull, and by a provider whose push would have left one of that push's buckets in place.
  */
 export class RemoteUnfinished extends SyncError {}
 

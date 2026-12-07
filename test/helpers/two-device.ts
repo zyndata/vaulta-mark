@@ -855,6 +855,38 @@ describe('a push another computer has not finished (§6.3)', () => {
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
   }, 60_000);
 
+  it('is never published over: a push that would vouch for its bucket waits instead', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await edit(alice, 'a', { title: 'Alpha, edited' });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+    const torn = backend.remoteFingerprint();
+
+    // Bob changes something else entirely. On Chrome sync his push leaves `a`'s bucket in place and
+    // writes a header that vouches for it — over bytes that are Alice's. That used to go through,
+    // and the split was for good: Alice found a remote she could not open and that was not hers to
+    // finish, and Bob's next pull found the same.
+    await add(bob, 'z', 'Zeta');
+    const waiting = await sync(bob);
+    expect(waiting.error).toBe('REMOTE_UNFINISHED');
+    expect(backend.remoteFingerprint()).toBe(torn);
+
+    expect((await sync(alice)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(titles(alice)).toEqual({ a: 'Alpha, edited', z: 'Zeta' });
+    expect(titles(bob)).toEqual({ a: 'Alpha, edited', z: 'Zeta' });
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+
+    // And it goes on syncing: nothing is left torn underneath.
+    await edit(bob, 'a', { title: 'Alpha, edited back' });
+    await settle([alice, bob]);
+    expect(titles(alice)['a']).toBe('Alpha, edited back');
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
   it('is finished by the device that made it when that push followed a merge', async () => {
     await add(alice, 'a', 'Alpha');
     await settle([alice, bob]);

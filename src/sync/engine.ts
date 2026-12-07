@@ -736,7 +736,10 @@ async function push(
 ): Promise<Pushed> {
   phase = 'pushing';
   const vault = await repo.sealSnapshot(outbound, vaultRev);
-  return { stamp: await provider.pushLight(vault, expect), kdfSalt: vault.header.kdf.salt };
+  const stamp = await provider.pushLight(vault, expect, (index, sealed, tag) =>
+    repo.bucketHolds(index, sealed, tag),
+  );
+  return { stamp, kdfSalt: vault.header.kdf.salt };
 }
 
 /**

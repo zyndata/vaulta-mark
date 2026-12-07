@@ -42,6 +42,8 @@ import {
   HeavyTierUnsupported,
   PreconditionFailed,
   QuotaExceeded,
+  RemoteUnfinished,
+  type BucketCheck,
   type ProviderCapabilities,
   type ProviderUsage,
   type RemoteStamp,
@@ -126,8 +128,16 @@ export class ChromeSyncProvider implements SyncProvider {
    * `expect` is the stamp the caller last saw. If the remote has moved past it the push is refused
    * with {@link PreconditionFailed} carrying what is actually there, so the engine can go straight
    * to a merge rather than peek again for something it now knows.
+   *
+   * `verify` checks the buckets this push does not write. The header it writes vouches for them as
+   * well, so one that holds another push's bytes — in flight, or cut short — would be published as
+   * this vault's for good (§6.3). Checked before anything is written or charged.
    */
-  async pushLight(vault: EncryptedVault, expect: RemoteStamp | null): Promise<RemoteStamp> {
+  async pushLight(
+    vault: EncryptedVault,
+    expect: RemoteStamp | null,
+    verify?: BucketCheck,
+  ): Promise<RemoteStamp> {
     const current = await this.#readHeader();
     const currentStamp = current === null ? null : await stampOf(current, this.#now());
     if (!sameStamp(currentStamp, expect)) throw new PreconditionFailed(currentStamp);
@@ -142,6 +152,9 @@ export class ChromeSyncProvider implements SyncProvider {
       [...parts].reduce((sum, [key, value]) => sum + itemBytes(key, value), 0);
     if (projected > SYNC_QUOTA_BYTES) {
       throw new QuotaExceeded(projected, SYNC_QUOTA_BYTES);
+    }
+    if (verify !== undefined && current !== null) {
+      await verifyKept(keptBuckets(vault.header, changed), verify);
     }
 
     // One `set` for every changed part, one `remove` for what the vault outgrew, one `set` for the
@@ -286,6 +299,44 @@ function changedParts(
     out.set(key, value);
   }
   return out;
+}
+
+/** The buckets a push leaves in place: stored, and with no part of them among the ones it writes. */
+function keptBuckets(next: VaultHeader, changed: ReadonlyMap<string, string>): VaultHeader['buckets'] {
+  return next.buckets.filter((meta) => meta.parts > 0 && !changed.has(partKey(meta.i, 0)));
+}
+
+/**
+ * Refuse a push that would vouch for bytes another push left.
+ *
+ * One read for every part of every kept bucket. A part missing is the same answer as bytes that do
+ * not verify: some other push removed it, or has not delivered it yet.
+ */
+async function verifyKept(kept: VaultHeader['buckets'], verify: BucketCheck): Promise<void> {
+  if (kept.length === 0) return;
+  const wanted = kept.flatMap((meta) =>
+    Array.from({ length: meta.parts }, (_unused, part) => partKey(meta.i, part)),
+  );
+  const stored = await area().get(wanted);
+  for (const meta of kept) {
+    let joined = '';
+    for (let part = 0; part < meta.parts; part++) {
+      const chunk = stored[partKey(meta.i, part)];
+      if (typeof chunk !== 'string') throw unfinishedBucket(meta.i);
+      joined += chunk;
+    }
+    let sealed: Bytes;
+    try {
+      sealed = fromBase64Url(joined);
+    } catch {
+      throw unfinishedBucket(meta.i);
+    }
+    if (!(await verify(meta.i, sealed, meta.tag))) throw unfinishedBucket(meta.i);
+  }
+}
+
+function unfinishedBucket(index: number): RemoteUnfinished {
+  return new RemoteUnfinished(`Remote bucket ${String(index)} holds another push's bytes.`);
 }
 
 /** Part keys the previous revision used and this one does not: a bucket that shrank or emptied. */
