@@ -1061,7 +1061,10 @@ and, with `missing`, that some bookmarks or folders may be missing. `VAULT_DAMAG
 was left as it was, a synced copy and backup files are not affected, and removing VaultaMark and
 adding it again clears this computer's copy, after which the synced copy can be joined with the same
 password (§6.5.1) or a backup imported into a new vault — flows that exist already; this adds none.
-Nothing is logged, here or anywhere: the repair's only output is that answer.
+`VAULT_REPAIR_FAILED` answers a failed step 3 and a failed step 4 alike, and after step 4 the copy is
+on disk, so its sentence says that the repair could not be saved and that the vault was left as it
+was — true of both — and never which write it was. Nothing is logged, here or anywhere: the repair's
+only output is that answer.
 
 **What it lets someone do.** A repair takes any bucket that opens under the key, so a person able to
 write the profile directory can put back an older copy of one bucket and have it opened — with the
