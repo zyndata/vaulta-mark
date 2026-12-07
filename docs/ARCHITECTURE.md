@@ -1098,6 +1098,16 @@ between. So it takes the session's lock check before its first `await` and asks 
 tick of the write, as the session record's own writers do. `src/sync/**` cannot see the session,
 so the check is handed to the engine with its other dependencies.
 
+An unlock writes the record too, and takes longest of anything to get there: it derives a key,
+repairs a vault the old flush tore (§5.4.2), reads the settings the session opens with — and a lock,
+the panic shortcut above all, can land anywhere in that, clear this area and tell every page the
+vault is locked. So an unlock reads the same check before it tries the password, and asks it again
+in the tick of writing the record. A lock that landed in between wins: the repository the unlock
+opened is closed rather than cached, nothing is written here, nothing is broadcast, and the unlock
+answers `VAULT_LOCKED`. The same holds for creating a vault and for adopting one. What any of them
+wrote to `storage.local` on the way — a repair, an adoption, a new vault — stays: that is the vault,
+not the session, and the next unlock opens it. A repair overtaken so loses only its sentence.
+
 `chrome.storage.session` is memory-backed, cleared when the browser exits, and (with the default
 access level) unreachable from content scripts. We additionally call
 `chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })` at startup to make that
