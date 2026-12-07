@@ -668,6 +668,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.base` | sealed merge base (item set as of the last successful sync) | yes (`k_items`) |
 | `vm.baseMeta` | `{ lastSyncedRev, providerId, syncedAt, remoteHash, kdfSalt }` (§6.2) | no (no content) |
 | `vm.pastSalts` | `kdf.salt` of each wrapping of the DEK this install has replaced, latest last, at most 32 (§6.3) | no (a salt is public) |
+| `vm.pushStarted` | `{ providerId, over, rev }`: a push this install began writing and has not seen land — the stamp it pushed over and the revision it carried (§6.3) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -910,9 +911,9 @@ the stale bytes are overwritten or removed the next time that bucket is written.
 leaves its buckets dirty rather than dropping them, so the next flush retries instead of leaving
 `storage.local` a revision behind permanently.
 
-The push to a provider is a different write with a different answer (§6.3): a torn remote is
-repaired from the device that still holds the whole of it, so there the order stays buckets first,
-header last.
+The push to a provider is a different write with a different answer (§6.3): a push is several calls
+that other computers can see between, and a torn remote is waited for until the computer whose
+push it is finishes it — so there the order stays buckets first, header last.
 
 `lock()` flushes pending writes first by default — losing the last thing a user typed to a lock timer
 is a bug, not a security feature. Panic-lock (Phase 4) passes `flush: false`, where being immediate
@@ -942,7 +943,11 @@ is the whole point.
 Everything in this area is written **only while the vault is unlocked**, and INV-7 is "empty after
 `lock()`", not "our key is gone": `lock()` calls `clear()`. That is also why the probe writes
 nothing when the vault is locked — a timestamp arriving a few seconds after a lock would put a key
-back into an area whose emptiness is the invariant.
+back into an area whose emptiness is the invariant. Nor when a lock lands while it is deciding:
+the probe finds the vault open, then reads its last timestamp, and a lock can clear the area in
+between. So it takes the session's lock check before its first `await` and asks it again in the
+tick of the write, as the session record's own writers do. `src/sync/**` cannot see the session,
+so the check is handed to the engine with its other dependencies.
 
 `chrome.storage.session` is memory-backed, cleared when the browser exits, and (with the default
 access level) unreachable from content scripts. We additionally call
@@ -975,8 +980,15 @@ export interface SyncProvider {
   /** Metadata-only freshness probe. MUST NOT download the payload. */
   peek(): Promise<RemoteStamp | null>;
   pullLight(): Promise<EncryptedVault | null>;
-  /** Compare-and-swap: fails with PreconditionFailed if the remote moved past `expect`. */
-  pushLight(v: EncryptedVault, expect: RemoteStamp | null): Promise<RemoteStamp>;
+  /**
+   * Compare-and-swap: fails with PreconditionFailed if the remote moved past `expect`.
+   * `verify` checks, with the key the provider never sees, a bucket the push leaves in place (§6.3).
+   */
+  pushLight(
+    v: EncryptedVault,
+    expect: RemoteStamp | null,
+    verify?: (index: number, sealed: Uint8Array, tag: string) => Promise<boolean>,
+  ): Promise<RemoteStamp>;
 
   getThumb(itemId: string): Promise<Uint8Array | null>;
   putThumb(itemId: string, blob: Uint8Array): Promise<void>;
@@ -992,7 +1004,8 @@ ciphertext and never sees a key. Providers that lack a heavy tier throw `HeavyTi
 the thumb methods; callers check `capabilities.heavyTier` first.
 
 Error taxonomy: `QuotaExceeded`, `RateLimited(retryAfterMs)`, `PreconditionFailed(currentStamp)`,
-`Offline`, `AuthRequired`, `HeavyTierUnsupported`, `CorruptRemote`.
+`Offline`, `AuthRequired`, `HeavyTierUnsupported`, `CorruptRemote`, `RemoteUnfinished` (a push in
+flight or interrupted, waited for rather than written over — §6.3).
 
 ### 6.2 Revisions and lineage
 
@@ -1026,7 +1039,7 @@ it.
 ```
         local change (debounced 3 s)
         storage.onChanged from another device      ← this is the whole of "zero configuration":
-        chrome.runtime.onStartup / SW wake            Chrome replicates the area and tells us
+        unlock / SW wake / idle → active              Chrome replicates the area and tells us
         manual "Sync now"                             nothing to poll, nothing to set up
                  │
                  ▼
@@ -1061,8 +1074,11 @@ remembered in a module variable that matters.
 because it is the one copy nobody else can reconstruct. Conflicts are persisted next, before anything
 is pushed, so a crash cannot lose the record of a disagreement while pushing the resolution of it.
 Then the push, **buckets first, header last**, so a crash mid-push leaves a remote whose header still
-points at the old revision — the new bucket bytes are unreferenced and are overwritten by the next
-push. The merge base is written **last, and only after the push succeeded**, because the base means
+points at the old revision rather than a header pointing at bytes that are not there. That does not
+make the new bytes unreferenced, which this section used to say: on Chrome sync a bucket's parts
+live under fixed keys (`vm.s.b<i>.<p>`), so they land under the very keys the old header lists, and
+the remote is *torn* until the push finishes (below). The merge base is written **last, and only
+after the push succeeded**, because the base means
 exactly one thing — *this is what the remote has* — and writing it earlier would be a lie the next
 merge believes.
 
@@ -1120,10 +1136,78 @@ since. The move took the old wrapping and pushed it, and the old password opened
 in the new backend while the new one was refused, with nothing said. One computer was enough: the
 Drive file a move to Chrome sync leaves behind by default, found again on the way back.
 
-**A torn remote is repaired, not merged.** A puller whose bucket bytes do not match the tags in the
-header it read has found a push that was interrupted, and raises `CorruptRemote`. The engine's answer
-is to push its own copy over it. That loses nothing: a torn remote is by definition a *partial* copy
-of some device's local state, and that device still has all of it and will push again.
+**A torn remote is waited for — never merged, never written over.** A remote is torn when its
+header and its buckets come from different pushes. On Chrome sync that is the ordinary state of a
+push in flight, not only of a broken one: a push is three calls, and Chrome replicates the area to
+the other computers key by key, so one of them can hold a push's new parts for some seconds before
+its header arrives — or for days, when the computer that pushed lost its connection, or was closed,
+between the two. The puller sees a bucket that opens under this vault's key and does not match the
+tag the header gives it, or a part the header lists and the area does not have. A Drive file is
+replaced in one request and cannot be caught half way like that, but one that does not decode — an
+upload that was cut short, a tool that mangled the file — is the same thing from here: a remote
+nobody can read.
+
+Either way the engine writes nothing — no merge, no push, no base — and says so. The run ends in
+`RemoteUnfinished` (`REMOTE_UNFINISHED` on the wire), which the UI words as another computer not
+having finished sending its changes yet, and the next trigger looks again; on Chrome sync the header
+arriving is itself that trigger (`storage.onChanged`).
+
+This section used to repair a torn remote by pushing the puller's own copy over it, and said that
+lost nothing, because "a torn remote is by definition a *partial* copy of some device's local state".
+It is not partial. Its header is a revision some computer pushed in full, and every computer that has
+synced it holds it as its base — while the puller, which cannot open it, cannot have merged it. Its
+copy pushed over that revision reads, on each of those computers, as everything the revision added
+having been deleted and everything it changed having been changed back (§6.4: in the base and absent
+from the remote is a purge; changed on the remote only is taken). On Chrome sync it rarely got that
+far: the tags are checked when the pull is opened, not when it is read, so the torn remote was
+reported as `VaultMismatch` — a different vault — with the two answers to that offered beside it,
+neither of which could work. Merging what is there is no better, and was decided against: the torn
+bucket is part of a push whose other buckets may not have arrived, and a merge of half a push is a
+merge of a vault no computer ever held.
+
+**The computer whose push was interrupted is the one that finishes it**, on its next sync, because it
+is the only one that knows the torn bytes are its own and that nothing in them is new to it. Before a
+push writes its first byte, the provider records locally what it is about to do — `vm.pushStarted`:
+the provider, the stamp it is pushing over and the revision it carries — and removes the record once
+the push has landed and read back. A sync that finds the remote torn or unreadable, and that record
+pointing at it, pushes again against it. *Pointing at it* means the very stamp the unfinished push
+was going over (Chrome sync, where the header never moved), or an unreadable file that carries the
+unfinished push's own revision (Drive, where the metadata arrived and the bytes did not). Pushing
+again is safe for the reason the first attempt was: the remote it replaces was this device's base, or
+a remote it had already merged and written locally before that attempt went out (the order of writes
+above). The record is local bookkeeping only. Nothing about it reaches the sync area, so a computer
+on an older version reads everything this one writes, and its own torn remotes are waited for like
+any other — and finished by it, which pushes the bucket it changed again on its next sync.
+
+**A push checks the buckets it leaves in place.** On Chrome sync a push writes only the buckets whose
+tag differs from the remote header's (§5.2), and the header it then writes vouches for all of them,
+the ones it did not write included. So before writing anything it reads those and verifies each
+against the header it is replacing, through a callback that holds the key the provider never sees. One
+that does not verify is another computer's push, in flight or interrupted, and the push is refused
+with `RemoteUnfinished`, having written nothing. It is never this device's own: a bucket its own
+unfinished push wrote is one whose contents it changed, every change stamps the items it touches
+with a new revision, so the bucket's tag cannot have come back to the header's — and the push writes
+that bucket again rather than leaving it in place.
+Without this check a computer that had not touched the torn bucket published its own header over it,
+and the split was permanent: the interrupted computer found a remote that had moved, could not open
+it, and had no record pointing at it, and the bucket stayed torn until some edit to a bookmark in it
+happened to rewrite it. A Drive push writes the whole file, leaves nothing in place, and has nothing
+to check.
+
+**Another vault is a remote in which nothing is this vault's.** `VaultMismatch` (§6.5.1) is reported
+when no bucket opens under this vault's key and no empty bucket carries this vault's empty tag. A
+remote in which anything does is this vault, torn — including one where a bucket opens under no key
+at all, which is what a push that changed a bucket's part count leaves when it stops half way: the
+header lists one part, the area holds the first of two new ones, and truncated ciphertext opens under
+nothing.
+
+What this cannot close is the race a missing compare-and-swap leaves open (§6.1). Two computers
+pushing within the seconds Chrome takes to replicate can interleave so that the header one of them
+wrote lists a bucket whose bytes the other wrote — each having read its own push back, neither
+holding a record. That remote is waited for like any other, and stays torn until a push rewrites the
+bucket: an edit, on either computer, to a bookmark in it. Before, the same race ended in
+`VaultMismatch` on one of them and a permanent split. A remote no unfinished push accounts for at all
+— a Drive file a tool mangled — is waited for in the same way, and nothing here replaces it on its own.
 
 ### 6.4 The merge algorithm
 
@@ -1308,6 +1392,8 @@ create screen says plainly that it will not sync with the one already there. If 
 sync pulls a vault whose ciphertext will not open under this device's key, and that is reported as
 `VaultMismatch` rather than as corruption. Nothing is damaged and nothing is overwritten — the
 mismatch is detected in `openEncrypted`, before anything is pushed — but the two cannot be merged.
+*Nothing* in it opens, and that is what tells it apart from this vault caught half way through
+another computer's push, where some buckets open and one does not (§6.3).
 
 **A vault with nothing in it has no ciphertext to fail on**, so its header has to prove it instead.
 An empty bucket is stored nowhere (§3.1), and its tag is the HMAC of `{"items":[]}` under the
@@ -2650,9 +2736,12 @@ usable cross-check against `appProperties.vmRev`.
 
 A push is **one request**, so the "buckets before the header" ordering a Chrome-sync push keeps
 (§6.3) has nothing to do here — the same reason `storage.local` writes both in one call (§5.4.1):
-Drive replaces a file's contents atomically and a failed upload leaves the previous revision intact. A file that arrives truncated anyway — a connection that dropped mid-upload, a tool
-that mangled it — is rejected by the container reader as `CorruptRemote`, and the engine repairs it
-by pushing this device's copy (§6.3).
+Drive replaces a file's contents atomically and a failed upload leaves the previous revision intact.
+A file that arrives truncated anyway — a connection that dropped mid-upload, a tool that mangled it
+— is rejected by the container reader as `CorruptRemote`, and the engine writes nothing over it: it
+is waited for, and finished by the computer whose upload it was, which knows it by the revision in
+`appProperties` (§6.3). It used to be repaired by pushing the reader's own copy over it, which
+undid, on every computer that had synced the revision before, whatever that revision had brought.
 
 ### 13.4 Freshness check (metadata only)
 
@@ -2665,9 +2754,18 @@ GET https://www.googleapis.com/drive/v3/files/{fileId}
 `md5Checksum` is the integrity cross-check. `pullLight()` (the actual download,
 `?alt=media`) runs **only** when `vmRev` or `md5Checksum` differs from what we last saw.
 
-Triggers: after any local list change (debounced 3 s), `chrome.runtime.onStartup`, service-worker
-wake, and `chrome.idle` transition to `active` when that permission is granted. All coalesced to at
-most one probe per 60 seconds.
+Triggers: after any local list change (debounced 3 s), an unlock, service-worker wake, and
+`chrome.idle` transition to `active` when that permission is granted. All coalesced to at most one
+probe per 60 seconds, except the unlock's, which goes regardless.
+
+**The unlock is the trigger that catches a browser closed for a week.** That was meant to be
+`chrome.runtime.onStartup`, and the probe it ran never did anything: `storage.session` does not
+survive a browser start (or an install, update or reload of the extension), so a start always finds
+the vault locked, and a locked vault has nothing to sync with. Neither did any other trigger fire at
+the moment the key arrived — so what another computer had changed while this one was locked, or
+closed, arrived only after the next edit here, a wake, or a press of *Sync now*. The unlock now
+probes as its last step, forced past the interval because it is the first moment there is a key, and
+deferred rather than awaited, because the unlock's answer must not wait on Drive's round trip.
 
 ### 13.5 Concurrency
 
