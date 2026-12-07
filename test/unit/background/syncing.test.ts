@@ -218,6 +218,30 @@ describe('sync status', () => {
   });
 });
 
+/* ------------------------------------------------------------------ the wake probe and INV-7 */
+
+describe('the wake probe', () => {
+  it('leaves the session area empty when the vault locks while it is deciding', async () => {
+    const { probe } = await import('../../../src/sync/engine.js');
+    const area = chrome.storage.session as unknown as {
+      get: (keys: unknown) => Promise<Record<string, unknown>>;
+    };
+    const get = area.get.bind(area);
+    let locked = false;
+    vi.spyOn(area, 'get').mockImplementation(async (keys) => {
+      if (keys === 'vm.probedAt' && !locked) {
+        locked = true;
+        await send({ type: 'LOCK', panic: true });
+      }
+      return await get(keys);
+    });
+
+    await probe();
+    expect(locked).toBe(true);
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+});
+
 /* ------------------------------------------------------------------ the mismatch escape */
 
 /**

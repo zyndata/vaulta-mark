@@ -354,6 +354,7 @@ configureSync({
   onSettingsChanged: () => session.settingsArrived(),
   onStatus: (status) =>
     broadcast({ type: 'SYNC_CHANGED', status: { type: 'SYNC_STATUS', ...status } }),
+  sessionWrites: () => session.sessionWriteGuard(),
 });
 
 /**

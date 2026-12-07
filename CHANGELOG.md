@@ -45,7 +45,8 @@ below.
   clears the key last, after cleaning vaulted sites from history and saving pending changes —
   which can take seconds. Anything that arrived in that time, such as an open manager asking for
   an icon, could reopen the vault in memory, and a settings change or a keep-alive could write the
-  key back. Nothing reads the session as open while a lock is under way now.
+  key back. Nothing reads the session as open while a lock is under way now. Nor does the check for
+  changes from your other computers leave its timestamp behind after a lock that landed while it ran.
 
 ### Fixed
 

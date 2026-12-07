@@ -284,6 +284,60 @@ describe('probe', () => {
     expect(provider.peeks).toBe(2);
   });
 
+  /*
+   * INV-7: `storage.session` is empty after a lock. The probe finds the vault open, then reads its
+   * last timestamp — and a lock that lands in that read clears the area before the probe writes
+   * one into it. The session's own writers stand down in that case; so does this one.
+   */
+  it('writes nothing, and syncs nothing, when a lock lands while it is deciding', async () => {
+    const provider = stubProvider();
+    let generation = 0;
+    configureSync({
+      repository: () => Promise.resolve(repo),
+      provider: () => provider,
+      sessionWrites: () => {
+        const taken = generation;
+        return () => taken === generation;
+      },
+    });
+    const get = mock.storage.session.get.bind(mock.storage.session);
+    mock.storage.session.get = async (keys) => {
+      const found = await get(keys);
+      generation += 1;
+      await mock.storage.session.clear();
+      return found;
+    };
+
+    try {
+      await probe();
+    } finally {
+      mock.storage.session.get = get;
+    }
+    expect(mock.storage.session.snapshot()).toEqual({});
+    expect(provider.peeks).toBe(0);
+  });
+
+  it('takes the lock check before its first await, so a lock during that one counts too', async () => {
+    let generation = 0;
+    configureSync({
+      // The vault was open when the probe asked, and a lock began before the answer arrived.
+      repository: async () => {
+        if (generation === 0) {
+          generation += 1;
+          await mock.storage.session.clear();
+        }
+        return repo;
+      },
+      provider: () => stubProvider(),
+      sessionWrites: () => {
+        const taken = generation;
+        return () => taken === generation;
+      },
+    });
+    await probe(true);
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+
   it('says nothing when it fires into a world that is no longer there', async () => {
     const saved = globalThis.chrome;
     delete (globalThis as { chrome?: typeof chrome }).chrome;

@@ -109,6 +109,12 @@ export interface EngineDeps {
    */
   readonly onSettingsChanged?: () => void | Promise<void>;
   readonly onStatus?: (status: SyncStatus) => void | Promise<void>;
+  /**
+   * A lock check for a write to `storage.session` that awaits before it writes: taken before the
+   * first `await`, asked in the write's own tick, `false` once a lock has begun since (§5.5). The
+   * session owns the answer, and `src/sync/**` cannot import it.
+   */
+  readonly sessionWrites?: () => () => boolean;
 }
 
 /** How long a local change waits for its neighbours before it is pushed (§6.3). */
@@ -213,6 +219,7 @@ export function scheduleProbe(delayMs: number = LOCAL_CHANGE_DEBOUNCE_MS): void 
  */
 export async function probe(force = false): Promise<void> {
   try {
+    const open = deps?.sessionWrites?.() ?? (() => true);
     // A locked vault has nothing to sync and no key to sync it with, and — the part that matters —
     // INV-7 says `storage.session` is *empty* after a lock. Writing a probe timestamp into it a few
     // seconds later would put a key back in an area whose emptiness is the invariant.
@@ -222,6 +229,9 @@ export async function probe(force = false): Promise<void> {
       const last = (await chrome.storage.session.get(PROBE_KEY))[PROBE_KEY];
       if (typeof last === 'number' && at - last < PROBE_INTERVAL_MS) return;
     }
+    // The same, for a lock that began after the vault was found open: its `clear()` may already
+    // have run, and this write would land after it.
+    if (!open()) return;
     await chrome.storage.session.set({ [PROBE_KEY]: at });
   } catch {
     // Same guard, and the same reason, as `attempt()` below: this is reached from a timer and from
