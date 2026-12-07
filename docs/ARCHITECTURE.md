@@ -669,7 +669,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.baseMeta` | `{ lastSyncedRev, providerId, syncedAt, remoteHash, kdfSalt }` (§6.2) | no (no content) |
 | `vm.pastSalts` | `kdf.salt` of each wrapping of the DEK this install has replaced, latest last, at most 32 (§6.3) | no (a salt is public) |
 | `vm.pushStarted` | `{ providerId, over, overVersion, rev, touched }`: a push this install began writing and has not seen land — the stamp it pushed over, Drive's `version` of the file it pushed over (`null` on Chrome sync and for a push that created the file), the revision it carried, and the indices of the buckets a Chrome-sync push writes or removes parts of (empty on Drive) (§6.3) | no (no content) |
-| `vm.waitingOn` | `{ providerId, stamp, since }`: a synced copy this install's syncs have found torn or unreadable — the provider, the stamp they found it under (a fingerprint of the remote, never its contents), and the time it was first found so (§6.3) | no (no content) |
+| `vm.waitingOn` | `{ providerId, stamp, since, seen }`: a synced copy this install's syncs have found torn or unreadable — the provider, the stamp they found it under (a fingerprint of the remote — on Chrome sync of everything the vault has in the area — never its contents), the time the wait is measured from, and the latest time a sync here found it so (§6.3) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -1214,7 +1214,12 @@ replaces the torn bytes as any push over a header it has merged does.
 
 The record is local bookkeeping only. Nothing about it reaches the sync area, so a computer on an
 older version reads everything this one writes — but it keeps no record, and it still repairs the
-old way, by the torn remote's shape. 1.2.3 takes a remote whose header lists a part the area does
+old way, by the torn remote's shape. It is also one record, and it is the backend in force's. A move
+to the other backend pushes there through the same record (§6.6), so a move that does not happen —
+the connection dropped half way through its upload, the copy did not read back — puts back the
+record it found. It used to leave its own in its place, or none once its push had landed, and the
+one computer that could finish its push here found no record pointing at it, and waited like every
+other. 1.2.3 takes a remote whose header lists a part the area does
 not have — what a push leaves when it stops after shrinking or emptying a bucket — and on Drive any
 file it cannot read, for damage, and pushes its own copy over it, whoever's push it was: its own,
 which finishes it, or another computer's, whose revision every computer that synced it then reads as
@@ -1286,8 +1291,8 @@ replaces it on its own: every computer's sync reads it, none has it as its base.
 **A copy waited on for a day can be replaced — on request, never by the engine.** Waiting is right
 while somebody can still finish, and a dead end once nobody will: the computer whose push was cut
 short was reset or retired, a torn remote an older version left has no record anywhere, a Drive file
-was mangled. So when a sync has reported `REMOTE_UNFINISHED` or `CORRUPT_REMOTE` over one and the
-same remote stamp for 24 hours, Settings → Sync offers *this computer's copy replaces the synced
+was mangled. So when syncs have reported `REMOTE_UNFINISHED` or `CORRUPT_REMOTE` over one and the
+same copy, unchanged, for 24 hours, Settings → Sync offers *this computer's copy replaces the synced
 copy*. It is the replace §6.5.1 offers for `VaultMismatch`, not a mechanism of its own, behind a
 second press whose sentence says what goes: whatever the unfinished upload carried, and anything that
 is only in the synced copy. Every other computer then merges the new copy against the base it holds,
@@ -1295,27 +1300,57 @@ as after any push (§6.4): what it changed since is kept or asked about, and wha
 discarded copy — a revision it synced and this computer never read — reads there as undone. That is
 the loss the sentence names, and the reason a person decides it.
 
-The clock is `vm.waitingOn` (§5.1), local bookkeeping keyed to the provider and the stamp: the
-`peek()` the verdict was reached against, as `vaultRev`, `contentHash` and, on Drive, `version` — or,
-for a remote whose header cannot be read at all and so has no stamp, the fingerprint the provider's
-`CorruptRemote` carries of what is there (a hash of the unreadable header on Chrome sync; Drive's
-`version` and checksum of a file with no revision on it). A run that ends in either verdict over the
-stamp the record names leaves it alone; over any other, it starts the record again. Any successful
-sync removes it, and so do a provider change — a disconnect from Drive is one — and a destroy, which
-removes every `vm.` key. Another computer finishing, or pushing, changes the stamp, and the clock
-restarts: the offer is for a copy nobody has touched in a day, not one somebody is still working on.
-The first sighting is never moved while the stamp stays, so a clock set back cannot bring the offer
-forward: the wait is measured from a time this clock read, and a reading earlier than that is no day
-past it. A clock set forward can bring it early, and nothing here can tell that from a day that
-passed.
+The clock is `vm.waitingOn` (§5.1), local bookkeeping keyed to the provider and to what the copy is.
+On Drive that is the stamp of the `peek()` the verdict was reached against — `vaultRev`,
+`contentHash` and `version`, which move with every upload — or, for a file with no revision on it and
+so no stamp, the `version` and checksum its `CorruptRemote` carries. On Chrome sync it is a hash over
+every `vm.s.*` value in the area, the header and every part, read locally as the verdict is reached.
+The header's stamp alone is not enough there: a push that never finishes leaves the header where it
+was, so a computer whose push is cut short a second time, or whose parts are arriving while its
+header has not, rewrites the copy without moving the stamp. Keyed on the header, the clock ran on
+over a copy its computer had written to within the hour and still held the record to finish — and
+replaced it. A run that ends in either verdict over the copy the record names leaves its start alone;
+over any other, it starts the record again. Any successful sync removes it, and so do a provider
+change — a disconnect from Drive is one — and a destroy, which removes every `vm.` key. Another
+computer finishing, or pushing, or trying to, changes the copy, and the clock restarts: the offer is
+for a copy nobody has touched in a day, not one somebody is still working on.
 
-The worker enforces it, never only the page. `REPLACE_REMOTE_VAULT` holds the engine, syncs once so
-that it judges the remote as it is now and not as the page last drew it, and replaces a copy with
-either verdict only when the record names the provider in force, is 24 hours old by this clock, and
-names the stamp a fresh `peek()` returns as the removal is about to start. Otherwise it removes
-nothing and answers with the status that sync reached. On Chrome sync what is removed is the area, as
-for a mismatch. On Drive it is the vault file alone: the pictures and icons beside it are this
-vault's, sealed under its keys and read by every computer, and nothing about them is unfinished.
+A clock set back cannot bring the offer forward. The start is never moved while the copy stays, and
+a record started again starts at the latest of three readings of this clock: now, the latest a run
+over the record it replaces took (`seen`, which every run ending in either verdict moves on), and the
+time of the last sync that succeeded (`vm.baseMeta.syncedAt`). Now alone is not enough. A clock set
+back reads earlier than times it has already read, and the correction that follows — an NTP resync,
+a battery, a hand — looks exactly like time going by: a copy that changed while the clock was two
+days behind was offered a minute after it was first seen. The wait is measured from the latest time
+this clock is known to have read, so a reading earlier than that is no day past it. A clock set
+forward can bring the offer early, and nothing here can tell that from a day that passed; one set
+forward and corrected postpones it by as much, which is the side that loses nothing.
+
+The worker enforces it, never only the page. `REPLACE_REMOTE_VAULT` names the offer it confirms —
+`offer: 'mismatch'` for §6.5.1's, `'waited-out'` for this one — because the two confirmations say
+different things are discarded: another vault's only synced copy, or whatever an unfinished upload of
+this vault carried. The request used to say neither, and the worker replaced a copy on either
+verdict, so a page still showing the day's offer after another vault had taken the area deleted that
+vault (on Drive, its whole folder) under a sentence about an unfinished upload, and the reverse. The
+worker holds the engine, syncs once so that it judges the remote as it is now and not as the page
+last drew it, and goes on only when that sync reached the verdict the offer was made for. For this
+one, the record must also name the provider in force, be 24 hours old by this clock, and name the
+copy a fresh look finds as the removal is about to start (on Drive a `peek()`, on Chrome sync the
+area's hash again). Otherwise it removes nothing and answers with the status that sync reached. It
+asks for the vault once more just before the removal: a lock that landed since — the idle deadline,
+a panic lock, the focus lock — removes nothing, and the answer says the vault is locked. One that
+lands after the removal leaves the copy gone and this vault to be pushed by the sync unlocking runs,
+and is answered the same way, not with the verdict from before, which the page read as nothing having
+been replaced. On Chrome sync what is removed is the area, as for a mismatch. On Drive it is the
+vault file alone: the pictures and icons beside it are this vault's, sealed under its keys and read
+by every computer, and nothing about them is unfinished.
+
+Settings draws the offer from the status every sync tells open pages about, not only from the one it
+was opened with. What the worker knows of the last verdict is held in memory, and a worker that has
+just woken knows nothing until its next sync — the probe on waking, or *Sync now* — so a section
+drawn once, at opening, showed neither the error nor the offer to anyone who opened it after the
+worker had idled. The part that says what is wrong and what can be done is drawn again whenever what
+it shows changes, and an outcome whose line went with it is said in the page's live region.
 
 ### 6.4 The merge algorithm
 
@@ -1533,12 +1568,14 @@ the extension can know. Settings → Sync carries both, neither preselected and 
   `vm.baseMeta` — after a deletion the base is a lie, and a merge that believes it would read the
   next thing to appear there as a mass deletion — and push this vault with `force`. Gated on a
   second press, like destroying a vault is, because it discards another vault's only synced copy.
-  The worker syncs first, with the engine held, and goes on only when that sync still finds a
-  mismatch — or a copy of this vault waited on for a day, the one other thing this request replaces
-  (§6.3). Anything else is not what was offered, and is answered with the status that sync reached,
-  nothing removed: a page drawn before another computer settled the mismatch, or before a push
-  arrived over the torn copy, must not delete what is there now. The base is dropped once the
-  deletion has happened, not before; a removal that failed leaves a remote the base still describes.
+  The request says so (`offer: 'mismatch'`): the same request replaces a copy of this vault waited
+  on for a day (§6.3), under a confirmation that says something else is lost, and each press is
+  acted on as the offer it confirmed. The worker syncs first, with the engine held, and goes on only
+  when that sync still finds a mismatch. Anything else is not what was offered, and is answered with
+  the status that sync reached, nothing removed: a page drawn before another computer settled the
+  mismatch, or before the copy turned out to be this vault's own waited on for a day, must not
+  delete what is there now. The base is dropped once the deletion has happened, not before; a
+  removal that failed leaves a remote the base still describes.
 - **"Use the synced vault on this computer"** (`ADOPT_REMOTE_VAULT`, added in the same pass): pull
   it, and `VaultRepository.adoptOver` derives the KEK from the **pulled** header, unwraps the DEK and
   decrypts every bucket *before* `clearVault()` removes anything. A wrong password, a truncated pull
@@ -1645,7 +1682,11 @@ Neither is ever something the engine decides on its own, at any confidence.
 4. Leave the Drive files untouched unless the user explicitly asks to delete them.
 
 Rollback: if verification fails at any point, the original provider stays active and nothing is
-flipped. An adoption's merge is already written locally by then and stays: it only brings the
+flipped. Nor is the record of a push this computer left unfinished in the backend in force
+(`vm.pushStarted`, §6.3): the move's own push into the target writes the same record before its first
+byte and clears it once it has landed, so a move that does not happen puts back the one it found —
+the backend in force is the one whose push it is to finish. An adoption's merge is already written
+locally by then and stays: it only brings the
 target's vault into this one, and it travels through the provider still in force. So open pages are
 told as soon as it is written — before the push, not after it, which a failed push skipped — and a
 failure from then on carries `merged` in its result. The sentence that reports it says the vault has
