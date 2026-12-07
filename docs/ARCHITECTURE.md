@@ -670,7 +670,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.pastSalts` | `kdf.salt` of each wrapping of the DEK this install has replaced, latest last, at most 32 (§6.3) | no (a salt is public) |
 | `vm.pushStarted` | `{ providerId, over, overVersion, rev, touched }`: a push this install began writing and has not seen land — the stamp it pushed over, Drive's `version` of the file it pushed over (`null` on Chrome sync and for a push that created the file), the revision it carried, and the indices of the buckets a Chrome-sync push writes or removes parts of (empty on Drive) (§6.3) | no (no content) |
 | `vm.waitingOn` | `{ providerId, stamp, since, seen }`: a synced copy this install's syncs have found torn or unreadable — the provider, the stamp they found it under (a fingerprint of the remote — on Chrome sync of everything the vault has in the area — never its contents), the time the wait is measured from, and the latest time a sync here found it so (§6.3) | no (no content) |
-| `vm.clockSeen` | the latest reading of this install's clock a sync has noted: a number, written by a sync that finds the clock an hour or more past it, never moved back (§6.3) | no (no content) |
+| `vm.clockSeen` | the latest reading of this install's clock the worker has noted: a number, written — while a vault exists — by a sync (the vault locked or not), a start of the worker or a wake from idle, the housekeeping alarm, or a lock, whichever finds the clock an hour or more past it. Never moved back: one taken while the clock ran ahead stays until the clock passes it, through any number of syncs, and only a destroy or an adoption over this vault removes it (§6.3) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -1362,28 +1362,53 @@ A clock set back cannot bring the offer forward past a time this computer has no
 never moved while the copy stays, and a record started again starts at the latest of four readings
 of this clock: now, the latest a run over the record it replaces took (`seen`, which every run
 ending in either verdict moves on), the time of the last sync that succeeded
-(`vm.baseMeta.syncedAt`), and `vm.clockSeen` (§5.1), which every sync notes. Now alone is not
-enough. A clock set back reads earlier than times it has already read, and the correction that
-follows — an NTP resync, a battery, a hand — looks exactly like time going by: a copy that changed
-while the clock was two days behind was offered a minute after it was first seen. The wait is
-measured from the latest time this clock is known to have read, so a reading earlier than that is no
-day past it.
+(`vm.baseMeta.syncedAt`), and `vm.clockSeen` (§5.1), which the worker notes whenever it runs. Now
+alone is not enough. A clock set back reads earlier than times it has already read, and the
+correction that follows — an NTP resync, a battery, a hand — looks exactly like time going by: a copy
+that changed while the clock was two days behind was offered a minute after it was first seen. The
+wait is measured from the latest time this clock is known to have read, so a reading earlier than
+that is no day past it.
 
 The other three alone did not know that time. Each is written by a run that found something — a
 verdict, or a push or a merge — so a computer whose syncs had had nothing to do for days, set back
 before it first met the copy, started the wait at the backdated reading; and a sync that succeeded
 while the clock was behind wrote that reading as the last sync's, and the next wait started there.
 Either way the correction offered the copy a minute after it was first seen, and the worker, which
-asks the same record, replaced a push its computer still held the record to finish. So every sync
-notes the clock, idle ones included — once it has moved on an hour or more from the last note, which
-keeps a sync with nothing to do from writing anything most of the time, and makes "the latest time
-known" exact to within that hour: a clock set back past the note brings the offer forward by less
-than an hour, never by the day. The note is never moved back.
+asks the same record, replaced a push its computer still held the record to finish.
 
-What no reading can show is a clock set back to a time still later than any it noted — a computer
-that was off, or did not sync, for longer than its clock went back — which nothing here can tell
-from time that passed. A clock set forward can bring the offer early for the same reason; one set
-forward and corrected postpones it by as much, which is the side that loses nothing.
+So the worker notes the clock whenever it runs, the vault locked or not: every sync, idle ones and
+ones that find the vault locked included; every start of the worker and every wake of the machine
+from idle (the probe, §13.4); the housekeeping alarm (§7.3), every twelve hours while the browser
+runs; and every lock. Each writes only once the clock has moved on an hour or more from the last
+note, so most of them write nothing; none asks the network for anything, none writes to
+`storage.session`, and none writes on a profile with no vault, so a destroy leaves no `vm.` key for
+a worker waking after it to put back. Notes used to be taken by syncs of an unlocked vault alone,
+and a vault locked for days kept a note as old as its last sync: set back past that note, the clock
+brought the offer forward by those days, and the worker replaced a push whose computer still held
+the record to finish it.
+
+Exactly: a clock set back brings the offer forward by at most the smaller of how far it went back
+and the time from the last note taken before it went back to the sighting that started the wait.
+The wait starts no earlier than that note, and no earlier than the clock's reading at that sighting;
+a reading below the note cannot move it, so time the clock spends set back before the copy is seen
+counts in that second figure in full. While the browser runs, the housekeeping alarm keeps the last
+note within its twelve hours and the note's one of the moment the clock went back, unless Chrome
+fires the alarm late. A computer that was switched off or asleep, or a browser that was closed,
+notes nothing meanwhile, and all of that time can come off the wait: a clock set back to a time
+still later than any it noted is something nothing here can tell from time that passed. A clock set
+forward can bring the offer early for the same reason.
+
+The note is never moved back, and that costs something on the other side. A reading taken while the
+clock ran ahead — set forward by hand, or a bad time from the network — stays the note until the
+clock passes it again, through any number of syncs, and every wait started on this computer before
+then starts at it: a clock that ran a year ahead for one wake of the worker postpones the offer on
+this computer for that year. Only a destroy, or an adoption over this vault (§6.5.1), which remove
+every `vm.` key, clear it. That is left so on purpose. A rule that lowered a note found too far
+ahead of the clock is a rule a clock set back by more than that margin passes too, and that large
+error is one that does happen — a computer whose clock battery has died starts years in the past —
+which would then be offered the copy at once over a push its computer can still finish. The
+postponing side deletes nothing: the copy stays waited on, every other computer keeps its own wait
+by its own clock, and the computer whose push it is can still finish it.
 
 The worker enforces it, never only the page. `REPLACE_REMOTE_VAULT` names the offer it confirms —
 `offer: 'mismatch'` for §6.5.1's, `'waited-out'` for this one — because the two are made over
@@ -1934,7 +1959,7 @@ session rehydrate. An attacker who suppresses alarms still cannot use an expired
 | Alarm | When | What it does |
 | --- | --- | --- |
 | `vm.autolock` | armed at `unlockedUntil`, floored at 30 s, cleared on lock and for a "never" session | re-checks `unlockedUntil`: locks if it has passed, **re-arms if it has not** |
-| `vm.housekeeping` | every 12 h, armed once per worker start if not already armed | purges tombstones past the 90-day TTL (D20), only while unlocked |
+| `vm.housekeeping` | every 12 h, armed once per worker start if not already armed | purges tombstones past the 90-day TTL (D20), only while unlocked; notes the clock for the day's wait (§6.3), locked or not |
 
 `vm.autolock` re-arms rather than locking on an early fire, because Chrome clamping a short delay is
 routine and locking a still-valid session would be a bug the user experiences as random logouts.
