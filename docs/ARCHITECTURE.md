@@ -1149,7 +1149,9 @@ making the rest from what is left. One that ends between the two halves of the r
 with no LRU entry, which the order puts first in their group — the state §14.6 already sorts first —
 so the next unlock short of room takes them first. Repairs run in one queue for every repository in
 the worker, and each starts again from step 1 inside it, so two unlocks at once — two popups —
-repair once, and the second opens what the first wrote.
+repair once, and the second opens what the first wrote. The taking of what a repair is to say
+(*What the person sees*, below) runs in the same queue, so no unlock takes it while another is
+taking it or a repair is writing it.
 
 **`vm.setAside` is kept for as long as the vault is on this computer.** Nothing in this release
 reads it. It is the one copy of what a repair chose not to use — a header that is gone, buckets the
@@ -1183,6 +1185,18 @@ of `OK`. For B that sentence is the only sign anywhere that something may be gon
 is kept on disk rather than in the answer alone. Once taken it is gone: the unlock after says
 nothing, and an answer that reaches no page — the popup closed while the password was being
 checked — takes the sentence with it.
+
+**An unlock answers what it took, not what it repaired.** Two unlocks at once — two popups — repair
+once, and then open their sessions in whichever order they finish: the one that repaired may find
+the notice already taken by the other, which has said it. It says nothing then; answering with its
+own repair as well would put the sentence in both popups. And the taking is two calls, a read and a
+removal, so two unlocks that reach it together would both read it before either removed it: it is
+taken in the repairs' queue (*Restartable, and one at a time*, above), one unlock at a time. So one
+popup of the two says it — the first to open its session — and the other opens as after any unlock.
+Only when the notice cannot be read or removed at all does an unlock say what its own repair did,
+if it made one, instead: an unlock that repaired is not left silent by a storage that failed after
+its repair landed, and the notice still on disk is said again at the next unlock — twice rather than
+never, the side of a sentence that may be the only sign of a loss to be wrong on.
 
 `VAULT_DAMAGED` and `VAULT_REPAIR_FAILED` are errors on the unlock form, and each says what still
 works: the vault here was left as it was, a synced copy and backup files are not affected, and
