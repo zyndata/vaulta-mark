@@ -1324,11 +1324,24 @@ short was reset or retired, a torn remote an older version left has no record an
 was mangled. So when syncs have reported `REMOTE_UNFINISHED` or `CORRUPT_REMOTE` over one and the
 same copy, unchanged, for 24 hours, Settings → Sync offers *this computer's copy replaces the synced
 copy*. It is the replace §6.5.1 offers for `VaultMismatch`, not a mechanism of its own, behind a
-second press whose sentence says what goes: whatever the unfinished upload carried, and anything that
-is only in the synced copy. Every other computer then merges the new copy against the base it holds,
-as after any push (§6.4): what it changed since is kept or asked about, and what it had from the
-discarded copy — a revision it synced and this computer never read — reads there as undone. That is
-the loss the sentence names, and the reason a person decides it.
+second press whose sentence says what goes: the synced copy, whichever vault it belongs to, with
+whatever the unfinished upload carried and anything that is only in that copy. Every other computer
+then merges the new copy against the base it holds, as after any push (§6.4): what it changed since
+is kept or asked about, and what it had from the discarded copy — a revision it synced and this
+computer never read — reads there as undone. That is the loss the sentence names, and the reason a
+person decides it.
+
+**The sentence says plainly that the copy may be another vault's** (maintainer decision,
+2026-12-07). A copy that cannot be read whole cannot be checked against this vault. On Drive a file
+that does not decode carries nothing that says which vault it is; on Chrome sync neither does a torn
+copy with nothing whole in it and no empty bucket (above), and another vault's caught that way looks
+exactly like this vault's. So the confirmation says that the copy cannot be read as it stands and
+so cannot be checked against this vault, that it may belong to another vault, and that replacing it
+deletes it whichever vault it belongs to. It is one sentence, true in every case it is shown — a
+copy the pull did read whole, with a bucket of this vault's beside one that does not verify, is shown
+it too, and may still be another vault's header over this vault's parts — rather than one per
+verdict, which would have to know what nothing here can. Nothing in the vault format says whose a copy is, and
+nothing was added to say it: what is stored and what is synced stay what 1.2.3 reads.
 
 The clock is `vm.waitingOn` (§5.1), local bookkeeping keyed to the provider and to what the copy is.
 On Drive that is the stamp of the `peek()` the verdict was reached against — `vaultRev`,
@@ -1373,11 +1386,12 @@ from time that passed. A clock set forward can bring the offer early for the sam
 forward and corrected postpones it by as much, which is the side that loses nothing.
 
 The worker enforces it, never only the page. `REPLACE_REMOTE_VAULT` names the offer it confirms —
-`offer: 'mismatch'` for §6.5.1's, `'waited-out'` for this one — because the two confirmations say
-different things are discarded: another vault's only synced copy, or whatever an unfinished upload of
-this vault carried. The request used to say neither, and the worker replaced a copy on either
-verdict, so a page still showing the day's offer after another vault had taken the area deleted that
-vault (on Drive, its whole folder) under a sentence about an unfinished upload, and the reverse. The
+`offer: 'mismatch'` for §6.5.1's, `'waited-out'` for this one — because the two are made over
+different copies and their confirmations say different things: one known for another vault's, whose
+only synced copy goes, and one nobody could check, waited on for a day. The request used to say
+neither, and the worker replaced a copy on either verdict, so a page still showing the day's offer
+after another vault had taken the area deleted that vault (on Drive, its whole folder) without the
+day's wait over it that the offer stood for, and the reverse. The
 worker holds the engine, syncs once so that it judges the remote as it is now and not as the page
 last drew it, and goes on only when that sync reached the verdict the offer was made for. For this
 one, the record must also name the provider in force, be 24 hours old by this clock, and name the
