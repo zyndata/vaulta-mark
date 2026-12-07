@@ -57,7 +57,11 @@ export interface UnlockRequest {
 
 export interface LockRequest {
   readonly type: 'LOCK';
-  /** Panic-lock: drop the key immediately instead of flushing pending writes first. */
+  /**
+   * Panic-lock: drop the key immediately instead of flushing pending writes first, then close every
+   * page of ours that is in a tab (ARCHITECTURE §7.4) — the asking page included, so its answer may
+   * never arrive.
+   */
   readonly panic?: boolean;
 }
 
