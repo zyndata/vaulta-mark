@@ -968,9 +968,12 @@ three first writes, each of which has another road back: bucket 0 carrying only 
 (no item to read a revision off; the settings are still in this computer's `vm.settings` and travel
 at their next change), items a merge brought in with older revisions (still on the remote, and the
 base never recorded them, so the next sync takes them again as *added remotely*, §6.4), and items an
-import brought in with older revisions (still in the file). The other way round, an import keeps the
-revisions its file carried, so imported items with revisions above the vault's own that a later
-removal left behind would be taken back: undone, not lost.
+import brought in with older revisions (still in the file). The other way round, an item can carry
+a revision above its bucket's entry without having been written after it: an import keeps the
+revisions its file carried, and a merge that ends in exactly the synced set takes the synced copy's
+`vaultRev` verbatim (§6.4), which can be below revisions this computer had reached. When such a
+bucket is emptied and the current flush is stopped before its removal, what it held is taken back:
+undone, not lost.
 
 **Only with the right password.** The wrapped DEK opening under the KEK derived from what was typed
 (§4.1) is the proof, and the only one taken. A wrong password is `WrongPasswordError` before a single
