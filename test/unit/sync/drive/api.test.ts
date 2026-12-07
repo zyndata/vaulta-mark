@@ -194,6 +194,48 @@ describe('failures', () => {
     expect(error).toBeInstanceOf(UnexpectedResponse);
   });
 
+  /*
+   * A download is not JSON, so a page in Drive's place has to be told apart by what it says it is:
+   * Drive serves a file's bytes under the type the file was created with, and every file this
+   * extension creates is `application/octet-stream`.
+   */
+  it('reports a download that says it is something other than the file the same way', async () => {
+    const file = await api().upload(null, { name: 'x', mimeType: 'application/octet-stream', media: utf8('one') });
+    for (const contentType of ['text/html; charset=utf-8', 'application/json', 'text/plain']) {
+      const proxy: typeof fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!url.includes('alt=media')) return drive.fetch(input, init);
+        return Promise.resolve(
+          new Response('<html>Blocked</html>', { status: 200, headers: { 'Content-Type': contentType } }),
+        );
+      };
+      const client = new DriveApi({
+        auth: new DriveAuth({ clientId: 'test-client', fetch: drive.fetch }),
+        fetch: proxy,
+        sleep: () => Promise.resolve(),
+      });
+      const error: unknown = await client.download(file.id).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(UnexpectedResponse);
+    }
+  });
+
+  it('takes a download served as the file, or as nothing in particular, for the file', async () => {
+    const bytes = new Uint8Array([0, 1, 2, 250]);
+    const file = await api().upload(null, { name: 'x', mimeType: 'application/octet-stream', media: bytes });
+    expect([...((await api().download(file.id)) ?? [])]).toEqual([...bytes]);
+
+    // A body of bytes with no type given is sent with none, which is what a gateway that strips it does.
+    for (const headers of [{ 'Content-Type': 'Application/Octet-Stream; charset=binary' }, {}]) {
+      const served: typeof fetch = () => Promise.resolve(new Response(bytes.slice(), { status: 200, headers }));
+      const client = new DriveApi({
+        auth: new DriveAuth({ clientId: 'test-client', fetch: drive.fetch }),
+        fetch: served,
+        sleep: () => Promise.resolve(),
+      });
+      expect([...((await client.download(file.id)) ?? [])]).toEqual([...bytes]);
+    }
+  });
+
   it('reports a 412 as a precondition failure, which is what re-enters the merge', async () => {
     const created = await api().upload(null, { name: 'x', media: utf8('one') });
     await expect(

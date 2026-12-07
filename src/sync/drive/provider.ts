@@ -34,7 +34,7 @@ import {
   type RemoteStamp,
   type SyncProvider,
 } from '../provider.js';
-import { DriveApi, FOLDER_MIME, type DriveFile } from './api.js';
+import { DriveApi, FILE_MIME, FOLDER_MIME, type DriveFile } from './api.js';
 import { DriveAuth } from './auth.js';
 import { decodeVault, encodeVault } from './container.js';
 import { clearPushStarted, writePushStarted } from '../../storage/local.js';
@@ -176,7 +176,7 @@ export class DriveSyncProvider implements SyncProvider {
         ? await this.#api.upload(null, {
             name: VAULT_FILE_NAME,
             parents: [await this.#folderId()],
-            mimeType: 'application/octet-stream',
+            mimeType: FILE_MIME,
             appProperties,
             media,
           })
@@ -210,7 +210,7 @@ export class DriveSyncProvider implements SyncProvider {
       await this.#api.upload(null, {
         name: thumbFileName(itemId),
         parents: [await this.#thumbsFolderId()],
-        mimeType: 'application/octet-stream',
+        mimeType: FILE_MIME,
         appProperties,
         media,
       });
@@ -245,7 +245,7 @@ export class DriveSyncProvider implements SyncProvider {
       await this.#api.upload(null, {
         name: iconFileName(name),
         parents: [await this.#iconsFolderId()],
-        mimeType: 'application/octet-stream',
+        mimeType: FILE_MIME,
         appProperties,
         media,
       });

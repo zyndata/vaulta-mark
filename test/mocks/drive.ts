@@ -219,7 +219,11 @@ export class DriveMock {
       return json({ error: { message: 'File not found', errors: [{ reason: 'notFound' }] } }, 404);
     }
     if (parsed.searchParams.get('alt') === 'media') {
-      return new Response(file.content.slice().buffer, { status: 200 });
+      // Drive serves a file's bytes under the type it was created with.
+      return new Response(file.content.slice().buffer, {
+        status: 200,
+        headers: { 'Content-Type': file.mimeType },
+      });
     }
     return json(project(file, parsed), 200, { ETag: etagOf(file) });
   }

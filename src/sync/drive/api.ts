@@ -39,6 +39,9 @@ const ABOUT_ENDPOINT = 'https://www.googleapis.com/drive/v3/about';
 
 export const FOLDER_MIME = 'application/vnd.google-apps.folder';
 
+/** The type every file this extension creates has, and so the one Drive serves their bytes under. */
+export const FILE_MIME = 'application/octet-stream';
+
 /** §13.6. Base 1 s, cap 60 s, six attempts. */
 export const BACKOFF_BASE_MS = 1_000;
 export const BACKOFF_CAP_MS = 60_000;
@@ -195,18 +198,30 @@ export class DriveApi {
     });
   }
 
-  /** The payload. The only call in this file that moves more than a few hundred bytes. */
+  /**
+   * The payload. The only call in this file that moves more than a few hundred bytes.
+   *
+   * Not JSON, so a page answered in Drive's place is told apart by what it says it is: Drive serves
+   * a file's bytes under the type the file was created with, and {@link FILE_MIME} is the only one
+   * this extension creates. Handed on, a proxy's page read as a synced copy nobody could open — which
+   * the engine waits on as another computer's unfinished upload (§6.3, §13.6). No type at all claims
+   * nothing else, and is left to the reader.
+   */
   async download(fileId: string): Promise<Bytes | null> {
+    let response: Response;
     try {
-      const response = await this.#request(
-        `${FILES_ENDPOINT}/${encodeURIComponent(fileId)}?alt=media`,
-        { method: 'GET' },
-      );
-      return new Uint8Array(await response.arrayBuffer());
+      response = await this.#request(`${FILES_ENDPOINT}/${encodeURIComponent(fileId)}?alt=media`, {
+        method: 'GET',
+      });
     } catch (error) {
       if (error instanceof NotFound) return null;
       throw error;
     }
+    const type = response.headers.get('Content-Type');
+    if (type !== null && type.split(';')[0]?.trim().toLowerCase() !== FILE_MIME) {
+      throw new UnexpectedResponse('Drive answered a download with something that is not the file.');
+    }
+    return new Uint8Array(await response.arrayBuffer());
   }
 
   async remove(fileId: string): Promise<void> {
@@ -364,7 +379,7 @@ function multipart(
   return new Blob([
     `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
     JSON.stringify(metadata),
-    `\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
+    `\r\n--${boundary}\r\nContent-Type: ${FILE_MIME}\r\n\r\n`,
     media,
     `\r\n--${boundary}--\r\n`,
   ]);

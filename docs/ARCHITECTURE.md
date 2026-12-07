@@ -2829,7 +2829,11 @@ Exponential backoff with full jitter on `403 rateLimitExceeded`/`userRateLimitEx
 via a picker. Offline → queue locally; the UI says "offline — your changes are saved on this device".
 Any other refusal (a `400`, a `409`), and an answer that is not JSON — the page a proxy or a captive
 portal puts in Drive's place — is `UnexpectedResponse`: a request that failed, reported as a failed
-sync and tried again at the next trigger. It used to be `CorruptRemote`, which is a statement about
+sync and tried again at the next trigger. A download is never JSON, so there the same page is told
+apart by its type: Drive serves a file's bytes under the type the file was created with, which for
+every file this extension creates is `application/octet-stream`, and a download that says it is
+anything else — `text/html`, with a `200` — is `UnexpectedResponse` too. One with no type at all
+claims nothing else, and goes to the container reader. It used to be `CorruptRemote`, which is a statement about
 the synced copy rather than about a request, and which the engine waits on as another computer's
 unfinished upload (§6.3) — so a computer with no other computer at all was told one had not finished
 sending its changes.

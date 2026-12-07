@@ -232,48 +232,62 @@ describe('pull and push', () => {
   });
 
   /*
-   * The whole path, through the engine: a download Drive refuses is a sync that failed, not a copy
-   * another computer has not finished uploading — there may be no other computer at all — and it
-   * is no reason to write anything either.
+   * The whole path, through the engine: a download Drive refuses, or a page something on the
+   * network answers with in its place, is a sync that failed — not a copy another computer has not
+   * finished uploading, for there may be no other computer at all — and no reason to write anything.
    */
-  it('takes a download Drive refuses for a failed sync, not for another device’s unfinished upload', async () => {
-    let refuseDownload = false;
-    const refusing: typeof fetch = (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (refuseDownload && url.includes('alt=media')) {
-        refuseDownload = false;
-        return Promise.resolve(
-          new Response(JSON.stringify({ error: { message: 'Bad Request' } }), { status: 400 }),
-        );
-      }
-      return drive.fetch(input, init);
-    };
-    const auth = new DriveAuth({ clientId: 'test-client', fetch: drive.fetch, now: () => clock });
-    const subject = new DriveSyncProvider({
-      auth,
-      api: new DriveApi({ auth, fetch: refusing, sleep: () => Promise.resolve() }),
-      now: () => clock,
-    });
-    configureSync({
-      repository: () => Promise.resolve(repo),
-      provider: () => subject,
-      now: () => clock,
-    });
-    try {
-      expect((await syncNow()).error).toBeNull();
-      // Another computer's push, so the next sync has to download.
-      await subject.pushLight(await snapshot(repo.header().vaultRev + 5), await subject.peek());
-      const before = drive.vaultFile()?.version;
+  const answers: readonly (readonly [string, () => Response])[] = [
+    [
+      'a download Drive refuses',
+      () => new Response(JSON.stringify({ error: { message: 'Bad Request' } }), { status: 400 }),
+    ],
+    [
+      'a page a proxy serves in place of the download',
+      () =>
+        new Response('<html>Blocked by your organisation</html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }),
+    ],
+  ];
+  for (const [what, answer] of answers) {
+    it(`takes ${what} for a failed sync, not for another device’s unfinished upload`, async () => {
+      let answerDownload = false;
+      const answering: typeof fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (answerDownload && url.includes('alt=media')) {
+          answerDownload = false;
+          return Promise.resolve(answer());
+        }
+        return drive.fetch(input, init);
+      };
+      const auth = new DriveAuth({ clientId: 'test-client', fetch: drive.fetch, now: () => clock });
+      const subject = new DriveSyncProvider({
+        auth,
+        api: new DriveApi({ auth, fetch: answering, sleep: () => Promise.resolve() }),
+        now: () => clock,
+      });
+      configureSync({
+        repository: () => Promise.resolve(repo),
+        provider: () => subject,
+        now: () => clock,
+      });
+      try {
+        expect((await syncNow()).error).toBeNull();
+        // Another computer's push, so the next sync has to download.
+        await subject.pushLight(await snapshot(repo.header().vaultRev + 5), await subject.peek());
+        const before = drive.vaultFile()?.version;
 
-      refuseDownload = true;
-      const refused = await syncNow();
-      expect(refused.error).not.toBe('REMOTE_UNFINISHED');
-      expect(refused.error).toBe('UNKNOWN');
-      expect(drive.vaultFile()?.version).toBe(before);
-    } finally {
-      resetSync();
-    }
-  });
+        answerDownload = true;
+        const failed = await syncNow();
+        expect(failed.error).not.toBe('REMOTE_UNFINISHED');
+        expect(failed.error).toBe('UNKNOWN');
+        expect(drive.vaultFile()?.version).toBe(before);
+      } finally {
+        resetSync();
+      }
+    });
+  }
 
   it('records nothing for an upload refused before it was sent', async () => {
     const subject = provider();
