@@ -851,6 +851,7 @@ export function refusedForRoom(error: unknown): boolean {
  * What a repair asks for beyond the room it measures it needs (§5.4.2). Chrome counts a value as its
  * key plus its JSON, as the measurement does, but writes a timestamp as a double (`….0`); and the
  * worker may write a clock reading or the settings before the second attempt. Less than a picture.
+ * Also how far a measurement may find room where Chrome found none and still be that error.
  */
 export const REPAIR_ROOM_MARGIN = 16 * 1024;
 
@@ -949,9 +950,13 @@ async function heldByDrive(value: unknown, digest: string | undefined): Promise<
 /**
  * How many bytes `writes` — `set`s, in order — would take `storage.local` past its quota, at the
  * fuller moment: what is stored, by Chrome's own count, and for each key set the key and its new
- * value's JSON in place of what Chrome counts for the old one. `null` when that cannot be told:
- * Chrome answers no quota or no count, or the count finds room where Chrome has just refused for
- * want of it.
+ * value's JSON in place of what Chrome counts for the old one.
+ *
+ * That count of the writes runs a few bytes under Chrome's — a timestamp is a double to Chrome — so
+ * it can find room where Chrome has just refused for want of it. Room short of the margin is that
+ * error, and is answered as one byte short: the least Chrome can lack, with the margin on top of it.
+ * `null` when the need cannot be told: Chrome answers no quota or no count, or the count finds the
+ * margin or more of room, which no error it allows for explains.
  */
 async function shortBy(
   writes: readonly Readonly<Record<string, unknown>>[],
@@ -974,7 +979,8 @@ async function shortBy(
       }
       fullest = Math.max(fullest, used);
     }
-    return fullest > quota ? fullest - quota : null;
+    if (fullest > quota) return fullest - quota;
+    return quota - fullest < REPAIR_ROOM_MARGIN ? 1 : null;
   } catch {
     return null;
   }

@@ -955,6 +955,32 @@ describe('making room for a repair (§5.4.2)', () => {
     expect(stored()).toEqual(before);
   });
 
+  it.each([1, 8, 100, REPAIR_ROOM_MARGIN - 1])(
+    'takes just enough when the count finds %i bytes of room where Chrome has just refused',
+    async (room) => {
+      // Chrome writes a timestamp as a double, `….0`, so its count of the writes can be a few
+      // bytes above this one: refused for room, measured with room to spare. The margin is there
+      // for exactly that error, so the measurement counts as one byte short, not as unusable.
+      await seed('drive');
+      const repair = writes(10_000);
+      await fill(cost(repair) + room);
+      const before = stored();
+      const used = await mock.storage.local.getBytesInUse(null);
+
+      await expect(makeRoomForRepair(repair)).resolves.toBe(3);
+
+      const after = stored();
+      const taken = gone(before, after);
+      expect(taken).toEqual(ORDER.slice(0, 3));
+      const freed = used - (await mock.storage.local.getBytesInUse(null));
+      expect(freed).toBeGreaterThanOrEqual(1 + REPAIR_ROOM_MARGIN);
+      expect(freed - itemBytes(taken.at(-1)!, before[taken.at(-1)!])).toBeLessThan(
+        1 + REPAIR_ROOM_MARGIN,
+      );
+      expectNothingElse(before, after);
+    },
+  );
+
   it.each([
     [
       'Chrome answers no count of what is stored',
@@ -970,8 +996,16 @@ describe('making room for a repair (§5.4.2)', () => {
         Object.defineProperty(mock.storage.local, 'QUOTA_BYTES', { value: undefined });
       },
     ],
-    // Not full at all: Chrome has refused for room, and the count finds plenty.
-    ['the count finds room where Chrome has just refused for want of it', () => Promise.resolve()],
+    // Not full at all: Chrome has refused for room, and the count finds plenty — more than the
+    // margin allows for, so it is not this measurement's known error.
+    [
+      'the count finds more room than the margin where Chrome has just refused for want of it',
+      () => Promise.resolve(),
+    ],
+    [
+      'the count finds just the margin of room where Chrome has just refused for want of it',
+      (): Promise<void> => fill(cost(writes(1_000)) + REPAIR_ROOM_MARGIN),
+    ],
   ])('takes both caches whole when the need cannot be measured: %s', async (_name, arrange) => {
     await seed('drive');
     await arrange();

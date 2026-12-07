@@ -953,7 +953,7 @@ describe('a repair short of room (§5.4.2)', () => {
       },
     ],
     [
-      'the count finds room where Chrome has just refused for want of it',
+      'the count finds more room than the margin where Chrome has just refused for want of it',
       (): Promise<void> => {
         const area = mock.storage.local;
         const { set } = area;
