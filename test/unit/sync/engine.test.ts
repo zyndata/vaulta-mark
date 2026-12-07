@@ -702,6 +702,32 @@ describe('a copy waited on for a day', () => {
   });
 
   /*
+   * The scope §6.3 states for the other side, pinned: a note taken while the clock ran a year ahead
+   * stays through any number of syncs once the clock is right, and the wait on a copy met then
+   * starts at it. Left so on purpose — a margin that lowered it would let a set-back past that
+   * margin through — and it postpones; it deletes nothing.
+   */
+  it('keeps a note taken while the clock ran ahead, and postpones the wait to it', async () => {
+    const YEAR = 365 * DAY;
+    use(stubProvider());
+    clock += YEAR;
+    await syncNow();
+    const ahead = clock;
+    clock -= YEAR;
+    for (let run = 0; run < 3; run++) {
+      clock += DAY;
+      await syncNow();
+    }
+    expect(await readClockSeen()).toBe(ahead);
+
+    use(unreadable(() => 'torn'));
+    expect((await syncNow()).error).toBe('CORRUPT_REMOTE');
+    expect(await readWaitingOn()).toMatchObject({ since: ahead });
+    clock += 30 * DAY;
+    expect((await syncNow()).waitedOut).toBe(false);
+  });
+
+  /*
    * And the bound, exactly: what comes off the wait is never more than the time from the last note
    * taken before the clock went back to the sighting — here a computer off for ten hours after it.
    */
