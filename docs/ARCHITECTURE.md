@@ -673,6 +673,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.clockSeen` | the latest reading of this install's clock the worker has noted: a number, written — while a vault exists — by a sync (the vault locked or not), a start of the worker or a wake from idle, the housekeeping alarm, or a lock, whichever finds the clock an hour or more past it. Never moved back: one taken while the clock ran ahead stays until the clock passes it, through any number of syncs, and only a destroy removes it. An adoption over this vault keeps it: it is a reading of this install's clock, not of the vault the adoption erases (§6.3, §6.5.1) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | `vm.setAside` | what a repair at unlock replaced (§5.4.2): `{ <storage key>: <value as it was stored> }` for `vm.meta`, each bucket whose header entry the repair rebuilt, and each bucket stored in a slot the repaired header still lists as empty — a byte-exact copy, written before the repair. Local only, never synced, read by nothing in this release; kept until a destroy or an adoption over this vault erases it, or a later repair replaces it | the buckets are (`k_items`), the header is what `vm.meta` is |
+| `vm.repairNotice` | `{ missing }`: a repair at unlock (§5.4.2) the person has not been told about yet — written in the same `set` as the repaired header, taken off by the next password unlock that opens a session, which says it. Local only, never synced; kept until then, or until a destroy or an adoption over this vault erases it | no (no content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
@@ -987,7 +988,7 @@ any of it opens under the key with an item in it, the answer says items may be m
 sentence B already gets. What does not open there is copied byte for byte and says nothing missing:
 it is not this vault's to miss. An unlock that repairs nothing writes nothing for C′ and says
 nothing: §5.4.1 leaves that shape on its own, a vault open in 1.2.3 had it ignored the same way, and
-an unlock that repairs nothing stays a read.
+an unlock that repairs nothing writes nothing the vault is made of.
 
 **Only with the right password.** The wrapped DEK opening under the KEK derived from what was typed
 (§4.1) is the proof, and the only one taken. A wrong password is `WrongPasswordError` before a single
@@ -1017,9 +1018,11 @@ says is empty and does not open, or opens and holds nothing newer, is not taken 
    a slot the repaired header lists as empty (C′), keyed by their storage keys, in one `set`. If
    that write fails — Chrome's storage for the extension is full — nothing else is written and the
    unlock answers `VAULT_REPAIR_FAILED`.
-4. **The repaired header**, in one `set` of `vm.meta`. No bucket is rewritten: their bytes are what
-   the header now describes. A failure here answers `VAULT_REPAIR_FAILED` as well, with the vault as
-   it was.
+4. **The repaired header**, in one `set` of `vm.meta` and `vm.repairNotice` — what the person is to
+   be told, `missing` included, so the header never lands without it. A notice an earlier repair
+   left untold is folded in: `missing` if either says so. No bucket is rewritten: their bytes are
+   what the header now describes. A failure here answers `VAULT_REPAIR_FAILED` as well, with the
+   vault as it was.
 5. The vault opened in memory from what step 2 decoded.
 
 The repaired header is the stored one with `vaultRev` moved past everything it could have missed —
@@ -1029,8 +1032,8 @@ stored (B: `parts: 0`, the empty tag). Every other entry and field is as stored.
 
 **Restartable, and one at a time.** The worker can end after any step. Until step 4 lands, nothing
 the vault is made of has changed, and the next unlock does it all again — step 3 writes the same
-bytes a second time. Once it has landed, the next unlock finds a whole vault and opens it; what a cut
-there loses is the sentence on screen, not anything stored. Repairs run in one queue for every
+bytes a second time. Once it has landed, the next unlock finds a whole vault, opens it, and says
+what the repair did — the notice landed with the header. Repairs run in one queue for every
 repository in the worker, and each starts again from step 1 inside it, so two unlocks at once — two
 popups — repair once, and the second opens what the first wrote.
 
@@ -1057,15 +1060,24 @@ repairs it with the password and syncs both, on both backends.
 offer one). A repair answers `UNLOCK` with `REPAIRED` instead of `OK`, `missing: true` when B was
 rebuilt or C′ held an item, and the quick menu shows one sentence until the popup closes or the
 vault locks: the vault on this computer was damaged by an interrupted save and has been repaired —
-and, with `missing`, that some bookmarks or folders may be missing. `VAULT_DAMAGED` and
-`VAULT_REPAIR_FAILED` are errors on the unlock form, and each says what still works: the vault here
-was left as it was, a synced copy and backup files are not affected, and removing VaultaMark and
-adding it again clears this computer's copy, after which the synced copy can be joined with the same
-password (§6.5.1) or a backup imported into a new vault — flows that exist already; this adds none.
-`VAULT_REPAIR_FAILED` answers a failed step 3 and a failed step 4 alike, and after step 4 the copy is
-on disk, so its sentence says that the repair could not be saved and that the vault was left as it
-was — true of both — and never which write it was. Nothing is logged, here or anywhere: the repair's
-only output is that answer.
+and, with `missing`, that some bookmarks or folders may be missing. **Said once, by the unlock that
+opens a session.** That unlock takes `vm.repairNotice` off disk after the session record is
+written, and answers what it held. An unlock a lock overtook (§5.5) opens no session and takes
+nothing, and a worker that ends between step 4 and the taking leaves the notice where it is; either
+way the next password unlock — which finds nothing to repair — answers `REPAIRED` with it instead
+of `OK`. For B that sentence is the only sign anywhere that something may be gone, which is why it
+is kept on disk rather than in the answer alone. Once taken it is gone: the unlock after says
+nothing, and an answer that reaches no page — the popup closed while the password was being
+checked — takes the sentence with it.
+
+`VAULT_DAMAGED` and `VAULT_REPAIR_FAILED` are errors on the unlock form, and each says what still
+works: the vault here was left as it was, a synced copy and backup files are not affected, and
+removing VaultaMark and adding it again clears this computer's copy, after which the synced copy can
+be joined with the same password (§6.5.1) or a backup imported into a new vault — flows that exist
+already; this adds none. `VAULT_REPAIR_FAILED` answers a failed step 3 and a failed step 4 alike,
+and after step 4 the copy is on disk, so its sentence says that the repair could not be saved and
+that the vault was left as it was — true of both — and never which write it was. Nothing is logged,
+here or anywhere: the repair's only output is that answer.
 
 **What it lets someone do.** A repair takes any bucket that opens under the key, so a person able to
 write the profile directory can put back an older copy of one bucket and have it opened — with the
@@ -1116,7 +1128,8 @@ domain from it and delete nothing, on a lock that had promised to. So the unlock
 when no lock has taken it — the lock landed before it was cached, or another unlock replaced it —
 and otherwise leaves it to the lock, which closes it after the cleanup as it closes any vault. The same holds for creating a vault and for adopting one. What any of them
 wrote to `storage.local` on the way — a repair, an adoption, a new vault — stays: that is the vault,
-not the session, and the next unlock opens it. A repair overtaken so loses only its sentence.
+not the session, and the next unlock opens it. A repair overtaken so keeps its sentence too: it
+is on disk beside the header, and the next unlock says it (§5.4.2).
 
 `chrome.storage.session` is memory-backed, cleared when the browser exits, and (with the default
 access level) unreachable from content scripts. We additionally call
