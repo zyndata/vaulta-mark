@@ -109,6 +109,12 @@ export interface SyncStatus {
    * replaceRemote} asks again.
    */
   readonly waitedOut: boolean;
+  /**
+   * The error is `VAULT_MISMATCH`, read off a copy that could not be read whole — another vault's
+   * push caught half way (§6.3). Using that copy here cannot work until it is whole, so Settings
+   * offers only the overwrite (§6.5.1).
+   */
+  readonly incomplete: boolean;
 }
 
 /**
@@ -174,6 +180,8 @@ let held: Promise<void> | null = null;
 let debounce: ReturnType<typeof setTimeout> | null = null;
 let phase: SyncPhase = 'idle';
 let lastError: SyncErrorCode | null = null;
+/** Whether {@link lastError}'s mismatch was read off a copy that is not whole. */
+let lastIncomplete = false;
 let retryAfterMs: number | null = null;
 /**
  * The stamp the run in flight judged the remote by: what a verdict it reaches is about, for the
@@ -198,6 +206,7 @@ export function resetSync(): void {
   held = null;
   phase = 'idle';
   lastError = null;
+  lastIncomplete = false;
   retryAfterMs = null;
   judged = null;
   chromeProvider = null;
@@ -358,6 +367,7 @@ export async function status(): Promise<SyncStatus> {
     ...usage,
     waitedOut:
       repo !== null && repo !== undefined && waiting && (await waitedOn(settings.providerId)) !== null,
+    incomplete: lastError === 'VAULT_MISMATCH' && lastIncomplete,
   };
 }
 
@@ -515,9 +525,7 @@ export async function replaceRemote(offer: ReplaceOffer): Promise<SyncStatus> {
       if ((await deps?.repository()) == null) return asLocked(await status());
       await remove();
     } catch (error) {
-      phase = 'error';
-      lastError = toSyncErrorCode(error);
-      retryAfterMs = error instanceof RateLimited ? error.retryAfterMs : null;
+      fail(error);
       const current = await status();
       await deps?.onStatus?.(current);
       return current;
@@ -532,7 +540,14 @@ export async function replaceRemote(offer: ReplaceOffer): Promise<SyncStatus> {
 
 /** A locked answer to a replace: no verdict on the copy, which the page would take for one. */
 function asLocked(current: SyncStatus): SyncStatus {
-  return { ...current, phase: 'locked', error: 'VAULT_LOCKED', retryAfterMs: null, waitedOut: false };
+  return {
+    ...current,
+    phase: 'locked',
+    error: 'VAULT_LOCKED',
+    retryAfterMs: null,
+    waitedOut: false,
+    incomplete: false,
+  };
 }
 
 /**
@@ -592,6 +607,7 @@ async function attempt(force: boolean): Promise<SyncStatus> {
     const settings = await readSettings();
     const provider = providerFor(settings.providerId);
     lastError = null;
+    lastIncomplete = false;
     retryAfterMs = null;
     judged = null;
     await noteClock();
@@ -603,9 +619,7 @@ async function attempt(force: boolean): Promise<SyncStatus> {
       if ((await readWaitingOn()) !== null) await clearWaitingOn();
       if (changed) await deps?.onVaultChanged?.();
     } catch (error) {
-      phase = 'error';
-      lastError = toSyncErrorCode(error);
-      retryAfterMs = error instanceof RateLimited ? error.retryAfterMs : null;
+      fail(error);
       await noteWaiting(provider, settings.providerId, error);
     }
 
@@ -613,8 +627,7 @@ async function attempt(force: boolean): Promise<SyncStatus> {
     await deps?.onStatus?.(current);
     return current;
   } catch (error) {
-    phase = 'error';
-    lastError = toSyncErrorCode(error);
+    fail(error);
     return {
       phase,
       providerId: 'chrome',
@@ -625,8 +638,17 @@ async function attempt(force: boolean): Promise<SyncStatus> {
       usedBytes: 0,
       quotaBytes: 0,
       waitedOut: false,
+      incomplete: false,
     };
   }
+}
+
+/** Record a run's failure as the status reports it. */
+function fail(error: unknown): void {
+  phase = 'error';
+  lastError = toSyncErrorCode(error);
+  lastIncomplete = error instanceof VaultMismatch && error.incomplete;
+  retryAfterMs = error instanceof RateLimited ? error.retryAfterMs : null;
 }
 
 /** The state machine proper. Returns whether the local item set changed. */
@@ -722,7 +744,10 @@ async function reconcile(
     // vault's own push over every bucket, cut short, leaves nothing to recognise either, and taken
     // for another vault its computer could not finish it and the overwrite answer was offered.
     if (error.readable !== null && (await repo.disowns(error.readable))) {
-      throw new VaultMismatch('The synced vault was written by a different vault.', { cause: error });
+      throw new VaultMismatch('The synced vault was written by a different vault.', {
+        cause: error,
+        incomplete: true,
+      });
     }
     return await unfinished(repo, provider, providerId, pending, seen, error);
   }

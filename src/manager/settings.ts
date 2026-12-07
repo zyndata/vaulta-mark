@@ -322,7 +322,7 @@ function sync(
       next.lastSyncedAt === null
         ? msg('syncNever')
         : msg('syncLastSynced', [relativeTime(next.lastSyncedAt)]);
-    const shows = `${next.providerId}:${String(next.error)}:${String(next.waitedOut)}`;
+    const shows = [next.providerId, next.error, next.waitedOut, next.incomplete].map(String).join(':');
     if (shows === drawn) return;
     drawn = shows;
     render(
@@ -331,7 +331,10 @@ function sync(
       // someone opens *because* something is not syncing.
       ...(next.error === null ? [] : [h('p', { class: 'vm-notice' }, syncErrorText(next.error))]),
       ...(next.error === 'VAULT_MISMATCH'
-        ? mismatchChoices({ from: next.providerId, keepLocal: replaceRemote }, deps)
+        ? mismatchChoices(
+            { from: next.providerId, keepLocal: replaceRemote, incomplete: next.incomplete },
+            deps,
+          )
         : []),
       ...(next.waitedOut ? waitedOutChoice(deps) : []),
     );
@@ -461,6 +464,14 @@ interface MismatchDeps {
    * Resolves with a message to show, or `null` when it worked.
    */
   readonly keepLocal: () => Promise<string | null>;
+  /**
+   * The other vault's copy was read off in part: caught half way, and known for another vault's by
+   * its header (§6.3). Joining it cannot work until it is whole — the adoption pulls it first, and
+   * that pull is refused for the part that has not arrived — so the answer is left out, and the
+   * screen says why in its place (§6.5.1). Offered, it ended in "that could not be synced", and the
+   * status line pointed straight back here.
+   */
+  readonly incomplete?: boolean;
 }
 
 function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElement[] {
@@ -517,8 +528,9 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
 
   return [
     h('p', { class: 'vm-small vm-muted' }, msg('syncMismatchExplain')),
-    adopt,
-    h('p', { class: 'vm-hint vm-small vm-muted' }, msg('syncMismatchKeepRemoteHint')),
+    ...(mismatch.incomplete === true
+      ? [h('p', { class: 'vm-small vm-muted' }, msg('syncMismatchIncomplete'))]
+      : [adopt, h('p', { class: 'vm-hint vm-small vm-muted' }, msg('syncMismatchKeepRemoteHint'))]),
     replace,
     h('p', { class: 'vm-hint vm-small vm-muted' }, msg('syncMismatchReplaceHint')),
     status,

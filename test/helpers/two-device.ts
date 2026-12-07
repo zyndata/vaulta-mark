@@ -37,6 +37,7 @@ import {
 import { VaultRepository } from '../../src/storage/repo.js';
 import {
   configureSync,
+  fetchRemote,
   forgetConflicts,
   listConflicts,
   replaceRemote,
@@ -45,7 +46,7 @@ import {
   type SyncStatus,
 } from '../../src/sync/engine.js';
 import { migrateProvider, type MigrationResult } from '../../src/sync/migration.js';
-import { Offline, type ProviderId, type SyncProvider } from '../../src/sync/provider.js';
+import { CorruptRemote, Offline, type ProviderId, type SyncProvider } from '../../src/sync/provider.js';
 import { stampSettings } from '../../src/vault/settings-sync.js';
 import { DEFAULT_SETTINGS, ROOT_ID, type VaultHeader, type VaultSettings } from '../../src/vault/types.js';
 import {
@@ -1963,24 +1964,35 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
 
   /*
    * Another vault's push, cut short after it shrank a bucket: the header lists a part the area no
-   * longer has, and the pull cannot be read whole. What can be read — the header, every bucket whose
-   * parts are all there, the empty ones' tags — holds nothing of this vault's, so it is another
-   * vault, as it was a moment before. Waited on as this vault's unfinished push instead, it was
-   * offered a day later for replacing under a sentence about an upload of this vault, and the press
-   * deleted the other vault's only synced copy while its computer still held the record to finish
-   * it. A Drive file that does not decode has nothing to read it by (§6.3).
+   * longer has, and the pull cannot be read whole. What can be read — the empty buckets' tags, made
+   * under another key — says it is another vault, as it was a moment before. Waited on as this
+   * vault's unfinished push instead, it was offered a day later for replacing under a sentence about
+   * an upload of this vault, and the press deleted the other vault's only synced copy while its
+   * computer still held the record to finish it. A Drive file that does not decode has nothing to
+   * read it by (§6.3).
+   *
+   * Using it here cannot work while it is not whole — the adoption pulls it first, and the pull is
+   * refused — so the status says so, and Settings offers only the overwrite (§6.5.1). Whole again,
+   * it is an ordinary mismatch with both answers.
    */
   it.runIf(chosen.midway !== undefined)(
-    'is not waited on, or offered, when nothing that can be read of it is this vault’s',
+    'is not waited on, or offered, when what can be read of it says it is another vault’s',
     async () => {
       await add(alice, 'a', 'Alpha');
       await settle([alice, bob]);
       const carol = await tornByAnotherVault(async () => {
-        expect((await sync(bob)).error).toBe('VAULT_MISMATCH');
+        const whole = await sync(bob);
+        expect(whole.error).toBe('VAULT_MISMATCH');
+        expect(whole.incomplete).toBe(false);
       });
       const torn = backend.remoteFingerprint();
 
-      expect((await sync(bob)).error).toBe('VAULT_MISMATCH');
+      const found = await sync(bob);
+      expect(found.error).toBe('VAULT_MISMATCH');
+      expect(found.incomplete).toBe(true);
+      useDevice(bob);
+      configure(bob, backend.provider());
+      await expect(fetchRemote()).rejects.toBeInstanceOf(CorruptRemote);
       clock.advance(DAY);
       const later = await sync(bob);
       expect(later.error).toBe('VAULT_MISMATCH');
@@ -1993,8 +2005,30 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
       // Carol, whose push it is, finishes it; to Bob it is the other vault it always was.
       expect((await sync(carol)).error).toBeNull();
       expect(notes(carol)).toEqual({ a: '', x13: '', x20: '' });
-      expect((await sync(bob)).error).toBe('VAULT_MISMATCH');
+      const whole = await sync(bob);
+      expect(whole.error).toBe('VAULT_MISMATCH');
+      expect(whole.incomplete).toBe(false);
       expect(titles(bob)).toEqual({ a: 'Alpha' });
+    },
+    60_000,
+  );
+
+  // The one answer offered over it works on it as it is.
+  it.runIf(chosen.midway !== undefined)(
+    'is overwritten on request while another vault’s copy is not whole',
+    async () => {
+      await add(alice, 'a', 'Alpha');
+      await settle([alice, bob]);
+      await tornByAnotherVault();
+      expect((await sync(bob)).incomplete).toBe(true);
+
+      useDevice(bob);
+      configure(bob, backend.provider());
+      const overwritten = await replaceRemote('mismatch');
+      expect(overwritten.error).toBeNull();
+      expect(overwritten.incomplete).toBe(false);
+      expect((await sync(alice)).error).toBeNull();
+      expect(titles(alice)).toEqual({ a: 'Alpha' });
     },
     60_000,
   );

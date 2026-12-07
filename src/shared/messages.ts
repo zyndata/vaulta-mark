@@ -1134,6 +1134,11 @@ export interface SyncStatusResponse {
    * with this computer's (§6.3). The worker checks again when asked; this only decides the offer.
    */
   readonly waitedOut: boolean;
+  /**
+   * The error is `VAULT_MISMATCH`, read off another vault's copy that is not whole yet (§6.3):
+   * using it here cannot work until it is, so only the overwrite is offered (§6.5.1).
+   */
+  readonly incomplete: boolean;
 }
 
 /** Why a sync failed, as a code. Same reasoning as {@link ErrorCode}. */

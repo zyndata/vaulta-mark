@@ -41,6 +41,7 @@ function syncStatus(over: Partial<SyncStatusResponse>): SyncStatusResponse {
     usedBytes: 0,
     quotaBytes: 0,
     waitedOut: false,
+    incomplete: false,
     ...over,
   };
 }
@@ -198,6 +199,39 @@ describe('a synced copy waited on', () => {
     expect(requests.filter((request) => request.type === 'REPLACE_REMOTE_VAULT')).toEqual([
       { type: 'REPLACE_REMOTE_VAULT', offer },
     ]);
+  });
+});
+
+/*
+ * Another vault's copy caught half way can still be known for another vault's (§6.3), and using it
+ * here cannot work until it is whole: the adoption pulls it first, the pull is refused for the part
+ * that has not arrived, and the failure only pointed back to this screen. Only the overwrite is
+ * offered over it, and the screen says why the other answer is not (§6.5.1).
+ */
+describe('a mismatch read off a copy that is not whole', () => {
+  it('offers only the overwrite, and says the other vault’s copy is not complete', async () => {
+    const page = await screen(syncStatus({ error: 'VAULT_MISMATCH', incomplete: true }));
+    expect(button(page, 'syncMismatchKeepRemote')).toBeUndefined();
+    expect(page.textContent).not.toContain('syncMismatchKeepRemoteHint');
+    expect(page.textContent).toContain('syncMismatchIncomplete');
+    expect(page.textContent).toContain('syncMismatchExplain');
+    expect(button(page, 'syncMismatchReplace')).toBeDefined();
+  });
+
+  it('offers both answers over a copy that is whole', async () => {
+    const page = await screen(syncStatus({ error: 'VAULT_MISMATCH', incomplete: false }));
+    expect(button(page, 'syncMismatchKeepRemote')).toBeDefined();
+    expect(button(page, 'syncMismatchReplace')).toBeDefined();
+    expect(page.textContent).not.toContain('syncMismatchIncomplete');
+  });
+
+  it('draws the other answer once a sync reads the copy whole', async () => {
+    const page = await screen(syncStatus({ error: 'VAULT_MISMATCH', incomplete: true }));
+    broadcast({ error: 'VAULT_MISMATCH', incomplete: false });
+    expect(button(page, 'syncMismatchKeepRemote')).toBeDefined();
+    expect(page.textContent).not.toContain('syncMismatchIncomplete');
+    broadcast({ error: 'VAULT_MISMATCH', incomplete: true });
+    expect(button(page, 'syncMismatchKeepRemote')).toBeUndefined();
   });
 });
 

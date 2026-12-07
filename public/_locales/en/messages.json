@@ -1914,7 +1914,7 @@
     "description": "Sync status: the synced copy is half way through another device's upload, or that upload was cut short. This device waits and writes nothing."
   },
   "syncMismatchExplain": {
-    "message": "Nothing here can merge the two — they are locked with different keys, and that is true even when both were given the same master password: a vault made a second time is a new vault. So one of them keeps syncing and the other does not. Both answers are below; neither happens without a second confirmation.",
+    "message": "Nothing here can merge the two — they are locked with different keys, and that is true even when both were given the same master password: a vault made a second time is a new vault. So one of them keeps syncing and the other does not. Nothing below happens without a second confirmation.",
     "description": "Explains the two ways out of a vault mismatch."
   },
   "syncMismatchKeepRemote": {
@@ -1924,6 +1924,10 @@
   "syncMismatchKeepRemoteHint": {
     "message": "This is the answer when the synced vault is the one with your bookmarks in it — after a reinstall, say, or on a computer that has only just been set up. You need the master password that opens it.",
     "description": "Hint under the button that imports the synced vault."
+  },
+  "syncMismatchIncomplete": {
+    "message": "The other vault's synced copy is not complete yet — the computer sending it has not finished — so it cannot be used on this computer for now. The choice to use it here appears once it is complete.",
+    "description": "Shown in place of the button that joins the synced vault, while the other vault's copy has only partly arrived and so cannot be joined. The button to overwrite it is still offered."
   },
   "syncMismatchAdoptHeading": {
     "message": "Use the synced vault",

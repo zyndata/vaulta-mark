@@ -262,4 +262,17 @@ export class RemoteUnfinished extends SyncError {}
  * other; they simply cannot be merged, and the only ways out are to destroy one of them or to move
  * one to a different backend.
  */
-export class VaultMismatch extends SyncError {}
+export class VaultMismatch extends SyncError {
+  /**
+   * Read off a copy that could not be read whole: on Chrome sync another vault's push caught half
+   * way, whose header says whose it is (§6.3). Using it here cannot work until it is whole — the
+   * adoption pulls it first, and that pull is refused — so Settings offers only the overwrite
+   * (§6.5.1).
+   */
+  readonly incomplete: boolean;
+
+  constructor(message: string, options: ErrorOptions & { readonly incomplete?: boolean } = {}) {
+    super(message, options);
+    this.incomplete = options.incomplete ?? false;
+  }
+}

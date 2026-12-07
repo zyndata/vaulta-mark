@@ -1986,13 +1986,16 @@
     "message": "Inne urządzenie nie skończyło jeszcze wysyłać swoich zmian. Tutaj nic nie zostało zmienione, a zmiany zostaną pobrane, gdy tylko skończy."
   },
   "syncMismatchExplain": {
-    "message": "Nic tutaj nie potrafi scalić tych dwóch — są zablokowane różnymi kluczami, i jest tak nawet wtedy, gdy obu nadano to samo hasło główne: sejf utworzony po raz drugi to nowy sejf. Więc jeden z nich synchronizuje się dalej, a drugi nie. Obie odpowiedzi są poniżej; żadna nie następuje bez drugiego potwierdzenia."
+    "message": "Nic tutaj nie potrafi scalić tych dwóch — są zablokowane różnymi kluczami, i jest tak nawet wtedy, gdy obu nadano to samo hasło główne: sejf utworzony po raz drugi to nowy sejf. Więc jeden z nich synchronizuje się dalej, a drugi nie. Nic poniżej nie nastąpi bez drugiego potwierdzenia."
   },
   "syncMismatchKeepRemote": {
     "message": "Użyj zsynchronizowanego sejfu na tym komputerze"
   },
   "syncMismatchKeepRemoteHint": {
     "message": "To odpowiedź na wypadek, gdy to zsynchronizowany sejf zawiera Twoje zakładki — po ponownej instalacji albo na komputerze dopiero co skonfigurowanym. Potrzebujesz hasła głównego, które go otwiera."
+  },
+  "syncMismatchIncomplete": {
+    "message": "Zsynchronizowana kopia drugiego sejfu nie jest jeszcze kompletna — komputer, który ją wysyła, nie skończył — więc na razie nie można jej użyć na tym komputerze. Możliwość użycia jej tutaj pojawi się, gdy będzie kompletna."
   },
   "syncMismatchAdoptHeading": {
     "message": "Użyj zsynchronizowanego sejfu"

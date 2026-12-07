@@ -79,8 +79,9 @@ below.
   move now says another device has not finished sending its changes — or, on Google Drive, that the
   copy there cannot be read — and leaves that copy alone. A different vault's copy caught half way
   on Chrome sync, which this computer used to send its own copy over, is left alone as well: called
-  a different vault, with the usual two choices, when what has arrived of it shows that, and
-  otherwise waited for like any unfinished copy, by sync and by a move alike.
+  a different vault when what has arrived of it shows that, and otherwise waited for like any
+  unfinished copy, by sync and by a move alike. Until the rest of it arrives, Settings offers only to
+  overwrite it, and says why using it on this computer is not offered yet.
 - **Overwriting the synced copy with this vault checks it first.** The choice offered when the
   synced copy turns out to be a different vault acted on what the page had shown, however long ago,
   so a copy sorted out on another computer since was deleted all the same. It now syncs first, and
