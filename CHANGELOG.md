@@ -38,6 +38,10 @@ below.
   closes, after the vault has locked. A window that held nothing else gets a new tab instead of
   closing, so the shortcut never closes Chrome. Locking any other way leaves the tab where it was,
   showing that the vault is locked.
+- **Locking takes your vaulted sites off the setup guide.** After its history check, the setup
+  guide lists the sites in your vault that Chrome's history still holds, and that list stayed on
+  screen when the vault locked. Any lock now puts the history step back to where it starts, and
+  closes the question it was asking.
 - **A lock closes any dialog that was open.** Locking after the idle timeout, with the panic
   shortcut, with *Lock now* or on switching away left an open dialog on screen over the locked page:
   a bookmark's QR code that anyone could scan, the list of your folders, or a confirmation naming a

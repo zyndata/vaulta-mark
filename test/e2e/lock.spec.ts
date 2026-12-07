@@ -341,6 +341,61 @@ test('a panic lock closes the manager and onboarding, and keeps a window that he
 });
 
 /**
+ * A lock takes the history-cleanup review list off onboarding (ARCHITECTURE §12.5).
+ *
+ * The list names vaulted sites, and the flow did not listen for a lock at all, so it stayed up over
+ * a locked vault. An ordinary lock is used because it leaves the tab there to be read. The `history`
+ * permission cannot be granted in a headless profile, so the page is told it has been and its dry
+ * run is answered for it: what is under test is the page, not the scan.
+ */
+test('a lock takes the history review list, and its dialog, off onboarding', async () => {
+  const site = 'kept-quiet.example';
+  const driver = await openPage('manager.html');
+  await unlockFrom(driver);
+  // Step 4, "one thing Chrome still remembers": the vault exists, so the flow resumes there.
+  await driver.evaluate(() =>
+    chrome.runtime.sendMessage({ type: 'SET_ONBOARDING', patch: { step: 3 } }),
+  );
+
+  const onboarding = await context.newPage();
+  await onboarding.addInitScript((domain) => {
+    const permissions = chrome.permissions as unknown as { contains: () => Promise<boolean> };
+    permissions.contains = () => Promise.resolve(true);
+    const runtime = chrome.runtime as unknown as { sendMessage: (m: unknown) => Promise<unknown> };
+    const original = runtime.sendMessage.bind(runtime);
+    runtime.sendMessage = (message: unknown) =>
+      (message as { type?: unknown }).type === 'PREVIEW_HISTORY_CLEANUP'
+        ? Promise.resolve({
+            type: 'HISTORY_PREVIEW',
+            granted: true,
+            domains: [{ domain, entries: 3 }],
+            searched: 1,
+            entries: 3,
+          })
+        : original(message);
+  }, site);
+  await onboarding.goto(`chrome-extension://${extensionId}/manager.html?onboarding=1`);
+  await expect(
+    onboarding.getByRole('heading', { name: 'One thing Chrome still remembers' }),
+  ).toBeVisible();
+
+  const check = onboarding.getByRole('button', { name: 'Check what would be removed' });
+  await check.click();
+  await expect(onboarding.getByText(site)).toBeVisible();
+  await onboarding.getByRole('button', { name: `Remove the history entries for ${site}` }).click();
+  await expect(onboarding.getByRole('dialog')).toContainText(site);
+
+  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK' }));
+
+  await expect(onboarding.getByRole('dialog')).toHaveCount(0);
+  await expect(onboarding.getByText(site)).toHaveCount(0);
+  // Back where the panel starts: nothing checked yet.
+  await expect(check).toBeVisible();
+  await onboarding.close();
+  await driver.close();
+});
+
+/**
  * A destroy and a lock, in either order (ARCHITECTURE §5.1).
  *
  * The synced copy goes first, and the vault only had to be open for the local erase after it. So a

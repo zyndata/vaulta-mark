@@ -15,7 +15,7 @@
  */
 
 import { hasHistoryPermission } from '../../history/cleanup.js';
-import { send } from '../../shared/messages.js';
+import { onBroadcast, send } from '../../shared/messages.js';
 import { incognitoSteps } from '../../ui/incognito-prompt.js';
 import { createVaultForm } from '../../ui/create-form.js';
 import { h, msg, render } from '../../ui/dom.js';
@@ -100,6 +100,16 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
   );
 
   void refresh();
+
+  /*
+   * A lock takes down what the flow drew from the vault (ARCHITECTURE §12.5): step 4's dry run
+   * lists vaulted sites, and it stayed on screen over a locked vault. Repainting the step puts that
+   * panel back to its first state; its dialogs are closed by the page (`manager.ts`). Synchronous,
+   * so the list is gone in the tick the broadcast arrives, not after a round trip to the worker.
+   */
+  onBroadcast((message) => {
+    if (message.type === 'SESSION_LOCKED') paint();
+  });
 
   /* ---------------------------------------------------------------- the shell */
 
