@@ -17,11 +17,11 @@
  */
 
 import { fromBase64Url, toBase64Url } from '../../crypto/codec.js';
-import { LOCAL_KEYS } from '../../storage/local.js';
+import { LOCAL_KEYS, clearOnDrive } from '../../storage/local.js';
 import type { VaultCipher } from '../../storage/repo.js';
 
 /** `storage.local`. Cleared by `clearVault()` along with everything else under `vm.`. */
-export const DRIVE_KEY = 'vm.drive';
+export const DRIVE_KEY = LOCAL_KEYS.drive;
 
 /** `storage.session`. The access token and nothing else. */
 export const DRIVE_TOKEN_KEY = 'vm.driveToken';
@@ -95,10 +95,11 @@ export async function patchDriveRecord(patch: Partial<DriveRecord>): Promise<Dri
 
 /**
  * Forget the connection — and, with it, what this profile noted Drive holds (§13.3): the next
- * connection may be to a folder that no longer has those files.
+ * connection may be to a folder that no longer has those files. In one call, and in turn with the
+ * notes, so one still in flight cannot write its entry back behind it.
  */
 export async function clearDriveRecord(): Promise<void> {
-  await chrome.storage.local.remove([DRIVE_KEY, LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+  await clearOnDrive([DRIVE_KEY]);
   await chrome.storage.session.remove(DRIVE_TOKEN_KEY);
 }
 

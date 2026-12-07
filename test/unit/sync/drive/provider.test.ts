@@ -20,25 +20,37 @@ import {
   VAULT_FILE_NAME,
   thumbFileName,
 } from '../../../../src/sync/drive/provider.js';
-import { LOCAL_KEYS, readPushStarted } from '../../../../src/storage/local.js';
-import { clearDriveRecord, readDriveRecord } from '../../../../src/sync/drive/record.js';
+import {
+  LOCAL_KEYS,
+  evictRestorable,
+  readPushStarted,
+  readThumb,
+  writeThumb,
+} from '../../../../src/storage/local.js';
+import {
+  EMPTY_DRIVE_RECORD,
+  clearDriveRecord,
+  readDriveRecord,
+  writeDriveRecord,
+} from '../../../../src/sync/drive/record.js';
 import { configureSync, resetSync, syncNow } from '../../../../src/sync/engine.js';
 import { CorruptRemote, PreconditionFailed } from '../../../../src/sync/provider.js';
 import type { EncryptedVault } from '../../../../src/vault/types.js';
 import { DriveMock } from '../../../mocks/drive.js';
-import { installChromeMock, uninstallChromeMock } from '../../../mocks/chrome.js';
+import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
 
 let drive: DriveMock;
+let mock: ChromeMock;
 let repo: VaultRepository;
 let clock = 1_800_000_000_000;
 
-function provider(): DriveSyncProvider {
-  const auth = new DriveAuth({ clientId: 'test-client', fetch: drive.fetch, now: () => clock });
+function provider(fetch: typeof drive.fetch = drive.fetch): DriveSyncProvider {
+  const auth = new DriveAuth({ clientId: 'test-client', fetch, now: () => clock });
   return new DriveSyncProvider({
     auth,
-    api: new DriveApi({ auth, fetch: drive.fetch, sleep: () => Promise.resolve() }),
+    api: new DriveApi({ auth, fetch, sleep: () => Promise.resolve() }),
     now: () => clock,
   });
 }
@@ -49,7 +61,7 @@ async function snapshot(rev: number): Promise<EncryptedVault> {
 }
 
 beforeAll(async () => {
-  installChromeMock({ grantedPermissions: ['identity'] });
+  mock = installChromeMock({ grantedPermissions: ['identity'] });
   repo = new VaultRepository();
   await repo.create(PASSWORD);
   await repo.apply([
@@ -493,6 +505,90 @@ describe('what Drive is on record as holding', () => {
     expect([...((await provider().getThumb('item-1')) ?? [])]).toEqual([...thumb]);
     expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
   });
+
+  /** A provider whose Drive runs `after` once, as soon as a request to `path` has answered. */
+  function interrupted(path: string, after: () => Promise<void>): DriveSyncProvider {
+    let pending: (() => Promise<void>) | null = after;
+    return provider(async (input, init) => {
+      const response = await drive.fetch(input, init);
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (pending !== null && url.includes(path)) {
+        const run = pending;
+        pending = null;
+        await run();
+      }
+      return response;
+    });
+  }
+
+  it('leaves no record when the connection is forgotten while a note is being made', async () => {
+    // Armed once Drive has accepted the upload: the next look at `vm.drive` is the note's own, and
+    // the disconnect starts the moment that look has answered that a connection is on record.
+    let armed = false;
+    const race: { disconnecting: Promise<void> | null } = { disconnecting: null };
+    const area = mock.storage.local;
+    const { get } = area;
+    area.get = (keys) => {
+      const answer = get(keys);
+      const drive = keys === 'vm.drive' || (Array.isArray(keys) && keys.includes('vm.drive'));
+      if (!armed || race.disconnecting !== null || !drive) return answer;
+      return answer.then((found) => {
+        race.disconnecting = clearDriveRecord();
+        return found;
+      });
+    };
+    try {
+      const subject = interrupted('/upload/', () => {
+        armed = true;
+        return Promise.resolve();
+      });
+      await subject.putThumb('item-1', thumb);
+      expect(race.disconnecting).not.toBeNull();
+      await race.disconnecting;
+    } finally {
+      area.get = get;
+    }
+    expect(mock.storage.local.snapshot()).not.toHaveProperty('vm.drive');
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
+
+    // What a stale entry would have cost: Drive the provider again on a new connection, one that
+    // need not have the file, and a repair short of room — the picture here is the one that stays.
+    const settings = await chrome.storage.local.get(LOCAL_KEYS.settings);
+    try {
+      await chrome.storage.local.set({ [LOCAL_KEYS.settings]: { providerId: 'drive' } });
+      await writeDriveRecord(EMPTY_DRIVE_RECORD);
+      await writeThumb('item-1', thumb);
+      await expect(evictRestorable()).resolves.toBe(0);
+      expect(await readThumb('item-1')).toEqual(thumb);
+    } finally {
+      await chrome.storage.local.remove([LOCAL_KEYS.settings, 'vm.thumbs.item-1']);
+      await chrome.storage.local.set(settings);
+    }
+  });
+
+  it.each([
+    ['an upload', '/upload/', (subject: DriveSyncProvider) => subject.putThumb('item-1', thumb)],
+    [
+      'a download',
+      'alt=media',
+      (subject: DriveSyncProvider) => subject.getThumb('item-1').then(() => undefined),
+    ],
+    ['an icon', '/upload/', (subject: DriveSyncProvider) => subject.putIcon('keyed-host', icon)],
+  ])(
+    'notes nothing for %s that set out before a disconnect, even once Drive is connected again',
+    async (_name, path, request) => {
+      await provider().putThumb('item-1', thumb);
+      await chrome.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+      const subject = interrupted(path, async () => {
+        await clearDriveRecord();
+        // Connected again — to another account, or after the Drive copy was deleted.
+        await writeDriveRecord(EMPTY_DRIVE_RECORD);
+      });
+      await request(subject);
+      expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
+      expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+    },
+  );
 });
 
 describe('connecting and disconnecting', () => {

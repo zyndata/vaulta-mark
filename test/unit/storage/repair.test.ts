@@ -27,6 +27,7 @@ import {
   bucketKey,
   iconKey,
   noteOnDrive,
+  onDriveEpoch,
   parseHeader,
   thumbKey,
 } from '../../../src/storage/local.js';
@@ -715,10 +716,10 @@ describe('a repair short of room (§5.4.2)', () => {
       'vm.drive': { mode: 'identity', folderId: 'folder' },
     });
     for (const entry of entries) {
-      if (entry.held) await noteOnDrive(entry.kind, entry.name, entry.bytes);
+      if (entry.held) await noteOnDrive(entry.kind, entry.name, entry.bytes, onDriveEpoch());
     }
     // Drive's copy of this one is an earlier capture.
-    await noteOnDrive('thumb', 'since', picture(60, 20_000));
+    await noteOnDrive('thumb', 'since', picture(60, 20_000), onDriveEpoch());
     await mock.storage.session.set({ 'vm.session': { probe: true } });
     // In key order, which is the order one `remove` names them in.
     return entries.map(({ key, held }) => ({ key, held })).sort((a, b) => (a.key < b.key ? -1 : 1));
@@ -855,7 +856,7 @@ describe('a repair short of room (§5.4.2)', () => {
       await cache(provider);
       if (!keepRecords) {
         await mock.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
-        await noteOnDrive('thumb', 'since', picture(60, 20_000));
+        await noteOnDrive('thumb', 'since', picture(60, 20_000), onDriveEpoch());
       }
       await fill();
       const full = snapshot();
@@ -872,12 +873,15 @@ describe('a repair short of room (§5.4.2)', () => {
 
   it('tries once more and no more: refused again, it answers as before', async () => {
     await tear(rename, 1);
-    await mock.storage.local.set({ [LOCAL_KEYS.settings]: { providerId: 'drive' } });
+    await mock.storage.local.set({
+      [LOCAL_KEYS.settings]: { providerId: 'drive' },
+      [LOCAL_KEYS.drive]: { mode: 'identity', folderId: 'folder' },
+    });
     // Two small pictures Drive holds: removing them makes far less room than the copy needs.
     for (const name of ['a', 'b']) {
       const bytes = picture(name.charCodeAt(0), 16);
       await mock.storage.local.set({ [thumbKey(name)]: toBase64Url(bytes) });
-      await noteOnDrive('thumb', name, bytes);
+      await noteOnDrive('thumb', name, bytes, onDriveEpoch());
     }
     await fill();
     const torn = snapshot();

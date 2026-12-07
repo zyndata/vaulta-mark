@@ -15,6 +15,7 @@ import {
   listVaultKeys,
   localBytesInUse,
   noteOnDrive,
+  onDriveEpoch,
   parseHeader,
   parseRepairNotice,
   readBase,
@@ -578,10 +579,16 @@ async function digest(bytes: Uint8Array): Promise<string> {
 
 describe('what Drive is on record as holding', () => {
   const sealed = new Uint8Array([2, 9, 8, 7, 6, 5]);
+  const CONNECTION = { mode: 'identity', folderId: 'f' };
+
+  beforeEach(async () => {
+    // Notes are kept only while a connection is on record.
+    await mock.storage.local.set({ [LOCAL_KEYS.drive]: CONNECTION });
+  });
 
   it('notes the digest of the bytes Drive answered with, per item and per icon, apart', async () => {
-    await noteOnDrive('thumb', 'item-1', sealed);
-    await noteOnDrive('icon', 'keyed-name', new Uint8Array([4, 5]));
+    await noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
+    await noteOnDrive('icon', 'keyed-name', new Uint8Array([4, 5]), onDriveEpoch());
     expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toEqual({
       'item-1': await digest(sealed),
     });
@@ -590,14 +597,14 @@ describe('what Drive is on record as holding', () => {
     });
 
     // Drive holds what it last accepted: a second upload for the item replaces the first's digest.
-    await noteOnDrive('thumb', 'item-1', new Uint8Array([1]));
+    await noteOnDrive('thumb', 'item-1', new Uint8Array([1]), onDriveEpoch());
     expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toEqual({
       'item-1': await digest(new Uint8Array([1])),
     });
   });
 
   it('writes nothing when the record already says so', async () => {
-    await noteOnDrive('thumb', 'item-1', sealed);
+    await noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
     const writes: string[][] = [];
     const area = mock.storage.local;
     const { set } = area;
@@ -606,7 +613,7 @@ describe('what Drive is on record as holding', () => {
       return set(items);
     };
     try {
-      await noteOnDrive('thumb', 'item-1', new Uint8Array(sealed));
+      await noteOnDrive('thumb', 'item-1', new Uint8Array(sealed), onDriveEpoch());
     } finally {
       area.set = set;
     }
@@ -618,7 +625,7 @@ describe('what Drive is on record as holding', () => {
     const { set } = area;
     area.set = () => Promise.reject(new Error('Resource::kQuotaBytes quota exceeded'));
     try {
-      await expect(noteOnDrive('thumb', 'item-1', sealed)).resolves.toBeUndefined();
+      await expect(noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch())).resolves.toBeUndefined();
     } finally {
       area.set = set;
     }
@@ -626,9 +633,9 @@ describe('what Drive is on record as holding', () => {
   });
 
   it('forgets one entry, or the whole of both records', async () => {
-    await noteOnDrive('thumb', 'item-1', sealed);
-    await noteOnDrive('thumb', 'item-2', sealed);
-    await noteOnDrive('icon', 'keyed-name', sealed);
+    await noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
+    await noteOnDrive('thumb', 'item-2', sealed, onDriveEpoch());
+    await noteOnDrive('icon', 'keyed-name', sealed, onDriveEpoch());
     await forgetOnDrive('thumb', 'item-1');
     expect(Object.keys(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive] as object)).toEqual([
       'item-2',
@@ -639,10 +646,110 @@ describe('what Drive is on record as holding', () => {
   });
 
   it('is a vm. key, so a destroy takes it with everything else', async () => {
-    await noteOnDrive('thumb', 'item-1', sealed);
-    await noteOnDrive('icon', 'keyed-name', sealed);
+    await noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
+    await noteOnDrive('icon', 'keyed-name', sealed, onDriveEpoch());
     await clearVault();
     expect(await listVaultKeys()).toEqual([]);
+  });
+
+  it('notes nothing while no connection is on record', async () => {
+    await mock.storage.local.remove(LOCAL_KEYS.drive);
+    await noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
+    await noteOnDrive('icon', 'keyed-name', sealed, onDriveEpoch());
+    expect(mock.storage.local.snapshot()).toEqual({});
+  });
+
+  it.each([
+    ['the records were cleared', () => clearOnDrive()],
+    ['the connection was forgotten with them', () => clearOnDrive([LOCAL_KEYS.drive])],
+    ['the vault was erased', () => clearVault()],
+  ])(
+    'notes nothing for a request that set out before %s, even with a connection on record again',
+    async (_name, forget) => {
+      const since = onDriveEpoch();
+      await forget();
+      await mock.storage.local.set({ [LOCAL_KEYS.drive]: CONNECTION });
+      await noteOnDrive('thumb', 'item-1', sealed, since);
+      await noteOnDrive('icon', 'keyed-name', sealed, since);
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toBeUndefined();
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.iconsOnDrive]).toBeUndefined();
+
+      // A request that sets out now is on the connection now on record.
+      await noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toEqual({
+        'item-1': await digest(sealed),
+      });
+    },
+  );
+
+  /**
+   * `storage.local` answering a turn of the event loop late, as Chrome's does, so that two reads
+   * and writes of one record can interleave. `reading` settles when the next read starts.
+   */
+  function slowly(): { reading: Promise<void>; restore: () => void } {
+    const area = mock.storage.local;
+    const { get, set } = area;
+    let started: () => void = () => undefined;
+    const reading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const later = <T>(value: Promise<T>): Promise<T> =>
+      value.then(
+        (answer) =>
+          new Promise<T>((resolve) => {
+            setTimeout(() => {
+              resolve(answer);
+            }, 0);
+          }),
+      );
+    area.get = (keys) => {
+      started();
+      return later(get(keys));
+    };
+    area.set = (items) => later(set(items));
+    return {
+      reading,
+      restore: () => {
+        area.get = get;
+        area.set = set;
+      },
+    };
+  }
+
+  it('takes notes and forgets one at a time: none undoes another', async () => {
+    await noteOnDrive('thumb', 'gone', sealed, onDriveEpoch());
+    const since = onDriveEpoch();
+    const slow = slowly();
+    try {
+      await Promise.all([
+        noteOnDrive('thumb', 'item-1', sealed, since),
+        noteOnDrive('thumb', 'item-2', sealed, since),
+        forgetOnDrive('thumb', 'gone'),
+        noteOnDrive('icon', 'keyed-name', sealed, since),
+        noteOnDrive('thumb', 'item-3', sealed, since),
+      ]);
+    } finally {
+      slow.restore();
+    }
+    expect(
+      Object.keys(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive] as object).sort(),
+    ).toEqual(['item-1', 'item-2', 'item-3']);
+    expect(Object.keys(mock.storage.local.snapshot()[LOCAL_KEYS.iconsOnDrive] as object)).toEqual([
+      'keyed-name',
+    ]);
+  });
+
+  it('lets no note land behind a disconnect that started while it was being made', async () => {
+    const slow = slowly();
+    try {
+      const note = noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
+      // The note has read `vm.drive` and found a connection; the disconnect starts now.
+      await slow.reading;
+      await Promise.all([note, clearOnDrive([LOCAL_KEYS.drive])]);
+    } finally {
+      slow.restore();
+    }
+    expect(mock.storage.local.snapshot()).toEqual({});
   });
 });
 
@@ -702,11 +809,11 @@ describe('making room for a repair (§5.4.2)', () => {
       'vm.drive': { mode: 'identity', folderId: 'f' },
       'other.extension.key': 'not ours',
     });
-    await noteOnDrive('thumb', 'pushed', pushed);
+    await noteOnDrive('thumb', 'pushed', pushed, onDriveEpoch());
     // Drive last accepted other bytes for this one: what is cached here was captured since.
-    await noteOnDrive('thumb', 'recaptured', pending);
-    await noteOnDrive('thumb', 'garbled', pushed);
-    await noteOnDrive('icon', 'held', icon);
+    await noteOnDrive('thumb', 'recaptured', pending, onDriveEpoch());
+    await noteOnDrive('thumb', 'garbled', pushed, onDriveEpoch());
+    await noteOnDrive('icon', 'held', icon, onDriveEpoch());
     await mock.storage.session.set({ 'vm.session': { open: true } });
   }
 

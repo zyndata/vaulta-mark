@@ -70,6 +70,11 @@ export const LOCAL_KEYS = {
   setAside: 'vm.setAside',
   /** A repair at unlock the person has not been told about yet (§5.4.2). No content. */
   repairNotice: 'vm.repairNotice',
+  /**
+   * The Drive connection (§13.2), read and written by `sync/drive/record.ts`. Named here because the
+   * records of what Drive holds are kept only while it is on record.
+   */
+  drive: 'vm.drive',
 } as const;
 
 export function bucketKey(index: number): string {
@@ -700,8 +705,42 @@ const ON_DRIVE: Readonly<Record<CachedKind, string>> = {
 };
 
 /**
+ * Every change to the two records, and every removal of the connection they describe, one at a
+ * time (§13.3). A note reads `vm.drive` and the record and then writes the record; a disconnect
+ * landing between the read and the write would otherwise be undone by it, leaving an entry about a
+ * connection that is gone.
+ */
+let onDriveTurns: Promise<void> = Promise.resolve();
+
+/**
+ * Moved on by every removal of the connection or of both records. A note carries the value it had
+ * when its request set out, and finding it moved means that request belongs to a connection this
+ * profile has let go of since — even when another one has been made in the meantime.
+ */
+let onDriveEpochValue = 0;
+
+function onDriveTurn<T>(run: () => Promise<T>): Promise<T> {
+  const turn = onDriveTurns.then(run);
+  onDriveTurns = turn.then(
+    () => undefined,
+    () => undefined,
+  );
+  return turn;
+}
+
+/** Taken by a heavy-tier request as it sets out, and handed to {@link noteOnDrive} when it lands. */
+export function onDriveEpoch(): number {
+  return onDriveEpochValue;
+}
+
+/**
  * Note that Drive holds `sealed` for one picture or icon: it accepted their upload, or served their
- * download (ARCHITECTURE §5.1, §13.3). The Drive provider is the one caller.
+ * download (ARCHITECTURE §5.1, §13.3). The Drive provider is the one caller, and `since` is what
+ * {@link onDriveEpoch} said when its request set out.
+ *
+ * Written only when the connection that request was made on is the one still on record: `vm.drive`
+ * is there, and nothing has forgotten it or the records since. A request in flight across a
+ * disconnect may have reached a folder that was then deleted, or an account no longer connected.
  *
  * A digest of the bytes rather than a flag, because what a repair short of room has to know is
  * whether *the bytes stored here* are the ones Drive has — and a picture re-captured since its last
@@ -714,14 +753,20 @@ export async function noteOnDrive(
   kind: CachedKind,
   name: string,
   sealed: Uint8Array,
+  since: number,
 ): Promise<void> {
   try {
     const key = ON_DRIVE[kind];
     const digest = await digestOf(new Uint8Array(sealed));
-    const held = readHeld((await area().get(key))[key]);
-    if (held.get(name) === digest) return;
-    held.set(name, digest);
-    await area().set({ [key]: Object.fromEntries(held) });
+    await onDriveTurn(async () => {
+      if (onDriveEpochValue !== since) return;
+      const stored = await area().get([LOCAL_KEYS.drive, key]);
+      if (stored[LOCAL_KEYS.drive] === undefined) return;
+      const held = readHeld(stored[key]);
+      if (held.get(name) === digest) return;
+      held.set(name, digest);
+      await area().set({ [key]: Object.fromEntries(held) });
+    });
   } catch {
     /* see above */
   }
@@ -733,14 +778,23 @@ export async function noteOnDrive(
  */
 export async function forgetOnDrive(kind: CachedKind, name: string): Promise<void> {
   const key = ON_DRIVE[kind];
-  const held = readHeld((await area().get(key))[key]);
-  if (!held.delete(name)) return;
-  await area().set({ [key]: Object.fromEntries(held) });
+  await onDriveTurn(async () => {
+    const held = readHeld((await area().get(key))[key]);
+    if (!held.delete(name)) return;
+    await area().set({ [key]: Object.fromEntries(held) });
+  });
 }
 
-/** Forget both records: the Drive copy is being deleted, or the connection forgotten. */
-export async function clearOnDrive(): Promise<void> {
-  await area().remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+/**
+ * Forget both records — the Drive copy is being deleted, or the connection forgotten — and `also`
+ * with them, in the same call: `vm.drive`, when it is the connection that goes. No note in flight
+ * lands after this, whatever it was a note of.
+ */
+export async function clearOnDrive(also: readonly string[] = []): Promise<void> {
+  await onDriveTurn(async () => {
+    onDriveEpochValue += 1;
+    await area().remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive, ...also]);
+  });
 }
 
 function readHeld(raw: unknown): Map<string, string> {
@@ -969,11 +1023,17 @@ export async function listVaultKeys(): Promise<string[]> {
  * `keepClock` leaves `vm.clockSeen`, for an adoption over this vault (§6.3, §6.5.1): the note is a
  * reading of this computer's clock, not of the vault going, and erased with it, a clock set back
  * when the synced vault was taken started the next wait at the backdated time.
+ *
+ * It forgets the Drive connection with everything else, so it takes its turn with the notes of what
+ * Drive holds: one in flight lands before it, and is erased with the rest, or not at all.
  */
 export async function clearVault(options: { readonly keepClock?: boolean } = {}): Promise<void> {
   const kept = options.keepClock === true ? LOCAL_KEYS.clockSeen : null;
-  const keys = (await listVaultKeys()).filter((key) => key !== kept);
-  if (keys.length > 0) await area().remove(keys);
+  await onDriveTurn(async () => {
+    onDriveEpochValue += 1;
+    const keys = (await listVaultKeys()).filter((key) => key !== kept);
+    if (keys.length > 0) await area().remove(keys);
+  });
 }
 
 /** Bytes `storage.local` is charging us for. */

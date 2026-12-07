@@ -42,10 +42,10 @@ import {
   clearPushStarted,
   forgetOnDrive,
   noteOnDrive,
+  onDriveEpoch,
   writePushStarted,
-  type CachedKind,
 } from '../../storage/local.js';
-import { DRIVE_KEY, patchDriveRecord, readDriveRecord } from './record.js';
+import { patchDriveRecord, readDriveRecord } from './record.js';
 
 /** §13.3. Ordinary, user-visible names — the file is meant to be findable and copyable. */
 export const DRIVE_FOLDER_NAME = 'VaultaMark';
@@ -208,18 +208,21 @@ export class DriveSyncProvider implements SyncProvider {
    * is noted locally as the digest of those bytes (`vm.thumbsOnDrive`, `vm.iconsOnDrive`, §13.3),
    * and an entry is forgotten before its file is deleted. That record is the only thing that lets a
    * repair short of room tell a cached copy Drive can give back from one only this computer has
-   * (§5.4.2).
+   * (§5.4.2). Each request takes `onDriveEpoch()` before its first round trip, so that a disconnect
+   * landing while it is out — a reconnection after it included — leaves no note behind it.
    */
 
   async getThumb(itemId: string): Promise<Uint8Array | null> {
+    const since = onDriveEpoch();
     const file = await this.#thumbFile(itemId);
     if (file === null) return null;
     const bytes = await this.#api.download(file.id);
-    if (bytes !== null) await noteHeld('thumb', itemId, bytes);
+    if (bytes !== null) await noteOnDrive('thumb', itemId, bytes, since);
     return bytes;
   }
 
   async putThumb(itemId: string, blob: Uint8Array): Promise<void> {
+    const since = onDriveEpoch();
     const existing = await this.#thumbFile(itemId);
     const media = new Uint8Array(blob);
     const appProperties = { vmItem: itemId };
@@ -234,7 +237,7 @@ export class DriveSyncProvider implements SyncProvider {
     } else {
       await this.#api.upload(existing.id, { appProperties, media });
     }
-    await noteHeld('thumb', itemId, media);
+    await noteOnDrive('thumb', itemId, media, since);
   }
 
   async deleteThumb(itemId: string): Promise<void> {
@@ -244,10 +247,11 @@ export class DriveSyncProvider implements SyncProvider {
   }
 
   async getIcon(name: string): Promise<Uint8Array | null> {
+    const since = onDriveEpoch();
     const file = await this.#iconFile(name);
     if (file === null) return null;
     const bytes = await this.#api.download(file.id);
-    if (bytes !== null) await noteHeld('icon', name, bytes);
+    if (bytes !== null) await noteOnDrive('icon', name, bytes, since);
     return bytes;
   }
 
@@ -259,6 +263,7 @@ export class DriveSyncProvider implements SyncProvider {
    * the file name is careful not to say.
    */
   async putIcon(name: string, blob: Uint8Array): Promise<void> {
+    const since = onDriveEpoch();
     const existing = await this.#iconFile(name);
     const media = new Uint8Array(blob);
     const appProperties = { vmIcon: name };
@@ -273,7 +278,7 @@ export class DriveSyncProvider implements SyncProvider {
     } else {
       await this.#api.upload(existing.id, { appProperties, media });
     }
-    await noteHeld('icon', name, media);
+    await noteOnDrive('icon', name, media, since);
   }
 
   async deleteIcon(name: string): Promise<void> {
@@ -449,22 +454,6 @@ export function stampOf(file: DriveFile, modifiedAt: number): RemoteStamp {
     modifiedAt: file.modifiedTime === undefined ? modifiedAt : Date.parse(file.modifiedTime),
     ...(file.version === undefined ? {} : { version: file.version }),
   };
-}
-
-/**
- * Note bytes Drive just accepted or served, while a connection is on record (§13.3).
- *
- * No `vm.drive` means the connection was forgotten while this request was in flight — by a
- * disconnect that may have deleted the folder — and a note landing after that would outlive the
- * files it names. Never throws: the request it follows has already succeeded.
- */
-async function noteHeld(kind: CachedKind, name: string, bytes: Uint8Array): Promise<void> {
-  try {
-    if ((await chrome.storage.local.get(DRIVE_KEY))[DRIVE_KEY] === undefined) return;
-  } catch {
-    return;
-  }
-  await noteOnDrive(kind, name, bytes);
 }
 
 function sameStamp(a: RemoteStamp | null, b: RemoteStamp | null): boolean {
