@@ -32,6 +32,12 @@ below.
 
 ### Security
 
+- **The panic shortcut closes VaultaMark's pages, as it always said it would.**
+  <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> locked the vault at once, but a manager or setup
+  tab stayed open on screen, showing that the vault had just been locked. Now every VaultaMark tab
+  closes, after the vault has locked. A window that held nothing else gets a new tab instead of
+  closing, so the shortcut never closes Chrome. Locking any other way leaves the tab where it was,
+  showing that the vault is locked.
 - **A lock closes any dialog that was open.** Locking after the idle timeout, with the panic
   shortcut, with *Lock now* or on switching away left an open dialog on screen over the locked page:
   a bookmark's QR code that anyone could scan, the list of your folders, or a confirmation naming a

@@ -332,13 +332,21 @@ export interface ChromeMock {
    */
   triggerIdleState(state: 'active' | 'idle' | 'locked'): void;
   /** Tabs created via `chrome.tabs.create`, in order. */
-  readonly createdTabs: { url?: string; windowId?: number }[];
-  /** The tabs `chrome.tabs.query` answers with. Replace the contents to change the active tab. */
+  readonly createdTabs: { url?: string; windowId?: number; active?: boolean }[];
+  /**
+   * The tabs `chrome.tabs.query` answers with. Replace the contents to change the active tab.
+   *
+   * A tab whose `url` is at this extension's origin is one of our pages, and is what
+   * `chrome.runtime.getContexts` reports as a `TAB` context — which Chrome does without any
+   * permission, as it is the extension's own document.
+   */
   readonly openTabs: {
     id: number;
     url?: string;
     title?: string;
     active?: boolean;
+    /** The window the tab is in. Absent is window 1, so a test about one window need not say so. */
+    windowId?: number;
     /** What Chrome resolved as this page's icon. Sensitive: present only under `activeTab` (§10.1). */
     favIconUrl?: string;
   }[];
@@ -629,13 +637,14 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
   ]);
 
   const createdWindows: MockWindowCreate[] = [];
-  const createdTabs: { url?: string; windowId?: number }[] = [];
+  const createdTabs: { url?: string; windowId?: number; active?: boolean }[] = [];
   const removedTabs: number[] = [];
   const openTabs: {
     id: number;
     url?: string;
     title?: string;
     active?: boolean;
+    windowId?: number;
     favIconUrl?: string;
   }[] = [];
   const injections: MockInjection[] = [];
@@ -703,6 +712,25 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
       getURL: (path: string) => `chrome-extension://${EXTENSION_ID}/${path.replace(/^\//, '')}`,
       sendMessage,
       connect,
+      // Our pages in tabs, as `TAB` contexts at frame 0. Nothing else is modelled: the popup closes
+      // itself and is never a tab, and the worker is not asked about.
+      getContexts: (filter: { contextTypes?: string[] }) =>
+        Promise.resolve(
+          filter.contextTypes !== undefined && !filter.contextTypes.includes('TAB')
+            ? []
+            : openTabs
+                .filter((tab) => tab.url?.startsWith(`chrome-extension://${EXTENSION_ID}/`) === true)
+                .map((tab) => ({
+                  contextId: `tab-${String(tab.id)}`,
+                  contextType: 'TAB',
+                  documentUrl: tab.url,
+                  documentOrigin: `chrome-extension://${EXTENSION_ID}`,
+                  frameId: 0,
+                  incognito: false,
+                  tabId: tab.id,
+                  windowId: tab.windowId ?? 1,
+                })),
+        ),
       onMessage,
       onConnect,
       onInstalled,
@@ -796,15 +824,19 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
       onFocusChanged,
     },
     tabs: {
-      create: (options_: { url?: string; windowId?: number }) => {
+      create: (options_: { url?: string; windowId?: number; active?: boolean }) => {
         createdTabs.push(options_);
         return Promise.resolve({ id: createdTabs.length, url: options_.url });
       },
       // `activeTab` is what makes `url` and `title` readable here without a host permission, so a
       // tab whose grant is missing is modelled as one with no `url` — which is what Chrome does.
-      query: (query: { active?: boolean }) =>
+      query: (query: { active?: boolean; windowId?: number }) =>
         Promise.resolve(
-          openTabs.filter((tab) => query.active !== true || tab.active === true),
+          openTabs.filter(
+            (tab) =>
+              (query.active !== true || tab.active === true) &&
+              (query.windowId === undefined || (tab.windowId ?? 1) === query.windowId),
+          ),
         ),
       // By id, whatever has focus — which is what lets a capture go back to the tab an add read.
       // Rejects for a tab that is gone, as Chrome does.

@@ -41,12 +41,67 @@ export async function openManager(): Promise<void> {
   await chrome.tabs.create({ url: chrome.runtime.getURL('manager.html') });
 }
 
+/** The close in progress, which a second press joins (ARCHITECTURE §7.4, point 5). */
+let closing: Promise<void> | null = null;
+
+/**
+ * The panic lock's second half: close every page of ours that is in a tab (ARCHITECTURE §7.4).
+ *
+ * Called by whoever panic-locked, once the lock has returned — the key and the broadcast never wait
+ * on a tab. `getContexts` lists this extension's own documents without a permission; the popup is
+ * not among the tabs and closes itself on the broadcast. Never throws: by now the lock has
+ * happened, and a tab that will not close is still showing the locked screen.
+ */
+export function closeExtensionTabs(): Promise<void> {
+  closing ??= closeAll().finally(() => {
+    closing = null;
+  });
+  return closing;
+}
+
+async function closeAll(): Promise<void> {
+  let contexts: chrome.runtime.ExtensionContext[];
+  try {
+    contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
+  } catch {
+    return;
+  }
+  const byWindow = new Map<number, number[]>();
+  for (const { tabId, windowId, frameId } of contexts) {
+    // A frame of ours inside somebody else's tab is not ours to close.
+    if (frameId !== 0 || tabId < 0) continue;
+    const tabs = byWindow.get(windowId) ?? [];
+    if (!tabs.includes(tabId)) tabs.push(tabId);
+    byWindow.set(windowId, tabs);
+  }
+  await Promise.allSettled([...byWindow].map(([windowId, ours]) => closeIn(windowId, ours)));
+}
+
+/**
+ * One window's share. Its last tab is replaced rather than closed: removing the only tab of the
+ * only window quits the browser (measured, §7.4), so a window left with nothing of anyone else's
+ * gets Chrome's New Tab page first. If that cannot be made, one of ours stays, already locked.
+ */
+async function closeIn(windowId: number, ours: readonly number[]): Promise<void> {
+  let spared = 0;
+  try {
+    const all = await chrome.tabs.query({ windowId });
+    if (all.every((tab) => tab.id !== undefined && ours.includes(tab.id))) {
+      await chrome.tabs.create({ windowId, active: true });
+    }
+  } catch {
+    spared = 1;
+  }
+  await Promise.allSettled(ours.slice(spared).map((tabId) => chrome.tabs.remove(tabId)));
+}
+
 export async function handleCommand(name: string, deps: CommandDeps): Promise<void> {
   switch (name) {
     case 'panic-lock':
       // Panic-lock does not flush: someone reaching for this shortcut wants the key gone, and
       // waiting on a storage write to save a half-typed note defeats the point. The open UIs blank
-      // themselves on the `SESSION_LOCKED` broadcast that `lock()` sends.
+      // themselves on the `SESSION_LOCKED` broadcast that `lock()` sends, and the `lock` wired in
+      // here then closes them (`closeExtensionTabs`, §7.4).
       await deps.lock('panic');
       return;
     case 'open-manager':

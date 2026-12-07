@@ -41,7 +41,7 @@ import { NoActiveTabError } from './add.js';
 import { scheduleToolbarAppearance } from './appearance.js';
 import { armHousekeeping, registerLifecycleListeners } from './autolock.js';
 import { clearBadge, flashBadge, type BadgeKind } from './badge.js';
-import { registerCommandListener } from './commands.js';
+import { closeExtensionTabs, registerCommandListener } from './commands.js';
 import { installContextMenus, registerContextMenuListener } from './contextmenu.js';
 import * as diagnostics from './diagnostics.js';
 import * as history from './history.js';
@@ -144,9 +144,7 @@ export async function handleRequest(request: Request): Promise<Response> {
         return repaired === null ? { type: 'OK' } : { type: 'REPAIRED', missing: repaired.missing };
       }
       case 'LOCK':
-        await session.lock(
-          request.panic === true ? { reason: 'panic', flush: false } : { reason: 'manual' },
-        );
+        await (request.panic === true ? panicLock() : session.lock({ reason: 'manual' }));
         return { type: 'OK' };
       case 'TOUCH':
         return { type: 'TOUCHED', unlockedUntil: await session.touch() };
@@ -438,8 +436,24 @@ async function addFromGesture(
   await flashBadge(kind);
 }
 
+/**
+ * The panic lock, from the shortcut or from `LOCK { panic: true }` (ARCHITECTURE §7.4).
+ *
+ * The key first and untouched by anything below — `lock()` clears the session and tells every page
+ * before it returns — and only then every tab of ours. `finally`, because a lock that failed is
+ * the one whose pages most need to go; `closeExtensionTabs` never throws, so the lock's own error
+ * is what reaches the caller.
+ */
+async function panicLock(): Promise<void> {
+  try {
+    await session.lock({ reason: 'panic', flush: false });
+  } finally {
+    await closeExtensionTabs();
+  }
+}
+
 registerCommandListener({
-  lock: (reason) => session.lock({ reason, flush: reason !== 'panic' }),
+  lock: (reason) => (reason === 'panic' ? panicLock() : session.lock({ reason })),
   touch: () => session.touch(),
   addActiveTab: () => addFromGesture(() => items.addActiveTab()),
   quickClose: () => quickCloseFromGesture(),

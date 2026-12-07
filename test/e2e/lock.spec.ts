@@ -43,6 +43,20 @@ async function openPage(path: string): Promise<Page> {
   return page;
 }
 
+/**
+ * Panic-lock from `driver`, and wait for it and every other page named to close (ARCHITECTURE §7.4).
+ *
+ * The asker is itself one of the tabs a panic lock closes, so its answer never arrives: the message
+ * is sent rather than awaited, and the closes are what is waited for.
+ */
+async function panicFrom(driver: Page, ...closing: Page[]): Promise<void> {
+  const closed = Promise.all([driver, ...closing].map((page) => page.waitForEvent('close')));
+  void driver
+    .evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK', panic: true }))
+    .catch(() => undefined);
+  await closed;
+}
+
 /** Sent from a page: Chrome does not deliver a worker's own `sendMessage` to its own listener. */
 async function unlockFrom(page: Page): Promise<void> {
   const answer = await page.evaluate(
@@ -138,15 +152,14 @@ test('creates, unlocks, auto-locks and panic-locks a vault', async () => {
 
   // The shortcut itself is an OS-level keystroke Chrome routes to `commands.onCommand`, which
   // headless Chromium gives no way to send; that dispatch is unit-tested. What is asserted here is
-  // the effect. It is sent from the manager page for two reasons: Chrome does not deliver a service
-  // worker's own `sendMessage` back to its own listener, and every *popup* closes itself on the
-  // panic broadcast — which is the second half of what panic-lock promises, and is asserted below.
+  // the effect. It is sent from the manager page because Chrome does not deliver a service worker's
+  // own `sendMessage` back to its own listener — and that page closes with the rest: every page of
+  // ours, the popups included, is gone after a panic lock, which is the second half of what it
+  // promises (§7.4).
   const driver = await context.newPage();
   await driver.goto(`chrome-extension://${extensionId}/manager.html`);
 
-  const popupsClosed = Promise.all([page.waitForEvent('close'), reopened.waitForEvent('close')]);
-  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK', panic: true }));
-  await popupsClosed;
+  await panicFrom(driver, page, reopened);
 
   expect(await worker.evaluate(() => chrome.storage.session.get(null))).toEqual({});
   const afterPanic = await openPopup();
@@ -195,21 +208,14 @@ test('a lock takes down an open dialog, in the manager and in the popup', async 
   await expect(popup.getByText(title)).toHaveCount(0);
   await popup.close();
 
-  // And the panic shortcut's. The popup closes itself on that one; the manager is a tab and does not,
-  // so it is the window where a dialog left behind would still be readable.
+  // And the panic shortcut's, which takes the dialog down with the tab it is in (§7.4).
   await unlockFrom(driver);
   await manager.reload();
   await manager.locator('.vm-row').filter({ hasText: title }).click();
   await manager.getByRole('button', { name: 'Show QR code' }).click();
   await expect(manager.getByRole('dialog')).toContainText(title);
 
-  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK', panic: true }));
-
-  await expect(manager.getByText('The vault is locked.')).toBeVisible();
-  await expect(manager.getByRole('dialog')).toHaveCount(0);
-  await expect(manager.locator('canvas')).toHaveCount(0);
-  await manager.close();
-  await driver.close();
+  await panicFrom(driver, manager);
 });
 
 /**
@@ -224,7 +230,7 @@ test('a lock takes down an open dialog, in the manager and in the popup', async 
  * the popup's request is answered with the worker's reply for a first save on Chrome sync.
  */
 test('a lock under the preview-picture offer leaves it still to be made', async () => {
-  const driver = await openPage('manager.html');
+  let driver = await openPage('manager.html');
   await unlockFrom(driver);
   const offered = async (): Promise<unknown> =>
     await driver.evaluate(async () => {
@@ -274,12 +280,12 @@ test('a lock under the preview-picture offer leaves it still to be made', async 
   expect(await offered()).toEqual({ offered: false, local: false });
   await popup.close();
 
-  // The panic shortcut's. The popup closes itself, and nothing may go out on its way.
+  // The panic shortcut's. The popup closes, and nothing may go out on its way. So does the page
+  // that asked, so the question is put from a new one.
   await unlockFrom(driver);
   const panicked = await offerInPopup();
-  const closed = panicked.waitForEvent('close');
-  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK', panic: true }));
-  await closed;
+  await panicFrom(driver, panicked);
+  driver = await openPage('manager.html');
   expect(await offered()).toEqual({ offered: false, local: false });
 
   // And a Cancel is still an answer: the offer is made, declined, and does not come back.
@@ -291,6 +297,47 @@ test('a lock under the preview-picture offer leaves it still to be made', async 
   await dismissed.close();
   await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK' }));
   await driver.close();
+});
+
+/**
+ * The panic lock closes every page of ours, and never the browser's last window (ARCHITECTURE §7.4).
+ *
+ * Removing the only tab of a window closes the window, and of the only window quits a headed
+ * browser — measured before this was built. So a window holding nothing but the manager is given a
+ * new tab first. Headless Chromium does not quit on its last window, so what is asserted is the
+ * window, which is the same in both.
+ */
+test('a panic lock closes the manager and onboarding, and keeps a window that held only ours', async () => {
+  const worker = await serviceWorker();
+  const driver = await openPage('manager.html');
+  await unlockFrom(driver);
+  const onboarding = await openPage('manager.html?onboarding=1');
+  await expect(onboarding.getByRole('button', { name: 'Next' })).toBeVisible();
+
+  const opening = context.waitForEvent('page');
+  const windowId = await worker.evaluate(
+    async (url) => (await chrome.windows.create({ url }))?.id ?? -1,
+    `chrome-extension://${extensionId}/manager.html`,
+  );
+  const alone = await opening;
+  await alone.waitForLoadState();
+  expect(
+    await worker.evaluate(async (id) => (await chrome.tabs.query({ windowId: id })).length, windowId),
+  ).toBe(1);
+
+  await panicFrom(driver, onboarding, alone);
+
+  expect(await worker.evaluate(() => chrome.storage.session.get(null))).toEqual({});
+  // Nothing of ours is left in a tab, anywhere.
+  expect(
+    await worker.evaluate(
+      async () => (await chrome.runtime.getContexts({ contextTypes: ['TAB'] })).length,
+    ),
+  ).toBe(0);
+  // And the window that held only the manager is still there, with one tab: Chrome's own.
+  expect(
+    await worker.evaluate(async (id) => (await chrome.tabs.query({ windowId: id })).length, windowId),
+  ).toBe(1);
 });
 
 /**
@@ -371,30 +418,28 @@ test('a destroy is refused before it starts on a locked vault, and finished once
   await expect
     .poll(() => worker.evaluate(() => (globalThis as { __vmHeld?: boolean }).__vmHeld === true))
     .toBe(true);
-  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK', panic: true }));
+  // The panic lock closes the manager the destroy was pressed in (§7.4), and the sentence with it.
+  // What is asserted is that the erase it landed in still finishes.
+  await panicFrom(driver, started.manager);
   await worker.evaluate(() => {
     (globalThis as { __vmRelease?: boolean }).__vmRelease = true;
   });
 
-  await expect(started.manager.getByText('There is no vault on this device yet.')).toBeVisible();
-  await expect(
-    started.manager.getByText('The vault has been erased, here and from sync.'),
-  ).toBeVisible();
-  expect(await syncedKeys()).toEqual([]);
-  expect(
-    await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'GET_STATE' })),
-  ).toMatchObject({ exists: false, adoptable: false });
-  await started.manager.close();
+  await expect.poll(syncedKeys).toEqual([]);
+  const after = await openPage('manager.html');
+  await expect
+    .poll(() => after.evaluate(() => chrome.runtime.sendMessage({ type: 'GET_STATE' })))
+    .toMatchObject({ exists: false, adoptable: false });
 
   // A vault for the test after this one, locked the way it expects to find it.
   expect(
-    await driver.evaluate(
+    await after.evaluate(
       (password) => chrome.runtime.sendMessage({ type: 'CREATE_VAULT', password }),
       PASSWORD,
     ),
   ).toEqual({ type: 'OK' });
-  await driver.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK' }));
-  await driver.close();
+  await after.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK' }));
+  await after.close();
 });
 
 /**

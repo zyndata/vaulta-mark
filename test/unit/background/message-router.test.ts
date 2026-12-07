@@ -131,6 +131,92 @@ describe('message router', () => {
     expect(seen).toContainEqual({ type: 'SESSION_LOCKED', reason: 'panic' });
   }, 30_000);
 
+  /**
+   * ARCHITECTURE §7.4: a panic lock closes every page of ours that is in a tab — after the key is
+   * gone and the pages have been told, never before — and an ordinary lock closes nothing.
+   */
+  describe('the panic lock closes our tabs', () => {
+    function openOurs(): void {
+      const ours = `chrome-extension://${mock.chrome.runtime.id}`;
+      mock.openTabs.push(
+        { id: 1, url: 'https://a.invalid/', windowId: 1 },
+        { id: 2, url: `${ours}/manager.html`, windowId: 1 },
+        { id: 3, url: `${ours}/manager.html?onboarding=1`, windowId: 2 },
+      );
+    }
+
+    it('on LOCK { panic: true }, once the session is empty and SESSION_LOCKED is out', async () => {
+      await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+      openOurs();
+      const seen = mock.observeMessages();
+      const atRemoval: unknown[] = [];
+      // Writable, as the one overload the worker calls; the mock is rebuilt for the next test.
+      const tabs = mock.chrome.tabs as unknown as { remove: (tabId: number) => Promise<void> };
+      const remove = tabs.remove.bind(tabs);
+      tabs.remove = (tabId) => {
+        atRemoval.push({
+          session: mock.storage.session.snapshot(),
+          told: seen.some(
+            (message) => (message as { type?: unknown }).type === 'SESSION_LOCKED',
+          ),
+        });
+        return remove(tabId);
+      };
+
+      await expect(mock.sendMessage({ type: 'LOCK', panic: true })).resolves.toEqual({
+        type: 'OK',
+      });
+      expect([...mock.removedTabs].sort()).toEqual([2, 3]);
+      // Window 2 held only the onboarding tab: it gets a new tab rather than closing.
+      expect(mock.createdTabs).toEqual([{ windowId: 2, active: true }]);
+      expect(atRemoval).toEqual([
+        { session: {}, told: true },
+        { session: {}, told: true },
+      ]);
+    }, 30_000);
+
+    it('on the panic shortcut', async () => {
+      await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+      openOurs();
+      mock.triggerCommand('panic-lock');
+      await vi.waitFor(() => {
+        expect([...mock.removedTabs].sort()).toEqual([2, 3]);
+      });
+      expect(mock.storage.session.snapshot()).toEqual({});
+    }, 30_000);
+
+    it('even when the lock itself fails', async () => {
+      await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+      openOurs();
+      vi.spyOn(mock.chrome.alarms, 'clear').mockRejectedValue(new Error('alarms unavailable'));
+      const answer = (await mock.sendMessage({ type: 'LOCK', panic: true })) as { type: string };
+      expect(answer.type).toBe('ERROR');
+      expect([...mock.removedTabs].sort()).toEqual([2, 3]);
+    }, 30_000);
+
+    it('not on an ordinary lock — the tab stays, repainted as locked', async () => {
+      await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+      openOurs();
+      await expect(mock.sendMessage({ type: 'LOCK' })).resolves.toEqual({ type: 'OK' });
+      expect(mock.storage.session.snapshot()).toEqual({});
+      expect(mock.removedTabs).toEqual([]);
+      expect(mock.createdTabs).toEqual([]);
+    }, 30_000);
+
+    it('not on the idle deadline', async () => {
+      await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+      openOurs();
+      const stored = (await mock.storage.session.get('vm.session'))['vm.session'] as Record<
+        string,
+        unknown
+      >;
+      await mock.storage.session.set({ 'vm.session': { ...stored, unlockedUntil: Date.now() - 1 } });
+      const state = (await mock.sendMessage({ type: 'GET_STATE' })) as { locked: boolean };
+      expect(state.locked).toBe(true);
+      expect(mock.removedTabs).toEqual([]);
+    }, 30_000);
+  });
+
   it('reads and writes settings', async () => {
     await expect(mock.sendMessage({ type: 'GET_SETTINGS' })).resolves.toEqual({
       type: 'SETTINGS',
