@@ -1190,12 +1190,14 @@ Drive that counted one upload as more than one change, or a push that created th
 `version` to count from, is a record that matches nothing — which is waiting, and loses nothing.
 
 The record is local bookkeeping only. Nothing about it reaches the sync area, so a computer on an
-older version reads everything this one writes — but it keeps no record, and it finishes its own torn
-remote only when its next sync happens to write that bucket again. 1.2.3 does when its interrupted
-push went over its base: its next sync finds the remote where it left it, and pushes the bucket it
-changed. When that push followed a merge, its next sync reads the torn remote back and reports
-`VaultMismatch`. Updated, it has no record of that push, and the remote is waited for by every
-computer — the race below, and mended the same way.
+older version reads everything this one writes — but it keeps no record. On Chrome sync 1.2.3
+finishes its own torn remote only when its next sync happens to write that bucket again, which it
+does when the interrupted push went over its base: its next sync finds the remote where it left it,
+and pushes the bucket it changed. When that push followed a merge, its next sync reads the torn
+remote back and reports `VaultMismatch`. (On Drive it pushed its own copy over any file it could not
+read, whoever's it was.) Updated, it has no record of that push, and every computer waits on that
+remote and writes nothing over it. On Chrome sync it mends like the race below; a Drive file left so
+is, like one a tool mangled, mended by nothing here on its own.
 
 **A push checks the buckets it leaves in place.** On Chrome sync a push writes only the buckets whose
 tag differs from the remote header's (§5.2), and the header it then writes vouches for all of them,
@@ -1236,10 +1238,10 @@ The remote mends when that computer writes the bucket again — an edit there to
 and the other computer then merges as usual. What the race itself overwrote stays overwritten: the
 losing computer's last change to that bookmark comes back as the winner's, or as a conflict if it was
 edited again meanwhile — §6.1's lost race, not something the mending adds. Before, the same race ended
-in `VaultMismatch` on one of them and a permanent split. A remote no record accounts for, such as a
-torn one an older version left (above), is waited for and mended the same way. A Drive file a tool
-mangled is waited for too, and nothing here replaces it on its own: every computer's sync reads it,
-none has it as its base.
+in `VaultMismatch` on one of them and a permanent split. Any Chrome-sync remote no record accounts
+for, such as one an older version tore (above), is waited for and mended the same way: by the
+computer whose header it is. A Drive file a tool mangled is waited for too, and nothing here replaces
+it on its own: every computer's sync reads it, none has it as its base.
 
 ### 6.4 The merge algorithm
 
