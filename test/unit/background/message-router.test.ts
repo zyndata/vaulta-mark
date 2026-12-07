@@ -192,6 +192,9 @@ describe('errors on the wire', () => {
       'URL_UNSUPPORTED_SCHEME',
     );
     expect(worker.toErrorCode(new add.NoActiveTabError())).toBe('NO_ACTIVE_TAB');
+    const sync = await import('../../../src/sync/provider.js');
+    expect(worker.toErrorCode(new sync.RemoteUnfinished('in flight'))).toBe('SYNC_FAILED');
+    expect(worker.toErrorCode(new sync.UnexpectedResponse('400'))).toBe('SYNC_FAILED');
     expect(worker.toErrorCode(new Error('something else'))).toBe('UNKNOWN');
     expect(worker.toErrorCode('not even an error')).toBe('UNKNOWN');
   });

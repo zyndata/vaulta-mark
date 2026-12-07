@@ -35,6 +35,7 @@ import {
   QuotaExceeded,
   RateLimited,
   RemoteUnfinished,
+  UnexpectedResponse,
   type RemoteStamp,
   type SyncProvider,
 } from '../../../src/sync/provider.js';
@@ -373,6 +374,8 @@ describe('failure', () => {
     expect(toSyncErrorCode(new CorruptRemote('torn'))).toBe('CORRUPT_REMOTE');
     expect(toSyncErrorCode(new PreconditionFailed(null))).toBe('PRECONDITION_FAILED');
     expect(toSyncErrorCode(new RemoteUnfinished('in flight'))).toBe('REMOTE_UNFINISHED');
+    // A failed request with no other name: "syncing failed", and retried at the next trigger.
+    expect(toSyncErrorCode(new UnexpectedResponse('400'))).toBe('UNKNOWN');
     expect(toSyncErrorCode(new Error('something else'))).toBe('UNKNOWN');
   });
 

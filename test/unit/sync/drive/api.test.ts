@@ -19,10 +19,12 @@ import {
 import { DriveAuth } from '../../../../src/sync/drive/auth.js';
 import {
   AuthRequired,
+  CorruptRemote,
   Offline,
   PreconditionFailed,
   QuotaExceeded,
   RateLimited,
+  UnexpectedResponse,
 } from '../../../../src/sync/provider.js';
 import { DriveMock } from '../../../mocks/drive.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../../mocks/chrome.js';
@@ -163,6 +165,33 @@ describe('failures', () => {
   it('reports a full Drive as a quota failure', async () => {
     drive.fail({ status: 403, reason: 'storageQuotaExceeded' });
     await expect(api().account()).rejects.toBeInstanceOf(QuotaExceeded);
+  });
+
+  /*
+   * `CorruptRemote` is what the engine reads as a synced copy nobody can read, and waits on for the
+   * computer whose upload it was (§6.3). A refusal this client has no other name for, and an answer
+   * that is not Drive's at all, say something about the request — nothing about that copy.
+   */
+  it('reports a refusal it has no other name for as an unexpected answer, not as a damaged copy', async () => {
+    drive.fail({ status: 400 });
+    const error: unknown = await api()
+      .account()
+      .catch((caught: unknown) => caught);
+    expect(error).not.toBeInstanceOf(CorruptRemote);
+    expect(error).toBeInstanceOf(UnexpectedResponse);
+  });
+
+  it('reports an answer that is not JSON the same way: a proxy’s page is not the synced copy', async () => {
+    const portal: typeof fetch = () =>
+      Promise.resolve(new Response('<html>Sign in to this network</html>', { status: 200 }));
+    const client = new DriveApi({
+      auth: new DriveAuth({ clientId: 'test-client', fetch: drive.fetch }),
+      fetch: portal,
+      sleep: () => Promise.resolve(),
+    });
+    const error: unknown = await client.account().catch((caught: unknown) => caught);
+    expect(error).not.toBeInstanceOf(CorruptRemote);
+    expect(error).toBeInstanceOf(UnexpectedResponse);
   });
 
   it('reports a 412 as a precondition failure, which is what re-enters the merge', async () => {

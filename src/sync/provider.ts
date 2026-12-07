@@ -184,6 +184,14 @@ export class HeavyTierUnsupported extends SyncError {
 export class CorruptRemote extends SyncError {}
 
 /**
+ * The backend answered a request with something this code has no other name for: a refusal such as
+ * a `400` or a `409`, or a body that is not JSON — the page a proxy or a captive portal answers in
+ * its place. It says that the request failed and nothing about the synced copy (§13.6), so it is
+ * never {@link CorruptRemote}, which the engine waits on as another computer's unfinished push.
+ */
+export class UnexpectedResponse extends SyncError {}
+
+/**
  * The remote is torn or unreadable, and the push that left it so is not this device's to finish.
  *
  * Another computer's push is on its way or was cut short, and the engine writes nothing — no

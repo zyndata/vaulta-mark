@@ -58,6 +58,7 @@ import {
   QuotaExceeded,
   RateLimited,
   RemoteUnfinished,
+  UnexpectedResponse,
 } from '../sync/provider.js';
 
 /**
@@ -87,7 +88,8 @@ export function toErrorCode(error: unknown): ErrorCode {
     error instanceof RateLimited ||
     error instanceof PreconditionFailed ||
     error instanceof CorruptRemote ||
-    error instanceof RemoteUnfinished
+    error instanceof RemoteUnfinished ||
+    error instanceof UnexpectedResponse
   ) {
     return 'SYNC_FAILED';
   }

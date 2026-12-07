@@ -68,6 +68,11 @@ below.
   computer that was interrupted finishes sending on its next sync. Nor does a computer send its own
   changes on top of the unfinished copy any more, which on Chrome sync left the two unable to sync
   with each other until a bookmark in the unfinished part happened to be edited again.
+- **A request Google Drive turns down no longer gets the copy in Drive replaced.** When Drive
+  refused to send the vault file, or something on the network answered in its place, the answer was
+  taken for a damaged copy and this computer's own was uploaded over it, undoing what your other
+  computers had sent since this one last synced. Sync now says it failed, writes nothing, and tries
+  again.
 - **Connecting Google Drive on a second computer keeps what the first one did there.** The second
   computer uploaded its own copy over the vault it found in Drive, so bookmarks added or changed on
   the first computer after it moved to Drive disappeared from both. The two are now merged, and a

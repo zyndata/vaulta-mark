@@ -24,12 +24,12 @@
 import type { Bytes } from '../../crypto/codec.js';
 import {
   AuthRequired,
-  CorruptRemote,
   Offline,
   PreconditionFailed,
   QuotaExceeded,
   RateLimited,
   SyncError,
+  UnexpectedResponse,
 } from '../provider.js';
 import type { DriveAuth } from './auth.js';
 
@@ -243,7 +243,8 @@ export class DriveApi {
     try {
       return { body: await response.json(), response };
     } catch (cause) {
-      throw new CorruptRemote('Drive answered with something that is not JSON.', { cause });
+      // Not Drive's answer at all, most likely: a proxy's or a captive portal's page. Not the file.
+      throw new UnexpectedResponse('Drive answered with something that is not JSON.', { cause });
     }
   }
 
@@ -343,7 +344,9 @@ function toSyncError(status: number, failure: Failure): SyncError {
   }
   if (status === 429) return new RateLimited(BACKOFF_CAP_MS);
   if (status >= 500) return new RateLimited(BACKOFF_CAP_MS);
-  return new CorruptRemote(`Drive refused the request: ${String(status)} ${failure.message}`);
+  // A statement about the request, not about the vault file — which is what `CorruptRemote` is, and
+  // what the engine waits on as another computer's unfinished upload (§6.3, §13.6).
+  return new UnexpectedResponse(`Drive refused the request: ${String(status)} ${failure.message}`);
 }
 
 /**
