@@ -57,6 +57,8 @@ export const LOCAL_KEYS = {
   pastSalts: 'vm.pastSalts',
   /** A push to the sync backend this install began writing and has not seen land (§6.3). */
   pushStarted: 'vm.pushStarted',
+  /** A synced copy this install's syncs have found torn or unreadable, and since when (§6.3). */
+  waitingOn: 'vm.waitingOn',
 } as const;
 
 export function bucketKey(index: number): string {
@@ -345,6 +347,59 @@ export async function clearPushStarted(): Promise<void> {
     await area().remove(LOCAL_KEYS.pushStarted);
   } catch {
     /* see above */
+  }
+}
+
+/* ------------------------------------------------------------------ a synced copy waited on */
+
+/**
+ * `vm.waitingOn` — a synced copy this install's syncs have found torn or unreadable (§6.3): the
+ * provider, the stamp they found it under, and when they first did.
+ *
+ * The clock behind offering to replace a copy nobody finishes. `stamp` is a fingerprint of the
+ * remote and never its contents; `since` is never moved while the stamp stays, which is what keeps
+ * a clock set back from bringing the offer forward. Local bookkeeping, nothing sealed, and nothing
+ * of it leaves this install.
+ */
+export interface WaitingOn {
+  readonly providerId: VaultSettings['providerId'];
+  readonly stamp: string;
+  readonly since: number;
+}
+
+/** Never throws: an unreadable record is no record, and the wait starts again from the next sync. */
+export async function readWaitingOn(): Promise<WaitingOn | null> {
+  try {
+    const raw: unknown = (await area().get(LOCAL_KEYS.waitingOn))[LOCAL_KEYS.waitingOn];
+    if (typeof raw !== 'object' || raw === null) return null;
+    const { providerId, stamp, since } = raw as Record<string, unknown>;
+    if (providerId !== 'chrome' && providerId !== 'drive') return null;
+    if (typeof stamp !== 'string' || stamp === '') return null;
+    if (typeof since !== 'number' || !Number.isFinite(since)) return null;
+    return { providerId, stamp, since };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Never throws either: a record that could not be written is a wait that starts again later, and
+ * a sync is not to fail over its bookkeeping.
+ */
+export async function writeWaitingOn(record: WaitingOn): Promise<void> {
+  try {
+    await area().set({ [LOCAL_KEYS.waitingOn]: record });
+  } catch {
+    /* see above */
+  }
+}
+
+/** Once the copy has synced, or the provider changed. Never throws. */
+export async function clearWaitingOn(): Promise<void> {
+  try {
+    await area().remove(LOCAL_KEYS.waitingOn);
+  } catch {
+    /* a record left behind names a stamp no later verdict will match, or a provider not in force */
   }
 }
 

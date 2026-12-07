@@ -110,6 +110,15 @@ export interface SyncProvider {
    * caller that needs "clear the target" falls back to disconnecting there.
    */
   deleteRemote?(): Promise<void>;
+
+  /**
+   * Remove the vault file alone, keeping the heavy tier beside it and the connection.
+   *
+   * How a copy waited on for a day is replaced on Drive (§6.3): the pictures and icons are this
+   * vault's, sealed under its keys and read by every computer, and nothing about them is unfinished.
+   * Optional for the reason {@link deleteRemote} is: on Chrome sync the area is the vault.
+   */
+  deleteLight?(): Promise<void>;
 }
 
 /* ------------------------------------------------------------------ the error taxonomy */
@@ -184,7 +193,20 @@ export class HeavyTierUnsupported extends SyncError {
  * and says only this; the engine decides which it is (§6.3) — and on Drive, where nothing can be
  * half way, reports one no record of this computer accounts for with this class too.
  */
-export class CorruptRemote extends SyncError {}
+export class CorruptRemote extends SyncError {
+  /**
+   * What is there, when its header cannot be read and so gives no {@link RemoteStamp}: the same for
+   * the same bytes and different for anything else, and never anything of what is in them. The
+   * day a copy is waited on before it may be replaced is kept against it (§6.3). `null` where the
+   * header was read and a stamp exists.
+   */
+  readonly fingerprint: string | null;
+
+  constructor(message: string, options: ErrorOptions & { readonly fingerprint?: string } = {}) {
+    super(message, options);
+    this.fingerprint = options.fingerprint ?? null;
+  }
+}
 
 /**
  * The backend answered a request with something this code has no other name for: a refusal such as

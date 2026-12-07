@@ -319,6 +319,21 @@ describe('replacing a mismatched synced vault', () => {
     expect((await send({ type: 'SYNC_NOW' }))['error']).toBeNull();
   }, 60_000);
 
+  // A page drawn before the mismatch was settled elsewhere still offers it. The worker asks the
+  // synced copy again, and a copy that syncs is not another vault's to delete (§6.5.1).
+  it('removes nothing when the synced copy turns out to be fine', async () => {
+    await addBookmark('https://example.com/one', 'One');
+    expect((await send({ type: 'SYNC_NOW' }))['error']).toBeNull();
+    const before = mock.storage.sync.snapshot();
+
+    expect(await send({ type: 'REPLACE_REMOTE_VAULT' })).toMatchObject({
+      type: 'SYNC_STATUS',
+      error: null,
+      waitedOut: false,
+    });
+    expect(mock.storage.sync.snapshot()).toEqual(before);
+  }, 60_000);
+
   it('refuses while the vault is locked, rather than emptying the sync area', async () => {
     await strandAForeignVault();
     const before = mock.storage.sync.snapshot();

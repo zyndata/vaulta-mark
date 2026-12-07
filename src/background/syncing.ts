@@ -24,7 +24,7 @@ import {
   type SyncStatusResponse,
 } from '../shared/messages.js';
 import type { ConflictResolution } from '../shared/messages.js';
-import { clearBase, readSettings } from '../storage/local.js';
+import { readSettings } from '../storage/local.js';
 import type { VaultCipher } from '../storage/repo.js';
 import { ChromeSyncProvider } from '../sync/chrome-provider.js';
 import { DriveAuth, hasDrivePermissions } from '../sync/drive/auth.js';
@@ -36,6 +36,7 @@ import {
   forgetConflicts,
   listConflicts,
   markAdopted,
+  replaceRemote,
   status,
   syncNow,
 } from '../sync/engine.js';
@@ -147,39 +148,34 @@ export async function disconnectDrive(deleteRemote: boolean): Promise<MigrationR
 /**
  * Remove this vault's copy from whichever backend it syncs through.
  *
- * Two callers, and the difference between them is the whole reason for the flag.
- *
- * - **Destroying the vault** (`disconnect: true`). "Destroy my vault" that erased the local copy and
- *   left the encrypted one in `storage.sync` is the bug this exists to fix, and it was not a cosmetic
- *   one: the profile came back offering to *adopt* the vault it had just been told to destroy, and a
- *   freshly created replacement — same password typed again, but a new random DEK, because that is
- *   what "new vault" means — could never open those bytes. The result was a permanent
- *   `VAULT_MISMATCH` with no way out of it, on the one code path whose entire promise is that
- *   afterwards there is nothing left.
- * - **Taking the sync area over** (`disconnect: false`), from {@link replaceRemoteVault}. Same
- *   deletion, but the connection stays: the next sync writes this vault where the old one was.
+ * Destroying the vault. "Destroy my vault" that erased the local copy and left the encrypted one in
+ * `storage.sync` is the bug this exists to fix, and it was not a cosmetic one: the profile came back
+ * offering to *adopt* the vault it had just been told to destroy, and a freshly created replacement
+ * — same password typed again, but a new random DEK, because that is what "new vault" means — could
+ * never open those bytes. The result was a permanent `VAULT_MISMATCH` with no way out of it, on the
+ * one code path whose entire promise is that afterwards there is nothing left. Taking the sync area
+ * over ({@link replaceRemoteVault}) is the engine's to do, which judges the copy before it removes
+ * anything.
  *
  * Never throws. It is best-effort by nature — Drive may be offline, the grant may have been
  * withdrawn from Google's account page — and a destroy that refused to proceed because a network
  * request failed would be a destroy that cannot be completed on a train. The boolean is reported so
  * the screen can say which of the two things happened rather than claiming both.
  */
-async function removeRemoteVault(options: { readonly disconnect: boolean }): Promise<boolean> {
+async function removeRemoteVault(): Promise<boolean> {
   const { providerId } = await readSettings();
   try {
     if (providerId === 'drive') {
       const provider = new DriveSyncProvider({ cipher: () => cipher() });
       await provider.init();
       await provider.deleteRemote();
-      if (options.disconnect) {
-        await provider.disconnect();
-        await clearDriveRecord();
-      }
+      await provider.disconnect();
+      await clearDriveRecord();
       return true;
     }
     // `storage.sync` has no "stop using it but leave the copy behind": the keys *are* the copy, and
     // the Chrome provider's `disconnect()` is documented as deliberately destructive for exactly
-    // this reason (§6.6). So both callers get the same thing here.
+    // this reason (§6.6).
     await chromeProvider().disconnect();
     return true;
   } catch {
@@ -196,7 +192,7 @@ async function removeRemoteVault(options: { readonly disconnect: boolean }): Pro
  * Drive that nothing in the extension could still find.
  */
 export async function destroyRemoteVault(): Promise<boolean> {
-  return await removeRemoteVault({ disconnect: true });
+  return await removeRemoteVault();
 }
 
 /**
@@ -206,24 +202,20 @@ export async function destroyRemoteVault(): Promise<boolean> {
  * different keys, and §6.5 has nothing to say about it — so the only answers are "one of them goes"
  * and "one of them moves to a different backend". Until now the UI stated the problem and offered
  * neither: the toolbar's status *is* a Sync-now button, so the only thing to click retried the merge
- * that cannot work and appeared to do nothing at all.
+ * that cannot work and appeared to do nothing at all. And the way out of a copy of this vault that
+ * has stayed unfinished or unreadable for a day, which nothing else will ever finish (§6.3).
  *
  * Deliberately not offered as a repair the engine performs on its own. It discards another vault's
- * only synced copy, and on a second computer that vault may be the one somebody still wants.
+ * only synced copy, or whatever an unfinished upload carried, and on a second computer either may
+ * be what somebody still wants. The engine judges the copy again before it removes anything, and
+ * answers with that judgement when it is neither of the two (`replaceRemote`).
  */
 export async function replaceRemoteVault(): Promise<SyncStatusResponse> {
   // Unlocked, or there is no vault to put there. Throws `VaultLockedError`, which the wire turns
   // into `VAULT_LOCKED` — the same answer every other vault operation gives.
   await requireVault();
   await session.touch();
-
-  const removed = await removeRemoteVault({ disconnect: false });
-  // The base says "this is what the remote has". After a deletion that is a lie, and a merge that
-  // believes it would treat every item as a remote deletion the moment something reappears there.
-  await clearBase();
-  if (!removed) return toWire(await status());
-
-  return toWire(await syncNow({ force: true }));
+  return toWire(await replaceRemote());
 }
 
 /**

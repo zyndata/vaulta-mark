@@ -7,6 +7,7 @@ import {
   bucketKey,
   clearPushStarted,
   clearVault,
+  clearWaitingOn,
   listVaultKeys,
   localBytesInUse,
   parseHeader,
@@ -18,12 +19,14 @@ import {
   readPastSalts,
   readPushStarted,
   readSettings,
+  readWaitingOn,
   rememberPastSalt,
   writeBase,
   writeBucketsWithHeader,
   writeHeader,
   writePushStarted,
   writeSettings,
+  writeWaitingOn,
 } from '../../../src/storage/local.js';
 import {
   DEFAULT_SETTINGS,
@@ -298,6 +301,45 @@ describe('an unfinished push', () => {
     await writePushStarted({ providerId: 'chrome', over: null, overVersion: null, rev: 1, touched: [] });
     await clearVault();
     expect(await readPushStarted()).toBeNull();
+  });
+});
+
+describe('a synced copy waited on', () => {
+  it('is recorded, read back and cleared', async () => {
+    expect(await readWaitingOn()).toBeNull();
+    await writeWaitingOn({ providerId: 'drive', stamp: '4:md5:12', since: 1_800_000_000_000 });
+    expect(await readWaitingOn()).toEqual({
+      providerId: 'drive',
+      stamp: '4:md5:12',
+      since: 1_800_000_000_000,
+    });
+    await clearWaitingOn();
+    expect(await readWaitingOn()).toBeNull();
+  });
+
+  // Read wrongly, it could offer to replace a copy too early: anything short of the exact shape is
+  // no record, and the wait starts again from the next sync that finds the copy so.
+  it('reads anything damaged as no record at all', async () => {
+    for (const damaged of [
+      'drive',
+      null,
+      [],
+      { providerId: 'dropbox', stamp: 's', since: 1 },
+      { providerId: 'chrome', stamp: 7, since: 1 },
+      { providerId: 'chrome', stamp: '', since: 1 },
+      { providerId: 'chrome', stamp: 's', since: '1' },
+      { providerId: 'chrome', stamp: 's', since: Number.NaN },
+      { providerId: 'chrome', stamp: 's' },
+    ]) {
+      await mock.storage.local.set({ [LOCAL_KEYS.waitingOn]: damaged });
+      expect(await readWaitingOn()).toBeNull();
+    }
+  });
+
+  it('goes with everything else when the vault does', async () => {
+    await writeWaitingOn({ providerId: 'chrome', stamp: 's', since: 1 });
+    await clearVault();
+    expect(await readWaitingOn()).toBeNull();
   });
 });
 

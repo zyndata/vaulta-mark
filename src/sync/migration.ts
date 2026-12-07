@@ -27,6 +27,7 @@
 import { CorruptVaultError } from '../crypto/errors.js';
 import {
   clearBase,
+  clearWaitingOn,
   readBaseMeta,
   readPastSalts,
   readSettings,
@@ -196,6 +197,9 @@ async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationR
     deps.onPhase?.('switching');
     await writeSettings({ ...(await readSettings()), providerId: target });
     await clearBase();
+    // How long a copy in the backend being left has been waited on is a fact about that backend
+    // (§6.3), and the next verdict here starts its own.
+    await clearWaitingOn();
     await saveBase(repo.cipher(), placed.items, {
       lastSyncedRev: placed.vaultRev,
       providerId: target,

@@ -24,7 +24,17 @@
  */
 
 import { CorruptVaultError } from '../crypto/errors.js';
-import { readBaseMeta, readPushStarted, readSettings, writeSettings } from '../storage/local.js';
+import {
+  clearBase,
+  clearWaitingOn,
+  readBaseMeta,
+  readPushStarted,
+  readSettings,
+  readWaitingOn,
+  writeSettings,
+  writeWaitingOn,
+  type WaitingOn,
+} from '../storage/local.js';
 import type { VaultCipher, VaultRepository } from '../storage/repo.js';
 import {
   applySyncedSettings,
@@ -90,7 +100,21 @@ export interface SyncStatus {
   readonly retryAfterMs: number | null;
   readonly usedBytes: number;
   readonly quotaBytes: number;
+  /**
+   * The error is `REMOTE_UNFINISHED` or `CORRUPT_REMOTE`, and syncs here have found the synced copy
+   * so over one and the same stamp for {@link WAIT_BEFORE_REPLACE_MS}: Settings may offer to replace
+   * it with this computer's copy (§6.3). What the page is told, never what the worker trusts —
+   * {@link replaceRemote} asks again.
+   */
+  readonly waitedOut: boolean;
 }
+
+/**
+ * How long a copy stays torn or unreadable over one stamp before replacing it may be offered (§6.3):
+ * long enough for a computer cut short mid-push to come back and finish, and short enough that one
+ * that never will is not a dead end for good.
+ */
+export const WAIT_BEFORE_REPLACE_MS = 24 * 60 * 60 * 1000;
 
 /** Everything the engine needs from the rest of the extension, injected so it stays testable. */
 export interface EngineDeps {
@@ -142,6 +166,12 @@ let debounce: ReturnType<typeof setTimeout> | null = null;
 let phase: SyncPhase = 'idle';
 let lastError: SyncErrorCode | null = null;
 let retryAfterMs: number | null = null;
+/**
+ * The stamp the run in flight judged the remote by: what a verdict it reaches is about, for the
+ * clock behind {@link SyncStatus.waitedOut}. One run's, set again by the next; it is never read
+ * across a wake, and a verdict with none to go by restarts that clock rather than extending it.
+ */
+let judged: RemoteStamp | null = null;
 
 export function configureSync(next: EngineDeps): void {
   deps = next;
@@ -160,6 +190,7 @@ export function resetSync(): void {
   phase = 'idle';
   lastError = null;
   retryAfterMs = null;
+  judged = null;
   chromeProvider = null;
   driveProvider = null;
 }
@@ -307,6 +338,7 @@ export async function status(): Promise<SyncStatus> {
     repo === null || repo === undefined
       ? { usedBytes: 0, quotaBytes: 0 }
       : await usageOf(providerFor(settings.providerId));
+  const waiting = lastError === 'REMOTE_UNFINISHED' || lastError === 'CORRUPT_REMOTE';
   return {
     phase: repo === null || repo === undefined ? 'locked' : conflicts > 0 ? 'conflict' : phase,
     providerId: settings.providerId,
@@ -315,7 +347,110 @@ export async function status(): Promise<SyncStatus> {
     error: lastError,
     retryAfterMs,
     ...usage,
+    waitedOut:
+      repo !== null && repo !== undefined && waiting && (await waitedOn(settings.providerId)) !== null,
   };
+}
+
+/* ------------------------------------------------------------------ a copy waited on for a day */
+
+/**
+ * The record of a copy waited on under `providerId` for {@link WAIT_BEFORE_REPLACE_MS}, or `null`.
+ *
+ * Measured from the first sighting, which nothing moves while the stamp stays: a clock set back
+ * reads earlier than it, which is no day past it, and the offer cannot come early that way (§6.3).
+ */
+async function waitedOn(providerId: ProviderId): Promise<WaitingOn | null> {
+  const record = await readWaitingOn();
+  if (record?.providerId !== providerId) return null;
+  return now() - record.since >= WAIT_BEFORE_REPLACE_MS ? record : null;
+}
+
+/** A stamp as the clock keys it: every field that moves when anyone writes the copy. */
+function keyOf(stamp: RemoteStamp | null): string | null {
+  if (stamp === null) return null;
+  return `${String(stamp.vaultRev)}:${stamp.contentHash}:${stamp.version ?? ''}`;
+}
+
+/**
+ * Keep the clock after a run that ended in `error` (§6.3).
+ *
+ * A verdict over the stamp the record names leaves it alone; over any other — another computer
+ * finished, or pushed, or the provider changed — it starts again from now. A verdict with nothing to
+ * key it to is not the same copy as anything, so the record goes. Other failures say nothing about
+ * the copy and leave it as it is: a day offline is still a day.
+ */
+async function noteWaiting(providerId: ProviderId, error: unknown): Promise<void> {
+  if (!(error instanceof CorruptRemote) && !(error instanceof RemoteUnfinished)) return;
+  const stamp = (error instanceof CorruptRemote ? error.fingerprint : null) ?? keyOf(judged);
+  const record = await readWaitingOn();
+  if (stamp === null) {
+    if (record !== null) await clearWaitingOn();
+    return;
+  }
+  if (record?.providerId === providerId && record.stamp === stamp) return;
+  await writeWaitingOn({ providerId, stamp, since: now() });
+}
+
+/**
+ * Replace the synced copy with this vault, when it is one this request may replace (§6.3, §6.5.1).
+ *
+ * Two copies are: another vault's, found as `VAULT_MISMATCH`, and a copy of this one that syncs here
+ * have waited on for a day. The page offering it may be a while old, and the copy may have been
+ * finished, pushed over or settled since, so the worker judges it again rather than trusting the
+ * page: one sync, with the engine held so that nothing runs between it and the removal, and for a
+ * waited-out copy one more look as the removal is about to start. Anything else is answered with
+ * that sync's status, and nothing is removed.
+ *
+ * What goes is the area on Chrome sync. On Drive it is the whole folder for another vault, and the
+ * vault file alone for this one: the pictures and icons beside it are this vault's. The base goes
+ * once the copy has — a removal that failed leaves a remote the base still describes — and this
+ * vault is then pushed into the space, as the first push to an empty backend is.
+ */
+export async function replaceRemote(): Promise<SyncStatus> {
+  return await holdSync(async () => {
+    const judgedNow = await attempt(false);
+    // A locked run judges nothing, and reports whatever the last one before the lock found.
+    if (judgedNow.phase === 'locked') return judgedNow;
+    const settings = await readSettings();
+    const provider = providerFor(settings.providerId);
+    try {
+      if (judgedNow.error === 'VAULT_MISMATCH') {
+        if (provider.deleteRemote === undefined) await provider.disconnect();
+        else await provider.deleteRemote();
+      } else if (judgedNow.waitedOut && (await stillWaitedOut(provider, settings.providerId))) {
+        if (provider.deleteLight === undefined) await provider.disconnect();
+        else await provider.deleteLight();
+      } else {
+        return judgedNow;
+      }
+    } catch (error) {
+      phase = 'error';
+      lastError = toSyncErrorCode(error);
+      retryAfterMs = error instanceof RateLimited ? error.retryAfterMs : null;
+      const current = await status();
+      await deps?.onStatus?.(current);
+      return current;
+    }
+    // The base says "this is what the remote has". After a deletion that is a lie, and a merge
+    // that believed it would read whatever appears there next as every item deleted.
+    await clearBase();
+    return await attempt(true);
+  });
+}
+
+/** Whether the copy there now is the one the record has waited a day on: a fresh look, not a sync. */
+async function stillWaitedOut(provider: SyncProvider, providerId: ProviderId): Promise<boolean> {
+  const record = await waitedOn(providerId);
+  if (record === null) return false;
+  let stamp: string | null;
+  try {
+    stamp = keyOf(await provider.peek());
+  } catch (error) {
+    if (!(error instanceof CorruptRemote)) throw error;
+    stamp = error.fingerprint;
+  }
+  return stamp === record.stamp;
 }
 
 /**
@@ -358,15 +493,19 @@ async function attempt(force: boolean): Promise<SyncStatus> {
     const provider = providerFor(settings.providerId);
     lastError = null;
     retryAfterMs = null;
+    judged = null;
 
     try {
       await provider.init();
       const changed = await run(repo, provider, settings.providerId, force);
+      // Read first so that the ordinary run, with nothing waited on, writes nothing.
+      if ((await readWaitingOn()) !== null) await clearWaitingOn();
       if (changed) await deps?.onVaultChanged?.();
     } catch (error) {
       phase = 'error';
       lastError = toSyncErrorCode(error);
       retryAfterMs = error instanceof RateLimited ? error.retryAfterMs : null;
+      await noteWaiting(settings.providerId, error);
     }
 
     const current = await status();
@@ -384,6 +523,7 @@ async function attempt(force: boolean): Promise<SyncStatus> {
       retryAfterMs: null,
       usedBytes: 0,
       quotaBytes: 0,
+      waitedOut: false,
     };
   }
 }
@@ -402,6 +542,7 @@ async function run(
 
   phase = 'peeking';
   const remote = await provider.peek();
+  judged = remote;
   const meta = await readBaseMeta();
   const conflicts = await loadConflicts(cipher);
   const header = repo.header();
@@ -432,6 +573,7 @@ async function run(
       // against "nothing there" would only be refused again.
       if (!(error instanceof PreconditionFailed)) throw error;
       seen = error.current ?? (await provider.peek());
+      judged = seen;
     }
   }
 

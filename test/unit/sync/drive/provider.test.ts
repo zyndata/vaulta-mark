@@ -153,6 +153,29 @@ describe('peek', () => {
     if (file !== undefined) file.appProperties = {};
     await expect(subject.peek()).rejects.toBeInstanceOf(CorruptRemote);
   });
+
+  // No revision is no stamp, and the day's wait is kept against one (§6.3): what is there is named
+  // by Drive's own change count and checksum instead, which move with any change to the file.
+  it('names such a file by its change count and checksum', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(3), null);
+    const file = drive.byName(VAULT_FILE_NAME);
+    if (file === undefined) throw new Error('no vault file');
+    file.appProperties = {};
+    const fingerprintOf = async (): Promise<string | null> => {
+      const error: unknown = await subject.peek().then(
+        () => null,
+        (thrown: unknown) => thrown,
+      );
+      expect(error).toBeInstanceOf(CorruptRemote);
+      return (error as CorruptRemote).fingerprint;
+    };
+    const first = await fingerprintOf();
+    expect(first).toContain(String(file.version));
+    expect(await fingerprintOf()).toBe(first);
+    file.version += 1;
+    expect(await fingerprintOf()).not.toBe(first);
+  });
 });
 
 describe('pull and push', () => {
@@ -403,6 +426,27 @@ describe('connecting and disconnecting', () => {
     await subject.pushLight(await snapshot(1), null);
     await subject.deleteRemote();
     expect(drive.byName(DRIVE_FOLDER_NAME)).toBeUndefined();
+  });
+
+  // A copy waited on for a day is replaced by deleting the vault file and nothing else (§6.3): the
+  // pictures and icons beside it are this vault's, and every computer reads them.
+  it('can delete the vault file alone, keeping the pictures and icons beside it', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    await subject.putThumb('item-1', new Uint8Array([1, 2, 3]));
+    await subject.putIcon('keyed-host', new Uint8Array([4, 5]));
+
+    await subject.deleteLight();
+    expect(drive.byName(VAULT_FILE_NAME)).toBeUndefined();
+    expect(drive.byName(DRIVE_FOLDER_NAME)).toBeDefined();
+    expect([...((await subject.getThumb('item-1')) ?? [])]).toEqual([1, 2, 3]);
+    expect([...((await subject.getIcon('keyed-host')) ?? [])]).toEqual([4, 5]);
+    expect((await readDriveRecord()).fileId).toBeNull();
+    expect(await subject.peek()).toBeNull();
+
+    // And the next push creates the file again, in the same folder.
+    await subject.pushLight(await snapshot(2), null);
+    expect(drive.byName(VAULT_FILE_NAME)?.parents).toEqual([drive.byName(DRIVE_FOLDER_NAME)?.id]);
   });
 });
 

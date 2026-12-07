@@ -58,6 +58,7 @@ export async function collect(): Promise<Diagnostics> {
     retryAfterMs: null,
     usedBytes: 0,
     quotaBytes: 0,
+    waitedOut: false,
   });
   const repo = await attempt(async () => await session.currentRepository(), null);
 

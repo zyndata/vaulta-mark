@@ -10,7 +10,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { WrongPasswordError } from '../../src/crypto/errors.js';
-import { readHeader, readSettings, writeSettings } from '../../src/storage/local.js';
+import {
+  readHeader,
+  readSettings,
+  readWaitingOn,
+  writeSettings,
+  writeWaitingOn,
+} from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import { ChromeSyncProvider } from '../../src/sync/chrome-provider.js';
 import { DriveApi } from '../../src/sync/drive/api.js';
@@ -105,6 +111,23 @@ afterEach(() => {
 });
 
 describe('chrome → drive', () => {
+  // The day a copy is waited on before it may be replaced is kept against the backend in force; a
+  // move leaves it, and a record carried across could offer, on the way back, a wait never made.
+  it('forgets how long a copy in the backend it left has been waited on', async () => {
+    await add('a', 'Alpha');
+    await writeWaitingOn({ providerId: 'chrome', stamp: 'stamp', since: 1 });
+    expect(await migrate('drive')).toEqual({ ok: true, providerId: 'drive' });
+    expect(await readWaitingOn()).toBeNull();
+  }, 30_000);
+
+  it('keeps it when the move does not happen', async () => {
+    await writeWaitingOn({ providerId: 'chrome', stamp: 'stamp', since: 1 });
+    expect((await migrateProvider('drive', { repository: () => Promise.resolve(null) })).ok).toBe(
+      false,
+    );
+    expect(await readWaitingOn()).toEqual({ providerId: 'chrome', stamp: 'stamp', since: 1 });
+  });
+
   it('carries every item, verifies it, and flips only then', async () => {
     await add('a', 'Alpha');
     await add('b', 'Beta');

@@ -495,6 +495,30 @@ describe('when things are wrong', () => {
     await expect(provider().pullLight()).rejects.toBeInstanceOf(CorruptRemote);
   });
 
+  /*
+   * A header that cannot be read gives no stamp, and the day a copy is waited on before it may be
+   * replaced is kept against one (§6.3). So the refusal says what is there instead: the same for the
+   * same bytes, so the wait goes on, and different for anything else, so it starts again.
+   */
+  it('fingerprints a header it cannot read, without saying what is in it', async () => {
+    const fingerprintOf = async (): Promise<string | null> => {
+      const error = await provider().peek().then(
+        () => null,
+        (thrown: unknown) => thrown,
+      );
+      expect(error).toBeInstanceOf(CorruptRemote);
+      return (error as CorruptRemote).fingerprint;
+    };
+    await mock.storage.sync.set({ [SYNC_META_KEY]: { not: 'a header' } });
+    const first = await fingerprintOf();
+    expect(first).toMatch(/^[A-Za-z0-9_-]{20,}$/u);
+    expect(first).not.toContain('header');
+    expect(await fingerprintOf()).toBe(first);
+
+    await mock.storage.sync.set({ [SYNC_META_KEY]: { not: 'a header either' } });
+    expect(await fingerprintOf()).not.toBe(first);
+  });
+
   it('reports a torn push — a header promising a part that is not there', async () => {
     await provider().pushLight(vault(new Map([[0, bytes(21_000)]])), null);
     await mock.storage.sync.remove(partKey(0, 2));

@@ -1119,6 +1119,11 @@ export interface SyncStatusResponse {
   readonly retryAfterMs: number | null;
   readonly usedBytes: number;
   readonly quotaBytes: number;
+  /**
+   * The synced copy has been unfinished or unreadable over one stamp for a day, and may be replaced
+   * with this computer's (§6.3). The worker checks again when asked; this only decides the offer.
+   */
+  readonly waitedOut: boolean;
 }
 
 /** Why a sync failed, as a code. Same reasoning as {@link ErrorCode}. */

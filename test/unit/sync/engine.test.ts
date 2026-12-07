@@ -10,15 +10,23 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { writeSettings } from '../../../src/storage/local.js';
+import {
+  clearBase,
+  readBaseMeta,
+  readWaitingOn,
+  writeSettings,
+  writeWaitingOn,
+} from '../../../src/storage/local.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { DEFAULT_SETTINGS, type VaultHeader } from '../../../src/vault/types.js';
 import {
   LOCAL_CHANGE_DEBOUNCE_MS,
   PROBE_INTERVAL_MS,
+  WAIT_BEFORE_REPLACE_MS,
   configureSync,
   holdSync,
   probe,
+  replaceRemote,
   resetSync,
   scheduleProbe,
   scheduleSync,
@@ -36,6 +44,7 @@ import {
   RateLimited,
   RemoteUnfinished,
   UnexpectedResponse,
+  VaultMismatch,
   type RemoteStamp,
   type SyncProvider,
 } from '../../../src/sync/provider.js';
@@ -443,6 +452,230 @@ describe('wrapSide', () => {
     { base: null, local: ['A', 4], remote: ['B', 4], kept: 'local', why: 'none recorded: a tie stays' },
   ] as const)('$why → $kept', ({ base, local, remote, kept }) => {
     expect(wrapSide(base, header(local[0], local[1]), header(remote[0], remote[1]))).toBe(kept);
+  });
+});
+
+/* ------------------------------------------------------------------ a copy waited on for a day */
+
+/*
+ * The clock behind offering to replace a copy nobody finishes (§6.3), and the worker's own check on
+ * the request. The two-device suites cover the copy torn by a push; these cover what they cannot
+ * make on purpose — a header that cannot be read at all, a copy that changes between the sync the
+ * request runs and the removal, a removal that fails.
+ */
+describe('a copy waited on for a day', () => {
+  const DAY = WAIT_BEFORE_REPLACE_MS;
+  let clock = 1_800_000_000_000;
+
+  /** A Chrome-sync area whose header cannot be read, named `name`, until it is removed. */
+  function unreadable(
+    names: () => string,
+    over: Partial<SyncProvider> = {},
+  ): SyncProvider & { peeks: number; pushes: number; removals: number[] } {
+    const removals: number[] = [];
+    const provider = stubProvider({
+      peek: () =>
+        removals.length > 0
+          ? Promise.resolve(null)
+          : Promise.reject(new CorruptRemote('unreadable header', { fingerprint: names() })),
+      disconnect: () => {
+        removals.push(clock);
+        return Promise.resolve();
+      },
+      ...over,
+    });
+    return Object.assign(provider, { removals });
+  }
+
+  function use(provider: SyncProvider): void {
+    configureSync({
+      repository: () => Promise.resolve(repo),
+      provider: () => provider,
+      now: () => clock,
+    });
+  }
+
+  beforeEach(async () => {
+    clock = 1_800_000_000_000;
+    await clearBase();
+    await mock.storage.local.remove('vm.waitingOn');
+  });
+
+  it('is timed from the first sync that finds it, by what the provider names it', async () => {
+    let name = 'first';
+    use(unreadable(() => name));
+
+    const found = await syncNow();
+    expect(found.error).toBe('CORRUPT_REMOTE');
+    expect(found.waitedOut).toBe(false);
+    expect(await readWaitingOn()).toEqual({ providerId: 'chrome', stamp: 'first', since: clock });
+
+    clock += DAY - 1;
+    expect((await syncNow()).waitedOut).toBe(false);
+    clock += 1;
+    expect((await syncNow()).waitedOut).toBe(true);
+    expect((await status()).waitedOut).toBe(true);
+
+    // Anything else there starts the wait again.
+    name = 'second';
+    clock += 1;
+    expect((await syncNow()).waitedOut).toBe(false);
+    expect((await readWaitingOn())?.since).toBe(clock);
+  });
+
+  it('is not offered while the vault is locked, or for a provider not in force', async () => {
+    use(unreadable(() => 'same'));
+    await syncNow();
+    clock += DAY;
+    expect((await syncNow()).waitedOut).toBe(true);
+
+    await writeWaitingOn({ providerId: 'drive', stamp: 'same', since: clock - 2 * DAY });
+    expect((await status()).waitedOut).toBe(false);
+    // A record for the other backend is no record here: the next verdict starts its own.
+    await syncNow();
+    expect(await readWaitingOn()).toEqual({ providerId: 'chrome', stamp: 'same', since: clock });
+
+    configureSync({ repository: () => Promise.resolve(null), now: () => clock });
+    expect((await status()).waitedOut).toBe(false);
+  });
+
+  it('goes once a sync succeeds', async () => {
+    await writeWaitingOn({ providerId: 'chrome', stamp: 'old', since: clock - 1 });
+    expect(await readWaitingOn()).not.toBeNull();
+    use(stubProvider());
+    expect((await syncNow()).error).toBeNull();
+    expect(await readWaitingOn()).toBeNull();
+  });
+
+  it('is replaced on request once a day has passed, and pushed into from here', async () => {
+    const provider = unreadable(() => 'same');
+    use(provider);
+    await syncNow();
+
+    clock += DAY - 1;
+    const early = await replaceRemote();
+    expect(early.error).toBe('CORRUPT_REMOTE');
+    expect(provider.removals).toHaveLength(0);
+    expect(provider.pushes).toBe(0);
+
+    clock += 1;
+    const replaced = await replaceRemote();
+    expect(replaced.error).toBeNull();
+    expect(replaced.waitedOut).toBe(false);
+    expect(provider.removals).toHaveLength(1);
+    expect(provider.pushes).toBe(1);
+    expect(await readWaitingOn()).toBeNull();
+  });
+
+  // The sync the request runs judged one copy; a fresh look just before the removal finds another.
+  it('is not replaced when the copy changes between the sync and the removal', async () => {
+    let name = 'same';
+    let peeks = 0;
+    const provider = unreadable(() => {
+      peeks += 1;
+      return name;
+    });
+    use(provider);
+    await syncNow();
+    clock += DAY;
+    expect((await syncNow()).waitedOut).toBe(true);
+
+    const before = peeks;
+    const changing = unreadable(() => {
+      peeks += 1;
+      // The request's own sync, then the look just before the removal.
+      if (peeks === before + 2) name = 'another';
+      return name;
+    });
+    use(changing);
+    const refused = await replaceRemote();
+    expect(refused.error).toBe('CORRUPT_REMOTE');
+    expect(changing.removals).toHaveLength(0);
+    expect(changing.pushes).toBe(0);
+  });
+
+  it('keeps the base when the removal fails, and says why', async () => {
+    let torn = false;
+    const provider = unreadable(() => 'same', {
+      peek: () =>
+        torn
+          ? Promise.reject(new CorruptRemote('unreadable header', { fingerprint: 'same' }))
+          : Promise.resolve(null),
+      disconnect: () => Promise.reject(new Offline('no network')),
+    });
+    use(provider);
+    expect((await syncNow()).error).toBeNull();
+    expect(await readBaseMeta()).not.toBeNull();
+
+    torn = true;
+    await syncNow();
+    clock += DAY;
+    const failed = await replaceRemote();
+    expect(failed.error).toBe('OFFLINE');
+    expect(await readBaseMeta()).not.toBeNull();
+  });
+
+  // The verdict a locked run reports is the last one before the lock; it is no verdict on the copy.
+  it('replaces nothing once the vault has locked, whatever the last sync found', async () => {
+    const removals: number[] = [];
+    const provider = stubProvider({
+      peek: () => Promise.reject(new VaultMismatch('another vault')),
+      disconnect: () => {
+        removals.push(clock);
+        return Promise.resolve();
+      },
+    });
+    use(provider);
+    expect((await syncNow()).error).toBe('VAULT_MISMATCH');
+
+    configureSync({
+      repository: () => Promise.resolve(null),
+      provider: () => provider,
+      now: () => clock,
+    });
+    expect((await replaceRemote()).phase).toBe('locked');
+    expect(removals).toHaveLength(0);
+  });
+
+  it('replaces nothing when nothing is wrong', async () => {
+    const provider = unreadable(() => 'unused', { peek: () => Promise.resolve(null) });
+    use(provider);
+    expect((await replaceRemote()).error).toBeNull();
+    expect(provider.removals).toHaveLength(0);
+  });
+
+  // On Drive the pictures and icons beside the file are this vault's: a waited-out copy is the
+  // vault file alone. What a mismatch replaces is another vault's, folder and all, as before.
+  it('removes the vault file alone on Drive', async () => {
+    const calls: string[] = [];
+    let gone = false;
+    const provider = stubProvider({
+      id: 'drive',
+      peek: () =>
+        gone
+          ? Promise.resolve(null)
+          : Promise.reject(new CorruptRemote('no revision', { fingerprint: '7:md5' })),
+      deleteLight: () => {
+        calls.push('deleteLight');
+        gone = true;
+        return Promise.resolve();
+      },
+      deleteRemote: () => {
+        calls.push('deleteRemote');
+        gone = true;
+        return Promise.resolve();
+      },
+    });
+    await writeSettings({ ...DEFAULT_SETTINGS, providerId: 'drive' });
+    try {
+      use(provider);
+      await syncNow();
+      clock += DAY;
+      expect((await replaceRemote()).error).toBeNull();
+      expect(calls).toEqual(['deleteLight']);
+    } finally {
+      await writeSettings(DEFAULT_SETTINGS);
+    }
   });
 });
 

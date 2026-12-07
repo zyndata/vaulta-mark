@@ -302,6 +302,16 @@ export class DriveSyncProvider implements SyncProvider {
     });
   }
 
+  /**
+   * Remove the vault file and nothing beside it (§6.3): the way a copy waited on for a day goes.
+   * The connection stays, and the next push creates the file again in the same folder.
+   */
+  async deleteLight(): Promise<void> {
+    const file = await this.#vaultFile();
+    if (file !== null) await this.#api.remove(file.id);
+    await patchDriveRecord({ fileId: null });
+  }
+
   /* ---------------------------------------------------------------- locating things */
 
   /**
@@ -397,12 +407,16 @@ export class DriveSyncProvider implements SyncProvider {
  * `appProperties.vmRev` is the authority on the revision, because it is what *we* wrote alongside
  * the bytes; `md5Checksum` is the content hash, and is Drive's own, computed over the file it
  * actually holds. A file with no `vmRev` was not written by us and is not a vault we can reason
- * about: `CorruptRemote`, which the engine reports and writes nothing over (§6.3).
+ * about: `CorruptRemote`, which the engine reports and writes nothing over (§6.3). It carries
+ * Drive's change count and checksum in place of the stamp it cannot have, which is what the day's
+ * wait before such a copy may be replaced is kept against.
  */
 export function stampOf(file: DriveFile, modifiedAt: number): RemoteStamp {
   const rev = Number(file.appProperties?.['vmRev'] ?? Number.NaN);
   if (!Number.isFinite(rev)) {
-    throw new CorruptRemote('The Drive vault file carries no VaultaMark revision.');
+    throw new CorruptRemote('The Drive vault file carries no VaultaMark revision.', {
+      fingerprint: `${file.version ?? ''}:${file.md5Checksum ?? ''}`,
+    });
   }
   return {
     vaultRev: rev,

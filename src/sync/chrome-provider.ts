@@ -290,7 +290,10 @@ export class ChromeSyncProvider implements SyncProvider {
     try {
       return parseHeader(raw);
     } catch (cause) {
-      throw new CorruptRemote('The synced vault header is not readable.', { cause });
+      // No stamp without a header, so the refusal names what is there instead (§6.3): a hash of the
+      // stored value, which says whether it changed and nothing of what it holds.
+      const fingerprint = toBase64Url(await sha256(utf8(JSON.stringify(raw))));
+      throw new CorruptRemote('The synced vault header is not readable.', { cause, fingerprint });
     }
   }
 }

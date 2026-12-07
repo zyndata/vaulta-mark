@@ -25,12 +25,19 @@ import type { Bytes } from '../../src/crypto/codec.js';
 import { WrongPasswordError } from '../../src/crypto/errors.js';
 import { applyImport } from '../../src/io/import-encrypted.js';
 import { restoreRollback } from '../../src/io/rollback.js';
-import { readHeader, readSettings, writeHeader, writeSettings } from '../../src/storage/local.js';
+import {
+  readHeader,
+  readSettings,
+  readWaitingOn,
+  writeHeader,
+  writeSettings,
+} from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import {
   configureSync,
   forgetConflicts,
   listConflicts,
+  replaceRemote,
   resetSync,
   syncNow,
   type SyncStatus,
@@ -1340,6 +1347,156 @@ describe('a torn remote no record accounts for (§6.3)', () => {
     },
     60_000,
   );
+});
+
+/* ---------------------------------------------------------------- a copy waited on for a day */
+
+describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  /**
+   * Torn by Alice, whose record of it is gone: a computer reset, or one running 1.2.3. Bob then
+   * edits a bookmark in another bucket, so that each of his syncs has something to send and meets
+   * the torn copy — on Chrome sync a computer with nothing to send never reads it.
+   */
+  async function tornForGood(): Promise<string> {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await add(bob, 'z', 'Zeta');
+    await sync(bob);
+    await edit(alice, 'a', { title: 'Alpha, Alice' });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+    useDevice(alice);
+    await chrome.storage.local.remove('vm.pushStarted');
+    // Later than the copy of `z` Alice merged, as an edit made after it is on any real clock.
+    clock.advance(1_000);
+    await edit(bob, 'z', { title: 'Zeta, Bob' });
+    return backend.remoteFingerprint();
+  }
+
+  /** Torn by Alice, who still has her record and finishes it on her next sync. */
+  async function tornByAlice(title: string): Promise<string> {
+    await edit(alice, 'a', { title });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+    return backend.remoteFingerprint();
+  }
+
+  /** The request Settings sends, answered by the worker on `device`. */
+  async function replace(device: Device): Promise<SyncStatus> {
+    useDevice(device);
+    configure(device, backend.provider());
+    return await replaceRemote();
+  }
+
+  it('is offered after a day over the same copy, and replaced on request', async () => {
+    const torn = await tornForGood();
+
+    const found = await sync(bob);
+    expect(found.error).toBe(chosen.cannotRead);
+    expect(found.waitedOut).toBe(false);
+
+    clock.advance(DAY - 1);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    // The worker's own check, not only the page's: asked early, it replaces nothing.
+    expect((await replace(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+
+    clock.advance(1);
+    expect((await sync(bob)).waitedOut).toBe(true);
+    const replaced = await replace(bob);
+    expect(replaced.error).toBeNull();
+    expect(replaced.waitedOut).toBe(false);
+    expect(backend.remoteFingerprint()).not.toBe(torn);
+    useDevice(bob);
+    expect(await readWaitingOn()).toBeNull();
+
+    // Bob's copy is the synced one now. Alice merges it against her base, and her edit, which
+    // never reached anyone, is still hers and goes out. `z` she had merged in the push that was cut
+    // short, so her base never had it: Bob's edit of it meets her copy as two adds of one bookmark,
+    // and she is asked rather than either being taken.
+    await settle([alice, bob]);
+    expect(titles(bob)).toEqual({ a: 'Alpha, Alice', z: 'Zeta, Bob' });
+    expect(titles(alice)).toEqual({ a: 'Alpha, Alice', z: 'Zeta' });
+    expect(await conflictCount(alice)).toBe(1);
+    expect(await conflictCount(bob)).toBe(0);
+  }, 60_000);
+
+  it('is not brought forward by a clock set back', async () => {
+    const torn = await tornForGood();
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+
+    // Two days back, then one forward: a day after a sighting this clock read just now, and a day
+    // before the first one. Only a first sighting that moved back with the clock would be offered.
+    clock.advance(-2 * DAY);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    clock.advance(DAY);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    expect((await replace(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+
+    // Back where it started, and then a day past the first sighting.
+    clock.advance(DAY);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    clock.advance(DAY);
+    expect((await sync(bob)).waitedOut).toBe(true);
+  }, 60_000);
+
+  it('starts again when the copy changes, and is offered a day after the change', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await tornByAlice('Alpha, Alice');
+    await add(bob, 'z', 'Zeta');
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+
+    // Alice finishes, and tears another push, all while Bob is not looking.
+    clock.advance(DAY - 60_000);
+    expect((await sync(alice)).error).toBeNull();
+    const torn = await tornByAlice('Alpha, Alice again');
+
+    clock.advance(60_000);
+    const again = await sync(bob);
+    expect(again.error).toBe(chosen.cannotRead);
+    expect(again.waitedOut).toBe(false);
+    expect((await replace(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+
+    clock.advance(DAY - 1);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    clock.advance(1);
+    expect((await sync(bob)).waitedOut).toBe(true);
+  }, 60_000);
+
+  it('is not replaced once the computer whose upload it was has finished it', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await tornByAlice('Alpha, Alice');
+    await add(bob, 'z', 'Zeta');
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+    clock.advance(DAY);
+    expect((await sync(bob)).waitedOut).toBe(true);
+
+    // The page still shows the offer; Alice finishes before the second press.
+    expect((await sync(alice)).error).toBeNull();
+    const answered = await replace(bob);
+    expect(answered.error).toBeNull();
+    expect(answered.waitedOut).toBe(false);
+    expect(titles(bob)).toEqual({ a: 'Alpha, Alice', z: 'Zeta' });
+    useDevice(bob);
+    expect(await readWaitingOn()).toBeNull();
+  }, 60_000);
+
+  it('replaces nothing on request when nothing is wrong with the synced copy', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    const before = backend.remoteFingerprint();
+    const answered = await replace(bob);
+    expect(answered.error).toBeNull();
+    expect(backend.remoteFingerprint()).toBe(before);
+  }, 60_000);
 });
 
 /* ---------------------------------------------------------------- a push inside a sync */
