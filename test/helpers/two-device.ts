@@ -1070,6 +1070,97 @@ describe('a push another computer has not finished (§6.3)', () => {
   }, 60_000);
 });
 
+/* ---------------------------------------------------------------- a torn remote with no record */
+
+describe('a torn remote no record accounts for (§6.3)', () => {
+  /**
+   * Alice's push follows a merge of Bob's and is cut short — and she keeps no record of it, which
+   * is what 1.2.3 leaves, being a version that never kept one. Nobody can tell her bytes from a push
+   * still on its way, so nobody writes anything.
+   */
+  async function tornByAnOlderVersion(): Promise<string> {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await add(bob, 'z', 'Zeta');
+    await sync(bob);
+    await edit(alice, 'a', { title: 'Alpha, Alice' });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+    useDevice(alice);
+    await chrome.storage.local.remove('vm.pushStarted');
+    return backend.remoteFingerprint();
+  }
+
+  it('is written over by no computer, the one that made it included', async () => {
+    const torn = await tornByAnOlderVersion();
+
+    expect((await sync(alice)).error).toBe('REMOTE_UNFINISHED');
+    expect((await sync(alice, { force: true })).error).toBe('REMOTE_UNFINISHED');
+    expect((await sync(bob, { force: true })).error).toBe('REMOTE_UNFINISHED');
+    expect(backend.remoteFingerprint()).toBe(torn);
+    expect(titles(alice)).toEqual({ a: 'Alpha, Alice', z: 'Zeta' });
+    expect(titles(bob)).toEqual({ a: 'Alpha', z: 'Zeta' });
+  }, 60_000);
+
+  // On Chrome sync the header is still Bob's, so he is the one computer that can push: writing the
+  // torn bucket again, with an edit to a bookmark in it, mends it. Alice's edit then meets his.
+  it.runIf(chosen.midway !== undefined)(
+    'is mended by an edit to that bookmark on the computer whose header it is',
+    async () => {
+      await tornByAnOlderVersion();
+
+      await edit(bob, 'a', { title: 'Alpha, Bob' });
+      expect((await sync(bob)).error).toBeNull();
+      expect((await sync(alice)).error).toBeNull();
+      await settle([alice, bob]);
+      expect(await conflictCount(alice)).toBe(1);
+      expect(titles(alice)).toEqual({ a: 'Alpha, Alice', z: 'Zeta' });
+      expect(titles(bob)).toEqual({ a: 'Alpha, Bob', z: 'Zeta' });
+    },
+    60_000,
+  );
+
+  /*
+   * Two pushes at once, the race no compare-and-swap closes (§6.1): Alice's header lands over Bob's
+   * and lists a bucket whose bytes are Bob's, and each read its own push back. Only the computer
+   * whose header won can mend that, and only by writing that bucket: the other never gets as far as
+   * a push, whatever it edits.
+   */
+  it.runIf(chosen.midway !== undefined)(
+    'left by two pushes at once is mended by the computer whose header won, writing that bucket',
+    async () => {
+      await add(alice, 'a', 'Alpha');
+      await add(alice, 'b', 'Beta');
+      await settle([alice, bob]);
+      await edit(alice, 'a', { title: 'Alpha, Alice' });
+      await syncMidway(alice, async () => {
+        await edit(bob, 'a', { title: 'Alpha, Bob' });
+        await sync(bob);
+      });
+
+      // Her header is her base: nothing to pull, and nothing to say.
+      expect((await sync(alice)).error).toBeNull();
+      expect((await sync(bob)).error).toBe('REMOTE_UNFINISHED');
+      await edit(bob, 'a', { title: 'Alpha, Bob again' });
+      expect((await sync(bob)).error).toBe('REMOTE_UNFINISHED');
+      // `b` is in another bucket: her push would leave the torn one in place, and her check refuses.
+      await edit(alice, 'b', { title: 'Beta, Alice' });
+      expect((await sync(alice)).error).toBe('REMOTE_UNFINISHED');
+
+      await edit(alice, 'a', { title: 'Alpha, Alice again' });
+      expect((await sync(alice)).error).toBeNull();
+      expect((await sync(bob)).error).toBeNull();
+      await settle([alice, bob]);
+      expect(titles(alice)).toEqual({ a: 'Alpha, Alice again', b: 'Beta, Alice' });
+      // Bob's first edit went with the race; his second meets Alice's as a conflict.
+      expect(titles(bob)).toEqual({ a: 'Alpha, Bob again', b: 'Beta, Alice' });
+      expect(await conflictCount(bob)).toBe(1);
+    },
+    60_000,
+  );
+});
+
 /* ---------------------------------------------------------------- a push inside a sync */
 
 describe('a push that lands while the other device is merging', () => {
