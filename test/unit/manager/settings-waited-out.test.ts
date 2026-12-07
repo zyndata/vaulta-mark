@@ -12,12 +12,21 @@
  * the status it draws from can say exactly what each case needs.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { settingsScreen, type SettingsDeps } from '../../../src/manager/settings.js';
 import type { SyncStatusResponse } from '../../../src/shared/messages.js';
 import { DEFAULT_SETTINGS } from '../../../src/vault/types.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
+
+/** The sentences as shipped: the mock renders keys, so what a key says is checked here. */
+function shipped(locale: 'en' | 'pl'): Record<string, { message: string }> {
+  return JSON.parse(
+    readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+  ) as Record<string, { message: string }>;
+}
 
 let sent: string[];
 let requests: { readonly type: string; readonly offer?: unknown }[];
@@ -166,6 +175,24 @@ describe('a synced copy waited on', () => {
       expect(said).toEqual([]);
       expect(reopened).toBe(0);
       expect(button?.disabled).toBe(false);
+    },
+  );
+
+  /*
+   * A copy that cannot be read as it stands cannot be checked against this vault — on Drive an
+   * undecodable file says nothing of whose it is, and on Chrome sync neither does a torn copy with
+   * nothing whole in it (§6.3). The second press says so, and that the copy goes whoever's it is:
+   * it spoke only of an unfinished upload of this vault (maintainer decision, 2026-12-07).
+   */
+  it.each([
+    ['en', /may belong to another vault/u, /whichever vault it belongs to/u],
+    ['pl', /może należeć do innego sejfu/u, /bez względu na to, do którego sejfu należy/u],
+  ] as const)(
+    'confirms in %s that the copy may be another vault’s and goes whoever’s it is',
+    (locale, mayBe, whoever) => {
+      const confirm = shipped(locale)['syncWaitedOutReplaceConfirm']?.message ?? '';
+      expect(confirm).toMatch(mayBe);
+      expect(confirm).toMatch(whoever);
     },
   );
 

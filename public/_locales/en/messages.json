@@ -2010,8 +2010,8 @@
     "description": "Button that deletes the unfinished or unreadable synced copy and sends this computer's vault in its place."
   },
   "syncWaitedOutReplaceConfirm": {
-    "message": "This discards whatever the unfinished upload carried, and anything that is only in the synced copy. Your other computers get this computer's copy instead. Press again to replace it.",
-    "description": "Second confirmation before replacing an unfinished or unreadable synced copy. Must say what is lost: the unfinished upload's changes and anything only in the synced copy."
+    "message": "The synced copy cannot be read as it stands, so it cannot be checked against this vault — it may belong to another vault. Replacing it deletes it whichever vault it belongs to, with whatever the unfinished upload carried and anything that is only in it. Your other computers get this computer's copy instead. Press again to replace it.",
+    "description": "Second confirmation before replacing an unfinished or unreadable synced copy. Must say that the copy cannot be checked against this vault and may belong to another vault, that replacing deletes it whichever vault it belongs to, and what is lost: the unfinished upload's changes and anything only in that copy."
   },
   "syncWaitedOutRefused": {
     "message": "Nothing was replaced: the synced copy has changed since this was offered, so it is waited for again.",

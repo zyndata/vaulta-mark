@@ -26,7 +26,9 @@ below.
   that was sending changes was reset or is no longer used, or the copy in Google Drive was damaged,
   sync waited for good. Once the synced copy has stayed so, unchanged, for a day, Settings → Sync
   offers to replace it with this computer's copy, after a second press that says what is lost:
-  whatever the unfinished upload carried, and anything that is only in the synced copy.
+  whatever the unfinished upload carried, and anything that is only in the synced copy. It also says
+  plainly that a copy that cannot be read cannot be checked against your vault, so it may belong to
+  another vault, and that replacing it deletes it whichever vault it belongs to.
 
 ### Security
 

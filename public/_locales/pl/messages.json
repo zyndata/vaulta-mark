@@ -2079,7 +2079,7 @@
     "message": "Zastąp zsynchronizowaną kopię kopią z tego komputera"
   },
   "syncWaitedOutReplaceConfirm": {
-    "message": "To odrzuca wszystko, co niosło niedokończone wysyłanie, i wszystko, co jest tylko w zsynchronizowanej kopii. Pozostałe komputery dostaną zamiast tego kopię z tego komputera. Naciśnij ponownie, aby ją zastąpić."
+    "message": "Zsynchronizowanej kopii nie da się odczytać w obecnym stanie, więc nie można sprawdzić, czy jest kopią tego sejfu — może należeć do innego sejfu. Zastąpienie jej usuwa ją bez względu na to, do którego sejfu należy, razem ze wszystkim, co niosło niedokończone wysyłanie, i ze wszystkim, co jest tylko w niej. Pozostałe komputery dostaną zamiast tego kopię z tego komputera. Naciśnij ponownie, aby ją zastąpić."
   },
   "syncWaitedOutRefused": {
     "message": "Nic nie zastąpiono: zsynchronizowana kopia zmieniła się, odkąd to zaproponowano, więc znów trwa oczekiwanie na nią."

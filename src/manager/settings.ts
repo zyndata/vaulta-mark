@@ -558,15 +558,17 @@ function refuse(status: HTMLElement, text: string, deps: SettingsDeps): void {
  * day; before that, waiting is the answer and there is nothing to press. The replace is the one the
  * mismatch has, sent as the same request naming this offer, and the worker judges the copy again
  * before it removes anything — this page may have been open since before another computer finished
- * or pushed, or before another vault took the area, which this confirmation says nothing about. So
+ * or pushed, or before another vault took the area whole, which is the mismatch's offer and not
+ * this one. So
  * an answer that is still one of the two waiting errors means nothing was replaced and the wait has
  * started again, and is said that way rather than as the error, which would read as the replace
  * having broken something.
  *
  * Behind a second press, like every other button here that discards something, and the sentence
- * that arms it says what goes: whatever the unfinished upload carried, and anything that is only
- * in the synced copy. That is a real loss on another computer, which is why nothing does this on
- * its own.
+ * that arms it says what goes: the synced copy, whichever vault it belongs to, with whatever the
+ * unfinished upload carried and anything that is only in it. It says plainly that the copy may be
+ * another vault's, because one that cannot be read as it stands cannot be checked against this one
+ * (§6.3). That is a real loss on another computer, which is why nothing does this on its own.
  */
 function waitedOutChoice(deps: SettingsDeps): HTMLElement[] {
   const status = h('p', { class: 'vm-small', role: 'status' });
