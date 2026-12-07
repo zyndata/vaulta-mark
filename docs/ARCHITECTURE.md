@@ -170,8 +170,9 @@ Notes:
   see the correction under §9.
 - `oauth2` is added in Phase 10 (Drive) with the single `drive.file` scope.
 - Chrome 116+ is the floor: `CompressionStream` (Chrome 80), `OffscreenCanvas.convertToBlob` with
-  WebP (Chrome 94+), `chrome.storage.session` (Chrome 102), `chrome.action.openPopup` (Chrome 127 —
-  used only behind a feature check).
+  WebP (Chrome 94+), `chrome.storage.session` (Chrome 102), `chrome.runtime.getContexts`
+  (Chrome 116 — exactly the floor; below it the panic lock would close none of our tabs, §7.4),
+  `chrome.action.openPopup` (Chrome 127 — used only behind a feature check).
 
 ### Version mapping (`build/version.ts`)
 
@@ -2337,8 +2338,8 @@ exactly the person that shortcut is pressed for. In order:
    with `tabId` and `windowId` both `-1`.
 3. **The worker closes every extension page that is in a tab** — the manager, onboarding, the
    guided incognito prompt, anything else at our origin. `chrome.runtime.getContexts({ contextTypes:
-   ['TAB'] })` lists them — this extension's own contexts only, no permission, Chrome 114 and up
-   against a floor of 116 — and `chrome.tabs.remove` closes them. Only `frameId === 0`: a context
+   ['TAB'] })` lists them — this extension's own contexts only, no permission, Chrome 116 and up,
+   which is exactly the floor — and `chrome.tabs.remove` closes them. Only `frameId === 0`: a context
    in a frame of somebody else's tab is not ours to close. There is none today
    (`web_accessible_resources` is empty), and the filter is what keeps a future one from closing a
    web page. Our pages are never in an incognito window (`incognito: 'spanning'`, §9), so there is
