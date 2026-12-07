@@ -37,8 +37,15 @@ import {
 import { DriveApi, FILE_MIME, FOLDER_MIME, type DriveFile } from './api.js';
 import { DriveAuth } from './auth.js';
 import { decodeVault, encodeVault } from './container.js';
-import { clearPushStarted, writePushStarted } from '../../storage/local.js';
-import { patchDriveRecord, readDriveRecord } from './record.js';
+import {
+  clearOnDrive,
+  clearPushStarted,
+  forgetOnDrive,
+  noteOnDrive,
+  writePushStarted,
+  type CachedKind,
+} from '../../storage/local.js';
+import { DRIVE_KEY, patchDriveRecord, readDriveRecord } from './record.js';
 
 /** §13.3. Ordinary, user-visible names — the file is meant to be findable and copyable. */
 export const DRIVE_FOLDER_NAME = 'VaultaMark';
@@ -196,10 +203,20 @@ export class DriveSyncProvider implements SyncProvider {
 
   /* ---------------------------------------------------------------- the heavy tier */
 
+  /*
+   * Every request below that Drive answers with bytes — an upload it accepted, a download it served —
+   * is noted locally as the digest of those bytes (`vm.thumbsOnDrive`, `vm.iconsOnDrive`, §13.3),
+   * and an entry is forgotten before its file is deleted. That record is the only thing that lets a
+   * repair short of room tell a cached copy Drive can give back from one only this computer has
+   * (§5.4.2).
+   */
+
   async getThumb(itemId: string): Promise<Uint8Array | null> {
     const file = await this.#thumbFile(itemId);
     if (file === null) return null;
-    return await this.#api.download(file.id);
+    const bytes = await this.#api.download(file.id);
+    if (bytes !== null) await noteHeld('thumb', itemId, bytes);
+    return bytes;
   }
 
   async putThumb(itemId: string, blob: Uint8Array): Promise<void> {
@@ -214,12 +231,14 @@ export class DriveSyncProvider implements SyncProvider {
         appProperties,
         media,
       });
-      return;
+    } else {
+      await this.#api.upload(existing.id, { appProperties, media });
     }
-    await this.#api.upload(existing.id, { appProperties, media });
+    await noteHeld('thumb', itemId, media);
   }
 
   async deleteThumb(itemId: string): Promise<void> {
+    await forgetOnDrive('thumb', itemId);
     const file = await this.#thumbFile(itemId);
     if (file !== null) await this.#api.remove(file.id);
   }
@@ -227,7 +246,9 @@ export class DriveSyncProvider implements SyncProvider {
   async getIcon(name: string): Promise<Uint8Array | null> {
     const file = await this.#iconFile(name);
     if (file === null) return null;
-    return await this.#api.download(file.id);
+    const bytes = await this.#api.download(file.id);
+    if (bytes !== null) await noteHeld('icon', name, bytes);
+    return bytes;
   }
 
   /**
@@ -249,12 +270,14 @@ export class DriveSyncProvider implements SyncProvider {
         appProperties,
         media,
       });
-      return;
+    } else {
+      await this.#api.upload(existing.id, { appProperties, media });
     }
-    await this.#api.upload(existing.id, { appProperties, media });
+    await noteHeld('icon', name, media);
   }
 
   async deleteIcon(name: string): Promise<void> {
+    await forgetOnDrive('icon', name);
     const file = await this.#iconFile(name);
     if (file !== null) await this.#api.remove(file.id);
   }
@@ -291,6 +314,8 @@ export class DriveSyncProvider implements SyncProvider {
 
   /** The explicit second step: remove the folder we created. Only ever from a confirmed choice. */
   async deleteRemote(): Promise<void> {
+    // Before anything is deleted: a record that outlived the files would name bytes nobody has.
+    await clearOnDrive();
     const record = await readDriveRecord();
     const folderId = record.folderId ?? (await this.#findFolder())?.id ?? null;
     if (folderId !== null) await this.#api.remove(folderId);
@@ -424,6 +449,22 @@ export function stampOf(file: DriveFile, modifiedAt: number): RemoteStamp {
     modifiedAt: file.modifiedTime === undefined ? modifiedAt : Date.parse(file.modifiedTime),
     ...(file.version === undefined ? {} : { version: file.version }),
   };
+}
+
+/**
+ * Note bytes Drive just accepted or served, while a connection is on record (§13.3).
+ *
+ * No `vm.drive` means the connection was forgotten while this request was in flight — by a
+ * disconnect that may have deleted the folder — and a note landing after that would outlive the
+ * files it names. Never throws: the request it follows has already succeeded.
+ */
+async function noteHeld(kind: CachedKind, name: string, bytes: Uint8Array): Promise<void> {
+  try {
+    if ((await chrome.storage.local.get(DRIVE_KEY))[DRIVE_KEY] === undefined) return;
+  } catch {
+    return;
+  }
+  await noteOnDrive(kind, name, bytes);
 }
 
 function sameStamp(a: RemoteStamp | null, b: RemoteStamp | null): boolean {

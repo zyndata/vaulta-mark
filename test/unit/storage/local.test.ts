@@ -2,14 +2,19 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { toBase64Url } from '../../../src/crypto/codec.js';
 import { CorruptVaultError } from '../../../src/crypto/errors.js';
+import { sha256 } from '../../../src/crypto/hash.js';
 import {
   LOCAL_KEYS,
   bucketKey,
+  clearOnDrive,
   clearPushStarted,
   clearVault,
   clearWaitingOn,
+  evictRestorable,
+  forgetOnDrive,
   listVaultKeys,
   localBytesInUse,
+  noteOnDrive,
   parseHeader,
   parseRepairNotice,
   readBase,
@@ -22,6 +27,7 @@ import {
   readPushStarted,
   readSettings,
   readWaitingOn,
+  refusedForRoom,
   rememberPastSalt,
   takeRepairNotice,
   writeBase,
@@ -560,5 +566,207 @@ describe('localBytesInUse', () => {
     expect(await localBytesInUse()).toBe(0);
     await writeHeader(HEADER);
     expect(await localBytesInUse()).toBeGreaterThan(0);
+  });
+});
+
+/* ------------------------------------------------------------------ what Drive holds (§5.1) */
+
+/** base64url of the SHA-256 of `bytes`: what a record holds for them. */
+async function digest(bytes: Uint8Array): Promise<string> {
+  return toBase64Url(await sha256(new Uint8Array(bytes)));
+}
+
+describe('what Drive is on record as holding', () => {
+  const sealed = new Uint8Array([2, 9, 8, 7, 6, 5]);
+
+  it('notes the digest of the bytes Drive answered with, per item and per icon, apart', async () => {
+    await noteOnDrive('thumb', 'item-1', sealed);
+    await noteOnDrive('icon', 'keyed-name', new Uint8Array([4, 5]));
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toEqual({
+      'item-1': await digest(sealed),
+    });
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.iconsOnDrive]).toEqual({
+      'keyed-name': await digest(new Uint8Array([4, 5])),
+    });
+
+    // Drive holds what it last accepted: a second upload for the item replaces the first's digest.
+    await noteOnDrive('thumb', 'item-1', new Uint8Array([1]));
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toEqual({
+      'item-1': await digest(new Uint8Array([1])),
+    });
+  });
+
+  it('writes nothing when the record already says so', async () => {
+    await noteOnDrive('thumb', 'item-1', sealed);
+    const writes: string[][] = [];
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = (items) => {
+      writes.push(Object.keys(items));
+      return set(items);
+    };
+    try {
+      await noteOnDrive('thumb', 'item-1', new Uint8Array(sealed));
+    } finally {
+      area.set = set;
+    }
+    expect(writes).toEqual([]);
+  });
+
+  it('never throws: a note that does not land leaves the picture unremovable, nothing else', async () => {
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = () => Promise.reject(new Error('Resource::kQuotaBytes quota exceeded'));
+    try {
+      await expect(noteOnDrive('thumb', 'item-1', sealed)).resolves.toBeUndefined();
+    } finally {
+      area.set = set;
+    }
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toBeUndefined();
+  });
+
+  it('forgets one entry, or the whole of both records', async () => {
+    await noteOnDrive('thumb', 'item-1', sealed);
+    await noteOnDrive('thumb', 'item-2', sealed);
+    await noteOnDrive('icon', 'keyed-name', sealed);
+    await forgetOnDrive('thumb', 'item-1');
+    expect(Object.keys(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive] as object)).toEqual([
+      'item-2',
+    ]);
+    await clearOnDrive();
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toBeUndefined();
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.iconsOnDrive]).toBeUndefined();
+  });
+
+  it('is a vm. key, so a destroy takes it with everything else', async () => {
+    await noteOnDrive('thumb', 'item-1', sealed);
+    await noteOnDrive('icon', 'keyed-name', sealed);
+    await clearVault();
+    expect(await listVaultKeys()).toEqual([]);
+  });
+});
+
+describe('refused for room', () => {
+  it('is what Chrome says when storage.local is full, in either spelling', async () => {
+    // Measured 2026-12-07 in Playwright's Chromium 159; older Chromes, and the mock, say the other.
+    expect(refusedForRoom(new Error('Resource::kQuotaBytes quota exceeded'))).toBe(true);
+    expect(refusedForRoom(new Error('QUOTA_BYTES quota exceeded'))).toBe(true);
+
+    const used = await mock.storage.local.getBytesInUse(null);
+    const refusal = await mock.storage.local
+      .set({ big: 'x'.repeat(mock.storage.local.QUOTA_BYTES - used) })
+      .catch((error: unknown) => error);
+    expect(refusedForRoom(refusal)).toBe(true);
+  });
+
+  it('is nothing else', () => {
+    expect(refusedForRoom(new Error('The worker is gone.'))).toBe(false);
+    expect(refusedForRoom(new Error('IO error: database is locked'))).toBe(false);
+    expect(refusedForRoom('QUOTA_BYTES quota exceeded')).toBe(false);
+    expect(refusedForRoom(undefined)).toBe(false);
+    expect(refusedForRoom(null)).toBe(false);
+  });
+});
+
+describe('making room for a repair (§5.4.2)', () => {
+  const pushed = new Uint8Array([1, 1, 1, 1]);
+  const recaptured = new Uint8Array([2, 2, 2, 2]);
+  const pending = new Uint8Array([3, 3, 3, 3]);
+  const icon = new Uint8Array([4, 4, 4]);
+
+  /** A cache with one picture Drive holds, one re-captured since, one never pushed; icons alike. */
+  async function seed(providerId: 'drive' | 'chrome'): Promise<void> {
+    await writeSettings({ ...DEFAULT_SETTINGS, providerId });
+    await writeBucketsWithHeader(new Map([[0, new Uint8Array([9])]]), HEADER);
+    await mock.storage.local.set({
+      'vm.thumbs.pushed': toBase64Url(pushed),
+      'vm.thumbs.recaptured': toBase64Url(recaptured),
+      'vm.thumbs.pending': toBase64Url(pending),
+      'vm.thumbs.garbled': 42,
+      'vm.icons.held': toBase64Url(icon),
+      'vm.icons.local': toBase64Url(new Uint8Array([5])),
+      [LOCAL_KEYS.thumbsLru]: { pushed: 1, recaptured: 2, pending: 3, garbled: 4 },
+      [LOCAL_KEYS.iconsLru]: { held: 5, local: 6 },
+      [LOCAL_KEYS.setAside]: { 'vm.meta': 'as it was' },
+      [LOCAL_KEYS.repairNotice]: { missing: true },
+      [LOCAL_KEYS.pushStarted]: {
+        providerId: 'drive',
+        over: null,
+        overVersion: null,
+        rev: 3,
+        touched: [],
+      },
+      [LOCAL_KEYS.clockSeen]: 1_700_000_000_000,
+      [LOCAL_KEYS.base]: 'sealed base',
+      [LOCAL_KEYS.conflicts]: 'sealed conflicts',
+      'vm.drive': { mode: 'identity', folderId: 'f' },
+      'other.extension.key': 'not ours',
+    });
+    await noteOnDrive('thumb', 'pushed', pushed);
+    // Drive last accepted other bytes for this one: what is cached here was captured since.
+    await noteOnDrive('thumb', 'recaptured', pending);
+    await noteOnDrive('thumb', 'garbled', pushed);
+    await noteOnDrive('icon', 'held', icon);
+    await mock.storage.session.set({ 'vm.session': { open: true } });
+  }
+
+  function stored(): Record<string, unknown> {
+    return structuredClone(mock.storage.local.snapshot());
+  }
+
+  it('removes exactly what Drive holds byte for byte, and keeps the LRU maps to what is left', async () => {
+    await seed('drive');
+    const before = stored();
+    const session = structuredClone(mock.storage.session.snapshot());
+
+    await expect(evictRestorable()).resolves.toBe(2);
+
+    const after = stored();
+    expect(Object.keys(after).sort()).toEqual(
+      Object.keys(before)
+        .filter((key) => key !== 'vm.thumbs.pushed' && key !== 'vm.icons.held')
+        .sort(),
+    );
+    for (const [key, value] of Object.entries(after)) {
+      if (key === LOCAL_KEYS.thumbsLru || key === LOCAL_KEYS.iconsLru) continue;
+      expect(value, key).toEqual(before[key]);
+    }
+    expect(after[LOCAL_KEYS.thumbsLru]).toEqual({ recaptured: 2, pending: 3, garbled: 4 });
+    expect(after[LOCAL_KEYS.iconsLru]).toEqual({ local: 6 });
+    expect(mock.storage.session.snapshot()).toEqual(session);
+  });
+
+  it('removes nothing, and writes nothing, on the Chrome tier', async () => {
+    await seed('chrome');
+    const before = stored();
+    await expect(evictRestorable()).resolves.toBe(0);
+    expect(stored()).toEqual(before);
+  });
+
+  it('removes nothing, and writes nothing, when Drive is on record as holding none of it', async () => {
+    await seed('drive');
+    await clearOnDrive();
+    const before = stored();
+    await expect(evictRestorable()).resolves.toBe(0);
+    expect(stored()).toEqual(before);
+  });
+
+  it('takes the LRU entries first: cut before the bytes go, the next call removes them', async () => {
+    await seed('drive');
+    const area = mock.storage.local;
+    const { remove } = area;
+    area.remove = () => Promise.reject(new Error('The worker is gone.'));
+    try {
+      await expect(evictRestorable()).rejects.toThrow('The worker is gone.');
+    } finally {
+      area.remove = remove;
+    }
+    // Bytes with no LRU entry: the state §14.6 sorts first, under records that still match.
+    expect(stored()['vm.thumbs.pushed']).toBe(toBase64Url(pushed));
+    expect(stored()[LOCAL_KEYS.thumbsLru]).toEqual({ recaptured: 2, pending: 3, garbled: 4 });
+
+    await expect(evictRestorable()).resolves.toBe(2);
+    expect(stored()['vm.thumbs.pushed']).toBeUndefined();
+    expect(stored()['vm.icons.held']).toBeUndefined();
   });
 });

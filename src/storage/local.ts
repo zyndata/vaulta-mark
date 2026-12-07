@@ -15,6 +15,7 @@
 
 import { fromBase64Url, toBase64Url, type Bytes } from '../crypto/codec.js';
 import { CorruptVaultError } from '../crypto/errors.js';
+import { sha256 } from '../crypto/hash.js';
 import { KDF_ALGORITHM } from '../crypto/kdf.js';
 import {
   DEFAULT_ONBOARDING,
@@ -45,9 +46,13 @@ export const LOCAL_KEYS = {
   settings: 'vm.settings',
   thumbPrefix: 'vm.thumbs.',
   thumbsLru: 'vm.thumbsLru',
+  /** What Drive is on record as holding for each picture (§5.1). Read by a repair short of room. */
+  thumbsOnDrive: 'vm.thumbsOnDrive',
   /** One host's favicon, under its keyed name — never under the host (§10.1). */
   iconPrefix: 'vm.icons.',
   iconsLru: 'vm.iconsLru',
+  /** The same as `thumbsOnDrive`, for the stored favicons. */
+  iconsOnDrive: 'vm.iconsOnDrive',
   conflicts: 'vm.conflicts',
   /** The one-shot undo behind a replace-mode import. Sealed; expires after 24 hours (Phase 8). */
   rollback: 'vm.rollback',
@@ -682,6 +687,160 @@ export async function readIconsLru(): Promise<Record<string, number>> {
 
 export async function writeIconsLru(lru: Record<string, number>): Promise<void> {
   await area().set({ [LOCAL_KEYS.iconsLru]: lru });
+}
+
+/* ------------------------------------------------------------------ what Drive holds (§5.1) */
+
+/** The two heavy-tier caches, as the records of what Drive holds name them. */
+export type CachedKind = 'thumb' | 'icon';
+
+const ON_DRIVE: Readonly<Record<CachedKind, string>> = {
+  thumb: LOCAL_KEYS.thumbsOnDrive,
+  icon: LOCAL_KEYS.iconsOnDrive,
+};
+
+/**
+ * Note that Drive holds `sealed` for one picture or icon: it accepted their upload, or served their
+ * download (ARCHITECTURE §5.1, §13.3). The Drive provider is the one caller.
+ *
+ * A digest of the bytes rather than a flag, because what a repair short of room has to know is
+ * whether *the bytes stored here* are the ones Drive has — and a picture re-captured since its last
+ * push is not. Of ciphertext, so it says nothing the sealed value beside it does not.
+ *
+ * Never throws: a note that does not land leaves that one entry unremovable, which is the side to
+ * be wrong on, and the request it follows has already succeeded.
+ */
+export async function noteOnDrive(
+  kind: CachedKind,
+  name: string,
+  sealed: Uint8Array,
+): Promise<void> {
+  try {
+    const key = ON_DRIVE[kind];
+    const digest = await digestOf(new Uint8Array(sealed));
+    const held = readHeld((await area().get(key))[key]);
+    if (held.get(name) === digest) return;
+    held.set(name, digest);
+    await area().set({ [key]: Object.fromEntries(held) });
+  } catch {
+    /* see above */
+  }
+}
+
+/**
+ * Forget one entry, before the file it describes is deleted from Drive. Throws when it cannot: the
+ * delete then does not happen, and a record that still names a file Drive keeps is a true one.
+ */
+export async function forgetOnDrive(kind: CachedKind, name: string): Promise<void> {
+  const key = ON_DRIVE[kind];
+  const held = readHeld((await area().get(key))[key]);
+  if (!held.delete(name)) return;
+  await area().set({ [key]: Object.fromEntries(held) });
+}
+
+/** Forget both records: the Drive copy is being deleted, or the connection forgotten. */
+export async function clearOnDrive(): Promise<void> {
+  await area().remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+}
+
+function readHeld(raw: unknown): Map<string, string> {
+  const held = new Map<string, string>();
+  if (raw === null || typeof raw !== 'object') return held;
+  for (const [name, digest] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof digest === 'string') held.set(name, digest);
+  }
+  return held;
+}
+
+async function digestOf(bytes: Bytes): Promise<string> {
+  return toBase64Url(await sha256(bytes));
+}
+
+/* ------------------------------------------------------------------ room for a repair (§5.4.2) */
+
+/**
+ * Whether `storage.local` refused a write for want of room.
+ *
+ * Chrome's own words, and the only ones it has for it. Measured 2026-12-07 in Playwright's Chromium
+ * 159, filling the area from the real service worker: `Resource::kQuotaBytes quota exceeded`, in the
+ * promise's rejection and in `runtime.lastError` alike. Older Chromes said `QUOTA_BYTES quota
+ * exceeded`, which is what the test mock answers. `storage.local` has no other quota — no cap per
+ * item, no count of items — so nothing else says it.
+ */
+export function refusedForRoom(error: unknown): boolean {
+  return error instanceof Error && /quota exceeded/iu.test(error.message);
+}
+
+/**
+ * Make room for a repair at unlock that was refused for it (§5.4.2): remove every cached picture and
+ * icon whose exact sealed bytes Drive is on record as holding, and nothing else. Answers how many
+ * went; `0` means nothing was written at all.
+ *
+ * Only with Drive the provider in force: on the Chrome tier nothing cached has a second copy, and on
+ * Drive a miss is fetched again when it is next looked at. The LRU maps lose their entries first, in
+ * one `set` — a smaller value, which Chrome takes from a full area — and the bytes go after, in one
+ * `remove`. Cut in between, the bytes are left with no LRU entry, the state §14.6 already sorts
+ * first, under records that still match them: the next call takes them. The records keep their
+ * entries, because Drive still holds those bytes. Nothing is decrypted.
+ */
+export async function evictRestorable(): Promise<number> {
+  if ((await readSettings()).providerId !== 'drive') return 0;
+  const stored = await area().get(null);
+  const thumbs = await restorable(
+    stored,
+    LOCAL_KEYS.thumbPrefix,
+    readHeld(stored[LOCAL_KEYS.thumbsOnDrive]),
+  );
+  const icons = await restorable(
+    stored,
+    LOCAL_KEYS.iconPrefix,
+    readHeld(stored[LOCAL_KEYS.iconsOnDrive]),
+  );
+  if (thumbs.length + icons.length === 0) return 0;
+
+  const lru: Record<string, Record<string, number>> = {};
+  const thumbsLru = without(stored[LOCAL_KEYS.thumbsLru], thumbs);
+  if (thumbsLru !== null) lru[LOCAL_KEYS.thumbsLru] = thumbsLru;
+  const iconsLru = without(stored[LOCAL_KEYS.iconsLru], icons);
+  if (iconsLru !== null) lru[LOCAL_KEYS.iconsLru] = iconsLru;
+  if (Object.keys(lru).length > 0) await area().set(lru);
+  await area().remove([...thumbs.map(thumbKey), ...icons.map(iconKey)].sort());
+  return thumbs.length + icons.length;
+}
+
+/** The names under `prefix` whose stored value is, byte for byte, what `held` says Drive has. */
+async function restorable(
+  stored: Record<string, unknown>,
+  prefix: string,
+  held: ReadonlyMap<string, string>,
+): Promise<string[]> {
+  const names: string[] = [];
+  if (held.size === 0) return names;
+  for (const [key, value] of Object.entries(stored)) {
+    if (!key.startsWith(prefix) || typeof value !== 'string') continue;
+    const name = key.slice(prefix.length);
+    const digest = held.get(name);
+    if (digest === undefined) continue;
+    try {
+      if ((await digestOf(fromBase64Url(value))) === digest) names.push(name);
+    } catch {
+      // Not base64url: not anything Drive was sent, so not anything it can give back.
+    }
+  }
+  return names;
+}
+
+/** An LRU map without `names`, or `null` when it holds none of them and needs no write. */
+function without(raw: unknown, names: readonly string[]): Record<string, number> | null {
+  if (raw === null || typeof raw !== 'object') return null;
+  const gone = new Set(names);
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (!entries.some(([name]) => gone.has(name))) return null;
+  const kept: Record<string, number> = {};
+  for (const [name, at] of entries) {
+    if (!gone.has(name) && typeof at === 'number' && Number.isFinite(at)) kept[name] = at;
+  }
+  return kept;
 }
 
 /* ------------------------------------------------------------------ onboarding (Phase 9) */

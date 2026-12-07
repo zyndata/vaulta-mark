@@ -8,7 +8,8 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { utf8Decode, type Bytes } from '../../../../src/crypto/codec.js';
+import { toBase64Url, utf8Decode, type Bytes } from '../../../../src/crypto/codec.js';
+import { sha256 } from '../../../../src/crypto/hash.js';
 import { VaultRepository } from '../../../../src/storage/repo.js';
 import { DriveApi } from '../../../../src/sync/drive/api.js';
 import { DriveAuth } from '../../../../src/sync/drive/auth.js';
@@ -19,8 +20,8 @@ import {
   VAULT_FILE_NAME,
   thumbFileName,
 } from '../../../../src/sync/drive/provider.js';
-import { readPushStarted } from '../../../../src/storage/local.js';
-import { readDriveRecord } from '../../../../src/sync/drive/record.js';
+import { LOCAL_KEYS, readPushStarted } from '../../../../src/storage/local.js';
+import { clearDriveRecord, readDriveRecord } from '../../../../src/sync/drive/record.js';
 import { configureSync, resetSync, syncNow } from '../../../../src/sync/engine.js';
 import { CorruptRemote, PreconditionFailed } from '../../../../src/sync/provider.js';
 import type { EncryptedVault } from '../../../../src/vault/types.js';
@@ -393,6 +394,104 @@ describe('the heavy tier', () => {
     await subject.deleteThumb('item-1');
     expect(await subject.getThumb('item-1')).toBeNull();
     await expect(subject.deleteThumb('item-1')).resolves.toBeUndefined();
+  });
+});
+
+/*
+ * What Drive is on record as holding (§5.1, §13.3): the only thing that lets a repair short of room
+ * know which cached copies Drive can give back (§5.4.2). Written when Drive answered, and only then.
+ */
+describe('what Drive is on record as holding', () => {
+  const thumb = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+  const icon = new Uint8Array([4, 5, 6]);
+
+  async function digest(bytes: Uint8Array): Promise<string> {
+    return toBase64Url(await sha256(new Uint8Array(bytes)));
+  }
+
+  async function held(key: string): Promise<unknown> {
+    return (await chrome.storage.local.get(key))[key];
+  }
+
+  beforeEach(async () => {
+    await chrome.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+  });
+
+  it('notes the bytes of every upload Drive accepted, for pictures and icons apart', async () => {
+    const subject = provider();
+    await subject.putThumb('item-1', thumb);
+    await subject.putIcon('keyed-host', icon);
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toEqual({ 'item-1': await digest(thumb) });
+    expect(await held(LOCAL_KEYS.iconsOnDrive)).toEqual({ 'keyed-host': await digest(icon) });
+
+    // Replaced on Drive, replaced on record.
+    await subject.putThumb('item-1', new Uint8Array([9, 9]));
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toEqual({
+      'item-1': await digest(new Uint8Array([9, 9])),
+    });
+  });
+
+  it('notes what Drive served, which is how a second computer learns it', async () => {
+    await provider().putThumb('item-1', thumb);
+    await provider().putIcon('keyed-host', icon);
+    await chrome.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+
+    const subject = provider();
+    await subject.getThumb('item-1');
+    await subject.getIcon('keyed-host');
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toEqual({ 'item-1': await digest(thumb) });
+    expect(await held(LOCAL_KEYS.iconsOnDrive)).toEqual({ 'keyed-host': await digest(icon) });
+
+    // Asked for one Drive does not have: nothing to note.
+    expect(await subject.getThumb('nothing')).toBeNull();
+    expect(Object.keys((await held(LOCAL_KEYS.thumbsOnDrive)) as object)).toEqual(['item-1']);
+  });
+
+  it('notes nothing for an upload Drive did not accept', async () => {
+    drive.fail({ status: 403, reason: 'storageQuotaExceeded', times: 20 });
+    await expect(provider().putThumb('item-1', thumb)).rejects.toThrow();
+    await expect(provider().putIcon('keyed-host', icon)).rejects.toThrow();
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
+    expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+  });
+
+  it('forgets a file before deleting it', async () => {
+    const subject = provider();
+    await subject.putThumb('item-1', thumb);
+    await subject.putThumb('item-2', thumb);
+    await subject.putIcon('keyed-host', icon);
+    await subject.deleteThumb('item-1');
+    await subject.deleteIcon('keyed-host');
+    expect(Object.keys((await held(LOCAL_KEYS.thumbsOnDrive)) as object)).toEqual(['item-2']);
+    expect(await held(LOCAL_KEYS.iconsOnDrive)).toEqual({});
+
+    // Forgotten even when the delete itself does not reach Drive: what Drive holds is then unknown.
+    drive.fail({ status: 403, reason: 'storageQuotaExceeded', times: 20 });
+    await expect(subject.deleteThumb('item-2')).rejects.toThrow();
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toEqual({});
+  });
+
+  it('forgets everything when the Drive copy is deleted, or the connection forgotten', async () => {
+    const subject = provider();
+    await subject.putThumb('item-1', thumb);
+    await subject.putIcon('keyed-host', icon);
+    await subject.deleteRemote();
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
+    expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+
+    await subject.putThumb('item-1', thumb);
+    await subject.putIcon('keyed-host', icon);
+    await clearDriveRecord();
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
+    expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+  });
+
+  it('notes nothing that lands after the connection was forgotten', async () => {
+    await provider().putThumb('item-1', thumb);
+    await clearDriveRecord();
+    // A download still finishing on a connection this profile has let go of.
+    expect([...((await provider().getThumb('item-1')) ?? [])]).toEqual([...thumb]);
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
   });
 });
 

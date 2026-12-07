@@ -146,7 +146,10 @@ below.
   The toolbar menu says so, and says when some bookmarks or folders may be missing — at the next
   unlock if the vault was locked, or Chrome closed, before the repairing unlock could. Nothing is
   repaired on a wrong password, and a vault damaged in a way that cannot be repaired is left exactly
-  as it was, with a message that says what still works.
+  as it was, with a message that says what still works. If Chrome's storage for VaultaMark is too
+  full for the repair, it makes room by removing the preview pictures and site icons that this
+  computer has seen saved in your Google Drive — they are downloaded again when next shown — and
+  tries once more. A picture or icon that is only on this computer is never removed for it.
 - **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is
   already in your vault", with *Refresh preview and icon* beside it, was meant to appear as soon as
   the menu opened, and only ever showed up after *Add this page*. Deleting that page from the list

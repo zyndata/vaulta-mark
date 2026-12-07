@@ -22,7 +22,14 @@ import { applyImport } from '../../../src/io/import-encrypted.js';
 import { restoreRollback } from '../../../src/io/rollback.js';
 import { bucketOf } from '../../../src/storage/buckets.js';
 import { sealBucket } from '../../../src/storage/codec.js';
-import { LOCAL_KEYS, bucketKey, parseHeader } from '../../../src/storage/local.js';
+import {
+  LOCAL_KEYS,
+  bucketKey,
+  iconKey,
+  noteOnDrive,
+  parseHeader,
+  thumbKey,
+} from '../../../src/storage/local.js';
 import { openStored, type BucketKeys } from '../../../src/storage/repair.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { VaultDamagedError, VaultStateError } from '../../../src/vault/errors.js';
@@ -636,6 +643,347 @@ describe('a repair cut short, or run twice at once', () => {
     await first.lock({ flush: false });
     await second.lock({ flush: false });
   }, 60_000);
+});
+
+/* ------------------------------------------------------------------ no room */
+
+describe('a repair short of room (§5.4.2)', () => {
+  const THUMBS_LRU = LOCAL_KEYS.thumbsLru;
+  const ICONS_LRU = LOCAL_KEYS.iconsLru;
+  const GONE = 'The worker is gone.';
+
+  /** Bytes that do not repeat, so a picture weighs what its length says. */
+  function picture(seed: number, size: number): Bytes {
+    const out = new Uint8Array(size);
+    let state = seed;
+    for (let at = 0; at < size; at++) {
+      state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+      out[at] = state >>> 24;
+    }
+    return out;
+  }
+
+  interface Cached {
+    readonly key: string;
+    /** Drive accepted exactly these bytes, as far as this computer knows. */
+    readonly held: boolean;
+  }
+
+  /**
+   * A cache on `provider`'s tier: three pictures and an icon Drive holds, one picture never pushed,
+   * one captured again since Drive last took it, and one icon kept here only. Returns the keys.
+   */
+  async function cache(provider: 'drive' | 'chrome'): Promise<Cached[]> {
+    const entries: (Cached & { kind: 'thumb' | 'icon'; name: string; bytes: Bytes })[] = [
+      ...[1, 2, 3].map((n) => ({
+        kind: 'thumb' as const,
+        name: `held-${String(n)}`,
+        key: thumbKey(`held-${String(n)}`),
+        bytes: picture(n, 20_000),
+        held: true,
+      })),
+      { kind: 'icon', name: 'held', key: iconKey('held'), bytes: picture(4, 1_500), held: true },
+      {
+        kind: 'thumb',
+        name: 'pending',
+        key: thumbKey('pending'),
+        bytes: picture(5, 20_000),
+        held: false,
+      },
+      {
+        kind: 'thumb',
+        name: 'since',
+        key: thumbKey('since'),
+        bytes: picture(6, 20_000),
+        held: false,
+      },
+      { kind: 'icon', name: 'local', key: iconKey('local'), bytes: picture(7, 1_500), held: false },
+    ];
+    await mock.storage.local.set({
+      [LOCAL_KEYS.settings]: { providerId: provider },
+      ...Object.fromEntries(entries.map((entry) => [entry.key, toBase64Url(entry.bytes)])),
+      [THUMBS_LRU]: { 'held-1': 1, 'held-2': 2, 'held-3': 3, pending: 4, since: 5 },
+      [ICONS_LRU]: { held: 6, local: 7 },
+      [LOCAL_KEYS.pushStarted]: {
+        providerId: 'drive',
+        over: null,
+        overVersion: null,
+        rev: 2,
+        touched: [],
+      },
+      [LOCAL_KEYS.clockSeen]: NOW,
+      'vm.drive': { mode: 'identity', folderId: 'folder' },
+    });
+    for (const entry of entries) {
+      if (entry.held) await noteOnDrive(entry.kind, entry.name, entry.bytes);
+    }
+    // Drive's copy of this one is an earlier capture.
+    await noteOnDrive('thumb', 'since', picture(60, 20_000));
+    await mock.storage.session.set({ 'vm.session': { probe: true } });
+    // In key order, which is the order one `remove` names them in.
+    return entries.map(({ key, held }) => ({ key, held })).sort((a, b) => (a.key < b.key ? -1 : 1));
+  }
+
+  /** Leave `storage.local` `room` bytes short of its quota, with a key that is not ours. */
+  async function fill(room = 100): Promise<void> {
+    const used = await mock.storage.local.getBytesInUse(null);
+    const filler = 'other.filler';
+    await mock.storage.local.set({
+      [filler]: 'x'.repeat(mock.storage.local.QUOTA_BYTES - used - filler.length - 2 - room),
+    });
+  }
+
+  /** Every `set` and `remove` from here on, by the keys it names, refused ones included. */
+  function record(): { calls: string[][]; restore: () => void } {
+    const calls: string[][] = [];
+    const area = mock.storage.local;
+    const { set, remove } = area;
+    area.set = (items) => {
+      calls.push(Object.keys(items));
+      return set(items);
+    };
+    area.remove = (keys) => {
+      calls.push(['remove', ...(Array.isArray(keys) ? keys : [keys])]);
+      return remove(keys);
+    };
+    return {
+      calls,
+      restore: () => {
+        area.set = set;
+        area.remove = remove;
+      },
+    };
+  }
+
+  /** What a repair writes besides what it made room from. */
+  const REPAIR_WRITES = new Set<string>([LOCAL_KEYS.meta, SET_ASIDE, NOTICE]);
+
+  it('removes the pictures and icons Drive holds, tries again, and repairs', async () => {
+    await tear(rename, 1);
+    const cached = await cache('drive');
+    await fill();
+    const torn = snapshot();
+    const session = structuredClone(mock.storage.session.snapshot());
+    const held = cached.filter((entry) => entry.held).map((entry) => entry.key);
+
+    const writes = record();
+    const repo = worker();
+    try {
+      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    } finally {
+      writes.restore();
+    }
+    expect(contents(repo)).toEqual({ live: ['Renamed'], tombstones: ['Gone'] });
+    await repo.lock({ flush: false });
+
+    // Refused, room made — the LRU maps, then the bytes — and the whole repair again, copy first.
+    expect(writes.calls).toEqual([
+      [SET_ASIDE],
+      [THUMBS_LRU, ICONS_LRU],
+      ['remove', ...held],
+      [SET_ASIDE],
+      [LOCAL_KEYS.meta, NOTICE],
+    ]);
+
+    const after = snapshot();
+    expect(Object.keys(after).sort()).toEqual(
+      [...Object.keys(torn).filter((key) => !held.includes(key)), SET_ASIDE, NOTICE].sort(),
+    );
+    for (const [key, value] of Object.entries(after)) {
+      if (REPAIR_WRITES.has(key) || key === THUMBS_LRU || key === ICONS_LRU) continue;
+      expect(value, key).toEqual(torn[key]);
+    }
+    expect(after[THUMBS_LRU]).toEqual({ pending: 4, since: 5 });
+    expect(after[ICONS_LRU]).toEqual({ local: 7 });
+    expect(after[SET_ASIDE]).toEqual({
+      [LOCAL_KEYS.meta]: torn[LOCAL_KEYS.meta],
+      [bucketKey(bucket.x)]: torn[bucketKey(bucket.x)],
+    });
+    expect(mock.storage.session.snapshot()).toEqual(session);
+
+    // Whole now: the key alone opens it.
+    const again = worker();
+    await again.unlockWithDek(dek);
+    expect(contents(again)).toEqual({ live: ['Renamed'], tombstones: ['Gone'] });
+    await again.lock({ flush: false });
+  }, 30_000);
+
+  it('does the same when it is the repaired header that is refused for room', async () => {
+    await tear(rename, 1);
+    const held = (await cache('drive')).filter((entry) => entry.held).map((entry) => entry.key);
+    const area = mock.storage.local;
+    const { set } = area;
+    let refused = false;
+    // Chrome 159's own words (measured, §5.4.2).
+    area.set = (items) => {
+      if (LOCAL_KEYS.meta in items && !refused) {
+        refused = true;
+        return Promise.reject(new Error('Resource::kQuotaBytes quota exceeded'));
+      }
+      return set(items);
+    };
+    const writes = record();
+    try {
+      await expect(worker().unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    } finally {
+      writes.restore();
+      area.set = set;
+    }
+    expect(writes.calls).toEqual([
+      [SET_ASIDE],
+      [LOCAL_KEYS.meta, NOTICE],
+      [THUMBS_LRU, ICONS_LRU],
+      ['remove', ...held],
+      [SET_ASIDE],
+      [LOCAL_KEYS.meta, NOTICE],
+    ]);
+    for (const key of held) expect(snapshot()[key], key).toBeUndefined();
+    expect(snapshot()[NOTICE]).toEqual({ missing: false });
+  }, 30_000);
+
+  it.each([
+    ['Chrome sync is the provider, whatever was once pushed to Drive', 'chrome' as const, true],
+    [
+      'nothing here is on record as on Drive: never pushed, or captured since',
+      'drive' as const,
+      false,
+    ],
+  ])(
+    'removes nothing and answers as before when %s',
+    async (_name, provider, keepRecords) => {
+      await tear(rename, 1);
+      await cache(provider);
+      if (!keepRecords) {
+        await mock.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+        await noteOnDrive('thumb', 'since', picture(60, 20_000));
+      }
+      await fill();
+      const full = snapshot();
+
+      const failure = await worker()
+        .unlock(PASSWORD)
+        .catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(VaultDamagedError);
+      expect((failure as VaultDamagedError).repairable).toBe(true);
+      expect(snapshot()).toEqual(full);
+    },
+    30_000,
+  );
+
+  it('tries once more and no more: refused again, it answers as before', async () => {
+    await tear(rename, 1);
+    await mock.storage.local.set({ [LOCAL_KEYS.settings]: { providerId: 'drive' } });
+    // Two small pictures Drive holds: removing them makes far less room than the copy needs.
+    for (const name of ['a', 'b']) {
+      const bytes = picture(name.charCodeAt(0), 16);
+      await mock.storage.local.set({ [thumbKey(name)]: toBase64Url(bytes) });
+      await noteOnDrive('thumb', name, bytes);
+    }
+    await fill();
+    const torn = snapshot();
+
+    const writes = record();
+    const failure = await worker()
+      .unlock(PASSWORD)
+      .catch((error: unknown) => error);
+    writes.restore();
+    expect(failure).toBeInstanceOf(VaultDamagedError);
+    expect((failure as VaultDamagedError).repairable).toBe(true);
+    expect(writes.calls).toEqual([
+      [SET_ASIDE],
+      ['remove', thumbKey('a'), thumbKey('b')],
+      [SET_ASIDE],
+    ]);
+    expect(snapshot()[LOCAL_KEYS.meta]).toEqual(torn[LOCAL_KEYS.meta]);
+    expect(snapshot()[SET_ASIDE]).toBeUndefined();
+  }, 30_000);
+
+  it('writes nothing at an unlock that repairs nothing, however full the storage', async () => {
+    await cache('drive');
+    await fill(0);
+    const full = snapshot();
+    const repo = worker();
+    await expect(repo.unlock(PASSWORD)).resolves.toBeNull();
+    await repo.lock({ flush: false });
+    expect(snapshot()).toEqual(full);
+  }, 30_000);
+
+  it('removes nothing when a repair write fails for anything but room', async () => {
+    await tear(rename, 1);
+    await cache('drive');
+    const torn = snapshot();
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = (items) => (LOCAL_KEYS.meta in items ? Promise.reject(new Error(GONE)) : set(items));
+    try {
+      await expect(worker().unlock(PASSWORD)).rejects.toThrow(VaultDamagedError);
+    } finally {
+      area.set = set;
+    }
+    const after = snapshot();
+    for (const [key, value] of Object.entries(torn)) expect(after[key], key).toEqual(value);
+  }, 30_000);
+
+  it('leaves a vault the next unlock repairs when the worker ends after making room', async () => {
+    await tear(rename, 1);
+    const held = (await cache('drive')).filter((entry) => entry.held).map((entry) => entry.key);
+    await fill();
+    const torn = snapshot();
+
+    // Room made; the second attempt is the write a dead worker never makes.
+    const area = mock.storage.local;
+    const { set } = area;
+    let roomMade = false;
+    area.set = (items) => {
+      if (roomMade) return Promise.reject(new Error(GONE));
+      if (THUMBS_LRU in items) roomMade = true;
+      return set(items);
+    };
+    try {
+      await expect(worker().unlock(PASSWORD)).rejects.toThrow(VaultDamagedError);
+    } finally {
+      area.set = set;
+    }
+    const cut = snapshot();
+    for (const key of held) expect(cut[key], key).toBeUndefined();
+    expect(cut[THUMBS_LRU]).toEqual({ pending: 4, since: 5 });
+    expect(cut[LOCAL_KEYS.meta]).toEqual(torn[LOCAL_KEYS.meta]);
+    expect(cut[SET_ASIDE]).toBeUndefined();
+
+    const repo = worker();
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    expect(contents(repo)).toEqual({ live: ['Renamed'], tombstones: ['Gone'] });
+    await repo.lock({ flush: false });
+    expect(snapshot()[SET_ASIDE]).toEqual({
+      [LOCAL_KEYS.meta]: torn[LOCAL_KEYS.meta],
+      [bucketKey(bucket.x)]: torn[bucketKey(bucket.x)],
+    });
+  }, 30_000);
+
+  it('makes the room again at the next unlock when the worker ended halfway through making it', async () => {
+    await tear(rename, 1);
+    const held = (await cache('drive')).filter((entry) => entry.held).map((entry) => entry.key);
+    await fill();
+
+    // The LRU maps lose their entries; the bytes are the removal a dead worker never makes.
+    const area = mock.storage.local;
+    const { remove } = area;
+    area.remove = () => Promise.reject(new Error(GONE));
+    try {
+      await expect(worker().unlock(PASSWORD)).rejects.toThrow(VaultDamagedError);
+    } finally {
+      area.remove = remove;
+    }
+    const cut = snapshot();
+    for (const key of held) expect(cut[key], key).toBeTypeOf('string');
+    expect(cut[THUMBS_LRU]).toEqual({ pending: 4, since: 5 });
+    expect(cut[SET_ASIDE]).toBeUndefined();
+
+    const repo = worker();
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    await repo.lock({ flush: false });
+    for (const key of held) expect(snapshot()[key], key).toBeUndefined();
+  }, 30_000);
 });
 
 /* ------------------------------------------------------------------ hostile input */

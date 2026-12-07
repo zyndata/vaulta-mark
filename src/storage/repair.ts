@@ -13,6 +13,9 @@
  * Nothing is written until everything has opened and decoded, the damaged records are copied
  * before the header is replaced, and repairs run one at a time for the whole worker, each from a
  * fresh read — so a repair cut short is done again from the start, and two unlocks repair once.
+ *
+ * A repair Chrome refuses for room makes room once — from the cached pictures and icons Drive is on
+ * record as holding, and from nothing else — and is made again from the start (§5.4.2).
  */
 
 import { fromBase64Url, utf8 } from '../crypto/codec.js';
@@ -31,10 +34,12 @@ import { bucketTag, openBucket, openBucketWithTag } from './codec.js';
 import {
   LOCAL_KEYS,
   bucketKey,
+  evictRestorable,
   parseHeader,
   parseRepairNotice,
   readBuckets,
   readStoredVault,
+  refusedForRoom,
   writeRepairedHeader,
   writeSetAside,
 } from './local.js';
@@ -113,7 +118,34 @@ async function openAsListed(header: VaultHeader, keys: BucketKeys): Promise<Open
   return opened;
 }
 
+/**
+ * One repair, and — when Chrome refused it for room — one more, after room was made from the cached
+ * pictures and icons Drive holds (§5.4.2, *When there is no room*). Each attempt reads afresh and
+ * writes the copy before the header. Nothing to remove, or a second refusal, answers as the first
+ * attempt would have; a failure for anything but room removes nothing.
+ */
 async function openOrRepair(
+  proven: VaultHeader,
+  keys: BucketKeys,
+  now: number,
+): Promise<StoredVault> {
+  try {
+    return await repairOnce(proven, keys, now);
+  } catch (error) {
+    if (!shortOfRoom(error)) throw error;
+    // A removal that fails part way has removed only what Drive holds; the next unlock goes on.
+    const removed = await evictRestorable().catch(() => 0);
+    if (removed === 0) throw error;
+    return await repairOnce(proven, keys, now);
+  }
+}
+
+/** A repair that could be made and could not be written, because `storage.local` is full. */
+function shortOfRoom(error: unknown): boolean {
+  return error instanceof VaultDamagedError && error.repairable && refusedForRoom(error.cause);
+}
+
+async function repairOnce(
   proven: VaultHeader,
   keys: BucketKeys,
   now: number,

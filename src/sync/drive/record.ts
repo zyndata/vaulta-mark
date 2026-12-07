@@ -17,6 +17,7 @@
  */
 
 import { fromBase64Url, toBase64Url } from '../../crypto/codec.js';
+import { LOCAL_KEYS } from '../../storage/local.js';
 import type { VaultCipher } from '../../storage/repo.js';
 
 /** `storage.local`. Cleared by `clearVault()` along with everything else under `vm.`. */
@@ -92,8 +93,12 @@ export async function patchDriveRecord(patch: Partial<DriveRecord>): Promise<Dri
   return next;
 }
 
+/**
+ * Forget the connection — and, with it, what this profile noted Drive holds (§13.3): the next
+ * connection may be to a folder that no longer has those files.
+ */
 export async function clearDriveRecord(): Promise<void> {
-  await chrome.storage.local.remove(DRIVE_KEY);
+  await chrome.storage.local.remove([DRIVE_KEY, LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
   await chrome.storage.session.remove(DRIVE_TOKEN_KEY);
 }
 
