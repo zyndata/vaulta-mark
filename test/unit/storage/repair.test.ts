@@ -527,7 +527,36 @@ describe('a repair cut short, or run twice at once', () => {
     expect(snapshot()).toEqual(repaired);
   }, 60_000);
 
+  it('repairs once when two password opens start in the same tick, and the second opens what it wrote', async () => {
+    // Two unlocks race through PBKDF2 separately, so whether their repairs overlap is up to the
+    // scheduler. Started together past the key derivation, both reach the read in one tick: without
+    // the queue, both read the torn vault before either writes, every time.
+    await tear(rename, 1);
+    const header = parseHeader(mock.storage.local.snapshot()[LOCAL_KEYS.meta]);
+    const writes: string[][] = [];
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = (items) => {
+      writes.push(Object.keys(items));
+      return set(items);
+    };
+    let outcomes;
+    try {
+      outcomes = await Promise.all([
+        openStored(header, keys, { proven: true, now: NOW }),
+        openStored(header, keys, { proven: true, now: NOW }),
+      ]);
+    } finally {
+      area.set = set;
+    }
+    expect(outcomes.map((outcome) => outcome.repaired)).toEqual([{ missing: false }, null]);
+    expect(writes).toEqual([[SET_ASIDE], [LOCAL_KEYS.meta]]);
+    expect(outcomes[1].header).toEqual(outcomes[0].header);
+    expect(outcomes[1].items).toEqual(outcomes[0].items);
+  });
+
   it('repairs once when two unlocks arrive together, and both open what it wrote', async () => {
+    // The two real unlocks, end to end; the overlap itself is forced by the test above.
     await tear(rename, 1);
     const writes: string[][] = [];
     const area = mock.storage.local;
