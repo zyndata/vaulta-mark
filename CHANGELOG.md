@@ -136,6 +136,11 @@ below.
   A change was saved in two steps, and stopping between them made every later unlock refuse the
   vault as damaged, with no way to restore or remove it from inside the extension. It is saved in
   one step now: either the change is kept, or the vault is exactly as it was.
+- **A vault that such an interrupted save already made impossible to open is repaired when you
+  unlock it.** Unlocking with your password now rebuilds the vault from what was saved, after
+  keeping a copy of the damaged parts on this computer, and then syncs it like any other change.
+  Nothing is repaired on a wrong password, and a vault damaged in a way that cannot be repaired is
+  left exactly as it was.
 - **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is
   already in your vault", with *Refresh preview and icon* beside it, was meant to appear as soon as
   the menu opened, and only ever showed up after *Add this page*. Deleting that page from the list

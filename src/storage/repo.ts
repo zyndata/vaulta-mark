@@ -80,6 +80,7 @@ import {
   writeHeader,
 } from './local.js';
 import { partsFor } from './quota.js';
+import { openStored, type Repaired } from './repair.js';
 
 /** How long writes are held back so a burst of edits becomes one write. */
 export const WRITE_COALESCE_MS = 300;
@@ -253,8 +254,12 @@ export class VaultRepository {
    * A wrong password surfaces as `WrongPasswordError` from `unwrapDek`; damaged bytes surface as
    * `CorruptVaultError`; a vault from a newer build surfaces as `UnsupportedSchemaError` *before*
    * any key is derived, so the user is told to update rather than told their password is wrong.
+   *
+   * The one unlock that repairs a vault the old flush left torn (§5.4.2), because the password is
+   * the proof the key is this vault's. Answers what the repair did, or `null` when there was none;
+   * one that is needed and cannot be made is `VaultDamagedError`.
    */
-  async unlock(password: string): Promise<void> {
+  async unlock(password: string): Promise<Repaired | null> {
     this.#throwDeferred();
     const header = await this.#readUnlockableHeader();
     const kek = await deriveKek(password, fromBase64Url(header.kdf.salt), {
@@ -262,7 +267,7 @@ export class VaultRepository {
       iterations: header.kdf.iterations,
     });
     const dek = await unwrapDek(kek, header.wrappedDek);
-    await this.#open(header, dek);
+    return await this.#open(header, dek, true);
   }
 
   /**
@@ -372,7 +377,7 @@ export class VaultRepository {
   async unlockWithDek(dek: Bytes): Promise<void> {
     this.#throwDeferred();
     const header = await this.#readUnlockableHeader();
-    await this.#open(header, new Uint8Array(dek));
+    await this.#open(header, new Uint8Array(dek), false);
   }
 
   /**
@@ -400,48 +405,34 @@ export class VaultRepository {
     return header;
   }
 
-  /** Adopt a DEK and decrypt every stored bucket into memory. Takes ownership of `dek`. */
-  async #open(header: VaultHeader, dek: Bytes): Promise<void> {
+  /**
+   * Adopt a DEK and decrypt every stored bucket into memory. Takes ownership of `dek`. `proven` —
+   * the DEK came from the password just now — is what lets a torn vault be repaired (§5.4.2).
+   */
+  async #open(header: VaultHeader, dek: Bytes, proven: boolean): Promise<Repaired | null> {
     await this.#adoptKeys(dek);
-
-    const stored = header.buckets.filter((meta) => meta.parts > 0).map((meta) => meta.i);
-    const sealed = await readBuckets(stored);
-    const raw: Record<string, unknown>[] = [];
-    this.#settings = EMPTY_SYNCED_SETTINGS;
-    for (const meta of header.buckets) {
-      if (meta.parts === 0) continue;
-      const bytes = sealed.get(meta.i);
-      if (bytes === undefined) {
-        throw new CorruptVaultError(`Vault header lists bucket ${meta.i}, which is not stored.`);
-      }
-      const payload = await openBucket(
-        this.#requireItemsKey(),
-        this.#requireHmacKey(),
-        meta.i,
-        bytes,
-        meta.tag,
-      );
-      raw.push(...payload.items);
-      if (meta.i === SETTINGS_BUCKET) this.#settings = settingsIn(payload);
-    }
-
-    const migrated = migrate({ items: raw }, header.schemaVersion);
-    this.#items = toItemMap(migrated.items);
+    const keys = { items: this.#requireItemsKey(), hmac: this.#requireHmacKey() };
+    const opened = await openStored(header, keys, { proven, now: this.#now() });
+    // What was opened, which a repair has just rewritten — not what was read before the KDF.
+    const stored = opened.header;
+    this.#settings = opened.settings;
+    this.#items = toItemMap(opened.items);
     this.#bucketByItem = new Map();
     for (const item of this.#items.values()) {
-      this.#bucketByItem.set(item.id, await bucketOf(item.id, header.bucketCount));
+      this.#bucketByItem.set(item.id, await bucketOf(item.id, stored.bucketCount));
     }
     this.#index = null;
 
-    if (needsMigration(header.schemaVersion)) {
+    if (needsMigration(stored.schemaVersion)) {
       // Migrated in memory; written back on the next commit rather than now, so opening a vault
       // read-only never rewrites it (§3.3).
-      this.#header = { ...header, schemaVersion: SCHEMA_VERSION };
-      for (let i = 0; i < header.bucketCount; i++) this.#dirtyBuckets.add(i);
+      this.#header = { ...stored, schemaVersion: SCHEMA_VERSION };
+      for (let i = 0; i < stored.bucketCount; i++) this.#dirtyBuckets.add(i);
       this.#headerDirty = true;
     } else {
-      this.#header = header;
+      this.#header = stored;
     }
+    return opened.repaired;
   }
 
   /**

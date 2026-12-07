@@ -61,6 +61,8 @@ export const LOCAL_KEYS = {
   waitingOn: 'vm.waitingOn',
   /** The latest reading of this install's clock the worker has noted (§6.3). */
   clockSeen: 'vm.clockSeen',
+  /** What a repair at unlock replaced, byte for byte (§5.4.2). Local only, read by nothing. */
+  setAside: 'vm.setAside',
 } as const;
 
 export function bucketKey(index: number): string {
@@ -215,6 +217,21 @@ export async function writeBucketsWithHeader(
   updates[LOCAL_KEYS.meta] = header;
   await area().set(updates);
   if (removals.length > 0) await area().remove(removals);
+}
+
+/**
+ * `vm.meta` and the named buckets as stored, unparsed, in **one** `get` — so a write landing in
+ * between cannot make a whole vault look torn (§5.4.2).
+ */
+export async function readStoredVault(
+  indices: Iterable<number>,
+): Promise<Record<string, unknown>> {
+  return area().get([LOCAL_KEYS.meta, ...[...indices].map(bucketKey)]);
+}
+
+/** Keep what a repair replaces, under `vm.setAside`, before the repair is written (§5.4.2). */
+export async function writeSetAside(records: Record<string, unknown>): Promise<void> {
+  await area().set({ [LOCAL_KEYS.setAside]: records });
 }
 
 /* ------------------------------------------------------------------ merge base (Phase 7) */

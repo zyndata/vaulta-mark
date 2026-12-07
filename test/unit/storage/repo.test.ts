@@ -200,7 +200,10 @@ describe('unlock', () => {
     await expect(repo.unlock('not the password')).rejects.toThrow(WrongPasswordError);
   }, 30_000);
 
-  it('reports a header that lists a bucket which is not stored', async () => {
+  it('rebuilds a listed bucket that is not stored as empty, and says items may be missing', async () => {
+    // What the old three-call flush left when it removed a bucket and stopped before the header
+    // (§5.4.2): refused on every open until this was repaired at a password unlock.
+    // `repair.test.ts` holds the other states, and the refusal that stays on the key alone.
     restore(seeded);
     const header = seeded[LOCAL_KEYS.meta] as VaultHeader;
     await mock.storage.local.set({
@@ -209,7 +212,10 @@ describe('unlock', () => {
         buckets: header.buckets.map((meta) => (meta.i === 0 ? { ...meta, parts: 1 } : meta)),
       },
     });
-    await expect(repository().unlock(PASSWORD)).rejects.toThrow(CorruptVaultError);
+    const repo = repository();
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: true });
+    expect(repo.header().buckets[0]).toMatchObject({ parts: 0, tag: header.buckets[0]?.tag });
+    await repo.lock({ flush: false });
   }, 30_000);
 });
 

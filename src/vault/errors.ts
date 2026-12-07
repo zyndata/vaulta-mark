@@ -12,6 +12,8 @@
  * Every message here is a *developer* string. User-facing text lives in `_locales` (Phase 12).
  */
 
+import { CorruptVaultError } from '../crypto/errors.js';
+
 /** Base class for everything this layer throws, so a caller can catch the whole family. */
 export class VaultError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -81,5 +83,29 @@ export class UnsupportedUrlError extends VaultError {
 export class WeakPasswordError extends VaultError {
   constructor(readonly minimumLength: number, options?: ErrorOptions) {
     super(`A master password must be at least ${minimumLength} characters.`, options);
+  }
+}
+
+/**
+ * A vault on this computer that the right password could not open, because of what is stored
+ * (ARCHITECTURE §5.4.2).
+ *
+ * A `CorruptVaultError`, so everything that catches that family still does; separate, so the unlock
+ * form can say which of the two things it is. `repairable: false` — a bucket does not open under
+ * the key, or the bucket table cannot be rebuilt — leaves nothing to try. `repairable: true` means
+ * the repair was possible and could not be written: the copy of the damaged records, or the header
+ * after it, did not land.
+ */
+export class VaultDamagedError extends CorruptVaultError {
+  constructor(
+    readonly repairable: boolean,
+    options?: ErrorOptions,
+  ) {
+    super(
+      repairable
+        ? 'The vault was damaged by an interrupted save, and the repair could not be written.'
+        : 'The vault is damaged in a way that cannot be repaired.',
+      options,
+    );
   }
 }
