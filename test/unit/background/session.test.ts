@@ -7,6 +7,9 @@
  * point of the module under test.
  */
 
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AUTOLOCK_ALARM, NEVER_EXPIRES } from '../../../src/background/autolock.js';
@@ -79,6 +82,13 @@ afterEach(() => {
   vi.restoreAllMocks();
   uninstallChromeMock();
 });
+
+/**
+ * A full collection, for the INV-7 test that asks whether anything still holds a decrypted item.
+ * `--expose-gc` set at run time only exposes `gc` to contexts created after it, hence the new one.
+ */
+setFlagsFromString('--expose-gc');
+const collectGarbage = runInNewContext('gc') as () => void;
 
 /** The base64url DEK currently in `storage.session`, or `undefined`. */
 function storedDek(): string | undefined {
@@ -203,6 +213,27 @@ describe('lock — INV-7', () => {
     // And the ciphertext never contained the plaintext in the first place (INV-6).
     expect(everythingStored()).not.toContain(TITLE);
     expect(everythingStored()).not.toContain(URL);
+  }, 30_000);
+
+  it('leaves no decrypted item reachable from anywhere in the worker once locked', async () => {
+    // "No variable holds a decrypted item" covers every module the unlock went through, not only
+    // the repository this file can ask — so ask the collector. A WeakRef that still derefs after
+    // the lock and a full collection is an item something in module scope kept.
+    await session.unlock(PASSWORD);
+    const item = await (async () => {
+      const repo = await session.currentRepository();
+      const [first] = repo?.getAll() ?? [];
+      if (first === undefined) throw new Error('the seeded vault holds no bookmark');
+      return new WeakRef(first);
+    })();
+
+    await session.lock();
+
+    for (let n = 0; n < 5; n++) {
+      collectGarbage();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(item.deref() !== undefined, 'a decrypted item is still reachable').toBe(false);
   }, 30_000);
 
   it('clears the auto-lock alarm and broadcasts the reason', async () => {

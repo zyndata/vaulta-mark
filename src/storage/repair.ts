@@ -64,8 +64,12 @@ interface Opened {
   readonly rebuilt?: { readonly value: string; readonly tag: string; readonly parts: number };
 }
 
-/** Repairs, one at a time for every repository in this worker. */
-let queue: Promise<unknown> = Promise.resolve();
+/**
+ * Repairs, one at a time for every repository in this worker. Settles to nothing, never to the vault
+ * an open produced: module scope outlives every lock, and INV-7 is that nothing here holds a
+ * decrypted item after one.
+ */
+let queue: Promise<void> = Promise.resolve();
 
 /**
  * Open the vault `header` describes with `keys`. With `proven`, a torn vault is repaired first, or
@@ -78,7 +82,10 @@ export async function openStored(
 ): Promise<StoredVault> {
   if (!options.proven) return decode(header, await openAsListed(header, keys), null);
   const run = queue.then(() => openOrRepair(header, keys, options.now));
-  queue = run.catch(() => undefined);
+  queue = run.then(
+    () => undefined,
+    () => undefined,
+  );
   return await run;
 }
 
