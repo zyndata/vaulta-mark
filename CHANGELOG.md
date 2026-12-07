@@ -67,7 +67,10 @@ below.
   not finished sending its changes, writes nothing, and picks them up once they are complete; the
   computer that was interrupted finishes sending on its next sync. Nor does a computer send its own
   changes on top of the unfinished copy any more, which on Chrome sync left the two unable to sync
-  with each other until a bookmark in the unfinished part happened to be edited again.
+  with each other until a bookmark in the unfinished part happened to be edited again. Moving the
+  vault between Chrome sync and Google Drive while such a copy is there called it a different vault
+  too, and offered to replace it with this computer's; the move now says another device has not
+  finished sending its changes, and leaves that copy alone.
 - **A request Google Drive turns down no longer gets the copy in Drive replaced.** When Drive
   refused to send the vault file, or something on the network answered in its place, the answer was
   taken for a damaged copy and this computer's own was uploaded over it, undoing what your other

@@ -1262,7 +1262,15 @@ export interface MigrationResponse {
   readonly type: 'MIGRATION';
   readonly ok: boolean;
   readonly providerId: 'chrome' | 'drive';
-  readonly reason?: 'locked' | 'auth' | 'offline' | 'too-large' | 'mismatch' | 'verify' | 'unknown';
+  readonly reason?:
+    | 'locked'
+    | 'auth'
+    | 'offline'
+    | 'too-large'
+    | 'mismatch'
+    | 'unfinished'
+    | 'verify'
+    | 'unknown';
   /** Roughly how many bookmarks Chrome sync would hold, when the answer is `too-large`. */
   readonly fits?: number;
   readonly items?: number;

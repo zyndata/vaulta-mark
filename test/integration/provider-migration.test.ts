@@ -19,7 +19,7 @@ import { DriveSyncProvider, VAULT_FILE_NAME } from '../../src/sync/drive/provide
 import { configureSync, resetSync, syncNow } from '../../src/sync/engine.js';
 import { migrateProvider } from '../../src/sync/migration.js';
 import { WriteBudget, type BudgetStore } from '../../src/sync/rate.js';
-import type { ProviderId, SyncProvider } from '../../src/sync/provider.js';
+import { RemoteUnfinished, type ProviderId, type SyncProvider } from '../../src/sync/provider.js';
 import { DEFAULT_SETTINGS } from '../../src/vault/types.js';
 import { incompressibleText } from '../helpers/bytes.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../mocks/chrome.js';
@@ -245,6 +245,27 @@ describe('chrome → drive', () => {
           : new ChromeSyncProvider(),
     });
     expect(result).toEqual({ ok: false, providerId: 'chrome', reason: 'verify' });
+    expect((await readSettings()).providerId).toBe('chrome');
+  }, 30_000);
+
+  // Chrome sync's own check on the buckets a push leaves in place refuses a push into a copy another
+  // computer has not finished (§6.3). That is what the move says, not "that did not work".
+  it('says another computer has not finished when the push is refused for that', async () => {
+    await add('a', 'Alpha');
+    const refusing = new Proxy(drives, {
+      get(target, key) {
+        if (key === 'pushLight') {
+          return () => Promise.reject(new RemoteUnfinished('another push is arriving'));
+        }
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const result = await migrateProvider('drive', {
+      repository: () => Promise.resolve(repo),
+      provider: (id) => (id === 'drive' ? refusing : new ChromeSyncProvider()),
+    });
+    expect(result).toEqual({ ok: false, providerId: 'chrome', reason: 'unfinished' });
     expect((await readSettings()).providerId).toBe('chrome');
   }, 30_000);
 

@@ -44,6 +44,7 @@ import { sameItems } from './merge.js';
 import {
   AuthRequired,
   Offline,
+  RemoteUnfinished,
   type ProviderId,
   type RemoteStamp,
   type SyncProvider,
@@ -69,6 +70,11 @@ export type MigrationFailure =
   | 'too-large'
   /** The target already holds a *different* vault. Neither is damaged; they cannot be merged. */
   | 'mismatch'
+  /**
+   * The target holds this vault, torn by a push another computer has not finished (§6.3). Neither
+   * merged nor written over: tried again, it is complete.
+   */
+  | 'unfinished'
   /** The copy did not read back as what was sent. Nothing was flipped. */
   | 'verify'
   | 'unknown';
@@ -250,6 +256,13 @@ function tooLarge(room: ChromeSyncRoom, joined: boolean): Refused {
  * `replaceExisting` is that first answer, and it can only arrive from someone who was told. The
  * deletion is what makes the push that follows work: `pushLight` compares against what was found,
  * and a stamp for a vault that is no longer there would fail its own precondition.
+ *
+ * A target in which anything opens under this vault's key is not another vault, whatever else in it
+ * fails: it is this one, caught between a push's buckets and its header — the judgement the engine
+ * makes (§6.3), and it has to be made the same way here. Called a mismatch, it was offered with the
+ * two answers to one beside it, and the first deleted a copy holding another computer's push.
+ * Neither those answers nor a merge apply, so it is `'unfinished'`, and `replaceExisting` does not
+ * change that.
  */
 async function placeVault(
   repo: VaultRepository,
@@ -269,6 +282,7 @@ async function placeVault(
         found = await repo.openVault(pulled);
       } catch (error) {
         if (!(error instanceof CorruptVaultError)) throw error;
+        if (await repo.recognises(pulled)) return { reason: 'unfinished' };
         if (deps.replaceExisting !== true) return { reason: 'mismatch' };
         // "Clear the target", spelled the way each backend spells it: Drive keeps its files through
         // a disconnect and deletes them on request, `storage.sync` has only the destructive one.
@@ -445,6 +459,8 @@ export async function fitsInChromeSync(
 function failureOf(error: unknown): MigrationFailure {
   if (error instanceof AuthRequired) return 'auth';
   if (error instanceof Offline) return 'offline';
+  // An adoption's push, refused by the provider's own check on what it leaves in place (§6.3).
+  if (error instanceof RemoteUnfinished) return 'unfinished';
   return 'unknown';
 }
 

@@ -3572,6 +3572,10 @@
       }
     }
   },
+  "syncMigrateFailedUnfinished": {
+    "message": "Another device has not finished sending its changes there yet, so your vault has not moved. Try again once it has.",
+    "description": "Migration failed: the target holds this same vault with another computer's push in it, half delivered or cut short. Nothing there was merged or replaced. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
+  },
   "syncMigrateFailedUnknown": {
     "message": "That did not work, so your vault has not moved.",
     "description": "Migration failed: anything else. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."

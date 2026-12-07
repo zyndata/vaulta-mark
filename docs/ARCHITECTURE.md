@@ -1491,7 +1491,11 @@ Neither is ever something the engine decides on its own, at any confidence.
    `appProperties.vmRev`. A folder that **already holds a vault** is adopted rather than overwritten
    when it opens under this device's key — that is a second computer reconnecting, and uploading
    over it would destroy what the first one had. One that does not open is reported as
-   `VaultMismatch` and nothing is touched.
+   `VaultMismatch` and nothing is touched — unless something in it does open under this key, which
+   makes it this vault torn by a push another computer has not finished, the judgement the engine
+   makes (§6.3). The move then fails as `unfinished`: nothing is merged, nothing is written, the
+   two answers to a mismatch are not offered — the first would delete a copy holding that push —
+   and asking again once it is complete is the way on. This holds for step 2's target as well.
 
    **Adopting is a merge** (`mergeRemote`, the engine's own): the merge is written locally first,
    conflicts next, and then pushed against the stamp read *before* the pull (§6.3) — or not pushed

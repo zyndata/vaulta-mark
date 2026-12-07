@@ -825,6 +825,7 @@ const MIGRATION_FAILURE_KEYS: Record<
   offline: 'syncMigrateFailedOffline',
   'too-large': 'syncMigrateFailedTooLarge',
   mismatch: 'syncMigrateFailedMismatch',
+  unfinished: 'syncMigrateFailedUnfinished',
   verify: 'syncMigrateFailedVerify',
   unknown: 'syncMigrateFailedUnknown',
 };

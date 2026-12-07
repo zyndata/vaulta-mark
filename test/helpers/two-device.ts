@@ -35,6 +35,7 @@ import {
   syncNow,
   type SyncStatus,
 } from '../../src/sync/engine.js';
+import { migrateProvider, type MigrationResult } from '../../src/sync/migration.js';
 import type { SyncProvider } from '../../src/sync/provider.js';
 import { stampSettings } from '../../src/vault/settings-sync.js';
 import { DEFAULT_SETTINGS, ROOT_ID, type VaultHeader, type VaultSettings } from '../../src/vault/types.js';
@@ -1103,6 +1104,66 @@ describe('a push another computer has not finished (§6.3)', () => {
     },
     60_000,
   );
+
+  /*
+   * A move into the backend makes the same judgement the engine does, and has to make it the same
+   * way. Called another vault, it was offered with the two answers to that beside it — one of which
+   * deletes the synced copy — and it was this vault, with another computer's push in it.
+   */
+  describe.runIf(chosen.midway !== undefined)('met by a move into that backend', () => {
+    async function movesBob(options: { replaceExisting?: boolean } = {}): Promise<{
+      result: MigrationResult;
+      untouched: boolean;
+    }> {
+      useDevice(bob);
+      resetSync();
+      const before = backend.remoteFingerprint();
+      const result = await migrateProvider('chrome', {
+        repository: () => Promise.resolve(bob.repo),
+        provider: () => backend.provider(),
+        now: () => clock.now(),
+        ...options,
+      });
+      return { result, untouched: backend.remoteFingerprint() === before };
+    }
+
+    beforeEach(async () => {
+      await add(alice, 'a', 'Alpha');
+      await add(alice, 'b', 'Beta');
+      await settle([alice, bob]);
+      useDevice(bob);
+      await writeSettings({ ...(await readSettings()), providerId: 'drive' });
+      await edit(alice, 'a', { title: 'Alpha, Alice' });
+    });
+
+    it('is not taken for another vault when it was cut short, and is not replaced', async () => {
+      await backend.tear(async () => {
+        await sync(alice);
+      });
+
+      for (const replaceExisting of [false, true]) {
+        const { result, untouched } = await movesBob({ replaceExisting });
+        expect(result).toEqual({ ok: false, providerId: 'drive', reason: 'unfinished' });
+        expect(untouched).toBe(true);
+      }
+      useDevice(bob);
+      expect((await readSettings()).providerId).toBe('drive');
+    }, 60_000);
+
+    it('is not taken for another vault while it is still arriving', async () => {
+      let moved: Awaited<ReturnType<typeof movesBob>> | null = null;
+      await syncMidway(alice, async () => {
+        moved = await movesBob();
+      });
+
+      expect(moved).toEqual({
+        result: { ok: false, providerId: 'drive', reason: 'unfinished' },
+        untouched: true,
+      });
+      useDevice(bob);
+      expect((await readSettings()).providerId).toBe('drive');
+    }, 60_000);
+  });
 });
 
 /* ---------------------------------------------------------------- a torn remote with no record */

@@ -3839,6 +3839,9 @@
       }
     }
   },
+  "syncMigrateFailedUnfinished": {
+    "message": "Inne urządzenie nie skończyło jeszcze wysyłać tam swoich zmian, więc Twój sejf się nie przeniósł. Spróbuj ponownie, gdy skończy."
+  },
   "syncMigrateFailedUnknown": {
     "message": "To nie zadziałało, więc Twój sejf się nie przeniósł."
   },
