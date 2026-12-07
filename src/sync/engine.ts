@@ -357,8 +357,9 @@ export async function status(): Promise<SyncStatus> {
 /**
  * The record of a copy waited on under `providerId` for {@link WAIT_BEFORE_REPLACE_MS}, or `null`.
  *
- * Measured from the first sighting, which nothing moves while the stamp stays: a clock set back
- * reads earlier than it, which is no day past it, and the offer cannot come early that way (§6.3).
+ * Measured from a start nothing moves while the stamp stays, and that is never earlier than a reading
+ * this clock has already taken: a clock set back reads earlier than it, which is no day past it, and
+ * the offer cannot come early that way (§6.3).
  */
 async function waitedOn(providerId: ProviderId): Promise<WaitingOn | null> {
   const record = await readWaitingOn();
@@ -375,10 +376,16 @@ function keyOf(stamp: RemoteStamp | null): string | null {
 /**
  * Keep the clock after a run that ended in `error` (§6.3).
  *
- * A verdict over the stamp the record names leaves it alone; over any other — another computer
- * finished, or pushed, or the provider changed — it starts again from now. A verdict with nothing to
- * key it to is not the same copy as anything, so the record goes. Other failures say nothing about
- * the copy and leave it as it is: a day offline is still a day.
+ * A verdict over the stamp the record names leaves its start alone, and notes the reading; over any
+ * other — another computer finished, or pushed, or the provider changed — it starts again. A verdict
+ * with nothing to key it to is not the same copy as anything, so the record goes. Other failures say
+ * nothing about the copy and leave it as it is: a day offline is still a day.
+ *
+ * Starting again starts at the latest reading of this clock there is, not at what it reads now. A
+ * clock set back reads earlier than times it has already read, and the correction that follows looks
+ * exactly like a day going by: a copy that changed while it was behind was offered a minute after it
+ * was first seen. The record being replaced holds the latest reading of its own wait, and the last
+ * successful sync's time is the latest of any wait that ended in one.
  */
 async function noteWaiting(providerId: ProviderId, error: unknown): Promise<void> {
   if (!(error instanceof CorruptRemote) && !(error instanceof RemoteUnfinished)) return;
@@ -388,8 +395,13 @@ async function noteWaiting(providerId: ProviderId, error: unknown): Promise<void
     if (record !== null) await clearWaitingOn();
     return;
   }
-  if (record?.providerId === providerId && record.stamp === stamp) return;
-  await writeWaitingOn({ providerId, stamp, since: now() });
+  const at = now();
+  if (record?.providerId === providerId && record.stamp === stamp) {
+    if (at > record.seen) await writeWaitingOn({ ...record, seen: at });
+    return;
+  }
+  const since = Math.max(at, record?.seen ?? at, (await readBaseMeta())?.syncedAt ?? at);
+  await writeWaitingOn({ providerId, stamp, since, seen: since });
 }
 
 /**

@@ -115,17 +115,22 @@ describe('chrome → drive', () => {
   // move leaves it, and a record carried across could offer, on the way back, a wait never made.
   it('forgets how long a copy in the backend it left has been waited on', async () => {
     await add('a', 'Alpha');
-    await writeWaitingOn({ providerId: 'chrome', stamp: 'stamp', since: 1 });
+    await writeWaitingOn({ providerId: 'chrome', stamp: 'stamp', since: 1, seen: 1 });
     expect(await migrate('drive')).toEqual({ ok: true, providerId: 'drive' });
     expect(await readWaitingOn()).toBeNull();
   }, 30_000);
 
   it('keeps it when the move does not happen', async () => {
-    await writeWaitingOn({ providerId: 'chrome', stamp: 'stamp', since: 1 });
+    await writeWaitingOn({ providerId: 'chrome', stamp: 'stamp', since: 1, seen: 1 });
     expect((await migrateProvider('drive', { repository: () => Promise.resolve(null) })).ok).toBe(
       false,
     );
-    expect(await readWaitingOn()).toEqual({ providerId: 'chrome', stamp: 'stamp', since: 1 });
+    expect(await readWaitingOn()).toEqual({
+      providerId: 'chrome',
+      stamp: 'stamp',
+      since: 1,
+      seen: 1,
+    });
   });
 
   it('carries every item, verifies it, and flips only then', async () => {

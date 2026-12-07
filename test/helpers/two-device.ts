@@ -1352,7 +1352,8 @@ describe('a torn remote no record accounts for (§6.3)', () => {
 /* ---------------------------------------------------------------- a copy waited on for a day */
 
 describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
-  const DAY = 24 * 60 * 60 * 1000;
+  const HOUR = 60 * 60 * 1000;
+  const DAY = 24 * HOUR;
 
   /**
    * Torn by Alice, whose record of it is gone: a computer reset, or one running 1.2.3. Bob then
@@ -1443,6 +1444,66 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
     expect((await sync(bob)).waitedOut).toBe(false);
     clock.advance(DAY);
     expect((await sync(bob)).waitedOut).toBe(true);
+  }, 60_000);
+
+  /*
+   * The copy changes while the clock is behind, so the wait on the new one starts from a reading
+   * earlier than ones this clock has already taken — and the correction that follows looks exactly
+   * like time going by. It has to start from the latest reading instead.
+   */
+  it('is not brought forward by a clock set back while the copy changes', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await tornByAlice('Alpha, Alice');
+    await add(bob, 'z', 'Zeta');
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+    // Bob looks again later that day, and finds it as it was.
+    clock.advance(20 * HOUR);
+    expect((await sync(bob)).waitedOut).toBe(false);
+
+    // Two days back: Alice finishes, and tears another push.
+    clock.advance(-2 * DAY);
+    expect((await sync(alice)).error).toBeNull();
+    const torn = await tornByAlice('Alpha, Alice again');
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+
+    // Put right a minute later. The copy has been there a minute, not two days.
+    clock.advance(2 * DAY + 60_000);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    expect((await replace(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+
+    // Offered a day after the last reading Bob took before the clock went back.
+    clock.advance(DAY - 60_000 - 1);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    clock.advance(1);
+    expect((await sync(bob)).waitedOut).toBe(true);
+  }, 60_000);
+
+  // The same, with a sync that succeeded in between: the wait it ended leaves no record behind, and
+  // the time that sync was made is the latest reading there is.
+  it('is not brought forward by a clock set back after the copy was finished', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await tornByAlice('Alpha, Alice');
+    await add(bob, 'z', 'Zeta');
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+    clock.advance(HOUR);
+    expect((await sync(alice)).error).toBeNull();
+    expect((await sync(bob)).error).toBeNull();
+    useDevice(bob);
+    expect(await readWaitingOn()).toBeNull();
+
+    clock.advance(-2 * DAY);
+    const torn = await tornByAlice('Alpha, Alice again');
+    // Something to send, so that on Chrome sync Bob meets the torn copy at all.
+    await edit(bob, 'z', { title: 'Zeta, Bob' });
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+
+    clock.advance(2 * DAY + 60_000);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    expect((await replace(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
   }, 60_000);
 
   it('starts again when the copy changes, and is offered a day after the change', async () => {

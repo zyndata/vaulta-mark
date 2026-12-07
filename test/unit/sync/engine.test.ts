@@ -508,10 +508,21 @@ describe('a copy waited on for a day', () => {
     const found = await syncNow();
     expect(found.error).toBe('CORRUPT_REMOTE');
     expect(found.waitedOut).toBe(false);
-    expect(await readWaitingOn()).toEqual({ providerId: 'chrome', stamp: 'first', since: clock });
+    expect(await readWaitingOn()).toEqual({
+      providerId: 'chrome',
+      stamp: 'first',
+      since: clock,
+      seen: clock,
+    });
 
     clock += DAY - 1;
     expect((await syncNow()).waitedOut).toBe(false);
+    // The start stays; the reading is noted, and a clock set back does not take it back.
+    expect(await readWaitingOn()).toMatchObject({ since: clock - DAY + 1, seen: clock });
+    clock -= 10;
+    await syncNow();
+    expect((await readWaitingOn())?.seen).toBe(clock + 10);
+    clock += 10;
     clock += 1;
     expect((await syncNow()).waitedOut).toBe(true);
     expect((await status()).waitedOut).toBe(true);
@@ -529,18 +540,28 @@ describe('a copy waited on for a day', () => {
     clock += DAY;
     expect((await syncNow()).waitedOut).toBe(true);
 
-    await writeWaitingOn({ providerId: 'drive', stamp: 'same', since: clock - 2 * DAY });
+    await writeWaitingOn({
+      providerId: 'drive',
+      stamp: 'same',
+      since: clock - 2 * DAY,
+      seen: clock - 2 * DAY,
+    });
     expect((await status()).waitedOut).toBe(false);
     // A record for the other backend is no record here: the next verdict starts its own.
     await syncNow();
-    expect(await readWaitingOn()).toEqual({ providerId: 'chrome', stamp: 'same', since: clock });
+    expect(await readWaitingOn()).toEqual({
+      providerId: 'chrome',
+      stamp: 'same',
+      since: clock,
+      seen: clock,
+    });
 
     configureSync({ repository: () => Promise.resolve(null), now: () => clock });
     expect((await status()).waitedOut).toBe(false);
   });
 
   it('goes once a sync succeeds', async () => {
-    await writeWaitingOn({ providerId: 'chrome', stamp: 'old', since: clock - 1 });
+    await writeWaitingOn({ providerId: 'chrome', stamp: 'old', since: clock - 1, seen: clock - 1 });
     expect(await readWaitingOn()).not.toBeNull();
     use(stubProvider());
     expect((await syncNow()).error).toBeNull();

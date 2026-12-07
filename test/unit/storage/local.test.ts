@@ -307,14 +307,30 @@ describe('an unfinished push', () => {
 describe('a synced copy waited on', () => {
   it('is recorded, read back and cleared', async () => {
     expect(await readWaitingOn()).toBeNull();
-    await writeWaitingOn({ providerId: 'drive', stamp: '4:md5:12', since: 1_800_000_000_000 });
+    await writeWaitingOn({
+      providerId: 'drive',
+      stamp: '4:md5:12',
+      since: 1_800_000_000_000,
+      seen: 1_800_000_060_000,
+    });
     expect(await readWaitingOn()).toEqual({
       providerId: 'drive',
       stamp: '4:md5:12',
       since: 1_800_000_000_000,
+      seen: 1_800_000_060_000,
     });
     await clearWaitingOn();
     expect(await readWaitingOn()).toBeNull();
+  });
+
+  // No reading is earlier than the start, and a record that has none is read as having taken it.
+  it('reads the latest reading as no earlier than the start', async () => {
+    await mock.storage.local.set({ [LOCAL_KEYS.waitingOn]: { providerId: 'chrome', stamp: 's', since: 5 } });
+    expect(await readWaitingOn()).toEqual({ providerId: 'chrome', stamp: 's', since: 5, seen: 5 });
+    await mock.storage.local.set({
+      [LOCAL_KEYS.waitingOn]: { providerId: 'chrome', stamp: 's', since: 5, seen: 3 },
+    });
+    expect(await readWaitingOn()).toEqual({ providerId: 'chrome', stamp: 's', since: 5, seen: 5 });
   });
 
   // Read wrongly, it could offer to replace a copy too early: anything short of the exact shape is
@@ -330,6 +346,8 @@ describe('a synced copy waited on', () => {
       { providerId: 'chrome', stamp: 's', since: '1' },
       { providerId: 'chrome', stamp: 's', since: Number.NaN },
       { providerId: 'chrome', stamp: 's' },
+      { providerId: 'chrome', stamp: 's', since: 1, seen: '2' },
+      { providerId: 'chrome', stamp: 's', since: 1, seen: Number.POSITIVE_INFINITY },
     ]) {
       await mock.storage.local.set({ [LOCAL_KEYS.waitingOn]: damaged });
       expect(await readWaitingOn()).toBeNull();
@@ -337,7 +355,7 @@ describe('a synced copy waited on', () => {
   });
 
   it('goes with everything else when the vault does', async () => {
-    await writeWaitingOn({ providerId: 'chrome', stamp: 's', since: 1 });
+    await writeWaitingOn({ providerId: 'chrome', stamp: 's', since: 1, seen: 1 });
     await clearVault();
     expect(await readWaitingOn()).toBeNull();
   });
