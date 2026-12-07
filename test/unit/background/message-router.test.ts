@@ -3,6 +3,9 @@
  * registers during initial evaluation, and the cold-start budget.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -12,6 +15,7 @@ import {
 } from '../../../src/background/autolock.js';
 import { parseResponse } from '../../../src/shared/messages.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
+import { ERROR_KEYS } from '../../../src/ui/strings.js';
 import { DEFAULT_SETTINGS, ROOT_ID, type VaultHeader } from '../../../src/vault/types.js';
 import { budgetMs } from '../../helpers/budget.js';
 import { withOldFlush } from '../../helpers/old-flush.js';
@@ -23,6 +27,13 @@ import {
 } from '../../mocks/chrome.js';
 
 const PASSWORD = 'correct horse battery staple';
+
+/** The sentences as shipped: the mock renders keys, so what a key says is checked here. */
+function shipped(locale: 'en' | 'pl'): Record<string, { message: string } | undefined> {
+  return JSON.parse(
+    readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+  ) as Record<string, { message: string } | undefined>;
+}
 
 /**
  * The cold-start budget from ARCHITECTURE §7.2, in milliseconds.
@@ -264,6 +275,35 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
       code: 'VAULT_REPAIR_FAILED',
     });
     expect(mock.storage.session.snapshot()).toEqual({});
+  }, 60_000);
+
+  it('answers VAULT_REPAIR_FAILED when the copy landed and the repaired header did not, and the sentence holds for that too', async () => {
+    await tearSeed();
+    const torn = structuredClone(mock.storage.local.snapshot());
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = (items) =>
+      'vm.meta' in items ? Promise.reject(new Error('QUOTA_BYTES quota exceeded')) : set(items);
+    try {
+      await expect(mock.sendMessage({ type: 'UNLOCK', password: PASSWORD })).resolves.toEqual({
+        type: 'ERROR',
+        code: 'VAULT_REPAIR_FAILED',
+      });
+    } finally {
+      area.set = set;
+    }
+    // The copy is on disk; the vault is as it was.
+    expect(mock.storage.local.snapshot()['vm.setAside']).toBeDefined();
+    expect(mock.storage.local.snapshot()['vm.meta']).toEqual(torn['vm.meta']);
+    expect(mock.storage.session.snapshot()).toEqual({});
+
+    // One code answers both failed writes, so its sentence must not say which one failed — the old
+    // one told this person that the copy, which is on disk, could not be saved.
+    const key = ERROR_KEYS.VAULT_REPAIR_FAILED;
+    const never = { en: /copy[^.]*could not be saved/i, pl: /kopii nie udało się zapisać/i };
+    for (const locale of ['en', 'pl'] as const) {
+      expect(shipped(locale)[key]?.message, locale).not.toMatch(never[locale]);
+    }
   }, 60_000);
 });
 

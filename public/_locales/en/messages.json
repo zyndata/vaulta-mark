@@ -660,8 +660,8 @@
     "description": "Unlock error: the password was right, and the vault on this computer cannot be repaired. Says what still works."
   },
   "errorVaultRepairFailed": {
-    "message": "The vault on this computer was damaged by a save that was interrupted. It can be repaired, but VaultaMark first keeps a copy of the damaged parts, and that copy could not be saved — Chrome’s storage for VaultaMark may be full. Nothing was changed, and you can try unlocking again. A synced copy and backup files are not affected.",
-    "description": "Unlock error: the password was right and the vault can be repaired, but the copy of the damaged data kept before a repair could not be written."
+    "message": "The vault on this computer was damaged by a save that was interrupted. It can be repaired, but the repair could not be saved — Chrome’s storage for VaultaMark may be full. The vault was left as it was, and you can try unlocking again. A synced copy and backup files are not affected.",
+    "description": "Unlock error: the password was right and the vault can be repaired, but the repair could not be written — either the copy of the damaged data kept first, or the repaired vault after it. Must not say which."
   },
   "errorUnsupportedSchema": {
     "message": "This vault was made by a newer version of VaultaMark. Update the extension to open it.",

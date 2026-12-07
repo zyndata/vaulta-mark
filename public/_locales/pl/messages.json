@@ -584,7 +584,7 @@
     "message": "Sejf na tym komputerze jest uszkodzony w sposób, którego VaultaMark nie potrafi naprawić, więc nie da się go otworzyć. Został pozostawiony bez zmian. Zsynchronizowana kopia i pliki kopii zapasowych są nienaruszone: aby z nich skorzystać, usuń rozszerzenie VaultaMark z Chrome i dodaj je ponownie, a potem użyj zsynchronizowanej kopii albo zaimportuj kopię zapasową."
   },
   "errorVaultRepairFailed": {
-    "message": "Sejf na tym komputerze został uszkodzony przez przerwany zapis. Można go naprawić, ale VaultaMark najpierw zachowuje kopię uszkodzonych danych, a tej kopii nie udało się zapisać — miejsce, które Chrome przydziela rozszerzeniu VaultaMark, może być zapełnione. Nic nie zostało zmienione i możesz spróbować odblokować sejf jeszcze raz. Zsynchronizowana kopia i pliki kopii zapasowych są nienaruszone."
+    "message": "Sejf na tym komputerze został uszkodzony przez przerwany zapis. Można go naprawić, ale naprawy nie udało się zapisać — miejsce, które Chrome przydziela rozszerzeniu VaultaMark, może być zapełnione. Sejf pozostał bez zmian i możesz spróbować odblokować go jeszcze raz. Zsynchronizowana kopia i pliki kopii zapasowych są nienaruszone."
   },
   "errorUnsupportedSchema": {
     "message": "Ten sejf powstał w nowszej wersji VaultaMark. Zaktualizuj rozszerzenie, aby go otworzyć."
