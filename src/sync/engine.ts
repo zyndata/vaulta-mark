@@ -527,15 +527,17 @@ async function reconcile(
  * whole, which every computer that synced it holds as its base, and a copy that has not merged it
  * pushed over it reads on each of those as everything that revision did being undone.
  *
- * The device that made the push is the exception, because it is the one device for which pushing
- * again undoes nothing: the remote under the torn bytes is one it had merged before it pushed, and
- * the torn bytes are its own. `vm.pushStarted` is how it knows, and only an exact match will do — a
- * push that failed before a byte left leaves its record too. On Chrome sync the header never moved,
- * so the record's `over` is the stamp the torn remote still shows. On Drive the new `appProperties`
- * arrived with half a body, so the file carries the record's revision; but revisions are small
- * numbers every computer counts up, and another computer's upload cut short at the same one is not
- * this one's. So the file must also be one `version` past the one this push went over: then what it
- * replaced is what this device had merged, whoever's upload it was.
+ * The device that made the push is the exception, because it is a device for which pushing again
+ * undoes nothing: the remote under the torn bytes is one it had merged before it pushed. Its record,
+ * `vm.pushStarted`, is how it knows — what it pushed over, not whose the torn bytes are — and only an
+ * exact match will do: a push that failed before a byte left leaves its record too. On Chrome sync
+ * the header never moved, so the record's `over` is the stamp the torn remote still shows, and the
+ * provider then writes a kept bucket again only if the record names it. On Drive the new
+ * `appProperties` arrived with half a body, so the file carries the record's revision; but revisions
+ * are small numbers every computer counts up, and another computer's upload cut short at the same one
+ * matches too. So the file must also be one `version` past the one this push went over: then what it
+ * replaced is what this device had merged, whoever's upload it was — and one that was another
+ * computer's is still on that computer, which merges it back once the file has moved on.
  */
 async function unfinished(
   repo: VaultRepository,

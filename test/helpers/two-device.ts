@@ -1071,9 +1071,45 @@ describe('a push another computer has not finished (§6.3)', () => {
   }, 60_000);
 
   /*
-   * The same on Chrome sync, over a header rather than a revision. Alice's record names the header
-   * Bob's push is going over, but not the bucket his push is writing: her push never wrote a byte,
-   * and that bucket was never hers. Written back over while his parts are still arriving, his header
+   * A record says what this computer pushed over, not whose bytes are there. On Drive, Alice's
+   * upload that never left matches Bob's cut short at the same revision over the same file, and
+   * she pushes over it — losing nothing, because the file under it is one both had merged and Bob
+   * still holds what his upload carried. On Chrome sync the record has to name the torn bucket as
+   * well, and hers never wrote it: she waits, and Bob finishes.
+   */
+  it('loses nothing when a device whose own push over that remote never left meets it', async () => {
+    await add(alice, 'a', 'Alpha');
+    await add(alice, 'b', 'Beta');
+    await settle([alice, bob]);
+    await edit(alice, 'a', { title: 'Alpha, Alice' });
+    backend.dropNextPush();
+    expect((await sync(alice)).error).not.toBeNull();
+    await edit(bob, 'b', { title: 'Beta, Bob' });
+    await backend.tear(async () => {
+      await sync(bob);
+    });
+    const torn = backend.remoteFingerprint();
+
+    const met = await sync(alice);
+    if (chosen.midway === undefined) {
+      expect(met.error).toBeNull();
+      expect(backend.remoteFingerprint()).not.toBe(torn);
+    } else {
+      expect(met.error).toBe('REMOTE_UNFINISHED');
+      expect(backend.remoteFingerprint()).toBe(torn);
+    }
+
+    await settle([alice, bob]);
+    expect(titles(alice)).toEqual({ a: 'Alpha, Alice', b: 'Beta, Bob' });
+    expect(titles(bob)).toEqual(titles(alice));
+    expect(await conflictCount(bob)).toBe(0);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  /*
+   * And while Bob's push is still arriving, on Chrome sync. Alice's record names the header his push
+   * is going over, but not the bucket it is writing: her push never wrote a byte, and that bucket
+   * was never hers. Written back over while his parts are still arriving, his header
    * lands afterwards and lists bytes that are gone — and the two are split for good.
    */
   it.runIf(chosen.midway !== undefined)(

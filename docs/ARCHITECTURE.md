@@ -1166,15 +1166,17 @@ neither of which could work. Merging what is there is no better, and was decided
 bucket is part of a push whose other buckets may not have arrived, and a merge of half a push is a
 merge of a vault no computer ever held.
 
-**The computer whose push was interrupted is the one that finishes it**, on its next sync, because it
-is the only one that knows the torn bytes are its own and that nothing in them is new to it. Before a
-push writes its first byte, the provider records locally what it is about to do — `vm.pushStarted`:
-the provider, the stamp it is pushing over (and on Drive that file's `version`), the revision it
-carries, and on Chrome sync the buckets it writes or empties — and removes the record once the push
-has landed and read back. A sync that finds the remote torn or unreadable, and that record pointing
-at it, pushes again against it. Pushing again is safe for the reason the first attempt was: the
-remote it replaces was this device's base, or a remote it had already merged and written locally
-before that attempt went out (the order of writes above).
+**The computer whose push was interrupted is the one that finishes it**, on its next sync — or, put
+exactly, a computer whose own unfinished push went over what the torn remote still shows, which is
+how that one is recognised. Nothing in the torn bytes says whose they are, and the record that
+recognises it does not either: it says what this computer pushed over. Before a push writes its
+first byte, the provider records locally what it is about to do — `vm.pushStarted`: the provider,
+the stamp it is pushing over (and on Drive that file's `version`), the revision it carries, and on
+Chrome sync the buckets it writes or empties — and removes the record once the push has landed and
+read back. A sync that finds the remote torn or unreadable, and that record pointing at it, pushes
+again against it. Pushing again is safe for the reason the first attempt was, whoever's push left
+the torn bytes: the remote it replaces was this device's base, or a remote it had already merged and
+written locally before that attempt went out (the order of writes above).
 
 *Pointing at it* is exact on purpose. A record is left behind by every push that did not land — one
 that failed before a byte of it left as surely as one cut short — and taking one for a match it is
@@ -1190,15 +1192,28 @@ this device had merged. Whoever's upload it was, pushing over it then undoes not
 Drive that counted one upload as more than one change, or a push that created the file and so has no
 `version` to count from, is a record that matches nothing — which is waiting, and loses nothing.
 
+So on Drive the computer that finishes a cut-short upload is not always the one whose upload it was:
+one whose own upload at that revision, over that same file, never left matches it as well, and
+pushes its copy over. Nothing is lost by that either. The computer whose upload was cut short still
+holds what it carried, finds the file moved on, and merges it in on its next sync. On Chrome sync a
+record must also name the torn bucket (below), so a push of this device's that never wrote it
+finishes nothing there; a push that writes that bucket anyway, because its own contents changed,
+replaces the torn bytes as any push over a header it has merged does.
+
 The record is local bookkeeping only. Nothing about it reaches the sync area, so a computer on an
-older version reads everything this one writes — but it keeps no record. On Chrome sync 1.2.3
-finishes its own torn remote only when its next sync happens to write that bucket again, which it
-does when the interrupted push went over its base: its next sync finds the remote where it left it,
-and pushes the bucket it changed. When that push followed a merge, its next sync reads the torn
-remote back and reports `VaultMismatch`. (On Drive it pushed its own copy over any file it could not
-read, whoever's it was.) Updated, it has no record of that push, and every computer waits on that
-remote and writes nothing over it. On Chrome sync it mends like the race below; a Drive file left so
-is, like one a tool mangled, mended by nothing here on its own.
+older version reads everything this one writes — but it keeps no record, and it still repairs the
+old way, by the torn remote's shape. 1.2.3 takes a remote whose header lists a part the area does
+not have — what a push leaves when it stops after shrinking or emptying a bucket — and on Drive any
+file it cannot read, for damage, and pushes its own copy over it, whoever's push it was: its own,
+which finishes it, or another computer's, whose revision every computer that synced it then reads as
+undone. That holds for the torn remotes this version leaves, too, for as long as a 1.2.3 computer
+shares the profile or the folder. A torn remote whose parts are all there, one of them disagreeing
+with the header's tag, it finishes only when its next sync happens to write that bucket again, which
+it does when the interrupted push went over its base: its next sync finds the remote where it left
+it, and pushes the bucket it changed. When that push followed a merge, its next sync reads the torn
+remote back and reports `VaultMismatch`. Updated, it has no record of a push it left torn, and every
+computer waits on that remote and writes nothing over it. On Chrome sync it mends like the race
+below; a Drive file left so is, like one a tool mangled, mended by nothing here on its own.
 
 **A push checks the buckets it leaves in place.** On Chrome sync a push writes only the buckets whose
 tag differs from the remote header's (§5.2), and the header it then writes vouches for all of them,
@@ -2789,10 +2804,13 @@ A push is **one request**, so the "buckets before the header" ordering a Chrome-
 Drive replaces a file's contents atomically and a failed upload leaves the previous revision intact.
 A file that arrives truncated anyway — a connection that dropped mid-upload, a tool that mangled it
 — is rejected by the container reader as `CorruptRemote`, and the engine writes nothing over it: it
-is waited for, and finished by the computer whose upload it was, which knows it by the revision in
-`appProperties` and by Drive's `version` being one change past the file it uploaded over (§6.3). It
-used to be repaired by pushing the reader's own copy over it, which undid, on every computer that had
-synced the revision before, whatever that revision had brought.
+is waited for, and finished by a computer whose own unfinished upload went over the file the
+unreadable one replaced. It knows that by the revision in `appProperties` and by Drive's `version`
+being one change past the file it uploaded over (§6.3) — which is usually the computer whose upload
+it was, and is also one whose upload at that revision over that file never left: what is pushed over
+is then a file both had merged, and the one whose upload was cut short merges its changes back in.
+It used to be repaired by pushing the reader's own copy over it, which undid, on every computer that
+had synced the revision before, whatever that revision had brought.
 
 ### 13.4 Freshness check (metadata only)
 
