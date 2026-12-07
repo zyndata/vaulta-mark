@@ -677,7 +677,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
-| `vm.thumbsOnDrive` | `{ itemId: digest }`: for each picture, base64url of the SHA-256 of the sealed bytes Drive last answered for it — an upload Drive accepted, or a download Drive served. Written by the Drive provider and by nothing else, and only for a request made on the Drive connection still on record (`vm.drive`, §13.3); an item's entry goes before its Drive file is deleted, and the whole record when the Drive copy is deleted or the connection forgotten. Read by one thing: a repair at unlock short of room, to know which cached pictures Drive can give back (§5.4.2). Local only, never synced | no (the ids `vm.thumbsLru` already holds; a digest of ciphertext) |
+| `vm.thumbsOnDrive` | `{ itemId: digest }`: for each picture, base64url of the SHA-256 of the sealed bytes Drive last answered for it — an upload Drive accepted, or a download Drive served. Written by the Drive provider and by nothing else, and only for a request made on the Drive connection still on record (`vm.drive`, §13.3); an item's entry goes before its Drive file is deleted, and the whole record when the Drive copy is deleted or the connection forgotten. Read by one thing: a repair at unlock short of room, which takes the cached pictures it proves Drive holds before any other (§5.4.2). Local only, never synced | no (the ids `vm.thumbsLru` already holds; a digest of ciphertext) |
 | `vm.icons.<name>` | sealed favicon bytes, one per host; `name` is keyed (§10.1) | yes (`k_thumbs`) |
 | `vm.iconsLru` | `{ name: lastShownMs }` | no (the names are HMACs) |
 | `vm.iconsOnDrive` | `{ name: digest }`: the same as `vm.thumbsOnDrive`, for the stored favicons (§10.1) | no (the names are HMACs; a digest of ciphertext) |
@@ -1033,20 +1033,24 @@ one above the greater of the stored `vaultRev` and the highest `rev` of an item 
 `updatedAt` now, and the rebuilt entries at that revision with the tag and part count of the bytes
 stored (B: `parts: 0`, the empty tag). Every other entry and field is as stored.
 
-**When there is no room** (maintainer decision, 2026-12-07). The repair is the one write an unlock
+**When there is no room** (maintainer decisions, 2026-12-07). The repair is the one write an unlock
 makes, so it is the one that can find `storage.local` full: the extension has 10 MB of it (§5.1),
 the two picture caches may hold nine, and a repair refused for room was refused again at every
 unlock after it — with the vault shut, nothing in the extension could make the room. So when step 3
 or step 4 is refused for room, and only then:
 
-1. Every cached picture and icon that Drive is known to hold byte for byte (which ones, below) is
-   removed from `storage.local`: first from `vm.thumbsLru` and `vm.iconsLru`, in one `set`, then
-   their bytes, in one `remove`.
-2. If there was none, nothing has been removed or written, and the answer is `VAULT_REPAIR_FAILED`,
-   as before.
-3. Otherwise the repair starts again from step 1 — a fresh read, in the same turn of the queue, step
-   3 before step 4 as always — and that attempt's answer is the unlock's. Refused again, for room or
-   for anything else, it is `VAULT_REPAIR_FAILED`. There is no third attempt.
+1. If Drive is not the provider in force, nothing is removed or written, and the answer is
+   `VAULT_REPAIR_FAILED`, as before (*what may be removed*, below).
+2. The room the repair needs is measured: what the two writes of the attempt Chrome refused would
+   add to `storage.local`, less the room it has left, plus a margin of 16 KB (*just enough*, below).
+3. Cached pictures and icons are taken, in the order below, until they free that much. When the two
+   caches together hold less than the room without its margin, nothing is taken or written, and the
+   answer is `VAULT_REPAIR_FAILED`: emptying them would not let the repair land. When they hold less
+   than the room with it, all of them are taken. Those taken leave `vm.thumbsLru` and `vm.iconsLru`
+   first, in one `set`, and their bytes go after, in one `remove`.
+4. The repair starts again from step 1 — a fresh read, in the same turn of the queue, step 3 before
+   step 4 as always — and that attempt's answer is the unlock's. Refused again, for room or for
+   anything else, it is `VAULT_REPAIR_FAILED`. There is no third attempt.
 
 *Refused for room* is Chrome's own answer: a `set` rejected with an error whose message says
 `quota exceeded`. Measured 2026-12-07 in Playwright's Chromium (159), filling `storage.local` from
@@ -1058,56 +1062,87 @@ worker going away mid-write among them, removes nothing and answers as before. A
 nothing is never short of room, so an unlock that repairs nothing still writes nothing, however full
 the storage; and no other write in the extension makes room this way.
 
-**What may be removed, and why only that.** A picture `vm.thumbs.<itemId>` or an icon
-`vm.icons.<name>` is removed only when Drive is the provider in force (`vm.settings.providerId`)
-and `vm.thumbsOnDrive` or `vm.iconsOnDrive` (§5.1) holds, for that id or name, the SHA-256 of exactly
-the sealed bytes stored here. On the Drive tier a cache miss is fetched from Drive again when the
-preview is opened or the row drawn (§14.6, §10.1), so such an entry costs a round trip, not data.
-The record is written by the Drive provider only when Drive itself answered with those bytes — an
-upload it accepted, or a download it served — so all of these stay:
+**What may be removed: the two caches, on the Drive tier, by their caps' own rule.** A picture
+`vm.thumbs.<itemId>` or an icon `vm.icons.<name>`, and only when Drive is the provider in force —
+`vm.settings.providerId`, the one place that is recorded, and the field the sync engine itself reads
+to pick a provider. On the Drive tier the two are caches of what Drive holds, and their caps (§5.1)
+already treat them so on every write: a cache over its cap loses its least recently viewed (or
+shown) entries without Drive being asked, and a miss is fetched from Drive again when the preview is
+opened or the row drawn (§14.6, §10.1). A repair short of room is one more reason to evict, and it
+evicts by the same rule. On the Chrome tier, with or without the local-only opt-in, nothing cached
+has a second copy and eviction there is genuinely lossy (§14.6): nothing is removed, and the repair
+is `VAULT_REPAIR_FAILED`.
 
-- a picture or icon whose upload failed, has not run yet or never ran: an add pushes after its
-  record is written, and a push that fails is not retried (§14.1);
-- one stored again since Drive last answered for it — a refresh, a re-capture — whose record names
-  bytes this computer no longer holds;
-- everything on the Chrome tier, with or without the local-only opt-in: nothing there has a second
-  copy, and eviction there is lossy (§14.6);
-- everything cached before this release, which recorded nothing (*the ceiling*, below).
+The order:
+
+1. **What Drive is on record as holding.** Every entry for which `vm.thumbsOnDrive` or
+   `vm.iconsOnDrive` (§5.1) holds the SHA-256 of exactly the sealed bytes stored here. The Drive
+   provider writes those records only when Drive itself answered with the bytes — an upload it
+   accepted, a download it served — so each of these costs a round trip when it is next looked at,
+   and nothing more.
+2. **Everything else in the two caches.** Drive is the system of record for these too, and most of
+   them are on it, but nothing here proves those bytes are: a push that failed or never ran is not
+   retried (§14.1), one stored again since — a refresh, a re-capture — has other bytes on Drive or
+   none, and nothing cached before this release was recorded at all (*the ceiling*, below).
+
+Within each, pictures before icons — an evicted picture costs one round trip for one item, an
+evicted icon one for every row on its host (§5.1) — and each cache by its cap's own rule: least
+recently viewed (or shown) first, and an entry with no LRU entry before all of those (§14.6).
 
 Nothing else is ever removed: not `vm.meta`, a bucket, `vm.setAside`, `vm.repairNotice`, the merge
 base, conflicts, the rollback, settings, `vm.drive`, `vm.pushStarted`, `vm.clockSeen`, the two
 records, or anything in `storage.session`. The LRU maps lose exactly the entries whose bytes go, so
-the cache reads as one that never held them: opening a preview fetches the picture from Drive again,
-which writes the bytes and their LRU entry back, and with Drive out of reach the card says the
-picture is stored in Drive (§14.5) — the graceful absence any evicted picture gets. An icon comes
-back the same way when its row is drawn (§10.1). The records keep their entries: Drive still holds
-those bytes, and the download that brings them back says so again. Nothing is decrypted to decide any of
-this: the digest is of ciphertext, and the ids and names are the ones already in the keys.
+the cache reads as one that never held them. The two records are left as they are: they say what
+Drive holds, which removing this computer's copy does not change — the caps' eviction leaves them
+too — and the download that brings an entry back notes it again. Nothing is decrypted to decide any
+of this: the digest is of ciphertext, and the ids and names are the ones already in the keys.
 
-**All of them, not just enough.** There is one more attempt, and the room it needs is counted by
-Chrome, not by us. An entry removed costs one Drive request when it is next looked at, and the cache
-refills one view at a time.
+**What comes back, and what may not.** An entry removed comes back as any evicted one does: opening
+a preview fetches the picture from Drive again, which writes the bytes and their LRU entry back, and
+with Drive out of reach the card says the picture is stored in Drive (§14.5) — the graceful absence
+any evicted picture gets. An icon comes back the same way when its row is drawn (§10.1). An entry of
+the second group that Drive never received — a push that failed — has nothing to come back from: the
+card answers as it does on a computer the picture never reached (§14.1), and the row keeps what
+`_favicon/` or its letter gives it, until *Refresh preview and icon* captures them again from the
+page. That is the loss the 8 MB and 1 MB caps have always been able to cause on the Drive tier; a
+repair causes it once, by the same rule, rather than leave the vault shut.
 
-**The ceiling.** Nothing before this release recorded what Drive accepted. A vault the old flush tore
-is repaired at the first password unlock after the update, and nothing can be pushed or fetched
-before that unlock — the update reloads the extension, and the vault stays shut until it is
-repaired — so for every repair of such a vault the cache it finds has no record, nothing in it can
-be removed, and a repair refused for room is still `VAULT_REPAIR_FAILED`. What this changes is a
-repair met later, over a cache this release pushed or fetched. Telling the earlier entries Drive
-holds from the ones it does not would mean asking Drive during the unlock, which this release does
-not do.
+**Just enough, with a margin.** Chrome counts a value against the quota as its key plus its JSON,
+and `getBytesInUse` answers in that count. So the need is `getBytesInUse` of everything stored, plus,
+for each key the two writes set, the key's length and the length of its new value's JSON less
+`getBytesInUse` of the value it replaces — taken at the fuller of the two moments, after the first
+`set` and after the second — less `QUOTA_BYTES`. What each entry frees is `getBytesInUse` of its
+key. The measurement can differ from Chrome's own count by a few bytes per number — Chrome writes a
+timestamp as a double, `….0` — and the worker may write a clock reading (§6.3) or the settings
+before the second attempt; the 16 KB covers both and is less than one picture. An entry left is a
+round trip saved and, in the second group, one picture fewer that may not be on Drive. **When the
+need cannot be measured** — Chrome answers no `QUOTA_BYTES` or no number for what is stored, or the
+measurement finds room where Chrome has just refused for want of it — both caches are taken whole
+instead, in the order above, and the repair tries again.
+
+**The ceiling, and why it is not one.** Nothing before this release recorded what Drive accepted,
+and a vault the old flush tore stays shut until it is repaired: nothing can be pushed or fetched
+before that unlock — the update reloads the extension, and the vault does not open torn. So every
+repair of such a vault finds both records empty and the first group empty, and takes its room from
+the second: the cached pictures least recently viewed first, as the 8 MB cap would. 1.2.3 sent every
+picture and icon it captured on the Drive tier to Drive as well, so most of them are there and come
+back when they are next looked at; one whose push failed is lost from this computer, as above. The
+records collect from this release on — every upload Drive accepts and every download it serves is
+noted — so a repair met later takes the copies it can prove first, and a later release can make more
+of them. Telling 1.2.3's entries Drive holds from the ones it does not would mean asking Drive during
+the unlock, which this release does not do.
 
 **Restartable, and one at a time.** The worker can end after any step. Until step 4 lands, nothing
 the vault is made of has changed, and the next unlock does it all again — step 3 writes the same
 bytes a second time. Once it has landed, the next unlock finds a whole vault, opens it, and says
 what the repair did — the notice landed with the header. Room made for a repair is the same: a
 worker that ends after the removal and before the second attempt leaves the vault as it was and the
-cache smaller, and the next unlock repairs it — in the room already made, or making it again from
-what is left. One that ends between the two halves of the removal leaves bytes with no LRU entry,
-the state §14.6 already sorts first, under records that still match them, so the next unlock short
-of room removes them. Repairs run in one queue for every repository in the worker, and each starts
-again from step 1 inside it, so two unlocks at once — two popups — repair once, and the second opens
-what the first wrote.
+cache smaller, and the next unlock repairs it — in the room already made, or measuring again and
+making the rest from what is left. One that ends between the two halves of the removal leaves bytes
+with no LRU entry, which the order puts first in their group — the state §14.6 already sorts first —
+so the next unlock short of room takes them first. Repairs run in one queue for every repository in
+the worker, and each starts again from step 1 inside it, so two unlocks at once — two popups —
+repair once, and the second opens what the first wrote.
 
 **`vm.setAside` is kept for as long as the vault is on this computer.** Nothing in this release
 reads it. It is the one copy of what a repair chose not to use — a header that is gone, buckets the
@@ -1149,9 +1184,10 @@ be joined with the same password (§6.5.1) or a backup imported into a new vault
 already; this adds none. `VAULT_REPAIR_FAILED` answers a failed step 3 and a failed step 4 alike,
 and after step 4 the copy is on disk, so its sentence says that the repair could not be saved and
 that the vault was left as it was — true of both — and never which write it was. It stays true after
-room was made and the second attempt failed too: what went is a cache of what Drive holds, not the
-vault, so the sentence is the same. Nor does a repair that made room say anything more when it
-succeeds — a picture it removed is fetched again when it is opened, as an evicted one always was.
+room was made and the second attempt failed too: what went is the picture cache, not the vault, so
+the sentence is the same. Nor does a repair that made room say anything more when it succeeds, any
+more than the caps say anything when they evict: a picture it removed is fetched again when it is
+opened, and one Drive never received is captured again with *Refresh preview*.
 Nothing is logged, here or anywhere: the repair's only output is that answer.
 
 **What it lets someone do.** A repair takes any bucket that opens under the key, so a person able to
@@ -2777,17 +2813,20 @@ an import or a rollback leaves behind — and a bookmark's *host* can stop being
 any delete running at all, which is not true of an item id.
 
 **A third way out, and the rarest: a repair with no room** (§5.4.2). A repair at unlock that Chrome
-refuses for room removes, once, every stored icon Drive is on record as holding byte for byte, and
-tries again. The record is `vm.iconsOnDrive` (§5.1): the Drive provider writes the SHA-256 of the
-sealed bytes when Drive accepts their upload or serves their download, so an icon whose push failed
-or never ran — an add pushes last, and nothing re-pushes (§14.1) — has no entry, one stored again
-since has an entry for other bytes, and neither is removed; nor is anything when Chrome sync is the
-provider. An icon removed this way is **restorable the way a second computer's are**: the row asks,
-`_favicon/` answers with the globe, and `loadIcon` fetches it from Drive. If Chrome's cache has a
-real icon for the host by then, the row shows that one and the opportunistic upgrade stores it —
-and pushes it over the copy on Drive, a page-sourced one included — because the store here holds
-nothing. That is exactly what already follows an eviction by the 1 MB cap, and it replaces an icon
-with a real one rather than with nothing.
+refuses for room, with Drive the provider, takes once as much of the two caches as it needs, and
+tries again. It takes first every picture and icon Drive is on record as holding byte for byte — for
+an icon, `vm.iconsOnDrive` (§5.1) holding the SHA-256 of the sealed bytes stored here, which the
+Drive provider writes when Drive accepts their upload or serves their download — and then the rest,
+pictures before icons, and the icons least recently shown first, as the 1 MB cap takes them, an icon
+with no LRU entry before those. Nothing is taken when Chrome sync is the provider. An icon removed
+this way is **restorable the way a second computer's are**: the row asks, `_favicon/` answers with
+the globe, and `loadIcon` fetches it from Drive. If Chrome's cache has a real icon for the host by
+then, the row shows that one and the opportunistic upgrade stores it — and pushes it over the copy
+on Drive, a page-sourced one included — because the store here holds nothing. That is exactly what
+already follows an eviction by the 1 MB cap, and it replaces an icon with a real one rather than with
+nothing. An icon whose push failed or never ran — an add pushes last, and nothing re-pushes (§14.1) —
+has no copy on Drive to come back from: as after the cap, its row shows what `_favicon/` gives, or
+the letter, until *Refresh preview and icon* stores it again.
 
 #### What it leaks, and what it costs
 
@@ -3291,16 +3330,18 @@ finds no connection on record, is not written. The notes, the forgetting of entr
 removals take turns in the worker, so none of them lands between another's read and its write. An
 upload still in flight when Drive is disconnected therefore leaves no note behind it, even once
 Drive is connected again — to another account, or after the Drive copy was deleted — where a note
-would name a file that Drive does not have, and a repair short of room could remove the only copy
-(§5.4.2). The counter is the worker's, and so is every request it guards: a worker that ends takes
-both with it.
+would name a file that Drive does not have, and a repair short of room would take the only copy
+first, as one Drive can give back (§5.4.2). The counter is the worker's, and so is every request it
+guards: a worker that ends takes both with it.
 
 A note that cannot be written is skipped — the push or the download it follows has already
 succeeded. Forgetting an entry is the other way round: if it cannot be written, the file is not
 deleted, and a record that still names a file Drive keeps is a true one. A note costs a SHA-256 of
 the sealed bytes, one read of `storage.local` and, when the digest changed, one write — per
 heavy-tier request, which is itself a network round trip — and no request of its own. Its only
-reader is a repair at unlock short of room (§5.4.2).
+reader is a repair at unlock short of room, which takes what the records prove Drive holds before
+anything else it may take (§5.4.2); they are kept from this release on so that a later one can make
+more of them.
 
 The vault file is JSON — `{ v, header, buckets: { "<i>": "<base64url>" } }` — which trades about a
 third in size for a file a person can open and recognise. §13.3 makes a point of the vault being a
@@ -3669,16 +3710,20 @@ inject (§14.5). A save that leaves the normalized URL unchanged (a retitle thro
 clears nothing.
 
 **A third reason a cached picture leaves this computer: a repair with no room** (§5.4.2). A repair at
-unlock that Chrome refuses for room removes, once, every cached picture whose bytes Drive is on
-record as holding, and tries again. Unlike the cap it ignores when anything was viewed, and unlike
-the sweep it never touches Drive or the item. Restorable is a narrower word here than in the cap's
-"re-fetched from Drive on demand": a picture counts only when `vm.thumbsOnDrive` (§5.1) holds the
-SHA-256 of exactly the sealed bytes this computer has — written by the Drive provider when Drive
-accepted an upload of them or served a download of them, removed before the item's file is deleted
-on Drive, and dropped whole when the Drive copy is deleted or the connection forgotten. So a picture
-whose push failed or never ran (§14.1), one re-captured since, and every picture on the Chrome tier
-stay. A picture removed this way comes back as an evicted one does: opened, it is fetched from Drive
-and cached again, with its LRU entry; with Drive out of reach the card says it is stored in Drive.
+unlock that Chrome refuses for room, on the Drive tier, takes once as many cached pictures — and
+icons, after them — as it needs to, and tries again. It takes them by this section's rule, least
+recently viewed first and a picture with no LRU entry before those, with one thing put ahead of it:
+every picture and icon Drive is on record as holding goes before any other. For a picture that is
+`vm.thumbsOnDrive` (§5.1) holding the SHA-256 of exactly the sealed bytes this computer has —
+written by the Drive provider when Drive accepted an upload of them or served a download of them,
+removed before the item's file is deleted on Drive, and dropped whole when the Drive copy is deleted
+or the connection forgotten. Like the cap it removes the local copy only, and like the cap it never
+touches Drive or the item. On the Chrome tier it takes nothing: eviction there is genuinely lossy,
+and the repair answers `VAULT_REPAIR_FAILED` instead. A picture removed this way comes back as an
+evicted one does: opened, it is fetched from Drive and cached again, with its LRU entry; with Drive
+out of reach the card says it is stored in Drive. One Drive never received — a push that failed
+(§14.1) — is lost from this computer, as it is when the cap evicts it, and *Refresh preview* captures
+it again from the page.
 
 ---
 
