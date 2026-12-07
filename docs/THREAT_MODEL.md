@@ -37,7 +37,7 @@ Two things are deliberately **not** assets:
 | **Someone with your disk, or a backup of it** | The header, and ciphertext. | AES-256-GCM over every bucket; the key exists only under a 600,000-iteration PBKDF2 derivation of a password that is not on the disk. |
 | **Someone with access to your Google account** (another signed-in device, or Google) | The same ciphertext, plus its size and change frequency. | The sync payload is sealed before it leaves the process. Chrome sync and Drive both receive bytes we cannot read either. |
 | **Someone who steals an exported backup** | An independently encrypted file. | `.vmv` carries its own KDF header and its own random export key, wrapped under a KEK derived from whatever password the exporter chose — which need not be the vault's. |
-| **A shoulder-surfer, or someone who walks up while you are away** | Whatever is on screen. | Idle auto-lock, lock-on-blur, and a panic lock on a keyboard shortcut. A locked vault has no key anywhere, including in `storage.session`. |
+| **A shoulder-surfer, or someone who walks up while you are away** | Whatever is on screen. | Idle auto-lock, lock-on-blur, and a panic lock on a keyboard shortcut, which also closes every VaultaMark page on screen — without closing the browser's last window. A locked vault has no key anywhere, including in `storage.session`. |
 | **A network observer** | Nothing, unless Drive is on. Then: TLS to `googleapis.com`, and its timing. | Browsing the vault makes **zero** requests — asserted in the browser, not reasoned about. |
 | **A hostile web page you have vaulted** | One chance to feed us bad Open Graph metadata. | Everything the page supplies is validated before use, against a hostile-input table rather than a happy path. |
 | **Another extension, or a page, sending us messages** | Whatever our message router accepts. | Every request is parsed and type-narrowed before dispatch; an unrecognised shape is refused rather than coerced. |
@@ -154,6 +154,8 @@ fail if the claim stopped being true.
 | K5 | A wrong password costs nothing — no vault is erased before the new one is proven | `repo.adoptOver` decrypts every bucket before `clearVault()`; `test/unit/background/syncing.test.ts` |
 | K6 | The password is never logged, at any level | No logging of secrets anywhere; the diagnostics report is a closed field list (see D3) |
 | K7 | A lock leaves no dialog on screen — a QR code, a folder list or a bookmark's title in a confirmation | A modal is in the top layer, outside what a page repaints, so `manager.ts` and `popup.ts` call `closeDialogs()` on `SESSION_LOCKED`; `test/unit/ui/dialog.test.ts`; `test/e2e/lock.spec.ts` locks under an open dialog in both, by the lock button's path and by panic |
+| K8 | A panic lock leaves no VaultaMark page on screen, and never closes the browser doing it | The popup closes itself on the broadcast; the worker closes every tab of ours after the lock has returned, replacing the last tab of a window with a new one first (ARCHITECTURE §7.4, measured: the last tab of the last window quits the browser). `closeExtensionTabs` in `src/background/commands.ts`; `test/unit/background/commands.test.ts`; `test/e2e/lock.spec.ts` panic-locks with the manager and onboarding open |
+| K9 | A lock takes vault content off the onboarding flow too | The history-cleanup review list names vaulted sites; `screen.ts` repaints its step on `SESSION_LOCKED` (ARCHITECTURE §12.5); `test/e2e/lock.spec.ts` |
 
 ### 5.3 Storage and the invariants
 

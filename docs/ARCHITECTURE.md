@@ -35,7 +35,7 @@ src/
 │  ├─ index.ts          entry, message router, install/startup
 │  ├─ session.ts        key custody, unlock/lock, storage.session
 │  ├─ autolock.ts       alarms, idle, blur
-│  ├─ commands.ts       keyboard shortcuts
+│  ├─ commands.ts       keyboard shortcuts; the panic lock's closing of our tabs (§7.4)
 │  ├─ contextmenu.ts    right-click entries
 │  ├─ add.ts            add active tab / link — URL policy, duplicates
 │  ├─ items.ts          the popup's vocabulary (add/list/open/delete/undo)
@@ -787,7 +787,8 @@ half: nothing in sync, the vault still here, and a manager that could only say i
 is not a change of mind and an erase needs no key, so the erase goes ahead without one — after that
 lock has finished, because a lock saves what is pending and a save landing after the erase would
 leave a bucket and a header on a profile just told it had none. A destroy refused for a locked vault
-says that nothing was erased, here or from sync, on the same live region.
+says that nothing was erased, here or from sync, on the same live region. A panic lock closes the
+manager as well (§7.4), and with it the sentence; the erase it landed in still finishes.
 
 `chrome.storage.local` has a ~10 MB quota unless `unlimitedStorage` is requested. We deliberately do
 **not** request it: VaultaMark's permission set produces no install-time warning today, and we intend
@@ -2315,6 +2316,65 @@ routine and locking a still-valid session would be a bug the user experiences as
 the schedule, so recreating it on every worker start would produce a periodic alarm that never fires
 on a profile the user touches often.
 
+### 7.4 The panic lock closes our pages
+
+Every lock repaints the open pages as locked and takes their dialogs down (§17.2). The panic lock —
+the `panic-lock` shortcut, and `LOCK { panic: true }`, which is the same lock sent as a message —
+promises more (PLAN Phase 4): **nothing of VaultaMark's is left on screen.** A tab that says "The
+vault is locked." still says what is installed and what was being looked at a second ago, to
+exactly the person that shortcut is pressed for. In order:
+
+1. **The key first.** No flush and no history hook (§5.4.1, §12.2); `storage.session` is cleared
+   before anything awaits a write, and `SESSION_LOCKED` is broadcast. This is the lock itself,
+   unchanged, and nothing below may delay it: the tabs are closed by the caller *after* `lock()`
+   has returned, never from inside it. A lock that throws still has its tabs closed — that is the
+   case where the screen matters most.
+2. **The popup closes itself** on that broadcast (`window.close()`). It is not a tab, and no API
+   closes another context's popup: `chrome.runtime.getContexts` reports it as a `POPUP` context
+   with `tabId` and `windowId` both `-1`.
+3. **The worker closes every extension page that is in a tab** — the manager, onboarding, the
+   guided incognito prompt, anything else at our origin. `chrome.runtime.getContexts({ contextTypes:
+   ['TAB'] })` lists them — this extension's own contexts only, no permission, Chrome 114 and up
+   against a floor of 116 — and `chrome.tabs.remove` closes them. Only `frameId === 0`: a context
+   in a frame of somebody else's tab is not ours to close. There is none today
+   (`web_accessible_resources` is empty), and the filter is what keeps a future one from closing a
+   web page. Our pages are never in an incognito window (`incognito: 'spanning'`, §9), so there is
+   nothing to special-case there.
+4. **The last tab of a window is replaced, not closed.** When every tab in a window is ours, a new
+   tab is created in that window first — Chrome's own New Tab page, no address from us — and ours
+   are removed after it. Removing the only tab of a window closes the window, and removing the only
+   tab of the only window **quits the browser**: a shortcut pressed because someone walked up must
+   not end the session, lose the user's windows, or look like a crash. If the replacement cannot be
+   created, one of our tabs is left in that window, already showing the locked screen, rather than
+   risking the browser.
+5. **One tab failing does not stop the others.** Each is removed on its own and its failure
+   ignored — the user closed it first, its window went away — and nothing here can throw out of the
+   lock, which has already happened. A second press while the first is still closing joins it,
+   rather than counting the same window's tabs again and opening a second new tab.
+
+It runs whether or not the vault was open: the shortcut is about the screen, not only the key.
+That includes onboarding before a vault exists, whose place is kept in `vm.onboarding` (§12.5);
+the popup still offers to create the vault. Ordinary locks — the button, the idle deadline, the
+focus lock — close nothing: the tab stays, repainted as locked, where its owner left it.
+
+Measured 2026-12-07 on Windows 10 against the real `dist/`, from the service worker, in Playwright's
+Chromium 159, headless and headed:
+
+| What the worker did | What happened |
+| --- | --- |
+| `getContexts({ contextTypes: ['TAB'] })` with the manager and the onboarding tab open | one entry each: `tabId`, `windowId`, `frameId: 0`, `incognito: false`, `documentUrl` |
+| Removed one of ours from a window that also holds a web page | that tab went; the window stayed |
+| Removed the only tab of a window, another window open | the window closed |
+| Removed the only tab of the only window | headless: no window left, the browser kept running. **Headed: the browser quit** |
+| Created a tab in that window, then removed ours | the window stayed, holding the new tab, and the browser kept running — headed too |
+| Created a tab in a `type: 'popup'` window holding one of ours | the new tab opened in a normal window instead; removing ours then closed the popup window, and the browser kept the normal one |
+| `chrome.action.openPopup()`, then a panic lock | one `POPUP` context, `tabId: -1`, `windowId: -1`; gone after the broadcast |
+
+Not measured, and designed around: whether the shortcut reaches `commands.onCommand` while the
+toolbar popup holds the focus — Playwright cannot send an OS-level keystroke — and branded Chrome
+rather than Chromium quitting on its last window. The popup closes itself on the broadcast however
+the lock arrived, and the last tab of a window is replaced whatever the browser would have done.
+
 ---
 
 ## 8. Threat model
@@ -2334,7 +2394,7 @@ on a profile the user touches often.
 | Someone reading your `chrome.storage.sync` data through another device on your Google account | Same — the synced blob is ciphertext. |
 | Google, or anyone with access to your Drive | The Drive file is ciphertext; we never transmit the password or the key. |
 | A stolen exported backup file | `.vmv` is independently encrypted with its own KDF header. |
-| A shoulder-surfer seeing your open browser | Auto-lock, panic lock, lock-on-blur. A lock repaints the popup and the manager as locked, and takes down any dialog open in either (§17.2). |
+| A shoulder-surfer seeing your open browser | Auto-lock, panic lock, lock-on-blur. A lock repaints the popup, the manager and onboarding as locked, and takes down any dialog open in any of them (§17.2). A panic lock closes them as well: the popup itself, every tab of ours from the worker (§7.4). |
 | Casual inspection of what you opened | Incognito-only opening leaves no history or cache entry. |
 | A network observer | No network traffic at all unless Drive sync is on; then only TLS to `googleapis.com`. |
 
@@ -3215,6 +3275,14 @@ for a completed record, which is the whole of "it never appears again"; Settings
 Every step re-reads the world rather than remembering it. Whether a vault exists and whether
 incognito access is on are both facts a user can change in another window.
 
+**A lock takes down what the flow drew from the vault.** Step 4's history-cleanup panel is the one
+place it shows vault content: the dry run's review list names every vaulted site with history, and
+it used to stay on screen after a lock, because the flow — unlike the manager and the popup — did not
+listen for one. On `SESSION_LOCKED`, whatever the reason, the flow repaints the step it is on, which
+puts that panel back to its first state, and the page closes any dialog the panel had open (§17.2).
+Nothing else it draws is vault content: the step, the gates and the sync table are the same on every
+profile. A panic lock then closes the tab altogether (§7.4); `vm.onboarding` keeps its place.
+
 ---
 
 ### 12.6 One bookmark at a time
@@ -3971,7 +4039,9 @@ the code stayed up — scannable — over "The vault is locked" until somebody p
 that hears the lock now calls `closeDialogs()` (`src/ui/dialog.ts`), which takes each open dialog
 down as a back-out: the manager page for whichever screen it is showing, the popup before it
 repaints. That covers every lock reason, panic included, and every dialog rather than this one —
-the move dialog's folder list and a confirmation naming its bookmark were the same leak.
+the move dialog's folder list and a confirmation naming its bookmark were the same leak. A panic
+lock closes the page as well (§7.4), and the dialogs still go first, on the broadcast, rather than
+waiting for the worker to reach the tab.
 A back-out, not an answer, so no caller acts on a lock as if a button had been pressed; the one
 question whose back-out *is* an answer, the preview-picture offer (§14.4), asks through
 `offerDialog()` and hears a lock as no answer at all.

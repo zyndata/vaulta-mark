@@ -765,7 +765,8 @@ service-worker behaviour. First point at which a human can meaningfully click so
   `chrome.windows.onFocusChanged === WINDOW_ID_NONE` behind a setting.
 - `src/background/commands.ts` — keyboard commands: `add-current-tab` (Ctrl+Shift+S / ⌘+Shift+S),
   `panic-lock` (Ctrl+Shift+L), `open-manager` (Ctrl+Shift+B). Panic-lock also closes all extension
-  UI pages/popups.
+  UI pages/popups — the popup itself, every tab from the worker, the last tab of a window replaced by
+  a new one so the browser never quits (ARCHITECTURE §7.4).
 - `src/popup/` — real popup: **Create vault** (password + confirm + strength meter + a
   *typed confirmation* of the no-recovery warning), **Unlock**, **Locked/Unlocked** states,
   a lock button, and a link to the manager. Uses the `src/ui/dom.ts` helper.
