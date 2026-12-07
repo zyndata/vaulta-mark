@@ -668,7 +668,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.base` | sealed merge base (item set as of the last successful sync) | yes (`k_items`) |
 | `vm.baseMeta` | `{ lastSyncedRev, providerId, syncedAt, remoteHash, kdfSalt }` (§6.2) | no (no content) |
 | `vm.pastSalts` | `kdf.salt` of each wrapping of the DEK this install has replaced, latest last, at most 32 (§6.3) | no (a salt is public) |
-| `vm.pushStarted` | `{ providerId, over, overVersion, rev }`: a push this install began writing and has not seen land — the stamp it pushed over, Drive's `version` of the file it pushed over (`null` on Chrome sync and for a push that created the file), and the revision it carried (§6.3) | no (no content) |
+| `vm.pushStarted` | `{ providerId, over, overVersion, rev, touched }`: a push this install began writing and has not seen land — the stamp it pushed over, Drive's `version` of the file it pushed over (`null` on Chrome sync and for a push that created the file), the revision it carried, and the indices of the buckets a Chrome-sync push writes or removes parts of (empty on Drive) (§6.3) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -1169,11 +1169,12 @@ merge of a vault no computer ever held.
 **The computer whose push was interrupted is the one that finishes it**, on its next sync, because it
 is the only one that knows the torn bytes are its own and that nothing in them is new to it. Before a
 push writes its first byte, the provider records locally what it is about to do — `vm.pushStarted`:
-the provider, the stamp it is pushing over (and on Drive that file's `version`), and the revision it
-carries — and removes the record once the push has landed and read back. A sync that finds the remote
-torn or unreadable, and that record pointing at it, pushes again against it. Pushing again is safe
-for the reason the first attempt was: the remote it replaces was this device's base, or a remote it
-had already merged and written locally before that attempt went out (the order of writes above).
+the provider, the stamp it is pushing over (and on Drive that file's `version`), the revision it
+carries, and on Chrome sync the buckets it writes or empties — and removes the record once the push
+has landed and read back. A sync that finds the remote torn or unreadable, and that record pointing
+at it, pushes again against it. Pushing again is safe for the reason the first attempt was: the
+remote it replaces was this device's base, or a remote it had already merged and written locally
+before that attempt went out (the order of writes above).
 
 *Pointing at it* is exact on purpose. A record is left behind by every push that did not land — one
 that failed before a byte of it left as surely as one cut short — and taking one for a match it is
@@ -1205,19 +1206,30 @@ the ones it did not write included. So before writing anything it reads those an
 against the header it is replacing, through a callback that holds the key the provider never sees. One
 that does not verify is a push in flight or interrupted over that header, and the push is refused
 with `RemoteUnfinished`, having written nothing — unless `vm.pushStarted` says this device's own push
-went over that very header. Then the bucket is written again, with the contents the header lists, and
-the push goes on. Most of the time a bucket this device's unfinished push rewrote is one whose
-contents it changed, so the tags differ and the push writes it anyway. Not always: a replace import
-and the undo of one install items as the file or the snapshot has them, with no new stamp, so they
-can bring a bucket's contents back to exactly what the header lists — over this device's own torn
-bytes. Refused there, the one computer that could finish the push never did, and every other one
-waited on it for good. What else those bytes can be is a push in flight over the same header from another computer;
-writing the header's own contents back over them is the race below, and no worse than it.
+went over that very header and wrote or emptied that bucket. Then the bucket is written again, with
+the contents the header lists, and the push goes on. Most of the time a bucket this device's
+unfinished push rewrote is one whose contents it changed, so the tags differ and the push writes it
+anyway. Not always: a replace import and the undo of one install items as the file or the snapshot
+has them, with no new stamp, so they can bring a bucket's contents back to exactly what the header
+lists — over this device's own torn bytes. Refused there, the one computer that could finish the push
+never did, and every other one waited on it for good.
 Without this check a computer that had not touched the torn bucket published its own header over it,
 and the split was permanent: the interrupted computer found a remote that had moved, could not open
 it, and had no record pointing at it, and the bucket stayed torn until some edit to a bookmark in it
 happened to rewrite it. A Drive push writes the whole file, leaves nothing in place, and has nothing
 to check.
+
+The bucket has to be named, not only the header. A push refused at its very first write leaves its
+record as surely as one cut short, so a record can name the header another computer's push is going
+over while this device wrote nothing — and on Chrome sync it is that push's parts arriving which
+starts this device's next sync (`storage.onChanged`). Matched on the header alone, such a record had
+this device write the header's contents back over a push still arriving and publish its own header;
+the other header landed afterwards listing bytes that were gone, and the two computers were split for
+good. So `touched` lists the buckets the push writes or removes parts of, and a bucket it does not
+list is waited for. What a
+listed one can still hold is another computer's push over the same header that wrote the same
+bucket, while an undone import here put it back; writing the header's contents over that is the race
+below, and no worse than it.
 
 **Another vault is a remote in which nothing is this vault's.** `VaultMismatch` (§6.5.1) is reported
 when no bucket opens under this vault's key and no empty bucket carries this vault's empty tag. A

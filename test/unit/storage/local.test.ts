@@ -224,19 +224,27 @@ describe('replaced wrappings', () => {
 describe('an unfinished push', () => {
   it('is recorded, read back and cleared', async () => {
     expect(await readPushStarted()).toBeNull();
-    await writePushStarted({ providerId: 'chrome', over: 'stamp', overVersion: null, rev: 7 });
+    await writePushStarted({
+      providerId: 'chrome',
+      over: 'stamp',
+      overVersion: null,
+      rev: 7,
+      touched: [0, 3],
+    });
     expect(await readPushStarted()).toEqual({
       providerId: 'chrome',
       over: 'stamp',
       overVersion: null,
       rev: 7,
+      touched: [0, 3],
     });
-    await writePushStarted({ providerId: 'drive', over: 'md5', overVersion: '12', rev: 1 });
+    await writePushStarted({ providerId: 'drive', over: 'md5', overVersion: '12', rev: 1, touched: [] });
     expect(await readPushStarted()).toEqual({
       providerId: 'drive',
       over: 'md5',
       overVersion: '12',
       rev: 1,
+      touched: [],
     });
     await clearPushStarted();
     expect(await readPushStarted()).toBeNull();
@@ -254,6 +262,10 @@ describe('an unfinished push', () => {
       { providerId: 'chrome', over: null, rev: '1' },
       { providerId: 'chrome', over: null },
       { providerId: 'drive', over: 'md5', overVersion: 12, rev: 1 },
+      { providerId: 'chrome', over: 'stamp', overVersion: null, rev: 1, touched: 2 },
+      { providerId: 'chrome', over: 'stamp', overVersion: null, rev: 1, touched: ['2'] },
+      { providerId: 'chrome', over: 'stamp', overVersion: null, rev: 1, touched: [1.5] },
+      { providerId: 'chrome', over: 'stamp', overVersion: null, rev: 1, touched: [-1] },
     ]) {
       await mock.storage.local.set({ [LOCAL_KEYS.pushStarted]: damaged });
       expect(await readPushStarted()).toBeNull();
@@ -270,11 +282,20 @@ describe('an unfinished push', () => {
       over: 'md5',
       overVersion: null,
       rev: 3,
+      touched: [],
     });
   });
 
+  // One kept before its buckets were: it names none, so on Chrome sync it finishes nothing.
+  it('reads a record with no buckets as having touched none', async () => {
+    await mock.storage.local.set({
+      [LOCAL_KEYS.pushStarted]: { providerId: 'chrome', over: 'stamp', overVersion: null, rev: 3 },
+    });
+    expect((await readPushStarted())?.touched).toEqual([]);
+  });
+
   it('goes with everything else when the vault does', async () => {
-    await writePushStarted({ providerId: 'chrome', over: null, overVersion: null, rev: 1 });
+    await writePushStarted({ providerId: 'chrome', over: null, overVersion: null, rev: 1, touched: [] });
     await clearVault();
     expect(await readPushStarted()).toBeNull();
   });

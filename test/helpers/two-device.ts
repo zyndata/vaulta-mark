@@ -1068,6 +1068,41 @@ describe('a push another computer has not finished (§6.3)', () => {
     expect(await conflictCount(bob)).toBe(0);
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
   }, 60_000);
+
+  /*
+   * The same on Chrome sync, over a header rather than a revision. Alice's record names the header
+   * Bob's push is going over, but not the bucket his push is writing: her push never wrote a byte,
+   * and that bucket was never hers. Written back over while his parts are still arriving, his header
+   * lands afterwards and lists bytes that are gone — and the two are split for good.
+   */
+  it.runIf(chosen.midway !== undefined)(
+    'is not finished by a device whose own push over that header never left',
+    async () => {
+      await add(alice, 'a', 'Alpha');
+      await add(alice, 'b', 'Beta');
+      await settle([alice, bob]);
+      await edit(alice, 'a', { title: 'Alpha, Alice' });
+      backend.dropNextPush();
+      expect((await sync(alice)).error).not.toBeNull();
+
+      await edit(bob, 'b', { title: 'Beta, Bob' });
+      let during: SyncStatus | null = null;
+      let unchanged = false;
+      await syncMidway(bob, async () => {
+        const before = backend.remoteFingerprint();
+        during = await sync(alice);
+        unchanged = backend.remoteFingerprint() === before;
+      });
+      expect((during as SyncStatus | null)?.error).toBe('REMOTE_UNFINISHED');
+      expect(unchanged).toBe(true);
+
+      await settle([alice, bob]);
+      expect(titles(alice)).toEqual({ a: 'Alpha, Alice', b: 'Beta, Bob' });
+      expect(titles(bob)).toEqual(titles(alice));
+      expect(fingerprint(alice)).toEqual(fingerprint(bob));
+    },
+    60_000,
+  );
 });
 
 /* ---------------------------------------------------------------- a torn remote with no record */

@@ -222,8 +222,27 @@ describe('the record of a push in progress (§6.3)', () => {
       over: stamp.contentHash,
       overVersion: null,
       rev: 2,
+      touched: [0],
     });
     expect(await readPushStarted()).toBeNull();
+  });
+
+  // What it wrote and what it emptied: the buckets it can have left torn, and no others.
+  it('names the buckets it writes or removes parts of', async () => {
+    const stamp = await provider().pushLight(
+      vault(new Map([[0, bytes(400, 1)], [1, bytes(21_000, 2)], [2, bytes(400, 3)]])),
+      null,
+    );
+    const original = mock.storage.sync.set;
+    mock.storage.sync.set = async (items) => {
+      if (SYNC_META_KEY in items) throw new Error('the browser went away');
+      await original(items);
+    };
+
+    await expect(
+      provider().pushLight(vault(new Map([[0, bytes(400, 1)], [2, bytes(410, 3)]]), 2), stamp),
+    ).rejects.toThrow();
+    expect((await readPushStarted())?.touched).toEqual([1, 2]);
   });
 
   it('is left behind by a push that stopped before its header', async () => {
@@ -240,6 +259,7 @@ describe('the record of a push in progress (§6.3)', () => {
       over: stamp.contentHash,
       overVersion: null,
       rev: 2,
+      touched: [0],
     });
   });
 
@@ -355,6 +375,31 @@ describe('the buckets a push leaves in place (§6.3)', () => {
           over: 'another header',
           overVersion: null,
           rev: 2,
+          touched: [1],
+        },
+      });
+      const before = JSON.stringify(mock.storage.sync.snapshot());
+
+      await expect(
+        provider().pushLight(vault(two(bytes(410, 1)), 3), stamp, verify),
+      ).rejects.toBeInstanceOf(RemoteUnfinished);
+      expect(JSON.stringify(mock.storage.sync.snapshot())).toBe(before);
+    });
+
+    /*
+     * A push refused at its first write leaves a record over the same header as one cut short. The
+     * bucket torn under it is then another computer's push over that header, maybe still arriving,
+     * and the record says so by not naming it.
+     */
+    it('are refused all the same when its record does not name that bucket', async () => {
+      const stamp = await tornByOwnPush();
+      await mock.chrome.storage.local.set({
+        [LOCAL_KEYS.pushStarted]: {
+          providerId: 'chrome',
+          over: stamp.contentHash,
+          overVersion: null,
+          rev: 2,
+          touched: [0],
         },
       });
       const before = JSON.stringify(mock.storage.sync.snapshot());

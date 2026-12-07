@@ -169,6 +169,7 @@ export class DriveSyncProvider implements SyncProvider {
       over: currentStamp?.contentHash ?? null,
       overVersion: current?.version ?? null,
       rev: vault.header.vaultRev,
+      touched: [],
     });
     const written =
       current === null

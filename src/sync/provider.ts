@@ -70,8 +70,8 @@ export interface SyncProvider {
    *
    * `verify` is asked about every bucket the push would leave in place on the remote, and a push
    * with one that fails writes nothing and throws {@link RemoteUnfinished} (§6.3) — unless the push
-   * that left it was this install's own, over the very remote being replaced, in which case the
-   * bucket is written again instead. A provider that rewrites the whole vault on every push leaves
+   * that left it was this install's own, over the very remote being replaced, and wrote that bucket,
+   * in which case the bucket is written again instead. A provider that rewrites the whole vault on every push leaves
    * nothing in place, and has nothing to ask.
    */
   pushLight(

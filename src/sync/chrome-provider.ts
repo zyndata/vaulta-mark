@@ -137,7 +137,8 @@ export class ChromeSyncProvider implements SyncProvider {
    * `verify` checks the buckets this push does not write. The header it writes vouches for them as
    * well, so one that holds another push's bytes — in flight, or cut short — would be published as
    * this vault's for good (§6.3). Checked before anything is written or charged. One that fails is
-   * written again instead when the push that left it was this install's own, over this very header.
+   * written again instead when the push that left it was this install's own, over this very header,
+   * and wrote that bucket.
    */
   async pushLight(
     vault: EncryptedVault,
@@ -166,7 +167,7 @@ export class ChromeSyncProvider implements SyncProvider {
         // A replace import's undo puts a bucket back to exactly what the header lists, so the tag
         // says there is nothing to write — over the bytes this install's own push left there. It
         // alone can finish that push, and does, with the contents the header lists.
-        if (!(await this.#finishing(currentStamp))) throw unfinishedBucket(first.i);
+        if (!(await this.#finishing(currentStamp, torn))) throw unfinishedBucket(first.i);
         for (const meta of torn) {
           for (let part = 0; part < meta.parts; part++) {
             const key = partKey(meta.i, part);
@@ -188,6 +189,7 @@ export class ChromeSyncProvider implements SyncProvider {
       over: currentStamp?.contentHash ?? null,
       overVersion: null,
       rev: vault.header.vaultRev,
+      touched: touchedBuckets(changed, obsolete),
     });
     if (changed.size > 0) await area().set(Object.fromEntries(changed));
     if (obsolete.length > 0) await area().remove(obsolete);
@@ -267,12 +269,19 @@ export class ChromeSyncProvider implements SyncProvider {
   }
 
   /**
-   * Whether the push that left the remote torn under `over` was this install's own (§6.3): its
-   * record names that very header, which an interrupted push here never got as far as replacing.
+   * Whether the push that left these buckets torn under `over` was this install's own (§6.3): its
+   * record names that very header, which an interrupted push here never got as far as replacing,
+   * and every one of these buckets among those it wrote or emptied.
+   *
+   * The header alone is not enough. A push refused at its first write leaves its record as surely
+   * as one cut short, so a record can name the header another computer's push is going over while
+   * this install wrote nothing — and that push's parts arriving is what starts this sync.
    */
-  async #finishing(over: RemoteStamp): Promise<boolean> {
+  async #finishing(over: RemoteStamp, torn: VaultHeader['buckets']): Promise<boolean> {
     const started = await readPushStarted();
-    return started?.providerId === this.id && started.over === over.contentHash;
+    if (started?.providerId !== this.id || started.over !== over.contentHash) return false;
+    const touched = new Set(started.touched);
+    return torn.every((meta) => touched.has(meta.i));
   }
 
   async #readHeader(): Promise<VaultHeader | null> {
@@ -381,6 +390,16 @@ async function holds(
 
 function unfinishedBucket(index: number): RemoteUnfinished {
   return new RemoteUnfinished(`Remote bucket ${String(index)} holds another push's bytes.`);
+}
+
+/** The buckets a push writes or removes parts of: the only ones it can leave torn, for its record. */
+function touchedBuckets(changed: ReadonlyMap<string, string>, obsolete: readonly string[]): number[] {
+  const touched = new Set<number>();
+  for (const key of [...changed.keys(), ...obsolete]) {
+    const index = bucketOfKey(key);
+    if (index !== null) touched.add(index);
+  }
+  return [...touched].sort((a, b) => a - b);
 }
 
 /** Part keys the previous revision used and this one does not: a bucket that shrank or emptied. */

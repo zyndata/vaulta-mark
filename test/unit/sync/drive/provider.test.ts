@@ -222,6 +222,7 @@ describe('pull and push', () => {
       over: first.contentHash,
       overVersion: first.version,
       rev: 2,
+      touched: [],
     });
     expect((await subject.peek())?.version).toBe(String(Number(first.version) + 1));
 

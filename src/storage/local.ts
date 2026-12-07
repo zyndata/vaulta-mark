@@ -292,14 +292,16 @@ export async function rememberPastSalt(salt: string): Promise<void> {
  * unfinished push from anything else that leaves the remote torn. The computer that made it can,
  * with this: `over` is the stamp it was pushing over, `overVersion` Drive's own change count for
  * the file it was replacing (`null` on Chrome sync, which keeps none, and for a push that created
- * the file), `rev` the revision it carried. No content, so nothing sealed, and nothing of it leaves
- * this install.
+ * the file), `rev` the revision it carried, and `touched` the buckets a Chrome-sync push writes or
+ * removes parts of — the only ones it can have left torn (empty on Drive, whose upload is the whole
+ * file). No content, so nothing sealed, and nothing of it leaves this install.
  */
 export interface PushStarted {
   readonly providerId: VaultSettings['providerId'];
   readonly over: string | null;
   readonly overVersion: string | null;
   readonly rev: number;
+  readonly touched: readonly number[];
 }
 
 /** Never throws: an unreadable record is no record, and the remote is waited for like any other. */
@@ -307,17 +309,22 @@ export async function readPushStarted(): Promise<PushStarted | null> {
   try {
     const raw: unknown = (await area().get(LOCAL_KEYS.pushStarted))[LOCAL_KEYS.pushStarted];
     if (typeof raw !== 'object' || raw === null) return null;
-    const { providerId, over, overVersion = null, rev } = raw as Record<string, unknown>;
+    const { providerId, over, overVersion = null, rev, touched = [] } = raw as Record<string, unknown>;
     if (providerId !== 'chrome' && providerId !== 'drive') return null;
     if (over !== null && typeof over !== 'string') return null;
     // Absent is `null`, which on Drive matches no file: a record from before it was kept is waited
-    // on rather than trusted.
+    // on rather than trusted. The same for `touched`: absent, it names no bucket to write again.
     if (overVersion !== null && typeof overVersion !== 'string') return null;
     if (typeof rev !== 'number') return null;
-    return { providerId, over, overVersion, rev };
+    if (!Array.isArray(touched) || !touched.every(isBucketIndex)) return null;
+    return { providerId, over, overVersion, rev, touched };
   } catch {
     return null;
   }
+}
+
+function isBucketIndex(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 0;
 }
 
 /**
