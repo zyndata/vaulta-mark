@@ -90,6 +90,35 @@ afterEach(() => {
 setFlagsFromString('--expose-gc');
 const collectGarbage = runInNewContext('gc') as () => void;
 
+/**
+ * Panic-lock in the middle of the `nth` `storage.local` call of `method` whose keys `match`: the
+ * call waits for the whole lock, then goes through. Undone by `vi.restoreAllMocks()`.
+ */
+function lockDuringFirst(
+  method: 'get' | 'set',
+  match: (keys: readonly string[]) => boolean,
+  nth = 1,
+): void {
+  const area = chrome.storage.local as unknown as Record<
+    'get' | 'set',
+    (arg?: unknown) => Promise<unknown>
+  >;
+  const original = area[method].bind(area);
+  let seen = 0;
+  vi.spyOn(area, method).mockImplementation(async (arg?: unknown) => {
+    const keys =
+      typeof arg === 'string'
+        ? [arg]
+        : Array.isArray(arg)
+          ? (arg as string[])
+          : arg !== null && typeof arg === 'object'
+            ? Object.keys(arg)
+            : [];
+    if (match(keys) && ++seen === nth) await session.lock({ reason: 'panic', flush: false });
+    return await original(arg);
+  });
+}
+
 /** The base64url DEK currently in `storage.session`, or `undefined`. */
 function storedDek(): string | undefined {
   const record = mock.storage.session.snapshot()['vm.session'] as { dek?: string } | undefined;
@@ -131,6 +160,28 @@ describe('unlock', () => {
     const { unlockedUntil } = await session.unlock(PASSWORD);
     expect(seen).toContainEqual({ type: 'SESSION_UNLOCKED', unlockedUntil });
   }, 30_000);
+
+  it('opens no session when a lock lands while the password is being tried', async () => {
+    // Locked while the unlock read the header: by the time the key was derived, the lock had
+    // cleared the session area and every page had been told the vault was locked.
+    lockDuringFirst('get', (keys) => keys.includes(LOCAL_KEYS.meta));
+    const seen = mock.observeMessages();
+
+    await expect(session.unlock(PASSWORD)).rejects.toThrow(vaultErrors.VaultLockedError);
+    expect(mock.storage.session.snapshot()).toEqual({});
+    await expect(session.currentRepository()).resolves.toBeNull();
+    expect(seen).toContainEqual({ type: 'SESSION_LOCKED', reason: 'panic' });
+    expect(seen).not.toContainEqual(expect.objectContaining({ type: 'SESSION_UNLOCKED' }));
+  }, 30_000);
+
+  it('opens no session when a lock lands while the session is being set up', async () => {
+    // Past the password and the repository, reading the settings the session is opened with.
+    lockDuringFirst('get', (keys) => keys.includes(LOCAL_KEYS.settings));
+
+    await expect(session.unlock(PASSWORD)).rejects.toThrow(vaultErrors.VaultLockedError);
+    expect(mock.storage.session.snapshot()).toEqual({});
+    await expect(session.currentRepository()).resolves.toBeNull();
+  }, 30_000);
 });
 
 describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () => {
@@ -160,6 +211,23 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
     await expect(session.unlock(PASSWORD)).resolves.toMatchObject({ repaired: null });
   }, 30_000);
 
+  it('opens no session when a lock lands while the repair is being written', async () => {
+    await tearSeed();
+    // The panic shortcut, pressed while the unlock was setting the damaged records aside: the
+    // lock clears the session area and tells every page before the unlock is done.
+    lockDuringFirst('set', (keys) => keys.includes('vm.setAside'));
+
+    await expect(session.unlock(PASSWORD)).rejects.toThrow(vaultErrors.VaultLockedError);
+    expect(mock.storage.session.snapshot()).toEqual({});
+    await expect(session.currentRepository()).resolves.toBeNull();
+
+    // The repair itself landed; what the lock cost is the sentence, not the vault.
+    vi.restoreAllMocks();
+    await expect(session.unlock(PASSWORD)).resolves.toMatchObject({ repaired: null });
+    const repo = await session.currentRepository();
+    expect(repo?.getAll().map((item) => item.title)).toEqual(['Renamed']);
+  }, 60_000);
+
   it('opens no session when the vault cannot be repaired', async () => {
     await tearSeed();
     const header = mock.storage.local.snapshot()[LOCAL_KEYS.meta] as VaultHeader;
@@ -182,6 +250,17 @@ describe('createVault', () => {
     expect(mock.storage.local.snapshot()).toEqual({});
     expect(mock.storage.session.snapshot()).toEqual({});
   });
+
+  it('leaves a vault it created locked when a lock lands while it is being written', async () => {
+    await mock.storage.local.clear();
+    await restartWorker();
+    lockDuringFirst('set', (keys) => keys.includes(LOCAL_KEYS.meta));
+
+    await expect(session.createVault(PASSWORD)).rejects.toThrow(vaultErrors.VaultLockedError);
+    expect(mock.storage.session.snapshot()).toEqual({});
+    await expect(session.currentRepository()).resolves.toBeNull();
+    await expect(session.state()).resolves.toMatchObject({ exists: true, locked: true });
+  }, 60_000);
 
   it('creates and opens a vault in one step', async () => {
     await mock.storage.local.clear();

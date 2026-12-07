@@ -54,6 +54,10 @@ below.
   an icon, could reopen the vault in memory, and a settings change or a keep-alive could write the
   key back. Nothing reads the session as open while a lock is under way now. Nor does the check for
   changes from your other computers leave its timestamp behind after a lock that landed while it ran.
+- **A lock that arrives while the vault is being unlocked holds.** Pressing the panic shortcut, or
+  any other lock, while VaultaMark was still checking the password left the vault open once the
+  check finished, although every open page already showed it locked. The unlock now gives way, and
+  the vault stays locked.
 
 ### Fixed
 

@@ -209,10 +209,11 @@ async function writeRecord(record: SessionRecord): Promise<void> {
  * before this runs, which is why the popup asks for a typed confirmation rather than a checkbox.
  */
 export async function createVault(password: string): Promise<number> {
+  const generation = lockGeneration;
   const next = new VaultRepository();
   await next.create(password);
   repository = next;
-  return await startSession(next);
+  return await startSession(next, generation);
 }
 
 /**
@@ -238,12 +239,13 @@ export async function createVault(password: string): Promise<number> {
 export async function unlock(
   password: string,
 ): Promise<{ readonly unlockedUntil: number; readonly repaired: Repaired | null }> {
+  const generation = lockGeneration;
   const next = new VaultRepository();
   let repaired: Repaired | null = null;
   if (await next.exists()) repaired = await next.unlock(password);
   else await adoptSyncedVault(next, password);
   repository = next;
-  const unlockedUntil = await startSession(next);
+  const unlockedUntil = await startSession(next, generation);
   scheduleProbe(0, true);
   return { unlockedUntil, repaired };
 }
@@ -286,6 +288,7 @@ export async function adoptRemoteVault(
   password: string,
   providerId: VaultSettings['providerId'],
 ): Promise<number> {
+  const generation = lockGeneration;
   const previous = repository;
   repository = null;
   if (previous !== null) await previous.lock();
@@ -295,10 +298,18 @@ export async function adoptRemoteVault(
   repository = next;
 
   await writeSettings({ ...(await readSettings()), providerId });
-  return await startSession(next);
+  return await startSession(next, generation);
 }
 
-async function startSession(repo: VaultRepository): Promise<number> {
+/**
+ * Write the record for a vault just opened — unless a lock began after `generation` was read.
+ *
+ * Read by the caller before the password was tried: the key derivation, a repair (§5.4.2) and the
+ * settings read below all await, and a lock landing in any of them has already cleared this area
+ * and told every page. Writing the key after it would undo that (INV-7), so the vault is closed
+ * instead and the caller answers that it is locked. What it wrote to `storage.local` stays.
+ */
+async function startSession(repo: VaultRepository, generation: number): Promise<number> {
   await adoptVaultSettings(repo);
   const settings = await readSettings();
   const now = Date.now();
@@ -308,6 +319,11 @@ async function startSession(repo: VaultRepository): Promise<number> {
   // part of the session rather than something bolted on after it (§7.3).
   const focusWindowId = settings.lockOnBrowserBlur ? await owningWindowId() : null;
 
+  if (lockIntervened(generation)) {
+    if (repository === repo) repository = null;
+    await repo.lock({ flush: false });
+    throw new VaultLockedError('opening a session');
+  }
   const dek = repo.exportDek();
   try {
     await writeRecord({
