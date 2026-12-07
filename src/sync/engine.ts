@@ -28,9 +28,11 @@ import {
   clearBase,
   clearWaitingOn,
   readBaseMeta,
+  readClockSeen,
   readPushStarted,
   readSettings,
   readWaitingOn,
+  writeClockSeen,
   writeSettings,
   writeWaitingOn,
   type WaitingOn,
@@ -115,6 +117,13 @@ export interface SyncStatus {
  * that never will is not a dead end for good.
  */
 export const WAIT_BEFORE_REPLACE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How far the clock moves on before a sync notes it again (§6.3): a sync with nothing to do writes
+ * nothing most of the time, and a clock set back past the note brings the offer forward by less than
+ * this, never by the day.
+ */
+export const CLOCK_NOTE_STEP_MS = 60 * 60 * 1000;
 
 /** Everything the engine needs from the rest of the extension, injected so it stays testable. */
 export interface EngineDeps {
@@ -390,8 +399,9 @@ function keyOf(stamp: RemoteStamp | null): string | null {
  * Starting again starts at the latest reading of this clock there is, not at what it reads now. A
  * clock set back reads earlier than times it has already read, and the correction that follows looks
  * exactly like a day going by: a copy that changed while it was behind was offered a minute after it
- * was first seen. The record being replaced holds the latest reading of its own wait, and the last
- * successful sync's time is the latest of any wait that ended in one.
+ * was first seen. The record being replaced holds the latest reading of its own wait, the last
+ * successful sync's time is the latest of any wait that ended in one, and {@link noteClock}'s is the
+ * latest any sync took, to within the hour.
  */
 async function noteWaiting(
   provider: SyncProvider,
@@ -419,8 +429,30 @@ async function noteWaiting(
     if (at > record.seen) await writeWaitingOn({ ...record, seen: at });
     return;
   }
-  const since = Math.max(at, record?.seen ?? at, (await readBaseMeta())?.syncedAt ?? at);
+  const since = Math.max(
+    at,
+    record?.seen ?? at,
+    (await readBaseMeta())?.syncedAt ?? at,
+    (await readClockSeen()) ?? at,
+  );
   await writeWaitingOn({ providerId, stamp, since, seen: since });
+}
+
+/**
+ * Note what this clock reads, for a wait started later (§6.3) — once it has moved on
+ * {@link CLOCK_NOTE_STEP_MS} from the last note, and never back.
+ *
+ * Every sync does, the ones with nothing to do included, because those are the readings nothing
+ * else keeps. Without them the latest time known was written only by a run that found something,
+ * and a computer idle for days, set back before it first met a torn copy, started its wait at the
+ * backdated reading: the correction offered the copy a minute later, and a push its computer still
+ * held the record to finish was replaced. The same for a sync that succeeded while the clock was
+ * behind, which writes that reading as the last sync's.
+ */
+async function noteClock(): Promise<void> {
+  const at = now();
+  const noted = await readClockSeen();
+  if (noted === null || at >= noted + CLOCK_NOTE_STEP_MS) await writeClockSeen(at);
 }
 
 /**
@@ -562,6 +594,7 @@ async function attempt(force: boolean): Promise<SyncStatus> {
     lastError = null;
     retryAfterMs = null;
     judged = null;
+    await noteClock();
 
     try {
       await provider.init();

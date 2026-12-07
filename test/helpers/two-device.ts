@@ -1554,6 +1554,63 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
   }, 60_000);
 
   /*
+   * The clock went back before Bob first met the copy, and nothing he did while it was behind left a
+   * time anywhere: his last push was days before, and the sync since had nothing to do. The latest
+   * reading this clock took is that idle sync's, and the wait starts there — not at what the clock
+   * read at the first sighting, which the correction turned into two days gone by in a minute. Alice,
+   * who still holds the record of her push, is the one who finishes it.
+   */
+  it('is not brought forward by a clock set back before the copy is first seen', async () => {
+    await add(alice, 'a', 'Alpha');
+    await add(bob, 'z', 'Zeta');
+    await settle([alice, bob]);
+    clock.advance(3 * DAY);
+    expect((await sync(bob)).error).toBeNull();
+
+    clock.advance(-2 * DAY);
+    const torn = await tornByAlice('Alpha, Alice');
+    // Something to send, so that on Chrome sync Bob meets the torn copy at all.
+    await edit(bob, 'z', { title: 'Zeta, Bob' });
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+
+    clock.advance(2 * DAY + 60_000);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    expect((await replace(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+
+    expect((await sync(alice)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(titles(bob)).toEqual({ a: 'Alpha, Alice', z: 'Zeta, Bob' });
+    expect(titles(alice)).toEqual(titles(bob));
+  }, 60_000);
+
+  // The same, with a sync that succeeds while the clock is behind: the time it records as the last
+  // sync's is the backdated one, and is no longer the latest reading this clock has taken.
+  it('is not brought forward by a clock set back over a sync that succeeds', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await add(bob, 'z', 'Zeta');
+    expect((await sync(bob)).error).toBeNull();
+
+    clock.advance(-2 * DAY);
+    await add(bob, 'y', 'Yankee');
+    expect((await sync(bob)).error).toBeNull();
+    const torn = await tornByAlice('Alpha, Alice');
+    await edit(bob, 'z', { title: 'Zeta, Bob' });
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+
+    clock.advance(2 * DAY + 60_000);
+    expect((await sync(bob)).waitedOut).toBe(false);
+    expect((await replace(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+
+    expect((await sync(alice)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(titles(bob)).toEqual({ a: 'Alpha, Alice', y: 'Yankee', z: 'Zeta, Bob' });
+    expect(titles(alice)).toEqual(titles(bob));
+  }, 60_000);
+
+  /*
    * Alice tries again an hour short of the day, and is cut short again. On Chrome sync the header
    * of a push that never finishes stays where it was, so the copy's stamp does not move — but the
    * copy did, and Alice, who still holds her record, can finish it. It is not one nobody touched.

@@ -17,6 +17,7 @@ import {
   readBuckets,
   readHeader,
   readPastSalts,
+  readClockSeen,
   readPushStarted,
   readSettings,
   readWaitingOn,
@@ -24,6 +25,7 @@ import {
   writeBase,
   writeBucketsWithHeader,
   writeHeader,
+  writeClockSeen,
   writePushStarted,
   writeSettings,
   writeWaitingOn,
@@ -358,6 +360,31 @@ describe('a synced copy waited on', () => {
     await writeWaitingOn({ providerId: 'chrome', stamp: 's', since: 1, seen: 1 });
     await clearVault();
     expect(await readWaitingOn()).toBeNull();
+  });
+});
+
+describe('the clock a sync noted', () => {
+  it('is recorded and read back', async () => {
+    expect(await readClockSeen()).toBeNull();
+    await writeClockSeen(1_800_000_000_000);
+    expect(await readClockSeen()).toBe(1_800_000_000_000);
+    expect((await mock.storage.local.get(LOCAL_KEYS.clockSeen))[LOCAL_KEYS.clockSeen]).toBe(
+      1_800_000_000_000,
+    );
+  });
+
+  // A note read wrongly is a floor under the next wait that is not there, or one that is too high.
+  it('reads anything that is not a finite number as no note', async () => {
+    for (const damaged of ['1800000000000', null, [], {}, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await mock.storage.local.set({ [LOCAL_KEYS.clockSeen]: damaged });
+      expect(await readClockSeen()).toBeNull();
+    }
+  });
+
+  it('goes with everything else when the vault does', async () => {
+    await writeClockSeen(1);
+    await clearVault();
+    expect(await readClockSeen()).toBeNull();
   });
 });
 

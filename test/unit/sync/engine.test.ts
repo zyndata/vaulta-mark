@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import {
   clearBase,
   readBaseMeta,
+  readClockSeen,
   readWaitingOn,
   writeSettings,
   writeWaitingOn,
@@ -20,6 +21,7 @@ import {
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { DEFAULT_SETTINGS, type VaultHeader } from '../../../src/vault/types.js';
 import {
+  CLOCK_NOTE_STEP_MS,
   LOCAL_CHANGE_DEBOUNCE_MS,
   PROBE_INTERVAL_MS,
   WAIT_BEFORE_REPLACE_MS,
@@ -498,7 +500,7 @@ describe('a copy waited on for a day', () => {
   beforeEach(async () => {
     clock = 1_800_000_000_000;
     await clearBase();
-    await mock.storage.local.remove('vm.waitingOn');
+    await mock.storage.local.remove(['vm.waitingOn', 'vm.clockSeen']);
   });
 
   it('is timed from the first sync that finds it, by what the provider names it', async () => {
@@ -596,6 +598,46 @@ describe('a copy waited on for a day', () => {
     expect(found.error).toBe('CORRUPT_REMOTE');
     expect(found.waitedOut).toBe(false);
     expect(await readWaitingOn()).toBeNull();
+  });
+
+  /*
+   * The latest time this clock is known to have read is one every sync notes, to the hour — those
+   * with nothing to find included, and those that succeed while the clock is behind, which record
+   * that reading as the last sync's. A wait that starts after the clock went back starts there.
+   */
+  it('starts no earlier than the latest time any sync noted', async () => {
+    use(stubProvider());
+    await syncNow();
+    expect(await readClockSeen()).toBe(clock);
+    // Not noted again within the hour: a sync with nothing to do writes nothing.
+    clock += CLOCK_NOTE_STEP_MS - 1;
+    await syncNow();
+    expect(await readClockSeen()).toBe(clock - CLOCK_NOTE_STEP_MS + 1);
+    clock += 1;
+    await syncNow();
+    expect(await readClockSeen()).toBe(clock);
+    const latest = clock;
+
+    // Two days back, a sync that succeeds there, and then the copy turns up.
+    clock -= 2 * DAY;
+    expect((await syncNow()).error).toBeNull();
+    expect((await readBaseMeta())?.syncedAt).toBe(clock);
+    expect(await readClockSeen()).toBe(latest);
+    use(unreadable(() => 'torn'));
+    expect((await syncNow()).error).toBe('CORRUPT_REMOTE');
+    expect(await readWaitingOn()).toMatchObject({ since: latest, seen: latest });
+
+    // Put right: the copy has been there no time at all, and is offered a day after the note.
+    clock = latest + DAY - 1;
+    expect((await syncNow()).waitedOut).toBe(false);
+    clock += 1;
+    expect((await syncNow()).waitedOut).toBe(true);
+  });
+
+  it('notes nothing while the vault is locked', async () => {
+    useProvider(stubProvider(), false);
+    await syncNow();
+    expect(await readClockSeen()).toBeNull();
   });
 
   it('goes once a sync succeeds', async () => {
