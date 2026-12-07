@@ -50,7 +50,7 @@ let closing: Promise<void> | null = null;
  * Called by whoever panic-locked, once the lock has returned — the key and the broadcast never wait
  * on a tab. `getContexts` lists this extension's own documents without a permission; the popup is
  * not among the tabs and closes itself on the broadcast. Never throws: by now the lock has
- * happened, and a tab that will not close is still showing the locked screen.
+ * happened, and a tab that will not close has already had the vault taken off it by the lock.
  */
 export function closeExtensionTabs(): Promise<void> {
   closing ??= closeAll().finally(() => {
@@ -80,7 +80,7 @@ async function closeAll(): Promise<void> {
 /**
  * One window's share. Its last tab is replaced rather than closed: removing the only tab of the
  * only window quits the browser (measured, §7.4), so a window left with nothing of anyone else's
- * gets Chrome's New Tab page first. If that cannot be made, one of ours stays, already locked.
+ * gets Chrome's New Tab page first. If that cannot be made, one of ours stays, already cleared.
  */
 async function closeIn(windowId: number, ours: readonly number[]): Promise<void> {
   let spared = 0;

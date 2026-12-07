@@ -33,11 +33,13 @@ below.
 ### Security
 
 - **The panic shortcut closes VaultaMark's pages, as it always said it would.**
-  <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> locked the vault at once, but a manager or setup
-  tab stayed open on screen, showing that the vault had just been locked. Now every VaultaMark tab
-  closes, after the vault has locked. A window that held nothing else gets a new tab instead of
-  closing, so the shortcut never closes Chrome. Locking any other way leaves the tab where it was,
-  showing that the vault is locked.
+  <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> locked the vault at once, but VaultaMark's tabs
+  stayed open on screen: the manager saying that the vault had just been locked, the setup guide on
+  the step it was on. Now every VaultaMark tab closes, after the vault has locked. A window that held
+  nothing else gets a new tab instead of closing, so the shortcut never closes Chrome. Locking any
+  other way leaves the tabs where they were: the manager shows that the vault is locked, the setup
+  guide stays on its step (see the next entry), and the guided prompt for opening in incognito,
+  which shows nothing from your vault, stays as it is.
 - **Locking takes your vaulted sites off the setup guide.** After its history check, the setup
   guide lists the sites in your vault that Chrome's history still holds, and that list stayed on
   screen when the vault locked. Any lock now puts the history step back to where it starts, and

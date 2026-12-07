@@ -2318,8 +2318,11 @@ on a profile the user touches often.
 
 ### 7.4 The panic lock closes our pages
 
-Every lock repaints the open pages as locked and takes their dialogs down (§17.2). The panic lock —
-the `panic-lock` shortcut, and `LOCK { panic: true }`, which is the same lock sent as a message —
+Every lock takes the open pages' dialogs down (§17.2), and with them what the pages drew from the
+vault: the popup and the manager repaint as locked, and onboarding repaints the step it is on,
+which puts its history list away (§12.5) — it does not say the vault is locked. The guided
+incognito prompt draws nothing from the vault and stays as it was. The panic lock — the
+`panic-lock` shortcut, and `LOCK { panic: true }`, which is the same lock sent as a message —
 promises more (PLAN Phase 4): **nothing of VaultaMark's is left on screen.** A tab that says "The
 vault is locked." still says what is installed and what was being looked at a second ago, to
 exactly the person that shortcut is pressed for. In order:
@@ -2345,8 +2348,8 @@ exactly the person that shortcut is pressed for. In order:
    are removed after it. Removing the only tab of a window closes the window, and removing the only
    tab of the only window **quits the browser**: a shortcut pressed because someone walked up must
    not end the session, lose the user's windows, or look like a crash. If the replacement cannot be
-   created, one of our tabs is left in that window, already showing the locked screen, rather than
-   risking the browser.
+   created, one of our tabs is left in that window, which the lock has already cleared of anything
+   from the vault, rather than risking the browser.
 5. **One tab failing does not stop the others.** Each is removed on its own and its failure
    ignored — the user closed it first, its window went away — and nothing here can throw out of the
    lock, which has already happened. A second press while the first is still closing joins it,
@@ -2355,7 +2358,9 @@ exactly the person that shortcut is pressed for. In order:
 It runs whether or not the vault was open: the shortcut is about the screen, not only the key.
 That includes onboarding before a vault exists, whose place is kept in `vm.onboarding` (§12.5);
 the popup still offers to create the vault. Ordinary locks — the button, the idle deadline, the
-focus lock — close nothing: the tab stays, repainted as locked, where its owner left it.
+focus lock — close nothing: each tab stays where its owner left it, cleared as every lock clears it
+(above) — the manager saying the vault is locked, onboarding on its step, the guided prompt as it
+was.
 
 Measured 2026-12-07 on Windows 10 against the real `dist/`, from the service worker, in Playwright's
 Chromium 159, headless and headed:
@@ -2394,7 +2399,7 @@ the lock arrived, and the last tab of a window is replaced whatever the browser 
 | Someone reading your `chrome.storage.sync` data through another device on your Google account | Same — the synced blob is ciphertext. |
 | Google, or anyone with access to your Drive | The Drive file is ciphertext; we never transmit the password or the key. |
 | A stolen exported backup file | `.vmv` is independently encrypted with its own KDF header. |
-| A shoulder-surfer seeing your open browser | Auto-lock, panic lock, lock-on-blur. A lock repaints the popup, the manager and onboarding as locked, and takes down any dialog open in any of them (§17.2). A panic lock closes them as well: the popup itself, every tab of ours from the worker (§7.4). |
+| A shoulder-surfer seeing your open browser | Auto-lock, panic lock, lock-on-blur. A lock repaints the popup and the manager as locked, takes the history list off onboarding (§12.5), and takes down any dialog open in any of them (§17.2); the guided incognito prompt shows nothing from the vault. A panic lock closes them as well: the popup itself, every tab of ours from the worker (§7.4). |
 | Casual inspection of what you opened | Incognito-only opening leaves no history or cache entry. |
 | A network observer | No network traffic at all unless Drive sync is on; then only TLS to `googleapis.com`. |
 
@@ -4034,7 +4039,7 @@ which is the case this product exists for. It is reachable only with the vault u
 pane it lives on is not built otherwise.
 
 **And it does not outlive the unlock.** The dialog is not in the pane: `showModal()` puts it in the
-top layer, beside `#vm-root`, so the repaint every page does on `SESSION_LOCKED` never reached it and
+top layer, beside `#vm-root`, so the repaint a page does on `SESSION_LOCKED` never reached it and
 the code stayed up — scannable — over "The vault is locked" until somebody pressed Close. Every page
 that hears the lock now calls `closeDialogs()` (`src/ui/dialog.ts`), which takes each open dialog
 down as a back-out: the manager page for whichever screen it is showing, the popup before it
