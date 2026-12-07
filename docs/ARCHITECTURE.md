@@ -1635,6 +1635,17 @@ the extension can know. Settings → Sync carries both, neither preselected and 
 
 Neither is ever something the engine decides on its own, at any confidence.
 
+**A mismatch read off a copy that is not whole has one answer, not two.** On Chrome sync another
+vault's copy can be caught half way and still be known for another vault's — its header says so, and
+a part it lists has not arrived, or never will (§6.3). The adoption cannot work on that copy: it pulls
+first, and a pull missing a part is refused before anything here is touched, so the press ended in
+"that could not be synced" and the status line sent the person back to the screen they had pressed it
+on. The status says when a mismatch was read off such a copy (`incomplete`, on `SYNC_STATUS`), and
+while it does Settings leaves *Use the synced vault on this computer* out and says why in its place:
+the other vault's copy is not complete yet, and can be used here once it is. The next sync that reads
+it whole draws the answer again. The overwrite works on such a copy as on any other — the area goes,
+and this vault is pushed into it — and is offered as usual. A Drive copy is never read in part.
+
 ### 6.6 Provider migration
 
 **chrome → drive**
