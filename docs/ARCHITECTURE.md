@@ -670,6 +670,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.pastSalts` | `kdf.salt` of each wrapping of the DEK this install has replaced, latest last, at most 32 (§6.3) | no (a salt is public) |
 | `vm.pushStarted` | `{ providerId, over, overVersion, rev, touched }`: a push this install began writing and has not seen land — the stamp it pushed over, Drive's `version` of the file it pushed over (`null` on Chrome sync and for a push that created the file), the revision it carried, and the indices of the buckets a Chrome-sync push writes or removes parts of (empty on Drive) (§6.3) | no (no content) |
 | `vm.waitingOn` | `{ providerId, stamp, since, seen }`: a synced copy this install's syncs have found torn or unreadable — the provider, the stamp they found it under (a fingerprint of the remote — on Chrome sync of everything the vault has in the area — never its contents), the time the wait is measured from, and the latest time a sync here found it so (§6.3) | no (no content) |
+| `vm.clockSeen` | the latest reading of this install's clock a sync has noted: a number, written by a sync that finds the clock an hour or more past it, never moved back (§6.3) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -1315,15 +1316,31 @@ change — a disconnect from Drive is one — and a destroy, which removes every
 computer finishing, or pushing, or trying to, changes the copy, and the clock restarts: the offer is
 for a copy nobody has touched in a day, not one somebody is still working on.
 
-A clock set back cannot bring the offer forward. The start is never moved while the copy stays, and
-a record started again starts at the latest of three readings of this clock: now, the latest a run
-over the record it replaces took (`seen`, which every run ending in either verdict moves on), and the
-time of the last sync that succeeded (`vm.baseMeta.syncedAt`). Now alone is not enough. A clock set
-back reads earlier than times it has already read, and the correction that follows — an NTP resync,
-a battery, a hand — looks exactly like time going by: a copy that changed while the clock was two
-days behind was offered a minute after it was first seen. The wait is measured from the latest time
-this clock is known to have read, so a reading earlier than that is no day past it. A clock set
-forward can bring the offer early, and nothing here can tell that from a day that passed; one set
+A clock set back cannot bring the offer forward past a time this computer has noted. The start is
+never moved while the copy stays, and a record started again starts at the latest of four readings
+of this clock: now, the latest a run over the record it replaces took (`seen`, which every run
+ending in either verdict moves on), the time of the last sync that succeeded
+(`vm.baseMeta.syncedAt`), and `vm.clockSeen` (§5.1), which every sync notes. Now alone is not
+enough. A clock set back reads earlier than times it has already read, and the correction that
+follows — an NTP resync, a battery, a hand — looks exactly like time going by: a copy that changed
+while the clock was two days behind was offered a minute after it was first seen. The wait is
+measured from the latest time this clock is known to have read, so a reading earlier than that is no
+day past it.
+
+The other three alone did not know that time. Each is written by a run that found something — a
+verdict, or a push or a merge — so a computer whose syncs had had nothing to do for days, set back
+before it first met the copy, started the wait at the backdated reading; and a sync that succeeded
+while the clock was behind wrote that reading as the last sync's, and the next wait started there.
+Either way the correction offered the copy a minute after it was first seen, and the worker, which
+asks the same record, replaced a push its computer still held the record to finish. So every sync
+notes the clock, idle ones included — once it has moved on an hour or more from the last note, which
+keeps a sync with nothing to do from writing anything most of the time, and makes "the latest time
+known" exact to within that hour: a clock set back past the note brings the offer forward by less
+than an hour, never by the day. The note is never moved back.
+
+What no reading can show is a clock set back to a time still later than any it noted — a computer
+that was off, or did not sync, for longer than its clock went back — which nothing here can tell
+from time that passed. A clock set forward can bring the offer early for the same reason; one set
 forward and corrected postpones it by as much, which is the side that loses nothing.
 
 The worker enforces it, never only the page. `REPLACE_REMOTE_VAULT` names the offer it confirms —
