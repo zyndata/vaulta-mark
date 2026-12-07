@@ -46,7 +46,10 @@ export interface BucketKeys {
 
 /** What a repair did, for the sentence the person is shown. */
 export interface Repaired {
-  /** A listed bucket was not stored and was rebuilt as empty: what it held may be gone. */
+  /**
+   * What some bucket held may be gone: a listed one was not stored and was rebuilt as empty, or one
+   * stored under an entry that says empty held items the repair did not take (C′).
+   */
   readonly missing: boolean;
 }
 
@@ -128,6 +131,9 @@ async function openOrRepair(
   }
 
   const opened: Opened[] = [];
+  /** Stored under an entry that stays empty: set aside if a repair runs, never opened. */
+  const leftOut: string[] = [];
+  let removed = false;
   let missing = false;
   let unreadable = false;
   for (const meta of header.buckets) {
@@ -135,16 +141,19 @@ async function openOrRepair(
     if (meta.parts === 0) {
       // Stored under an entry that says empty. The current flush leaves the bucket as it was before
       // it was emptied; the old one left a bucket it wrote for the first time. Only the second can
-      // hold an item written after its entry was.
+      // hold an item written after its entry was — and not every first write does (C′).
       if (value === undefined) continue;
       const found = await tryOpen(keys, meta.i, value);
       if (found?.payload.items.some((item) => newer(item['rev'], meta.rev)) === true) {
         opened.push({ meta, payload: found.payload, rebuilt: found });
+      } else {
+        leftOut.push(bucketKey(meta.i));
+        if ((found?.payload.items.length ?? 0) > 0) missing = true;
       }
       continue;
     }
     if (value === undefined) {
-      missing = true;
+      removed = missing = true;
       continue;
     }
     const found = await tryOpen(keys, meta.i, value);
@@ -156,7 +165,8 @@ async function openOrRepair(
   if (unreadable) throw new VaultDamagedError(false);
 
   const rebuilt = opened.filter((entry) => entry.rebuilt !== undefined);
-  if (!missing && rebuilt.length === 0) return decode(header, opened, null);
+  // C′ alone is no reason to repair: the current flush leaves that shape too, and a read stays one.
+  if (!removed && rebuilt.length === 0) return decode(header, opened, null);
   if (!wellFormed(header)) throw new VaultDamagedError(false);
 
   let vault: StoredVault;
@@ -180,6 +190,8 @@ async function openOrRepair(
     }
   }
   const aside: Record<string, unknown> = { [LOCAL_KEYS.meta]: raw };
+  // The repaired header is the last word on these slots, and the next write overwrites them.
+  for (const key of leftOut) aside[key] = stored[key];
   for (const { meta, rebuilt: found } of rebuilt) {
     if (found === undefined) continue;
     entries.set(meta.i, { i: meta.i, rev, parts: found.parts, tag: found.tag });

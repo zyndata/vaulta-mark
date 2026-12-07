@@ -18,12 +18,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import { CorruptVaultError, WrongPasswordError } from '../../../src/crypto/errors.js';
 import { generateDek, subkey } from '../../../src/crypto/keys.js';
+import { applyImport } from '../../../src/io/import-encrypted.js';
+import { restoreRollback } from '../../../src/io/rollback.js';
 import { bucketOf } from '../../../src/storage/buckets.js';
 import { sealBucket } from '../../../src/storage/codec.js';
 import { LOCAL_KEYS, bucketKey, parseHeader } from '../../../src/storage/local.js';
 import { openStored, type BucketKeys } from '../../../src/storage/repair.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { VaultDamagedError, VaultStateError } from '../../../src/vault/errors.js';
+import { toItemMap } from '../../../src/vault/model.js';
 import type { BucketPayload, VaultHeader, VaultItem } from '../../../src/vault/types.js';
 import {
   installChromeMock,
@@ -399,6 +402,87 @@ describe('what a repair does not do', () => {
   }, 30_000);
 });
 
+describe('what a repair finds stored in a slot listed as empty, and does not take', () => {
+  /*
+   * The newer-item test (C) cannot see a first write whose items kept older revisions — an undo of
+   * a replace-import puts the person's own bookmarks back as they were. Once a repair is running,
+   * the header it writes is the last word on that slot, and the next write there overwrites the
+   * only copy: so it goes aside with the rest, and the answer says items may be missing.
+   */
+  it('keeps aside the bookmarks an undo of a replace-import had put back, and says some may be missing', async () => {
+    const repo = worker();
+    await repo.unlockWithDek(dek);
+    await addToEmpty(repo);
+    await repo.flush();
+    const imported: VaultItem = {
+      type: 'bookmark',
+      id: id.x,
+      parentId: 'root',
+      title: 'Imported',
+      url: 'https://example.org/imported',
+      createdAt: NOW,
+      updatedAt: NOW,
+      order: 'a0',
+      rev: 1,
+    };
+    await applyImport(repo, toItemMap([imported]), 'replace', { now: () => NOW });
+    // The undo, by 1.2.3's three calls, stopped after its buckets.
+    await withOldFlush(mock.storage.local, 1, () => restoreRollback(repo, NOW));
+    await repo.lock({ flush: false });
+
+    const torn = snapshot();
+    const tornHeader = torn[LOCAL_KEYS.meta] as VaultHeader;
+    const strays = [bucket.y, bucket.z].map(bucketKey);
+    for (const index of [bucket.y, bucket.z]) {
+      expect(tornHeader.buckets[index]?.parts).toBe(0);
+      expect(torn[bucketKey(index)]).toBeTypeOf('string');
+    }
+
+    const opened = worker();
+    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: true });
+    expect(contents(opened)).toEqual({ live: ['Kept'], tombstones: [] });
+    const aside = snapshot()[SET_ASIDE] as Record<string, unknown>;
+    expect(aside).toEqual({
+      [LOCAL_KEYS.meta]: torn[LOCAL_KEYS.meta],
+      [bucketKey(bucket.x)]: torn[bucketKey(bucket.x)],
+      ...Object.fromEntries(strays.map((key) => [key, torn[key]])),
+    });
+
+    // The next write to the slot replaces what is stored there; the copy is what is left of it.
+    await addToEmpty(opened);
+    await opened.flush();
+    await opened.lock({ flush: false });
+    expect(snapshot()[bucketKey(bucket.z)]).not.toBe(torn[bucketKey(bucket.z)]);
+    expect((snapshot()[SET_ASIDE] as Record<string, unknown>)[bucketKey(bucket.z)]).toBe(
+      torn[bucketKey(bucket.z)],
+    );
+  }, 60_000);
+
+  it('keeps aside what does not open there, without calling anything missing', async () => {
+    await tear(rename, 1);
+    await mock.storage.local.set({ [bucketKey(bucket.z)]: 'junk' });
+    const torn = snapshot();
+
+    const opened = worker();
+    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    expect(contents(opened)).toEqual({ live: ['Renamed'], tombstones: ['Gone'] });
+    await opened.lock({ flush: false });
+    expect((snapshot()[SET_ASIDE] as Record<string, unknown>)[bucketKey(bucket.z)]).toBe('junk');
+    expect(snapshot()[bucketKey(bucket.z)]).toBe(torn[bucketKey(bucket.z)]);
+  }, 30_000);
+
+  it('writes nothing for such a slot when nothing else needs repairing', async () => {
+    // The current flush leaves this shape on its own — an emptied bucket not yet removed — and an
+    // unlock that repairs nothing stays a read.
+    await mock.storage.local.set({ [bucketKey(bucket.z)]: 'junk' });
+    const whole = snapshot();
+    const opened = worker();
+    await expect(opened.unlock(PASSWORD)).resolves.toBeNull();
+    await opened.lock({ flush: false });
+    expect(snapshot()).toEqual(whole);
+  }, 30_000);
+});
+
 describe('a repair cut short, or run twice at once', () => {
   /** The torn A state, and the storage an uninterrupted repair leaves it in. */
   async function repairedOnce(): Promise<{ torn: StorageSnapshot; repaired: StorageSnapshot }> {
@@ -510,7 +594,7 @@ describe('damaged records nobody wrote on purpose', () => {
     );
   }
 
-  type Verdict = 'repaired' | 'whole' | 'refused';
+  type Verdict = 'repaired' | 'repaired, may be missing' | 'whole' | 'refused';
 
   /** Each case starts from the torn A state (bucket X rewritten, header not) unless it says whole. */
   const cases: readonly (readonly [string, 'torn' | 'whole', () => Promise<void>, Verdict])[] = [
@@ -717,6 +801,42 @@ describe('damaged records nobody wrote on purpose', () => {
       'whole',
     ],
     [
+      "another vault's bucket in a slot listed as empty, beside a torn one",
+      'torn',
+      async () => {
+        const otherDek = generateDek();
+        const other = {
+          items: await subkey(otherDek, 'items'),
+          hmac: await subkey(otherDek, 'hmac'),
+        };
+        await mock.storage.local.set({
+          [bucketKey(bucket.z)]: await sealed(bucket.z, { items: [item({})] }, other),
+        });
+      },
+      'repaired',
+    ],
+    [
+      'a slot listed as empty holding items no newer than its entry, beside a torn one',
+      'torn',
+      async () => {
+        const entry = storedHeader().buckets[bucket.z]!;
+        await mock.storage.local.set({
+          [bucketKey(bucket.z)]: await sealed(bucket.z, { items: [item({ rev: entry.rev })] }),
+        });
+      },
+      'repaired, may be missing',
+    ],
+    [
+      'a slot listed as empty opening to no items, beside a torn one',
+      'torn',
+      async () => {
+        await mock.storage.local.set({
+          [bucketKey(bucket.z)]: await sealed(bucket.z, { items: [] }),
+        });
+      },
+      'repaired',
+    ],
+    [
       'a slot listed as empty holding an item newer than its entry',
       'whole',
       async () => {
@@ -746,8 +866,14 @@ describe('damaged records nobody wrote on purpose', () => {
       expect(repaired).toBeNull();
       expect(snapshot()).toEqual(before);
     } else {
-      expect(repaired).toEqual({ missing: false });
-      expect(snapshot()[SET_ASIDE]).toBeDefined();
+      expect(repaired).toEqual({ missing: verdict === 'repaired, may be missing' });
+      // Whatever the repaired header still lists as empty and was stored, kept byte for byte.
+      const aside = snapshot()[SET_ASIDE] as Record<string, unknown>;
+      expect(aside[LOCAL_KEYS.meta]).toEqual(before[LOCAL_KEYS.meta]);
+      for (const meta of storedHeader().buckets) {
+        const key = bucketKey(meta.i);
+        if (meta.parts === 0 && before[key] !== undefined) expect(aside[key]).toEqual(before[key]);
+      }
     }
   });
 
