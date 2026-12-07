@@ -1899,7 +1899,7 @@
   },
   "syncErrorCorruptRemote": {
     "message": "The synced copy cannot be read, so nothing was written to it.",
-    "description": "Sync error: the remote vault's header or file is unreadable. Nothing is written over it."
+    "description": "Sync error: the synced copy cannot be read — its header, or on Google Drive a vault file that is damaged or was cut short in upload. Nothing is written over it."
   },
   "syncErrorPreconditionFailed": {
     "message": "Another device wrote first. Merging and trying again.",

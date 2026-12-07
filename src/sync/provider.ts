@@ -181,7 +181,8 @@ export class HeavyTierUnsupported extends SyncError {
 /**
  * What came back is not a vault: a part the header lists and the area does not have, a truncated
  * file, an unreadable header. A provider cannot tell a push still on its way from one that broke,
- * and says only this; the engine decides which it is (§6.3).
+ * and says only this; the engine decides which it is (§6.3) — and on Drive, where nothing can be
+ * half way, reports one no record of this computer accounts for with this class too.
  */
 export class CorruptRemote extends SyncError {}
 
@@ -189,7 +190,7 @@ export class CorruptRemote extends SyncError {}
  * The backend answered a request with something this code has no other name for: a refusal such as
  * a `400` or a `409`, or a body that is not JSON — the page a proxy or a captive portal answers in
  * its place. It says that the request failed and nothing about the synced copy (§13.6), so it is
- * never {@link CorruptRemote}, which the engine waits on as another computer's unfinished push.
+ * never {@link CorruptRemote}, which the engine reports as a synced copy that cannot be read.
  */
 export class UnexpectedResponse extends SyncError {}
 
@@ -198,7 +199,8 @@ export class UnexpectedResponse extends SyncError {}
  *
  * Another computer's push is on its way or was cut short, and the engine writes nothing — no
  * merge, no push — until the computer whose push it is finishes it (§6.3). Raised by the engine on
- * a pull, and by a provider whose push would have left one of that push's buckets in place.
+ * a Chrome-sync pull, and by a provider whose push would have left one of that push's buckets in
+ * place.
  */
 export class RemoteUnfinished extends SyncError {}
 

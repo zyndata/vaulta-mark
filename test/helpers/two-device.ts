@@ -89,6 +89,12 @@ export interface Backend {
    * as a push cut short would leave it.
    */
   dropNextPush(): void;
+  /**
+   * What a computer whose own record does not account for it reports about a remote it cannot read
+   * (§6.3). On Chrome sync that is a push on its way or cut short, and waited for; a Drive file has
+   * no middle to be caught in, so one nobody can read is damaged, and is said to be unreadable.
+   */
+  readonly cannotRead: 'REMOTE_UNFINISHED' | 'CORRUPT_REMOTE';
 }
 
 /** The clock every device and every backend shares. Advanced by the fuzz, never by the wall. */
@@ -852,7 +858,7 @@ describe('a push another computer has not finished (§6.3)', () => {
     const torn = backend.remoteFingerprint();
 
     const waiting = await sync(bob);
-    expect(waiting.error).toBe('REMOTE_UNFINISHED');
+    expect(waiting.error).toBe(chosen.cannotRead);
     expect(backend.remoteFingerprint()).toBe(torn);
     expect(titles(bob)).toEqual({ a: 'Alpha' });
 
@@ -879,7 +885,7 @@ describe('a push another computer has not finished (§6.3)', () => {
     // finish, and Bob's next pull found the same.
     await add(bob, 'z', 'Zeta');
     const waiting = await sync(bob);
-    expect(waiting.error).toBe('REMOTE_UNFINISHED');
+    expect(waiting.error).toBe(chosen.cannotRead);
     expect(backend.remoteFingerprint()).toBe(torn);
 
     expect((await sync(alice)).error).toBeNull();
@@ -935,7 +941,7 @@ describe('a push another computer has not finished (§6.3)', () => {
       await sync(alice);
     });
 
-    expect((await sync(bob)).error).toBe('REMOTE_UNFINISHED');
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
     expect((await sync(alice)).error).toBeNull();
     await settle([alice, bob]);
     expect(liveIds(bob)).toEqual(['a', 'b', 'x13', 'x20']);
@@ -1059,7 +1065,7 @@ describe('a push another computer has not finished (§6.3)', () => {
     expect(bob.repo.header().vaultRev).toBe(failedAt);
     const torn = backend.remoteFingerprint();
 
-    expect((await sync(alice)).error).toBe('REMOTE_UNFINISHED');
+    expect((await sync(alice)).error).toBe(chosen.cannotRead);
     expect(backend.remoteFingerprint()).toBe(torn);
 
     expect((await sync(bob)).error).toBeNull();
@@ -1227,9 +1233,9 @@ describe('a torn remote no record accounts for (§6.3)', () => {
   it('is written over by no computer, the one that made it included', async () => {
     const torn = await tornByAnOlderVersion();
 
-    expect((await sync(alice)).error).toBe('REMOTE_UNFINISHED');
-    expect((await sync(alice, { force: true })).error).toBe('REMOTE_UNFINISHED');
-    expect((await sync(bob, { force: true })).error).toBe('REMOTE_UNFINISHED');
+    expect((await sync(alice)).error).toBe(chosen.cannotRead);
+    expect((await sync(alice, { force: true })).error).toBe(chosen.cannotRead);
+    expect((await sync(bob, { force: true })).error).toBe(chosen.cannotRead);
     expect(backend.remoteFingerprint()).toBe(torn);
     expect(titles(alice)).toEqual({ a: 'Alpha, Alice', z: 'Zeta' });
     expect(titles(bob)).toEqual({ a: 'Alpha', z: 'Zeta' });

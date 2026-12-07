@@ -39,6 +39,7 @@ const reachable: typeof fetch = (input, init) => {
 
 describeTwoDeviceSync({
   name: 'Google Drive',
+  cannotRead: 'CORRUPT_REMOTE',
 
   reset(clock) {
     now = () => clock.now();

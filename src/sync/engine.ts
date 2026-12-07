@@ -520,7 +520,8 @@ async function reconcile(
 
 /**
  * A remote that is torn or cannot be read (§6.3): finished, if the push that left it so was this
- * device's own, and otherwise left exactly as it is.
+ * device's own, and otherwise left exactly as it is — reported as a push another computer has not
+ * finished on Chrome sync, and as a copy that cannot be read on Drive.
  *
  * It is never merged — what is there is part of a push whose other parts may not have arrived — and
  * never written over by a device that cannot open it. Its header is a revision some computer pushed
@@ -555,6 +556,14 @@ async function unfinished(
       ? started.over === seen.contentHash
       : started.rev === seen.vaultRev && oneChangePast(started.overVersion, seen.version));
   if (!mine) {
+    // A Drive file is replaced in one request and has no middle for an upload to be caught in, so
+    // one nobody here can read is damaged — by an upload cut short, or by a tool. Only the computer
+    // whose upload it was could say so, and it has just been asked; nothing else knows there is
+    // such a computer, and "another device has not finished" sent people to wait for one that may
+    // never have existed.
+    if (provider.id === 'drive') {
+      throw new CorruptRemote('The synced vault file cannot be read.', { cause });
+    }
     throw new RemoteUnfinished('Another device has not finished pushing to the synced vault.', {
       cause,
     });

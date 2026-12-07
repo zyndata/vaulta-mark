@@ -204,8 +204,8 @@ export class DriveApi {
    * Not JSON, so a page answered in Drive's place is told apart by what it says it is: Drive serves
    * a file's bytes under the type the file was created with, and {@link FILE_MIME} is the only one
    * this extension creates. Handed on, a proxy's page read as a synced copy nobody could open — which
-   * the engine waits on as another computer's unfinished upload (§6.3, §13.6). No type at all claims
-   * nothing else, and is left to the reader.
+   * the engine reports as damaged (§6.3, §13.6). No type at all claims nothing else, and is left to
+   * the reader.
    */
   async download(fileId: string): Promise<Bytes | null> {
     let response: Response;
@@ -360,7 +360,7 @@ function toSyncError(status: number, failure: Failure): SyncError {
   if (status === 429) return new RateLimited(BACKOFF_CAP_MS);
   if (status >= 500) return new RateLimited(BACKOFF_CAP_MS);
   // A statement about the request, not about the vault file — which is what `CorruptRemote` is, and
-  // what the engine waits on as another computer's unfinished upload (§6.3, §13.6).
+  // what the engine reports as a damaged copy, never written over unasked (§6.3, §13.6).
   return new UnexpectedResponse(`Drive refused the request: ${String(status)} ${failure.message}`);
 }
 

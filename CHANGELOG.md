@@ -64,7 +64,8 @@ below.
   for good, if that computer was closed half way through — this one called the synced copy a
   different vault; on Google Drive, a copy cut short in upload was replaced with this computer's
   own, which undid the other computer's last changes everywhere. Sync now says another device has
-  not finished sending its changes, writes nothing, and picks them up once they are complete; the
+  not finished sending its changes — on Google Drive, where a copy cannot be caught half way, that
+  the synced copy cannot be read — writes nothing, and picks them up once they are complete; the
   computer that was interrupted finishes sending on its next sync. Nor does a computer send its own
   changes on top of the unfinished copy any more, which on Chrome sync left the two unable to sync
   with each other until a bookmark in the unfinished part happened to be edited again. Moving the

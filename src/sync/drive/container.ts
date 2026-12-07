@@ -35,9 +35,9 @@ export function encodeVault(vault: EncryptedVault): Bytes {
  * Read a container back.
  *
  * Everything that can be wrong with these bytes is a {@link CorruptRemote}: they came off the
- * network, and the engine's answer to a remote it cannot read is to write nothing over it and wait
- * for the computer whose upload it was to finish it (§6.3) — the same answer for a truncated upload
- * and a file somebody edited by hand. What it must not do is throw something that reads as "your
+ * network, and the engine's answer to a remote it cannot read is to write nothing over it: the
+ * computer whose upload it was finishes it, and every other one says it cannot be read (§6.3) — the
+ * same answer for a truncated upload and a file somebody edited by hand. What it must not do is throw something that reads as "your
  * vault is damaged".
  */
 export function decodeVault(bytes: Bytes): EncryptedVault {

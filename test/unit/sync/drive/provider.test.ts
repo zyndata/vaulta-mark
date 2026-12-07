@@ -289,6 +289,38 @@ describe('pull and push', () => {
     });
   }
 
+  /*
+   * A file that decodes, with a bucket in it that does not open while the rest is this vault's. On
+   * Chrome sync that is a push still arriving; a Drive file has no middle to be caught in, so it is
+   * a damaged copy, and saying another computer has not finished sends someone to wait for nothing.
+   */
+  it('reports a file one bucket of which does not open as unreadable, not as an unfinished upload', async () => {
+    const subject = provider();
+    configureSync({
+      repository: () => Promise.resolve(repo),
+      provider: () => subject,
+      now: () => clock,
+    });
+    try {
+      expect((await syncNow()).error).toBeNull();
+      await subject.pushLight(await snapshot(repo.header().vaultRev + 5), await subject.peek());
+      const file = drive.vaultFile();
+      if (file === undefined) throw new Error('no vault file');
+      const parsed = JSON.parse(new TextDecoder().decode(file.content)) as { buckets: Record<string, string> };
+      const [index, sealed] = Object.entries(parsed.buckets)[0] ?? [];
+      if (index === undefined || sealed === undefined) throw new Error('no stored bucket');
+      parsed.buckets[index] = `${sealed.slice(0, 40)}${sealed[40] === 'A' ? 'B' : 'A'}${sealed.slice(41)}`;
+      file.content = new TextEncoder().encode(JSON.stringify(parsed));
+      const before = drive.vaultFile()?.version;
+
+      const failed = await syncNow();
+      expect(failed.error).toBe('CORRUPT_REMOTE');
+      expect(drive.vaultFile()?.version).toBe(before);
+    } finally {
+      resetSync();
+    }
+  });
+
   it('records nothing for an upload refused before it was sent', async () => {
     const subject = provider();
     const first = await subject.pushLight(await snapshot(1), null);

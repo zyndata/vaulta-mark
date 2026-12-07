@@ -24,6 +24,7 @@ let now: () => number = () => Date.now();
 
 describeTwoDeviceSync({
   name: 'chrome.storage.sync',
+  cannotRead: 'REMOTE_UNFINISHED',
 
   reset(clock) {
     now = () => clock.now();
