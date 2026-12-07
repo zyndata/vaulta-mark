@@ -1382,7 +1382,10 @@ from idle (the probe, §13.4); the housekeeping alarm (§7.3), every twelve hour
 runs; and every lock. Each writes only once the clock has moved on an hour or more from the last
 note, so most of them write nothing; none asks the network for anything, none writes to
 `storage.session`, and none writes on a profile with no vault, so a destroy leaves no `vm.` key for
-a worker waking after it to put back. Notes used to be taken by syncs of an unlocked vault alone,
+a worker waking after it to put back. A note already past that check when the erase lands — a sync
+or a probe running alongside the destroy — still writes, and leaves that one number on the emptied
+profile, which nothing reads as a vault: the next vault made there starts its waits no earlier than
+it, a reading this clock did take. Notes used to be taken by syncs of an unlocked vault alone,
 and a vault locked for days kept a note as old as its last sync: set back past that note, the clock
 brought the offer forward by those days, and the worker replaced a push whose computer still held
 the record to finish it.
