@@ -804,6 +804,35 @@ export class VaultRepository {
     };
   }
 
+  /**
+   * Whether anything in a pulled vault that {@link openVault} refused is this vault's (§6.3).
+   *
+   * An empty bucket carrying this vault's empty tag is, and so is a stored one that opens under this
+   * vault's key, whatever tag the header gives it. A remote with one of those is this vault caught
+   * half way through a push; a remote with none is another vault (§6.5.1). Not decided bucket by
+   * bucket, because a push that changed a bucket's part count and stopped half way leaves
+   * ciphertext cut short, which opens under no key at all.
+   */
+  async recognises(vault: EncryptedVault): Promise<boolean> {
+    this.#assertUnlocked('reading a remote vault');
+    const emptyTag = utf8(await bucketTag(this.#requireHmacKey(), { items: [] }));
+    for (const meta of vault.header.buckets) {
+      if (meta.parts === 0) {
+        if (equalBytes(utf8(meta.tag), emptyTag)) return true;
+        continue;
+      }
+      const bytes = vault.buckets.get(meta.i);
+      if (bytes === undefined) continue;
+      try {
+        await openBucket(this.#requireItemsKey(), this.#requireHmacKey(), meta.i, bytes);
+        return true;
+      } catch (error) {
+        if (!(error instanceof CorruptVaultError)) throw error;
+      }
+    }
+    return false;
+  }
+
   /* ---------------------------------------------------------------- synced settings */
 
   /** The record as it stands. Empty on a vault where nothing has ever been changed from a default. */

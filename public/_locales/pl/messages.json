@@ -1974,13 +1974,16 @@
     "message": "Synchronizacja wymaga ponownego zalogowania."
   },
   "syncErrorCorruptRemote": {
-    "message": "Zsynchronizowana kopia została zapisana w połowie przez inne urządzenie. To ją naprawi."
+    "message": "Nie można odczytać zsynchronizowanej kopii, więc nic do niej nie zapisano."
   },
   "syncErrorPreconditionFailed": {
     "message": "Inne urządzenie zapisało wcześniej. Trwa scalanie i ponowna próba."
   },
   "syncErrorVaultMismatch": {
     "message": "Zsynchronizowana kopia należy do innego sejfu. Dwa sejfy nie mogą dzielić jednego obszaru synchronizacji — otwórz Ustawienia → Synchronizacja, aby wybrać, który go zatrzyma."
+  },
+  "syncErrorRemoteUnfinished": {
+    "message": "Inne urządzenie nie skończyło jeszcze wysyłać swoich zmian. Tutaj nic nie zostało zmienione, a zmiany zostaną pobrane, gdy tylko skończy."
   },
   "syncMismatchExplain": {
     "message": "Nic tutaj nie potrafi scalić tych dwóch — są zablokowane różnymi kluczami, i jest tak nawet wtedy, gdy obu nadano to samo hasło główne: sejf utworzony po raz drugi to nowy sejf. Więc jeden z nich synchronizuje się dalej, a drugi nie. Obie odpowiedzi są poniżej; żadna nie następuje bez drugiego potwierdzenia."

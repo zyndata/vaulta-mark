@@ -19,6 +19,7 @@ import {
   VAULT_FILE_NAME,
   thumbFileName,
 } from '../../../../src/sync/drive/provider.js';
+import { readPushStarted } from '../../../../src/storage/local.js';
 import { readDriveRecord } from '../../../../src/sync/drive/record.js';
 import { CorruptRemote, PreconditionFailed } from '../../../../src/sync/provider.js';
 import type { EncryptedVault } from '../../../../src/vault/types.js';
@@ -196,12 +197,39 @@ describe('pull and push', () => {
     );
   });
 
-  it('reports a file somebody edited by hand as a remote to repair', async () => {
+  // The engine, not the provider, decides what an unreadable file is; the provider only says so.
+  it('reports a file somebody edited by hand as unreadable', async () => {
     const subject = provider();
     await subject.pushLight(await snapshot(1), null);
     const file = drive.byName(VAULT_FILE_NAME);
     if (file !== undefined) file.content = new TextEncoder().encode('{"v":1,"oops":true}');
     await expect(subject.pullLight()).rejects.toBeInstanceOf(CorruptRemote);
+  });
+
+  // An upload can leave the new revision over half a body; the revision is how this install knows
+  // the file is its own to finish (§6.3).
+  it('records an upload before sending it, and clears the record once it has landed', async () => {
+    const subject = provider();
+    const first = await subject.pushLight(await snapshot(1), null);
+    expect(await readPushStarted()).toBeNull();
+
+    drive.truncateNextUpload = true;
+    await expect(subject.pushLight(await snapshot(2), first)).rejects.toThrow();
+    expect(await readPushStarted()).toEqual({ providerId: 'drive', over: first.contentHash, rev: 2 });
+
+    const torn = await subject.peek();
+    await subject.pushLight(await snapshot(2), torn);
+    expect(await readPushStarted()).toBeNull();
+  });
+
+  it('records nothing for an upload refused before it was sent', async () => {
+    const subject = provider();
+    const first = await subject.pushLight(await snapshot(1), null);
+    await subject.pushLight(await snapshot(2), first);
+    await expect(subject.pushLight(await snapshot(3), first)).rejects.toBeInstanceOf(
+      PreconditionFailed,
+    );
+    expect(await readPushStarted()).toBeNull();
   });
 });
 

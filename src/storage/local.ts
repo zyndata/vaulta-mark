@@ -55,6 +55,8 @@ export const LOCAL_KEYS = {
   onboarding: 'vm.onboarding',
   /** The salts of wrappings of the data key this install has replaced (§6.3). */
   pastSalts: 'vm.pastSalts',
+  /** A push to the sync backend this install began writing and has not seen land (§6.3). */
+  pushStarted: 'vm.pushStarted',
 } as const;
 
 export function bucketKey(index: number): string {
@@ -277,6 +279,55 @@ export async function rememberPastSalt(salt: string): Promise<void> {
     await area().set({ [LOCAL_KEYS.pastSalts]: kept.slice(-PAST_SALTS_KEPT) });
   } catch {
     /* see readPastSalts: the record is a help to a migration, not something it depends on */
+  }
+}
+
+/* ------------------------------------------------------------------ an unfinished push */
+
+/**
+ * `vm.pushStarted` — a push this install began writing to its sync backend and has not seen land
+ * (ARCHITECTURE §6.3).
+ *
+ * A push is the only write whose half-way state other computers can see, and they cannot tell an
+ * unfinished push from anything else that leaves the remote torn. The computer that made it can,
+ * with this: `over` is the stamp it was pushing over, `rev` the revision it carried. No content, so
+ * nothing sealed, and nothing of it leaves this install.
+ */
+export interface PushStarted {
+  readonly providerId: VaultSettings['providerId'];
+  readonly over: string | null;
+  readonly rev: number;
+}
+
+/** Never throws: an unreadable record is no record, and the remote is waited for like any other. */
+export async function readPushStarted(): Promise<PushStarted | null> {
+  try {
+    const raw: unknown = (await area().get(LOCAL_KEYS.pushStarted))[LOCAL_KEYS.pushStarted];
+    if (typeof raw !== 'object' || raw === null) return null;
+    const { providerId, over, rev } = raw as Record<string, unknown>;
+    if (providerId !== 'chrome' && providerId !== 'drive') return null;
+    if (over !== null && typeof over !== 'string') return null;
+    if (typeof rev !== 'number') return null;
+    return { providerId, over, rev };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Written before a push's first byte, and allowed to throw: a push that went out unrecorded and was
+ * then cut short is one no computer would ever finish.
+ */
+export async function writePushStarted(record: PushStarted): Promise<void> {
+  await area().set({ [LOCAL_KEYS.pushStarted]: record });
+}
+
+/** Once the push has landed. Never throws: a record left behind matches no remote that follows. */
+export async function clearPushStarted(): Promise<void> {
+  try {
+    await area().remove(LOCAL_KEYS.pushStarted);
+  } catch {
+    /* see above */
   }
 }
 

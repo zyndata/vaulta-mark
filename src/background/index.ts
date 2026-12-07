@@ -52,7 +52,13 @@ import * as session from './session.js';
 import * as syncing from './syncing.js';
 import * as thumbs from './thumbs.js';
 import { configureSync, probe, scheduleProbe, syncNow } from '../sync/engine.js';
-import { CorruptRemote, PreconditionFailed, QuotaExceeded, RateLimited } from '../sync/provider.js';
+import {
+  CorruptRemote,
+  PreconditionFailed,
+  QuotaExceeded,
+  RateLimited,
+  RemoteUnfinished,
+} from '../sync/provider.js';
 
 /**
  * Map a thrown error onto its wire code.
@@ -80,7 +86,8 @@ export function toErrorCode(error: unknown): ErrorCode {
     error instanceof QuotaExceeded ||
     error instanceof RateLimited ||
     error instanceof PreconditionFailed ||
-    error instanceof CorruptRemote
+    error instanceof CorruptRemote ||
+    error instanceof RemoteUnfinished
   ) {
     return 'SYNC_FAILED';
   }

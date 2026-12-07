@@ -51,6 +51,7 @@ export const SYNC_ERROR_KEYS: Record<SyncErrorCode, string> = {
   PRECONDITION_FAILED: 'syncErrorPreconditionFailed',
   VAULT_LOCKED: 'syncErrorVaultLocked',
   VAULT_MISMATCH: 'syncErrorVaultMismatch',
+  REMOTE_UNFINISHED: 'syncErrorRemoteUnfinished',
   UNKNOWN: 'syncErrorUnknown',
 };
 

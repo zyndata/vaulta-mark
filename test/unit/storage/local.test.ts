@@ -5,6 +5,7 @@ import { CorruptVaultError } from '../../../src/crypto/errors.js';
 import {
   LOCAL_KEYS,
   bucketKey,
+  clearPushStarted,
   clearVault,
   listVaultKeys,
   localBytesInUse,
@@ -15,11 +16,13 @@ import {
   readBuckets,
   readHeader,
   readPastSalts,
+  readPushStarted,
   readSettings,
   rememberPastSalt,
   writeBase,
   writeBucketsWithHeader,
   writeHeader,
+  writePushStarted,
   writeSettings,
 } from '../../../src/storage/local.js';
 import {
@@ -215,6 +218,41 @@ describe('replaced wrappings', () => {
     await rememberPastSalt('one');
     await clearVault();
     expect(await readPastSalts()).toEqual([]);
+  });
+});
+
+describe('an unfinished push', () => {
+  it('is recorded, read back and cleared', async () => {
+    expect(await readPushStarted()).toBeNull();
+    await writePushStarted({ providerId: 'chrome', over: 'stamp', rev: 7 });
+    expect(await readPushStarted()).toEqual({ providerId: 'chrome', over: 'stamp', rev: 7 });
+    await writePushStarted({ providerId: 'drive', over: null, rev: 1 });
+    expect(await readPushStarted()).toEqual({ providerId: 'drive', over: null, rev: 1 });
+    await clearPushStarted();
+    expect(await readPushStarted()).toBeNull();
+  });
+
+  // A record read wrongly would have this install push over a remote it never merged, so anything
+  // short of the exact shape is no record: the remote is then waited for, which loses nothing.
+  it('reads anything damaged as no record at all', async () => {
+    for (const damaged of [
+      'chrome',
+      null,
+      [],
+      { providerId: 'dropbox', over: null, rev: 1 },
+      { providerId: 'chrome', over: 7, rev: 1 },
+      { providerId: 'chrome', over: null, rev: '1' },
+      { providerId: 'chrome', over: null },
+    ]) {
+      await mock.storage.local.set({ [LOCAL_KEYS.pushStarted]: damaged });
+      expect(await readPushStarted()).toBeNull();
+    }
+  });
+
+  it('goes with everything else when the vault does', async () => {
+    await writePushStarted({ providerId: 'chrome', over: null, rev: 1 });
+    await clearVault();
+    expect(await readPushStarted()).toBeNull();
   });
 });
 

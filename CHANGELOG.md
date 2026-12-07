@@ -54,6 +54,13 @@ below.
   it without having seen it, and the next sync dropped the change on both: a new bookmark was
   deleted, an edit was undone or a deleted bookmark came back, with no conflict and no error. That
   computer now sees it has been overtaken, says "Another device wrote first" and syncs again.
+- **Changes another computer has not finished sending are waited for, not overwritten.** Chrome
+  sync delivers a computer's changes piece by piece, and while only part of them had arrived — or
+  for good, if that computer was closed half way through — this one called the synced copy a
+  different vault; on Google Drive, a copy cut short in upload was replaced with this computer's
+  own, which undid the other computer's last changes everywhere. Sync now says another device has
+  not finished sending its changes, writes nothing, and picks them up once they are complete; the
+  computer that was interrupted finishes sending on its next sync.
 - **Connecting Google Drive on a second computer keeps what the first one did there.** The second
   computer uploaded its own copy over the vault it found in Drive, so bookmarks added or changed on
   the first computer after it moved to Drive disappeared from both. The two are now merged, and a

@@ -33,6 +33,7 @@ import {
   PreconditionFailed,
   QuotaExceeded,
   RateLimited,
+  RemoteUnfinished,
   type RemoteStamp,
   type SyncProvider,
 } from '../../../src/sync/provider.js';
@@ -301,6 +302,7 @@ describe('failure', () => {
     expect(toSyncErrorCode(new AuthRequired('sign in'))).toBe('AUTH_REQUIRED');
     expect(toSyncErrorCode(new CorruptRemote('torn'))).toBe('CORRUPT_REMOTE');
     expect(toSyncErrorCode(new PreconditionFailed(null))).toBe('PRECONDITION_FAILED');
+    expect(toSyncErrorCode(new RemoteUnfinished('in flight'))).toBe('REMOTE_UNFINISHED');
     expect(toSyncErrorCode(new Error('something else'))).toBe('UNKNOWN');
   });
 

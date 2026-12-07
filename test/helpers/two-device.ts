@@ -73,6 +73,14 @@ export interface Backend {
   remoteFingerprint(): string;
   /** Leave the remote in the state a push interrupted half way would leave it in. */
   tear(push: () => Promise<void>): Promise<void>;
+  /**
+   * Run `meanwhile` once, at the moment the next push has written its buckets and not its header.
+   *
+   * Only a backend that *has* such a moment implements it: `storage.sync` takes a push as three
+   * calls and replicates them key by key, so another computer can see one half-delivered for as
+   * long as the rest takes to arrive. A Drive file is replaced in one request and has no middle.
+   */
+  readonly midway?: (meanwhile: () => Promise<void>) => void;
 }
 
 /** The clock every device and every backend shares. Advanced by the fuzz, never by the wall. */
@@ -155,6 +163,35 @@ async function syncAround(device: Device, meanwhile: () => Promise<void>): Promi
   });
   configure(device, provider);
   return await syncNow();
+}
+
+/**
+ * Sync `device`, with `meanwhile` happening while its push has written the buckets and not the
+ * header — on a backend that has such a moment ({@link Backend.midway}).
+ *
+ * The same liberty as {@link syncAround}: the run in flight is set aside for the other device's.
+ */
+async function syncMidway(device: Device, meanwhile: () => Promise<void>): Promise<SyncStatus> {
+  const midway = backend.midway;
+  if (midway === undefined) throw new Error(`${backend.name} has no middle to a push.`);
+  useDevice(device);
+  const provider = backend.provider();
+  midway(async () => {
+    resetSync();
+    await meanwhile();
+    useDevice(device);
+    configure(device, provider);
+  });
+  configure(device, provider);
+  return await syncNow();
+}
+
+/** A note nothing compresses much, so that a few of them grow a bucket past one sync part. */
+function noise(seed: number, length: number): string {
+  const random = seededRandom(seed);
+  let out = '';
+  while (out.length < length) out += Math.floor(random() * 36).toString(36);
+  return out;
 }
 
 /** Sync each device twice, round-robin, which is what it takes for two peers to agree (§6.3). */
@@ -322,12 +359,12 @@ export function describeTwoDeviceSync(chosen: Backend): void {
     bob = await makeDevice('bob');
   });
 
-  scenarios();
+  scenarios(chosen);
 }
 
 /* ---------------------------------------------------------------- the scripted runs */
 
-function scenarios(): void {
+function scenarios(chosen: Backend): void {
 describe('two devices, one vault', () => {
   it('carries an add from one device to the other', async () => {
     await add(alice, 'a', 'Alpha');
@@ -785,6 +822,119 @@ describe('two devices, one vault', () => {
     await sync(bob);
     expect(backend.remoteFingerprint()).toBe(before);
   }, 30_000);
+});
+
+/* ---------------------------------------------------------------- a push not finished */
+
+describe('a push another computer has not finished (§6.3)', () => {
+  it('is waited for by the device that pulls it, and finished by the device that made it', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    // Bob has not heard of `b` when the next push goes wrong, so his base is a revision behind and
+    // his next sync has to *read* the remote rather than only push to it. That is where a torn
+    // remote used to be taken for another vault — or, on Drive, written over with Bob's copy, which
+    // Alice's next merge read as `b` having been deleted.
+    await add(alice, 'b', 'Beta');
+    await sync(alice);
+    await edit(alice, 'a', { title: 'Alpha, edited' });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+    const torn = backend.remoteFingerprint();
+
+    const waiting = await sync(bob);
+    expect(waiting.error).toBe('REMOTE_UNFINISHED');
+    expect(backend.remoteFingerprint()).toBe(torn);
+    expect(titles(bob)).toEqual({ a: 'Alpha' });
+
+    expect((await sync(alice)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(titles(bob)).toEqual({ a: 'Alpha, edited', b: 'Beta' });
+    expect(titles(alice)).toEqual({ a: 'Alpha, edited', b: 'Beta' });
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  it('is finished by the device that made it when that push followed a merge', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    // Alice's push goes out over a remote she has just merged, not over her base — so on her next
+    // sync the remote still looks moved, and she reads it back torn by her own push. Only the
+    // record of that push tells her it is hers to finish; without it every computer would wait.
+    await add(bob, 'z', 'Zeta');
+    await sync(bob);
+    await edit(alice, 'a', { title: 'Alpha, edited' });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+
+    expect((await sync(alice)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(titles(bob)).toEqual({ a: 'Alpha, edited', z: 'Zeta' });
+    expect(titles(alice)).toEqual({ a: 'Alpha, edited', z: 'Zeta' });
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  it('is not taken for another vault when the bucket it was writing opens under no key at all', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await add(alice, 'b', 'Beta');
+    await sync(alice);
+
+    // Long notes in `a`'s bucket (`x13` and `x20` hash into it too) take it past one sync part, so
+    // the push that stops half way leaves the old header listing one part over the first of two new
+    // ones — a ciphertext cut short, which opens under nothing. What tells it from another vault is
+    // everything else.
+    await edit(alice, 'a', { note: noise(1, 4_096) });
+    await add(alice, 'x13', 'Beside Alpha');
+    await edit(alice, 'x13', { note: noise(2, 4_096) });
+    await add(alice, 'x20', 'Also beside Alpha');
+    await edit(alice, 'x20', { note: noise(3, 4_096) });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+
+    expect((await sync(bob)).error).toBe('REMOTE_UNFINISHED');
+    expect((await sync(alice)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(liveIds(bob)).toEqual(['a', 'b', 'x13', 'x20']);
+    expect(notes(bob)['a']).toBe(noise(1, 4_096));
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  it.runIf(chosen.midway !== undefined)(
+    'is waited for while it is still arriving, not taken for another vault',
+    async () => {
+      await add(alice, 'a', 'Alpha');
+      await settle([alice, bob]);
+      await add(alice, 'b', 'Beta');
+      await sync(alice);
+      await edit(alice, 'a', { title: 'Alpha, edited' });
+
+      // Chrome replicates a push key by key, so Bob can hold its new parts for the seconds — or,
+      // with the pushing computer gone, the days — before its header reaches him.
+      let during: SyncStatus | null = null;
+      let unchanged = false;
+      // Alice's own status is not asserted: the two devices share one engine module, so the run set
+      // aside reports whatever error Bob's left behind. Her push is what `settle` shows landed.
+      await syncMidway(alice, async () => {
+        const before = backend.remoteFingerprint();
+        during = await sync(bob);
+        unchanged = backend.remoteFingerprint() === before;
+      });
+
+      expect((during as SyncStatus | null)?.error).toBe('REMOTE_UNFINISHED');
+      expect(unchanged).toBe(true);
+      expect(titles(bob)).toEqual({ a: 'Alpha' });
+
+      expect((await sync(alice)).error).toBeNull();
+      await settle([alice, bob]);
+      expect(titles(bob)).toEqual({ a: 'Alpha, edited', b: 'Beta' });
+      expect(fingerprint(alice)).toEqual(fingerprint(bob));
+    },
+    60_000,
+  );
 });
 
 /* ---------------------------------------------------------------- a push inside a sync */

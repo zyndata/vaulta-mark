@@ -151,8 +151,20 @@ export class HeavyTierUnsupported extends SyncError {
   }
 }
 
-/** What came back is not a vault: a truncated part set, an unreadable header, a torn push. */
+/**
+ * What came back is not a vault: a part the header lists and the area does not have, a truncated
+ * file, an unreadable header. A provider cannot tell a push still on its way from one that broke,
+ * and says only this; the engine decides which it is (§6.3).
+ */
 export class CorruptRemote extends SyncError {}
+
+/**
+ * The remote is torn or unreadable, and the push that left it so is not this device's to finish.
+ *
+ * Another computer's push is on its way or was cut short, and the engine writes nothing — no
+ * merge, no push — until the computer whose push it is finishes it (§6.3).
+ */
+export class RemoteUnfinished extends SyncError {}
 
 /**
  * The synced vault cannot be opened with this device's key.

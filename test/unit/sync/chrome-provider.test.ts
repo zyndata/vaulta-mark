@@ -25,6 +25,7 @@ import {
 } from '../../../src/sync/provider.js';
 import { WriteBudget, type BudgetStore } from '../../../src/sync/rate.js';
 import { SYNC_PART_CHARS, partsFor } from '../../../src/storage/quota.js';
+import { LOCAL_KEYS, readPushStarted } from '../../../src/storage/local.js';
 import { SCHEMA_VERSION, VAULT_MAGIC, type EncryptedVault, type VaultHeader } from '../../../src/vault/types.js';
 import { installChromeMock, itemBytes, uninstallChromeMock, SYNC_LIMITS, type ChromeMock } from '../../mocks/chrome.js';
 
@@ -195,6 +196,51 @@ describe('what a push actually writes', () => {
     const before = budgetLog.length;
     await provider().pushLight(vault(new Map([[0, bytes(400)]]), 2), stamp);
     expect(budgetLog.length - before).toBeLessThanOrEqual(3);
+  });
+});
+
+/* ------------------------------------------------------------------ an unfinished push */
+
+describe('the record of a push in progress (§6.3)', () => {
+  it('is written before the first part, over the stamp being pushed over, and cleared once landed', async () => {
+    const stamp = await provider().pushLight(vault(new Map([[0, bytes(400)]])), null);
+    expect(await readPushStarted()).toBeNull();
+
+    const seen: unknown[] = [];
+    const original = mock.storage.sync.set;
+    mock.storage.sync.set = async (items) => {
+      seen.push((await mock.chrome.storage.local.get(LOCAL_KEYS.pushStarted))[LOCAL_KEYS.pushStarted]);
+      await original(items);
+    };
+    await provider().pushLight(vault(new Map([[0, bytes(500)]]), 2), stamp);
+
+    expect(seen[0]).toEqual({ providerId: 'chrome', over: stamp.contentHash, rev: 2 });
+    expect(await readPushStarted()).toBeNull();
+  });
+
+  it('is left behind by a push that stopped before its header', async () => {
+    const stamp = await provider().pushLight(vault(new Map([[0, bytes(400)]])), null);
+    const original = mock.storage.sync.set;
+    mock.storage.sync.set = async (items) => {
+      if (SYNC_META_KEY in items) throw new Error('the browser went away');
+      await original(items);
+    };
+
+    await expect(provider().pushLight(vault(new Map([[0, bytes(500)]]), 2), stamp)).rejects.toThrow();
+    expect(await readPushStarted()).toEqual({ providerId: 'chrome', over: stamp.contentHash, rev: 2 });
+  });
+
+  it('is not written by a push refused before it wrote anything', async () => {
+    const stale = await provider().pushLight(vault(new Map([[0, bytes(400)]])), null);
+    const current = await provider().pushLight(vault(new Map([[0, bytes(500)]]), 2), stale);
+
+    await expect(
+      provider().pushLight(vault(new Map([[0, bytes(600)]]), 3), stale),
+    ).rejects.toBeInstanceOf(PreconditionFailed);
+    await expect(
+      provider().pushLight(vault(new Map([[0, bytes(90_000)]]), 3), current),
+    ).rejects.toBeInstanceOf(QuotaExceeded);
+    expect(await readPushStarted()).toBeNull();
   });
 });
 

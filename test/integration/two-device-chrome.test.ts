@@ -68,4 +68,25 @@ describeTwoDeviceSync({
       area.set = original;
     }
   },
+
+  /**
+   * Hold the next header write until `meanwhile` has run.
+   *
+   * What another profile sees while a push replicates: the parts have reached it and the header
+   * has not. One-shot, and released before `meanwhile` starts, so a push made inside it goes
+   * through untouched.
+   */
+  midway(meanwhile) {
+    const area = cloud.chrome.storage.sync as unknown as {
+      set: (items: Record<string, unknown>) => Promise<void>;
+    };
+    const original = area.set;
+    area.set = async (items) => {
+      if ('vm.s.meta' in items) {
+        area.set = original;
+        await meanwhile();
+      }
+      await original(items);
+    };
+  },
 });

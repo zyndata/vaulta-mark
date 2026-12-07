@@ -1131,6 +1131,7 @@ export type SyncErrorCode =
   | 'PRECONDITION_FAILED'
   | 'VAULT_LOCKED'
   | 'VAULT_MISMATCH'
+  | 'REMOTE_UNFINISHED'
   | 'UNKNOWN';
 
 /* --- import and export (Phase 8) ------------------------------------------- */

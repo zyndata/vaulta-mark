@@ -37,6 +37,7 @@ import {
 import { DriveApi, FOLDER_MIME, type DriveFile } from './api.js';
 import { DriveAuth } from './auth.js';
 import { decodeVault, encodeVault } from './container.js';
+import { clearPushStarted, writePushStarted } from '../../storage/local.js';
 import { patchDriveRecord, readDriveRecord } from './record.js';
 
 /** §13.3. Ordinary, user-visible names — the file is meant to be findable and copyable. */
@@ -160,6 +161,14 @@ export class DriveSyncProvider implements SyncProvider {
       vmSchema: String(vault.header.schemaVersion),
     };
 
+    // One request, but not one that cannot be cut short: an upload that dies half way can leave the
+    // new `appProperties` over a truncated body, and the revision in them is how this install knows
+    // the file is its own to finish (§6.3).
+    await writePushStarted({
+      providerId: this.id,
+      over: currentStamp?.contentHash ?? null,
+      rev: vault.header.vaultRev,
+    });
     const written =
       current === null
         ? await this.#api.upload(null, {
@@ -175,6 +184,7 @@ export class DriveSyncProvider implements SyncProvider {
             ...(current.etag === undefined ? {} : { etag: current.etag }),
           });
 
+    await clearPushStarted();
     await patchDriveRecord({
       fileId: written.id,
       ...(written.webViewLink === undefined ? {} : { webViewLink: written.webViewLink }),
@@ -385,7 +395,7 @@ export class DriveSyncProvider implements SyncProvider {
  * `appProperties.vmRev` is the authority on the revision, because it is what *we* wrote alongside
  * the bytes; `md5Checksum` is the content hash, and is Drive's own, computed over the file it
  * actually holds. A file with no `vmRev` was not written by us and is not a vault we can reason
- * about — which the missing checksum makes the engine treat as a remote to repair.
+ * about: `CorruptRemote`, which the engine reports and writes nothing over (§6.3).
  */
 export function stampOf(file: DriveFile, modifiedAt: number): RemoteStamp {
   const rev = Number(file.appProperties?.['vmRev'] ?? Number.NaN);

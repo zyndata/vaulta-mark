@@ -88,10 +88,10 @@ export function parseVaultFile(text: string): ParsedVaultFile {
 /**
  * The Drive container, re-checked as a file rather than as a network response.
  *
- * `decodeVault` answers `CorruptRemote`, which is the sync layer's phrase for "push over it" and is
- * not something an importer should be throwing at someone who picked the wrong file — so its
- * failures are translated. A truncated download and a hand-edited file both land here, and both are
- * damage.
+ * `decodeVault` answers `CorruptRemote`, which is the sync layer's phrase for "leave it alone and
+ * wait", and not something an importer should be throwing at someone who picked the wrong file — so
+ * its failures are translated. A truncated download and a hand-edited file both land here, and both
+ * are damage.
  */
 function parseContainer(text: string): EncryptedVault {
   let vault: EncryptedVault;

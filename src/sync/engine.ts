@@ -24,7 +24,7 @@
  */
 
 import { CorruptVaultError } from '../crypto/errors.js';
-import { readBaseMeta, readSettings, writeSettings } from '../storage/local.js';
+import { readBaseMeta, readPushStarted, readSettings, writeSettings } from '../storage/local.js';
 import type { VaultCipher, VaultRepository } from '../storage/repo.js';
 import {
   applySyncedSettings,
@@ -44,6 +44,7 @@ import {
   PreconditionFailed,
   QuotaExceeded,
   RateLimited,
+  RemoteUnfinished,
   VaultMismatch,
   type ProviderId,
   type RemoteStamp,
@@ -74,6 +75,8 @@ export type SyncErrorCode =
   | 'VAULT_LOCKED'
   /** Two different vaults are sharing one sync area. Neither is damaged; they cannot be merged. */
   | 'VAULT_MISMATCH'
+  /** Another computer's push is on its way, or was cut short. Nothing was written; it is waited for. */
+  | 'REMOTE_UNFINISHED'
   | 'UNKNOWN';
 
 export interface SyncStatus {
@@ -461,19 +464,7 @@ async function reconcile(
     pulled = await provider.pullLight();
   } catch (error) {
     if (!(error instanceof CorruptRemote)) throw error;
-    // A torn remote: parts from one push under a header from another, which the bucket tags catch.
-    // Repairing it by pushing this device's copy loses nothing — a torn remote is a *partial* copy
-    // of some device's local state, and that device still has all of it and will push again.
-    await publish(
-      repo,
-      provider,
-      providerId,
-      repo.items(),
-      pending,
-      repo.header().vaultRev,
-      await provider.peek(),
-    );
-    return false;
+    return await unfinished(repo, provider, providerId, pending, seen, error);
   }
   if (pulled === null) {
     await publish(repo, provider, providerId, repo.items(), pending, repo.header().vaultRev, null);
@@ -485,13 +476,15 @@ async function reconcile(
   try {
     remote = await repo.openVault(pulled);
   } catch (error) {
-    // Authenticated bytes that will not open under this vault's key are not corruption — they are
-    // somebody else's vault. Saying so is the difference between a status a user can act on and one
-    // that retries forever without explaining itself.
-    if (error instanceof CorruptVaultError) {
+    if (!(error instanceof CorruptVaultError)) throw error;
+    // A remote in which nothing opens under this vault's key is not corruption — it is somebody
+    // else's vault. Saying so is the difference between a status a user can act on and one that
+    // retries forever without explaining itself. One in which something does is this vault, caught
+    // between a push's buckets and its header.
+    if (!(await repo.recognises(pulled))) {
       throw new VaultMismatch('The synced vault was written by a different vault.', { cause: error });
     }
-    throw error;
+    return await unfinished(repo, provider, providerId, pending, seen, error);
   }
 
   const base = await loadBase(cipher);
@@ -513,6 +506,43 @@ async function reconcile(
     kdfSalt: settled.kdfSalt,
   });
   return settled.changed;
+}
+
+/**
+ * A remote that is torn or cannot be read (§6.3): finished, if the push that left it so was this
+ * device's own, and otherwise left exactly as it is.
+ *
+ * It is never merged — what is there is part of a push whose other parts may not have arrived — and
+ * never written over by a device that cannot open it. Its header is a revision some computer pushed
+ * whole, which every computer that synced it holds as its base, and a copy that has not merged it
+ * pushed over it reads on each of those as everything that revision did being undone.
+ *
+ * The device that made the push is the exception, because it is the one device for which pushing
+ * again undoes nothing: the remote under the torn bytes is one it had merged before it pushed, and
+ * the torn bytes are its own. `vm.pushStarted` is how it knows. On Chrome sync the header never
+ * moved, so the record's `over` is the stamp the torn remote still shows; on Drive the new
+ * `appProperties` arrived with half a body, so the revision in them is the record's own.
+ */
+async function unfinished(
+  repo: VaultRepository,
+  provider: SyncProvider,
+  providerId: ProviderId,
+  pending: readonly Conflict[],
+  seen: RemoteStamp | null,
+  cause: unknown,
+): Promise<false> {
+  const started = await readPushStarted();
+  const mine =
+    seen !== null &&
+    started?.providerId === provider.id &&
+    (provider.id === 'chrome' ? started.over === seen.contentHash : started.rev === seen.vaultRev);
+  if (!mine) {
+    throw new RemoteUnfinished('Another device has not finished pushing to the synced vault.', {
+      cause,
+    });
+  }
+  await publish(repo, provider, providerId, repo.items(), pending, repo.header().vaultRev, seen);
+  return false;
 }
 
 /** What a merge left behind: what the remote now holds, at which revision, under which stamp. */
@@ -892,6 +922,7 @@ export function toSyncErrorCode(error: unknown): SyncErrorCode {
   if (error instanceof CorruptRemote) return 'CORRUPT_REMOTE';
   if (error instanceof PreconditionFailed) return 'PRECONDITION_FAILED';
   if (error instanceof VaultMismatch) return 'VAULT_MISMATCH';
+  if (error instanceof RemoteUnfinished) return 'REMOTE_UNFINISHED';
   return 'UNKNOWN';
 }
 

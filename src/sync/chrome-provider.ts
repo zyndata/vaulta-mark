@@ -15,9 +15,11 @@
  *   is no guide at all; the header's keyed HMAC tag over the *plaintext* is, and comparing it
  *   against the remote header's tag is what keeps one edited bookmark to one bucket write.
  * - **Buckets go first, the header last.** A push interrupted between the two leaves a remote whose
- *   header still points at the previous revision. The new bucket bytes are unreferenced and are
- *   overwritten by the next push; the alternative ordering leaves a header pointing at bytes that
- *   are not there.
+ *   header still points at the previous revision, rather than a header pointing at bytes that are
+ *   not there. It does not leave the new bytes unreferenced: a bucket's parts live under fixed keys,
+ *   so they replace the ones the old header lists, and the remote is torn until the push finishes
+ *   (§6.3). Every other profile can see that state, too — Chrome replicates the area key by key —
+ *   which is why `vm.pushStarted` records the push before its first write.
  * - **There is no compare-and-swap.** `storage.sync` cannot offer one. We read the header, verify it
  *   still matches what the caller was working from, write, and read it back — best-effort, and
  *   documented as such. Correctness does not rest on it: the merge engine is idempotent, so a lost
@@ -27,7 +29,7 @@
 import { fromBase64Url, toBase64Url, utf8, type Bytes } from '../crypto/codec.js';
 import { sha256 } from '../crypto/hash.js';
 import { canonicalJson } from '../vault/model.js';
-import { parseHeader } from '../storage/local.js';
+import { clearPushStarted, parseHeader, writePushStarted } from '../storage/local.js';
 import {
   SYNC_PART_CHARS,
   SYNC_QUOTA_BYTES,
@@ -148,6 +150,11 @@ export class ChromeSyncProvider implements SyncProvider {
     const writes = (changed.size > 0 ? 1 : 0) + (obsolete.length > 0 ? 1 : 0) + 1;
     await this.#budget.spend(writes);
 
+    await writePushStarted({
+      providerId: this.id,
+      over: currentStamp?.contentHash ?? null,
+      rev: vault.header.vaultRev,
+    });
     if (changed.size > 0) await area().set(Object.fromEntries(changed));
     if (obsolete.length > 0) await area().remove(obsolete);
     await area().set({ [SYNC_META_KEY]: headerValue });
@@ -159,6 +166,7 @@ export class ChromeSyncProvider implements SyncProvider {
     if (written === null || canonicalJson(written) !== canonicalJson(headerValue)) {
       throw new PreconditionFailed(written === null ? null : await stampOf(written, this.#now()));
     }
+    await clearPushStarted();
     return await stampOf(headerValue, this.#now());
   }
 

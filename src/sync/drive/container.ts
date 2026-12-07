@@ -35,9 +35,10 @@ export function encodeVault(vault: EncryptedVault): Bytes {
  * Read a container back.
  *
  * Everything that can be wrong with these bytes is a {@link CorruptRemote}: they came off the
- * network, and the engine's answer to a remote it cannot read is to repair it by pushing its own
- * copy, which is the right answer to a truncated upload and to a file somebody edited by hand
- * alike. What it must not do is throw something that reads as "your vault is damaged".
+ * network, and the engine's answer to a remote it cannot read is to write nothing over it and wait
+ * for the computer whose upload it was to finish it (§6.3) — the same answer for a truncated upload
+ * and a file somebody edited by hand. What it must not do is throw something that reads as "your
+ * vault is damaged".
  */
 export function decodeVault(bytes: Bytes): EncryptedVault {
   let parsed: unknown;
@@ -81,7 +82,7 @@ export function decodeVault(bytes: Bytes): EncryptedVault {
   }
 
   // A header that promises a bucket the file does not carry is a truncated upload. Saying so here
-  // means the engine repairs it; letting it through would mean decrypting a vault short of its
+  // means the engine waits for it; letting it through would mean decrypting a vault short of its
   // items and then pushing *that* back as the truth.
   for (const meta of header.buckets) {
     if (meta.parts > 0 && !buckets.has(meta.i)) {

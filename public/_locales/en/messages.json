@@ -1898,8 +1898,8 @@
     "description": "Sync error: the backend needs re-authorization."
   },
   "syncErrorCorruptRemote": {
-    "message": "The synced copy was left half-written by another device. This one will repair it.",
-    "description": "Sync error: the remote vault is torn."
+    "message": "The synced copy cannot be read, so nothing was written to it.",
+    "description": "Sync error: the remote vault's header or file is unreadable. Nothing is written over it."
   },
   "syncErrorPreconditionFailed": {
     "message": "Another device wrote first. Merging and trying again.",
@@ -1908,6 +1908,10 @@
   "syncErrorVaultMismatch": {
     "message": "The synced copy belongs to a different vault. Two vaults cannot share one sync area — open Settings → Sync to choose which one keeps it.",
     "description": "Sync error: the vault in the sync area cannot be opened with this device's key."
+  },
+  "syncErrorRemoteUnfinished": {
+    "message": "Another device has not finished sending its changes yet. Nothing was changed here, and they will be picked up as soon as it has.",
+    "description": "Sync status: the synced copy is half way through another device's upload, or that upload was cut short. This device waits and writes nothing."
   },
   "syncMismatchExplain": {
     "message": "Nothing here can merge the two — they are locked with different keys, and that is true even when both were given the same master password: a vault made a second time is a new vault. So one of them keeps syncing and the other does not. Both answers are below; neither happens without a second confirmation.",
