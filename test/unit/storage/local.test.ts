@@ -11,6 +11,7 @@ import {
   listVaultKeys,
   localBytesInUse,
   parseHeader,
+  parseRepairNotice,
   readBase,
   readBaseMeta,
   readBucket,
@@ -22,11 +23,13 @@ import {
   readSettings,
   readWaitingOn,
   rememberPastSalt,
+  takeRepairNotice,
   writeBase,
   writeBucketsWithHeader,
   writeHeader,
   writeClockSeen,
   writePushStarted,
+  writeRepairedHeader,
   writeSettings,
   writeWaitingOn,
 } from '../../../src/storage/local.js';
@@ -223,6 +226,42 @@ describe('replaced wrappings', () => {
     await rememberPastSalt('one');
     await clearVault();
     expect(await readPastSalts()).toEqual([]);
+  });
+});
+
+describe("a repair's notice", () => {
+  it('lands with the header, and is taken once', async () => {
+    await writeRepairedHeader(HEADER, { missing: true });
+    expect(await readHeader()).toEqual(HEADER);
+    expect(await takeRepairNotice()).toEqual({ missing: true });
+    expect(await takeRepairNotice()).toBeNull();
+    expect(mock.storage.local.snapshot()).not.toHaveProperty(LOCAL_KEYS.repairNotice);
+  });
+
+  // Only a repair writes one. Anything else in that slot is damage, and the sentence that is wrong
+  // the safe way is "some bookmarks may be missing", not silence.
+  it.each([
+    [{ missing: false }, false],
+    [{ missing: true }, true],
+    [{}, true],
+    [{ missing: 'no' }, true],
+    [{ missing: 0 }, true],
+    [null, true],
+    ['missing', true],
+    [7, true],
+    [[], true],
+  ])('reads %j as missing: %s', (raw, missing) => {
+    expect(parseRepairNotice(raw)).toEqual({ missing });
+  });
+
+  it('reads an absent notice as none', () => {
+    expect(parseRepairNotice(undefined)).toBeNull();
+  });
+
+  it('goes with everything else when the vault does', async () => {
+    await writeRepairedHeader(HEADER, { missing: false });
+    await clearVault({ keepClock: true });
+    expect(await takeRepairNotice()).toBeNull();
   });
 });
 

@@ -143,7 +143,8 @@ below.
 - **A vault that such an interrupted save already made impossible to open is repaired when you
   unlock it.** Unlocking with your password now rebuilds the vault from what was saved, after
   keeping a copy of the damaged parts on this computer, and then syncs it like any other change.
-  The toolbar menu says so, and says when some bookmarks or folders may be missing. Nothing is
+  The toolbar menu says so, and says when some bookmarks or folders may be missing — at the next
+  unlock if the vault was locked, or Chrome closed, before the repairing unlock could. Nothing is
   repaired on a wrong password, and a vault damaged in a way that cannot be repaired is left exactly
   as it was, with a message that says what still works.
 - **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is

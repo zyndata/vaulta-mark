@@ -39,6 +39,7 @@ import { withOldFlush } from '../../helpers/old-flush.js';
 const PASSWORD = 'correct horse battery staple';
 const NOW = 1_750_000_000_000;
 const SET_ASIDE = 'vm.setAside';
+const NOTICE = 'vm.repairNotice';
 
 let mock: ChromeMock;
 /** A vault holding one live bookmark and one tombstone, in two different buckets. */
@@ -239,6 +240,8 @@ describe('a vault the old flush left torn', () => {
         const repaired = await repo.unlock(PASSWORD);
         expect(repaired, where).toEqual({ missing: want.missing });
         expect(contents(repo), where).toEqual({ live: want.live, tombstones: want.tombstones });
+        // What the person is told waits on disk beside the header, for the unlock that says it.
+        expect(snapshot()[NOTICE], where).toEqual({ missing: want.missing });
 
         // The damaged records, byte for byte, before anything replaced them.
         const header = storedHeader();
@@ -304,6 +307,59 @@ describe('a vault the old flush left torn', () => {
       tombstones: ['Gone'],
     });
     await reopened.lock({ flush: false });
+  }, 30_000);
+});
+
+describe('what a repair leaves to be said', () => {
+  it('writes the notice in the same call as the repaired header, never before it', async () => {
+    await tear(purge, 1);
+    const writes: string[][] = [];
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = (items) => {
+      writes.push(Object.keys(items));
+      return set(items);
+    };
+    try {
+      await expect(worker().unlock(PASSWORD)).resolves.toEqual({ missing: true });
+    } finally {
+      area.set = set;
+    }
+    expect(writes).toEqual([[SET_ASIDE], [LOCAL_KEYS.meta, NOTICE]]);
+    expect(snapshot()[NOTICE]).toEqual({ missing: true });
+  }, 30_000);
+
+  it('writes no notice when the repaired header could not be written', async () => {
+    await tear(purge, 1);
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = (items) =>
+      LOCAL_KEYS.meta in items ? Promise.reject(new Error('The worker is gone.')) : set(items);
+    try {
+      await expect(worker().unlock(PASSWORD)).rejects.toThrow(VaultDamagedError);
+    } finally {
+      area.set = set;
+    }
+    expect(snapshot()[NOTICE]).toBeUndefined();
+  }, 30_000);
+
+  it('keeps "may be missing" from an earlier repair nobody was told about', async () => {
+    // An earlier repair rebuilt a bucket as empty and its unlock never said so; this one finds
+    // nothing missing, and must not leave the person told only that.
+    await tear(rename, 1);
+    await mock.storage.local.set({ [NOTICE]: { missing: true } });
+    const repo = worker();
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: true });
+    await repo.lock({ flush: false });
+    expect(snapshot()[NOTICE]).toEqual({ missing: true });
+  }, 30_000);
+
+  it('leaves an untold notice alone when there is nothing to repair', async () => {
+    await mock.storage.local.set({ [NOTICE]: { missing: false } });
+    const repo = worker();
+    await expect(repo.unlock(PASSWORD)).resolves.toBeNull();
+    await repo.lock({ flush: false });
+    expect(snapshot()[NOTICE]).toEqual({ missing: false });
   }, 30_000);
 });
 
@@ -550,7 +606,7 @@ describe('a repair cut short, or run twice at once', () => {
       area.set = set;
     }
     expect(outcomes.map((outcome) => outcome.repaired)).toEqual([{ missing: false }, null]);
-    expect(writes).toEqual([[SET_ASIDE], [LOCAL_KEYS.meta]]);
+    expect(writes).toEqual([[SET_ASIDE], [LOCAL_KEYS.meta, NOTICE]]);
     expect(outcomes[1].header).toEqual(outcomes[0].header);
     expect(outcomes[1].items).toEqual(outcomes[0].items);
   });
@@ -574,7 +630,7 @@ describe('a repair cut short, or run twice at once', () => {
       area.set = set;
     }
     expect(outcomes.filter((outcome) => outcome !== null)).toEqual([{ missing: false }]);
-    expect(writes).toEqual([[SET_ASIDE], [LOCAL_KEYS.meta]]);
+    expect(writes).toEqual([[SET_ASIDE], [LOCAL_KEYS.meta, NOTICE]]);
     expect(contents(first)).toEqual(contents(second));
     expect(first.header()).toEqual(second.header());
     await first.lock({ flush: false });

@@ -63,6 +63,8 @@ export const LOCAL_KEYS = {
   clockSeen: 'vm.clockSeen',
   /** What a repair at unlock replaced, byte for byte (§5.4.2). Local only, read by nothing. */
   setAside: 'vm.setAside',
+  /** A repair at unlock the person has not been told about yet (§5.4.2). No content. */
+  repairNotice: 'vm.repairNotice',
 } as const;
 
 export function bucketKey(index: number): string {
@@ -220,13 +222,49 @@ export async function writeBucketsWithHeader(
 }
 
 /**
- * `vm.meta` and the named buckets as stored, unparsed, in **one** `get` — so a write landing in
- * between cannot make a whole vault look torn (§5.4.2).
+ * `vm.meta`, the named buckets and any untold repair notice as stored, unparsed, in **one** `get` —
+ * so a write landing in between cannot make a whole vault look torn (§5.4.2).
  */
 export async function readStoredVault(
   indices: Iterable<number>,
 ): Promise<Record<string, unknown>> {
-  return area().get([LOCAL_KEYS.meta, ...[...indices].map(bucketKey)]);
+  return area().get([LOCAL_KEYS.meta, LOCAL_KEYS.repairNotice, ...[...indices].map(bucketKey)]);
+}
+
+/** What a repair at unlock is to tell the person (§5.4.2). Never anything the vault holds. */
+export interface RepairNotice {
+  readonly missing: boolean;
+}
+
+/**
+ * Read a stored notice. Only a repair writes one, so anything here that is not one is damage, and
+ * "some bookmarks may be missing" is the side of the sentence to be wrong on.
+ */
+export function parseRepairNotice(raw: unknown): RepairNotice | null {
+  if (raw === undefined) return null;
+  const missing =
+    raw !== null && typeof raw === 'object' ? (raw as { missing?: unknown }).missing : null;
+  return { missing: missing !== false };
+}
+
+/**
+ * The repaired header and what the person is to be told about it, in **one** `set` (§5.4.2): a
+ * header that lands without its notice is a repair nobody hears of if the unlock goes no further.
+ */
+export async function writeRepairedHeader(
+  header: VaultHeader,
+  notice: RepairNotice,
+): Promise<void> {
+  await area().set({ [LOCAL_KEYS.meta]: header, [LOCAL_KEYS.repairNotice]: notice });
+}
+
+/** Take the untold notice off disk, if there is one: the caller is the one that says it (§5.4.2). */
+export async function takeRepairNotice(): Promise<RepairNotice | null> {
+  const notice = parseRepairNotice(
+    (await area().get(LOCAL_KEYS.repairNotice))[LOCAL_KEYS.repairNotice],
+  );
+  if (notice !== null) await area().remove(LOCAL_KEYS.repairNotice);
+  return notice;
 }
 
 /** Keep what a repair replaces, under `vm.setAside`, before the repair is written (§5.4.2). */

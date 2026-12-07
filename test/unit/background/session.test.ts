@@ -271,11 +271,49 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
     expect(mock.storage.session.snapshot()).toEqual({});
     await expect(session.currentRepository()).resolves.toBeNull();
 
-    // The repair itself landed; what the lock cost is the sentence, not the vault.
+    // The repair itself landed, and what it did is said at the next unlock instead — once.
     vi.restoreAllMocks();
-    await expect(session.unlock(PASSWORD)).resolves.toMatchObject({ repaired: null });
+    await expect(session.unlock(PASSWORD)).resolves.toMatchObject({
+      repaired: { missing: false },
+    });
     const repo = await session.currentRepository();
     expect(repo?.getAll().map((item) => item.title)).toEqual(['Renamed']);
+    await session.lock();
+    await expect(session.unlock(PASSWORD)).resolves.toMatchObject({ repaired: null });
+  }, 60_000);
+
+  it('still says bookmarks may be missing when a lock overtook the repair that lost them', async () => {
+    // B: the header lists the one bucket, which is not stored. The repair rebuilds it as empty,
+    // and that sentence is the only sign anywhere that bookmarks may be gone.
+    const header = mock.storage.local.snapshot()[LOCAL_KEYS.meta] as VaultHeader;
+    const listed = header.buckets.find((meta) => meta.parts > 0)!;
+    await mock.storage.local.remove(`${LOCAL_KEYS.bucketPrefix}${String(listed.i)}`);
+    lockDuringFirst('set', (keys) => keys.includes('vm.setAside'));
+
+    await expect(session.unlock(PASSWORD)).rejects.toThrow(vaultErrors.VaultLockedError);
+    expect(mock.storage.session.snapshot()).toEqual({});
+
+    vi.restoreAllMocks();
+    await expect(session.unlock(PASSWORD)).resolves.toMatchObject({
+      repaired: { missing: true },
+    });
+    await session.lock();
+    await expect(session.unlock(PASSWORD)).resolves.toMatchObject({ repaired: null });
+  }, 60_000);
+
+  it('says what the repair did at the next unlock when the worker ended before it could', async () => {
+    // The repaired header landed and the worker was gone before the answer was: nothing on screen.
+    const header = mock.storage.local.snapshot()[LOCAL_KEYS.meta] as VaultHeader;
+    const listed = header.buckets.find((meta) => meta.parts > 0)!;
+    await mock.storage.local.remove(`${LOCAL_KEYS.bucketPrefix}${String(listed.i)}`);
+    const repo = new VaultRepository({ coalesceMs: 0 });
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: true });
+    await repo.lock({ flush: false });
+
+    await restartWorker();
+    await expect(session.unlock(PASSWORD)).resolves.toMatchObject({
+      repaired: { missing: true },
+    });
   }, 60_000);
 
   it('opens no session when the vault cannot be repaired', async () => {

@@ -26,6 +26,7 @@ import {
   readHeader,
   readOnboarding,
   readSettings,
+  takeRepairNotice,
   writeOnboarding,
   writeSettings,
 } from '../storage/local.js';
@@ -241,7 +242,8 @@ export async function createVault(password: string): Promise<number> {
  * wait on Drive's round trip.
  *
  * `repaired` says whether the vault here was one the old flush left torn, repaired on the way in
- * (§5.4.2) — always before the session, and so before anything could sync it.
+ * (§5.4.2) — always before the session, and so before anything could sync it — or by an earlier
+ * unlock that never got to say so.
  */
 export async function unlock(
   password: string,
@@ -249,12 +251,28 @@ export async function unlock(
   const generation = lockGeneration;
   const next = new VaultRepository();
   let repaired: Repaired | null = null;
-  if (await next.exists()) repaired = await next.unlock(password);
+  const here = await next.exists();
+  if (here) repaired = await next.unlock(password);
   else await adoptSyncedVault(next, password);
   repository = next;
   const unlockedUntil = await startSession(next, generation);
   scheduleProbe(0, true);
-  return { unlockedUntil, repaired };
+  return { unlockedUntil, repaired: here ? await repairToSay(repaired) : null };
+}
+
+/**
+ * What a repair did, said by the unlock that opened a session (§5.4.2). The notice is written with
+ * the repaired header and taken only here, so a repair whose unlock a lock overtook, or whose
+ * worker ended before it answered, is said now instead — for a bucket rebuilt as empty, the only
+ * sign anywhere that bookmarks may be missing. Never throws: the session is already open, and an
+ * unlock answering an error over an open vault would be the worse outcome.
+ */
+async function repairToSay(repaired: Repaired | null): Promise<Repaired | null> {
+  try {
+    return (await takeRepairNotice()) ?? repaired;
+  } catch {
+    return repaired;
+  }
 }
 
 /**

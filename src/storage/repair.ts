@@ -32,9 +32,10 @@ import {
   LOCAL_KEYS,
   bucketKey,
   parseHeader,
+  parseRepairNotice,
   readBuckets,
   readStoredVault,
-  writeHeader,
+  writeRepairedHeader,
   writeSetAside,
 } from './local.js';
 import { partsFor } from './quota.js';
@@ -169,9 +170,14 @@ async function openOrRepair(
   if (!removed && rebuilt.length === 0) return decode(header, opened, null);
   if (!wellFormed(header)) throw new VaultDamagedError(false);
 
+  // What the person is told, with what an earlier repair left untold folded in: the notice on disk
+  // is replaced by this one, and "may be missing" is not something a second repair can take back.
+  const notice = {
+    missing: missing || parseRepairNotice(stored[LOCAL_KEYS.repairNotice])?.missing === true,
+  };
   let vault: StoredVault;
   try {
-    vault = decode(header, opened, { missing });
+    vault = decode(header, opened, notice);
   } catch (error) {
     throw new VaultDamagedError(false, { cause: error });
   }
@@ -206,7 +212,7 @@ async function openOrRepair(
 
   try {
     await writeSetAside(aside);
-    await writeHeader(repaired);
+    await writeRepairedHeader(repaired, notice);
   } catch (error) {
     throw new VaultDamagedError(true, { cause: error });
   }
