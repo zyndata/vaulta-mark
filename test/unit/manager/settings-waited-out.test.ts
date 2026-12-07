@@ -17,13 +17,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { settingsScreen, type SettingsDeps } from '../../../src/manager/settings.js';
 import type { SyncStatusResponse } from '../../../src/shared/messages.js';
 import { DEFAULT_SETTINGS } from '../../../src/vault/types.js';
-import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
+import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 let sent: string[];
 let requests: { readonly type: string; readonly offer?: unknown }[];
 let said: string[];
 let reopened: number;
 let answer: Partial<SyncStatusResponse>;
+let syncNowAnswer: Partial<SyncStatusResponse>;
+/** What the worker tells every open page while it answers the replace: its own sync's status. */
+let duringReplace: Partial<SyncStatusResponse> | null;
+let mock: ChromeMock;
 
 function syncStatus(over: Partial<SyncStatusResponse>): SyncStatusResponse {
   return {
@@ -41,16 +45,26 @@ function syncStatus(over: Partial<SyncStatusResponse>): SyncStatusResponse {
   };
 }
 
-/** Stand in for the service worker: the status to draw, and the answer to the replace. */
+/** Stand in for the service worker: the status to draw, and the answers to what is pressed. */
 function worker(status: SyncStatusResponse): void {
   chrome.runtime.onMessage.addListener(((request: { type: string }, _sender, respond) => {
+    // Its own broadcasts, which the mock hands to every listener.
+    if (request.type === 'SYNC_CHANGED') return undefined;
     sent.push(request.type);
     requests.push(request);
     if (request.type === 'GET_SYNC_STATUS') respond(status);
-    else if (request.type === 'REPLACE_REMOTE_VAULT') respond(syncStatus(answer));
-    else respond({ type: 'ERROR', code: 'UNKNOWN' });
+    else if (request.type === 'SYNC_NOW') respond(syncStatus(syncNowAnswer));
+    else if (request.type === 'REPLACE_REMOTE_VAULT') {
+      if (duringReplace !== null) broadcast(duringReplace);
+      respond(syncStatus(answer));
+    } else respond({ type: 'ERROR', code: 'UNKNOWN' });
     return true;
   }) as Parameters<typeof chrome.runtime.onMessage.addListener>[0]);
+}
+
+/** What the worker tells every open page after a sync. */
+function broadcast(status: Partial<SyncStatusResponse>): void {
+  void mock.sendMessage({ type: 'SYNC_CHANGED', status: syncStatus(status) });
 }
 
 async function screen(status: SyncStatusResponse): Promise<HTMLElement> {
@@ -85,12 +99,14 @@ async function settled(): Promise<void> {
 }
 
 beforeEach(() => {
-  installChromeMock();
+  mock = installChromeMock();
   sent = [];
   requests = [];
   said = [];
   reopened = 0;
   answer = { phase: 'idle', error: null };
+  syncNowAnswer = { phase: 'idle', error: null };
+  duringReplace = null;
 });
 
 afterEach(() => {
@@ -182,5 +198,84 @@ describe('a synced copy waited on', () => {
     expect(requests.filter((request) => request.type === 'REPLACE_REMOTE_VAULT')).toEqual([
       { type: 'REPLACE_REMOTE_VAULT', offer },
     ]);
+  });
+});
+
+/*
+ * What the worker knows of the last verdict is held in memory, and one that has just woken knows
+ * nothing until its next sync. A section drawn once, at opening, showed neither the error nor the
+ * offer to anyone who opened it after the worker had idled: it has to follow every sync's status.
+ */
+describe('drawn from every sync', () => {
+  it('shows the waiting error and the offer when a sync reaches them while the page is open', async () => {
+    const page = await screen(syncStatus({ phase: 'idle', error: null }));
+    expect(replaceButton(page)).toBeUndefined();
+
+    broadcast({ error: 'CORRUPT_REMOTE', waitedOut: false });
+    expect(page.textContent).toContain('syncErrorCorruptRemote');
+    expect(replaceButton(page)).toBeUndefined();
+
+    broadcast({ error: 'CORRUPT_REMOTE', waitedOut: true });
+    expect(page.textContent).toContain('syncWaitedOutExplain');
+    expect(replaceButton(page)).toBeDefined();
+
+    // Finished somewhere else: nothing wrong, nothing to offer.
+    broadcast({ phase: 'idle', error: null, waitedOut: false });
+    expect(page.textContent).not.toContain('syncErrorCorruptRemote');
+    expect(replaceButton(page)).toBeUndefined();
+  });
+
+  it('draws them from the answer to Sync now', async () => {
+    syncNowAnswer = { error: 'REMOTE_UNFINISHED', waitedOut: true };
+    const page = await screen(syncStatus({ phase: 'idle', error: null }));
+    button(page, 'syncNowButton')?.click();
+    await settled();
+    expect(said).toEqual(['syncErrorRemoteUnfinished']);
+    expect(page.textContent).toContain('syncWaitedOutExplain');
+    expect(replaceButton(page)).toBeDefined();
+  });
+
+  it('draws the mismatch’s choices from a sync, and takes them down once it is settled', async () => {
+    const page = await screen(syncStatus({ phase: 'idle', error: null }));
+    broadcast({ error: 'VAULT_MISMATCH' });
+    expect(button(page, 'syncMismatchReplace')).toBeDefined();
+    broadcast({ phase: 'idle', error: null });
+    expect(button(page, 'syncMismatchReplace')).toBeUndefined();
+  });
+
+  // A sync that ends where the last one did changes nothing on screen, an armed press included.
+  it('keeps a first press armed through a sync that found the same', async () => {
+    const page = await screen(syncStatus({ error: 'REMOTE_UNFINISHED', waitedOut: true }));
+    replaceButton(page)?.click();
+    broadcast({ error: 'REMOTE_UNFINISHED', waitedOut: true });
+    expect(page.textContent).toContain('syncWaitedOutReplaceConfirm');
+    replaceButton(page)?.click();
+    await settled();
+    expect(sent.filter((type) => type === 'REPLACE_REMOTE_VAULT')).toHaveLength(1);
+  });
+
+  /*
+   * The request's own sync found the copy changed and took the offer down while the answer was on
+   * its way; the line the answer was to be written in went with it. It is said instead.
+   */
+  it('says an outcome whose line went with the offer', async () => {
+    duringReplace = { error: 'REMOTE_UNFINISHED', waitedOut: false };
+    answer = { error: 'REMOTE_UNFINISHED', waitedOut: false };
+    const page = await screen(syncStatus({ error: 'REMOTE_UNFINISHED', waitedOut: true }));
+    const pressed = replaceButton(page);
+    pressed?.click();
+    pressed?.click();
+    await settled();
+    expect(replaceButton(page)).toBeUndefined();
+    expect(said).toEqual(['syncWaitedOutRefused']);
+  });
+
+  it('stops listening once the page is gone', async () => {
+    await screen(syncStatus({ phase: 'idle', error: null }));
+    const listening = (chrome.runtime.onMessage as unknown as { listeners: Set<unknown> }).listeners;
+    const open = listening.size;
+    document.body.replaceChildren();
+    broadcast({ phase: 'idle', error: null });
+    expect(listening.size).toBe(open - 1);
   });
 });

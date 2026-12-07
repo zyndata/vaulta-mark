@@ -304,13 +304,51 @@ function sync(
   drive: DriveStateResponse | null,
   deps: SettingsDeps,
 ): HTMLElement[] {
-  const line = h(
-    'p',
-    { class: 'vm-small vm-muted' },
-    status.lastSyncedAt === null
-      ? msg('syncNever')
-      : msg('syncLastSynced', [relativeTime(status.lastSyncedAt)]),
-  );
+  const line = h('p', { class: 'vm-small vm-muted' });
+  const problem = h('div', { class: 'vm-sync-problem' });
+  let drawn: string | null = null;
+  /**
+   * The line that says when, and the part that says what is wrong and what can be done about it,
+   * from a sync's status — the one this screen opened with, and every one after it.
+   *
+   * What the worker knows of the last verdict is held in memory, and one that has just woken knows
+   * nothing until its next sync: the probe on waking, or *Sync now*. Drawn once, at opening, this
+   * showed neither the error nor the day's offer to anyone who opened it after the worker had idled
+   * (§6.3). The part is drawn again only when what it shows changes, so a first press armed on it
+   * survives a sync that found the same.
+   */
+  const draw = (next: SyncStatusResponse): void => {
+    line.textContent =
+      next.lastSyncedAt === null
+        ? msg('syncNever')
+        : msg('syncLastSynced', [relativeTime(next.lastSyncedAt)]);
+    const shows = `${next.providerId}:${String(next.error)}:${String(next.waitedOut)}`;
+    if (shows === drawn) return;
+    drawn = shows;
+    render(
+      problem,
+      // The last error, in its own line rather than only on the toolbar button: this is the screen
+      // someone opens *because* something is not syncing.
+      ...(next.error === null ? [] : [h('p', { class: 'vm-notice' }, syncErrorText(next.error))]),
+      ...(next.error === 'VAULT_MISMATCH'
+        ? mismatchChoices({ from: next.providerId, keepLocal: replaceRemote }, deps)
+        : []),
+      ...(next.waitedOut ? waitedOutChoice(deps) : []),
+    );
+  };
+  draw(status);
+
+  // For as long as the screen is up. It is taken off the page rather than hidden when it closes, or
+  // replaced when it is opened again, and the first broadcast after that ends this. A broadcast is a
+  // task of its own, and the screen is put on the page in the task that builds it, so none can find
+  // it not there yet.
+  const stopFollowing = onBroadcast((message) => {
+    if (!problem.isConnected) {
+      stopFollowing();
+      return;
+    }
+    if (message.type === 'SYNC_CHANGED') draw(message.status);
+  });
   /**
    * Sync now — and, until this pass, the only button on this screen that answered a press with
    * nothing at all.
@@ -342,15 +380,8 @@ function sync(
         deps.say(errorText(next.code));
         return;
       }
-      if (next.error !== null) {
-        deps.say(syncErrorText(next.error));
-        return;
-      }
-      line.textContent =
-        next.lastSyncedAt === null
-          ? msg('syncNever')
-          : msg('syncLastSynced', [relativeTime(next.lastSyncedAt)]);
-      deps.say(msg('syncNowDone'));
+      draw(next);
+      deps.say(next.error === null ? msg('syncNowDone') : syncErrorText(next.error));
     })();
   });
 
@@ -361,15 +392,7 @@ function sync(
       msg(status.providerId === 'drive' ? 'syncProviderDrive' : 'syncProviderChrome'),
     ),
     line,
-    // The last error, in its own line rather than only on the toolbar button: this is the screen
-    // someone opens *because* something is not syncing.
-    ...(status.error === null
-      ? []
-      : [h('p', { class: 'vm-notice' }, syncErrorText(status.error))]),
-    ...(status.error === 'VAULT_MISMATCH'
-      ? mismatchChoices({ from: status.providerId, keepLocal: replaceRemote }, deps)
-      : []),
-    ...(status.waitedOut ? waitedOutChoice(deps) : []),
+    problem,
     // Drive reports no ceiling for a Workspace account with pooled storage, and a bar with no
     // maximum is a bar that means nothing.
     ...(status.quotaBytes === 0 ? [] : [syncQuotaBar(status)]),
@@ -482,8 +505,7 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
       armed = false;
 
       if (failure !== null) {
-        status.classList.add('vm-danger');
-        status.textContent = failure;
+        refuse(status, failure, deps);
         return;
       }
       // The mismatch is gone, which changes the section that is drawing this button — including
@@ -501,6 +523,20 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
     h('p', { class: 'vm-hint vm-small vm-muted' }, msg('syncMismatchReplaceHint')),
     status,
   ];
+}
+
+/**
+ * Say why a replace did not happen: in the line under its button, or — when the sync the request
+ * ran has drawn the section again and taken the button and its line away — in the page's live
+ * region, where it is not lost with them.
+ */
+function refuse(status: HTMLElement, text: string, deps: SettingsDeps): void {
+  if (!status.isConnected) {
+    deps.say(text, 'danger');
+    return;
+  }
+  status.classList.add('vm-danger');
+  status.textContent = text;
 }
 
 /**
@@ -550,8 +586,7 @@ function waitedOutChoice(deps: SettingsDeps): HTMLElement[] {
         failure = msg('syncWaitedOutRefused');
       } else if (next.error !== null) failure = syncErrorText(next.error);
       if (failure !== null) {
-        status.classList.add('vm-danger');
-        status.textContent = failure;
+        refuse(status, failure, deps);
         return;
       }
       // Replaced, or found finished and synced: either way sync works again, and the section that
