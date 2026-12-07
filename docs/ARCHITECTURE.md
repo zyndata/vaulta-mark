@@ -1121,10 +1121,15 @@ for each key the two writes set, the key's length and the length of its new valu
 `set` and after the second — less `QUOTA_BYTES`. What each entry frees is `getBytesInUse` of its
 key. The measurement can differ from Chrome's own count by a few bytes per number — Chrome writes a
 timestamp as a double, `….0` — and the worker may write a clock reading (§6.3) or the settings
-before the second attempt; the 16 KB covers both and is less than one picture. An entry left is a
-round trip saved and, in the second group, one picture fewer that may not be on Drive. **When the
-need cannot be measured** — Chrome answers no `QUOTA_BYTES` or no number for what is stored, or the
-measurement finds room where Chrome has just refused for want of it — both caches are taken whole
+before the second attempt; the 16 KB covers both and is less than one picture. That error runs one
+way, so it can leave the measurement finding room where Chrome has just refused for want of it —
+two bytes for each timestamp in the two headers a repair writes, when that is all Chrome lacks. A
+measurement that finds room, and less of it than the margin, is that error: the need is taken as
+one byte, the least Chrome can be short, and the margin covers the rest, as it covers the error
+everywhere else. An entry left is a round trip saved and, in the second group, one picture fewer
+that may not be on Drive. **When the need cannot be measured** — Chrome answers no `QUOTA_BYTES` or
+no number for what is stored, or the measurement finds the margin or more of room where Chrome has
+just refused for want of it, which no error it allows for explains — both caches are taken whole
 instead, in the order above, and the repair tries again.
 
 **The ceiling, and why it is not one.** Nothing before this release recorded what Drive accepted,
