@@ -32,7 +32,7 @@ import {
   parseHeader,
   thumbKey,
 } from '../../../src/storage/local.js';
-import { openStored, type BucketKeys } from '../../../src/storage/repair.js';
+import { openStored, takeNotice, type BucketKeys } from '../../../src/storage/repair.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { VaultDamagedError, VaultStateError } from '../../../src/vault/errors.js';
 import { toItemMap } from '../../../src/vault/model.js';
@@ -371,6 +371,14 @@ describe('what a repair leaves to be said', () => {
     await repo.lock({ flush: false });
     expect(snapshot()[NOTICE]).toEqual({ missing: false });
   }, 30_000);
+
+  it('gives the notice to one taker when several take it at once', async () => {
+    // A read and a removal each: without the queue, all three read it before any removed it.
+    await mock.storage.local.set({ [NOTICE]: { missing: true } });
+    const taken = await Promise.all([takeNotice(), takeNotice(), takeNotice()]);
+    expect(taken.filter((notice) => notice !== null)).toEqual([{ missing: true }]);
+    expect(snapshot()[NOTICE]).toBeUndefined();
+  });
 });
 
 describe('what a repair does not do', () => {

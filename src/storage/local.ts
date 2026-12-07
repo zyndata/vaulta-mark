@@ -272,7 +272,10 @@ function repairedHeaderRecord(header: VaultHeader, notice: RepairNotice): Record
   return { [LOCAL_KEYS.meta]: header, [LOCAL_KEYS.repairNotice]: notice };
 }
 
-/** Take the untold notice off disk, if there is one: the caller is the one that says it (§5.4.2). */
+/**
+ * Take the untold notice off disk, if there is one: the caller is the one that says it (§5.4.2).
+ * A read and then a removal, so two at once would both find it: `repair.ts` runs it in its queue.
+ */
 export async function takeRepairNotice(): Promise<RepairNotice | null> {
   const notice = parseRepairNotice(
     (await area().get(LOCAL_KEYS.repairNotice))[LOCAL_KEYS.repairNotice],

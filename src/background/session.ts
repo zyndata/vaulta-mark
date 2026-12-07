@@ -26,11 +26,10 @@ import {
   readHeader,
   readOnboarding,
   readSettings,
-  takeRepairNotice,
   writeOnboarding,
   writeSettings,
 } from '../storage/local.js';
-import type { Repaired } from '../storage/repair.js';
+import { takeNotice, type Repaired } from '../storage/repair.js';
 import { VaultRepository } from '../storage/repo.js';
 import {
   fetchRemote,
@@ -270,12 +269,16 @@ export async function unlock(
  * What a repair did, said by the unlock that opened a session (§5.4.2). The notice is written with
  * the repaired header and taken only here, so a repair whose unlock a lock overtook, or whose
  * worker ended before it answered, is said now instead — for a bucket rebuilt as empty, the only
- * sign anywhere that bookmarks may be missing. Never throws: the session is already open, and an
- * unlock answering an error over an open vault would be the worse outcome.
+ * sign anywhere that bookmarks may be missing.
+ *
+ * What was taken, and not this unlock's own repair: with two unlocks at once, the other may have
+ * taken the notice this one's repair wrote, and said it. Only a notice that cannot be taken at all
+ * leaves the repair this unlock made to be said by it. Never throws: the session is already open,
+ * and an unlock answering an error over an open vault would be the worse outcome.
  */
 async function repairToSay(repaired: Repaired | null): Promise<Repaired | null> {
   try {
-    return (await takeRepairNotice()) ?? repaired;
+    return await takeNotice();
   } catch {
     return repaired;
   }

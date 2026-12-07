@@ -41,6 +41,7 @@ import {
   readBuckets,
   readStoredVault,
   refusedForRoom,
+  takeRepairNotice,
   writeRepairedHeader,
   writeSetAside,
   type RepairWrites,
@@ -92,12 +93,25 @@ export async function openStored(
   options: { readonly proven: boolean; readonly now: number },
 ): Promise<StoredVault> {
   if (!options.proven) return decode(header, await openAsListed(header, keys), null);
-  const run = queue.then(() => openOrRepair(header, keys, options.now));
-  queue = run.then(
+  return await inQueue(() => openOrRepair(header, keys, options.now));
+}
+
+/**
+ * Take what a repair left to be said off disk, if anything (§5.4.2) — in the repairs' queue. The
+ * taking is a read and a removal: two unlocks taking at once would both read it before either
+ * removed it, and both popups would say it.
+ */
+export async function takeNotice(): Promise<Repaired | null> {
+  return await inQueue(takeRepairNotice);
+}
+
+function inQueue<T>(run: () => Promise<T>): Promise<T> {
+  const turn = queue.then(run);
+  queue = turn.then(
     () => undefined,
     () => undefined,
   );
-  return await run;
+  return turn;
 }
 
 /** The open as it has always been: every listed bucket, each against its tag. */

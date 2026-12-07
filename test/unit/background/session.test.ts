@@ -411,6 +411,77 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
     });
   }, 60_000);
 
+  /**
+   * Hold the first `count` writes of the session record until `release` is called: the unlocks
+   * that make them have opened their vault and are about to start a session. Undone by
+   * `vi.restoreAllMocks()`.
+   */
+  function holdRecordWrites(count: number): {
+    readonly reached: Promise<void>;
+    readonly release: () => void;
+  } {
+    const area = chrome.storage.session as unknown as { set: (items: unknown) => Promise<void> };
+    const set = area.set.bind(area);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reach: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    let held = 0;
+    vi.spyOn(area, 'set').mockImplementation(async (items: unknown) => {
+      if (held < count && items !== null && typeof items === 'object' && 'vm.session' in items) {
+        held += 1;
+        if (held === count) reach();
+        await gate;
+      }
+      await set(items);
+    });
+    return { reached, release };
+  }
+
+  /** How many of `outcomes` answered that a repair was made. */
+  function said(outcomes: readonly { readonly repaired: unknown }[]): number {
+    return outcomes.filter((outcome) => outcome.repaired !== null).length;
+  }
+
+  it('says it once when two unlocks open at once, though the one that repaired gets there last', async () => {
+    // Two popups. The first unlock repairs; the second, queued behind it, finds a whole vault. Its
+    // session starts first here, and it is the one that says what the repair did.
+    await tearSeed();
+    const hold = holdRecordWrites(1);
+    const first = session.unlock(PASSWORD);
+    const second = session.unlock(PASSWORD);
+    await Promise.race([first, second]);
+    hold.release();
+    const outcomes = await Promise.all([first, second]);
+
+    expect(said(outcomes)).toBe(1);
+    expect(outcomes.find((outcome) => outcome.repaired !== null)?.repaired).toEqual({
+      missing: false,
+    });
+    expect(mock.storage.local.snapshot()).not.toHaveProperty(LOCAL_KEYS.repairNotice);
+    await session.lock();
+    await expect(session.unlock(PASSWORD)).resolves.toMatchObject({ repaired: null });
+  }, 60_000);
+
+  it('says it once when two unlocks reach the notice in the same tick', async () => {
+    // Both sessions start together, so both go for the notice at once: a read and a removal
+    // apiece, which must not both find it.
+    await tearSeed();
+    const hold = holdRecordWrites(2);
+    const first = session.unlock(PASSWORD);
+    const second = session.unlock(PASSWORD);
+    await hold.reached;
+    hold.release();
+    const outcomes = await Promise.all([first, second]);
+
+    expect(said(outcomes)).toBe(1);
+    expect(mock.storage.local.snapshot()).not.toHaveProperty(LOCAL_KEYS.repairNotice);
+  }, 60_000);
+
   it('opens no session when the vault cannot be repaired', async () => {
     await tearSeed();
     const header = mock.storage.local.snapshot()[LOCAL_KEYS.meta] as VaultHeader;
