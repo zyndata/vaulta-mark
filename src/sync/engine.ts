@@ -447,28 +447,41 @@ export type ReplaceOffer = 'mismatch' | 'waited-out';
  * vault file alone for this one: the pictures and icons beside it are this vault's. The base goes
  * once the copy has — a removal that failed leaves a remote the base still describes — and this
  * vault is then pushed into the space, as the first push to an empty backend is.
+ *
+ * A lock ends it, and is answered as one wherever it lands. The vault is asked for once more just
+ * before the removal: the sync and the look since take time — on Drive, network round trips — and
+ * the idle deadline, a panic lock or the focus lock landing in it removed the copy all the same. A
+ * lock after the removal leaves the copy gone and this vault to be pushed by the sync unlocking
+ * runs. A locked run reports the verdict from before the lock, which the page read as nothing
+ * having been replaced.
  */
 export async function replaceRemote(offer: ReplaceOffer): Promise<SyncStatus> {
   return await holdSync(async () => {
     const judgedNow = await attempt(false);
-    // A locked run judges nothing, and reports whatever the last one before the lock found.
-    if (judgedNow.phase === 'locked') return judgedNow;
+    if (judgedNow.phase === 'locked') return asLocked(judgedNow);
     const settings = await readSettings();
     const provider = providerFor(settings.providerId);
     try {
+      let remove: () => Promise<void>;
       if (offer === 'mismatch' && judgedNow.error === 'VAULT_MISMATCH') {
-        if (provider.deleteRemote === undefined) await provider.disconnect();
-        else await provider.deleteRemote();
+        remove = async () => {
+          if (provider.deleteRemote === undefined) await provider.disconnect();
+          else await provider.deleteRemote();
+        };
       } else if (
         offer === 'waited-out' &&
         judgedNow.waitedOut &&
         (await stillWaitedOut(provider, settings.providerId))
       ) {
-        if (provider.deleteLight === undefined) await provider.disconnect();
-        else await provider.deleteLight();
+        remove = async () => {
+          if (provider.deleteLight === undefined) await provider.disconnect();
+          else await provider.deleteLight();
+        };
       } else {
         return judgedNow;
       }
+      if ((await deps?.repository()) == null) return asLocked(await status());
+      await remove();
     } catch (error) {
       phase = 'error';
       lastError = toSyncErrorCode(error);
@@ -480,8 +493,14 @@ export async function replaceRemote(offer: ReplaceOffer): Promise<SyncStatus> {
     // The base says "this is what the remote has". After a deletion that is a lie, and a merge
     // that believed it would read whatever appears there next as every item deleted.
     await clearBase();
-    return await attempt(true);
+    const pushed = await attempt(true);
+    return pushed.phase === 'locked' ? asLocked(pushed) : pushed;
   });
+}
+
+/** A locked answer to a replace: no verdict on the copy, which the page would take for one. */
+function asLocked(current: SyncStatus): SyncStatus {
+  return { ...current, phase: 'locked', error: 'VAULT_LOCKED', retryAfterMs: null, waitedOut: false };
 }
 
 /**

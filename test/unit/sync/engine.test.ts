@@ -692,8 +692,99 @@ describe('a copy waited on for a day', () => {
       provider: () => provider,
       now: () => clock,
     });
-    expect((await replaceRemote('mismatch')).phase).toBe('locked');
+    // Said as a lock, not as the verdict from before it, which reads as the copy still being there.
+    expect(await replaceRemote('mismatch')).toMatchObject({ phase: 'locked', error: 'VAULT_LOCKED' });
     expect(removals).toHaveLength(0);
+  });
+
+  /*
+   * The request's sync found the copy it was offered for, and the vault locked before the removal:
+   * the idle deadline, a panic lock, the focus lock — on Drive the look just before the removal is
+   * a network round trip. Nothing goes, and the answer says the vault is locked.
+   */
+  describe('locked while the request runs', () => {
+    let locked: boolean;
+
+    function useLockable(provider: SyncProvider, onStatus?: () => void): void {
+      configureSync({
+        repository: () => Promise.resolve(locked ? null : repo),
+        provider: () => provider,
+        now: () => clock,
+        ...(onStatus === undefined ? {} : { onStatus }),
+      });
+    }
+
+    beforeEach(() => {
+      locked = false;
+    });
+
+    it('removes nothing when the lock lands during the look before the removal', async () => {
+      let peeks = 0;
+      let lockAt = Infinity;
+      const provider = unreadable(() => {
+        peeks += 1;
+        if (peeks === lockAt) locked = true;
+        return 'same';
+      });
+      useLockable(provider);
+      await syncNow();
+      clock += DAY;
+      expect((await syncNow()).waitedOut).toBe(true);
+
+      // The request's own sync, then the look just before the removal.
+      lockAt = peeks + 2;
+      const answered = await replaceRemote('waited-out');
+      expect(answered).toMatchObject({ phase: 'locked', error: 'VAULT_LOCKED' });
+      expect(provider.removals).toHaveLength(0);
+      expect(provider.pushes).toBe(0);
+    });
+
+    it('removes nothing when the lock lands right after the request’s sync', async () => {
+      const removals: number[] = [];
+      let lockOnStatus = false;
+      const provider = stubProvider({
+        peek: () => Promise.reject(new VaultMismatch('another vault')),
+        disconnect: () => {
+          removals.push(clock);
+          return Promise.resolve();
+        },
+      });
+      useLockable(provider, () => {
+        if (lockOnStatus) locked = true;
+      });
+      expect((await syncNow()).error).toBe('VAULT_MISMATCH');
+
+      lockOnStatus = true;
+      const answered = await replaceRemote('mismatch');
+      expect(answered).toMatchObject({ phase: 'locked', error: 'VAULT_LOCKED' });
+      expect(removals).toHaveLength(0);
+    });
+
+    // The copy is gone and the base with it; unlocking syncs, and that sync pushes this vault.
+    it('answers as a lock when the vault locks once the copy is gone', async () => {
+      let lockOnRemoval = false;
+      const provider = unreadable(() => 'same');
+      configureSync({
+        repository: () =>
+          Promise.resolve(locked || (lockOnRemoval && provider.removals.length > 0) ? null : repo),
+        provider: () => provider,
+        now: () => clock,
+      });
+      await syncNow();
+      clock += DAY;
+      expect((await syncNow()).waitedOut).toBe(true);
+
+      lockOnRemoval = true;
+      const answered = await replaceRemote('waited-out');
+      expect(answered).toMatchObject({ phase: 'locked', error: 'VAULT_LOCKED' });
+      expect(provider.removals).toHaveLength(1);
+      expect(provider.pushes).toBe(0);
+      expect(await readBaseMeta()).toBeNull();
+
+      lockOnRemoval = false;
+      expect((await syncNow()).error).toBeNull();
+      expect(provider.pushes).toBe(1);
+    });
   });
 
   it('replaces nothing when nothing is wrong', async () => {
