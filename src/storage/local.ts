@@ -751,9 +751,14 @@ export async function listVaultKeys(): Promise<string[]> {
  * Enumerates rather than deleting a fixed list: a key added by a later phase and forgotten here
  * would leave sealed vault content on disk after the user asked for it to be gone, which is the one
  * outcome `destroy()` exists to prevent.
+ *
+ * `keepClock` leaves `vm.clockSeen`, for an adoption over this vault (§6.3, §6.5.1): the note is a
+ * reading of this computer's clock, not of the vault going, and erased with it, a clock set back
+ * when the synced vault was taken started the next wait at the backdated time.
  */
-export async function clearVault(): Promise<void> {
-  const keys = await listVaultKeys();
+export async function clearVault(options: { readonly keepClock?: boolean } = {}): Promise<void> {
+  const kept = options.keepClock === true ? LOCAL_KEYS.clockSeen : null;
+  const keys = (await listVaultKeys()).filter((key) => key !== kept);
   if (keys.length > 0) await area().remove(keys);
 }
 

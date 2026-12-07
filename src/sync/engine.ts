@@ -129,7 +129,9 @@ export const WAIT_BEFORE_REPLACE_MS = 24 * 60 * 60 * 1000;
  * How far the clock moves on before the worker notes it again (§6.3), so that most of the times it
  * runs write nothing. A clock set back brings the offer forward by at most the smaller of the
  * set-back and the time from the last note before it to the sighting that starts the wait; this
- * step is part of that time.
+ * step is part of that time. An adoption over this vault keeps the note. A destroy removes it, and a
+ * profile with no vault notes nothing, so a vault made or joined on a clock already set back has no
+ * note from before the set-back, and all of it can come off.
  */
 export const CLOCK_NOTE_STEP_MS = 60 * 60 * 1000;
 

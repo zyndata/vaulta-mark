@@ -40,6 +40,7 @@ import {
   fetchRemote,
   forgetConflicts,
   listConflicts,
+  markAdopted,
   probe,
   replaceRemote,
   resetSync,
@@ -1909,6 +1910,48 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
     await settle([alice, bob]);
     expect(titles(bob)).toEqual({ a: 'Alpha, Alice', y: 'Yankee', z: 'Zeta, Bob' });
     expect(titles(alice)).toEqual(titles(bob));
+  }, 60_000);
+
+  /*
+   * Dave holds another vault and meets Alice's, which notes his clock. It goes back three days, and
+   * while it is behind he takes the synced vault over his own — Settings → *Use the synced vault on
+   * this computer* — and then meets a push of Alice's cut short. The erase that adoption runs used
+   * to take the note with the vault it removed, so the next one was the backdated reading, and the
+   * correction offered the copy a minute after Dave first met it.
+   */
+  it('is not brought forward by a clock set back over an adoption of the synced vault', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    const dave = await anotherVault('dave');
+    expect((await sync(dave)).error).toBe('VAULT_MISMATCH');
+
+    clock.advance(-3 * DAY);
+    useDevice(dave);
+    const provider = backend.provider();
+    configure(dave, provider);
+    const remote = await fetchRemote();
+    if (remote === null) throw new Error('The synced vault is not there to adopt.');
+    await dave.repo.adoptOver(remote.vault, PASSWORD);
+    await writeSettings({ ...(await readSettings()), providerId: provider.id });
+    await markAdopted(dave.repo, dave.repo.items(), remote.stamp, remote.vault.header);
+    expect((await sync(dave)).error).toBeNull();
+
+    const torn = await tornByAlice('Alpha, Alice');
+    // Something to send, so that on Chrome sync Dave meets the torn copy at all.
+    await add(dave, 'z', 'Zeta');
+    expect((await sync(dave)).error).toBe(chosen.cannotRead);
+
+    clock.advance(3 * DAY + 60_000);
+    expect((await sync(dave)).waitedOut).toBe(false);
+    expect((await replace(dave)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+    useDevice(alice);
+    expect(Object.keys(await chrome.storage.local.get('vm.pushStarted'))).toEqual(['vm.pushStarted']);
+
+    expect((await sync(alice)).error).toBeNull();
+    await settle([alice, dave]);
+    expect(titles(dave)).toEqual({ a: 'Alpha, Alice', z: 'Zeta' });
+    expect(titles(alice)).toEqual(titles(dave));
   }, 60_000);
 
   /*

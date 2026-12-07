@@ -386,6 +386,19 @@ describe('the clock a sync noted', () => {
     await clearVault();
     expect(await readClockSeen()).toBeNull();
   });
+
+  // An adoption over this vault erases the vault, not this computer's clock (§6.3, §6.5.1).
+  it('alone stays through the erase an adoption runs', async () => {
+    await writeBucketsWithHeader(new Map([[0, new Uint8Array([1])]]), HEADER);
+    await writeWaitingOn({ providerId: 'chrome', stamp: 's', since: 1, seen: 1 });
+    await writeClockSeen(1_800_000_000_000);
+    await mock.storage.local.set({ 'unrelated.key': 'kept' });
+
+    await clearVault({ keepClock: true });
+    expect(await listVaultKeys()).toEqual([LOCAL_KEYS.clockSeen]);
+    expect(await readClockSeen()).toBe(1_800_000_000_000);
+    expect(mock.storage.local.snapshot()['unrelated.key']).toBe('kept');
+  });
 });
 
 describe('settings', () => {

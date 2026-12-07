@@ -437,6 +437,21 @@ describe('joining the synced vault instead of the one that is here', () => {
     );
   }, 60_000);
 
+  // Erased with the vault, a clock set back when the synced one was taken started the next day's
+  // wait at the backdated time (§6.3). The note is this computer's, not the vault's.
+  it('keeps this computer’s note of its clock, which belongs to no vault', async () => {
+    await seedFirstProfile();
+    const session = await collide();
+
+    use(second);
+    const noted = second.storage.local.snapshot()[LOCAL_KEYS.clockSeen];
+    expect(noted).toBeTypeOf('number');
+    const pulled = await providerFor().pullLight();
+    await session.adoptRemoteVault(pulled!, PASSWORD, 'chrome');
+
+    expect(second.storage.local.snapshot()[LOCAL_KEYS.clockSeen]).toBe(noted);
+  }, 60_000);
+
   it('leaves the vault that is here open and intact when the password is wrong', async () => {
     await seedFirstProfile();
     const session = await collide();
