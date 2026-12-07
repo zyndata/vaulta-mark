@@ -311,7 +311,7 @@ describe('replacing a mismatched synced vault', () => {
     await strandAForeignVault();
     expect((await send({ type: 'SYNC_NOW' }))['error']).toBe('VAULT_MISMATCH');
 
-    const replaced = await send({ type: 'REPLACE_REMOTE_VAULT' });
+    const replaced = await send({ type: 'REPLACE_REMOTE_VAULT', offer: 'mismatch' });
     expect(replaced).toMatchObject({ type: 'SYNC_STATUS', error: null });
     expect(replaced['lastSyncedAt']).toEqual(expect.any(Number));
 
@@ -326,7 +326,7 @@ describe('replacing a mismatched synced vault', () => {
     expect((await send({ type: 'SYNC_NOW' }))['error']).toBeNull();
     const before = mock.storage.sync.snapshot();
 
-    expect(await send({ type: 'REPLACE_REMOTE_VAULT' })).toMatchObject({
+    expect(await send({ type: 'REPLACE_REMOTE_VAULT', offer: 'mismatch' })).toMatchObject({
       type: 'SYNC_STATUS',
       error: null,
       waitedOut: false,
@@ -339,7 +339,7 @@ describe('replacing a mismatched synced vault', () => {
     const before = mock.storage.sync.snapshot();
     await send({ type: 'LOCK' });
 
-    expect(await send({ type: 'REPLACE_REMOTE_VAULT' })).toEqual({
+    expect(await send({ type: 'REPLACE_REMOTE_VAULT', offer: 'mismatch' })).toEqual({
       type: 'ERROR',
       code: 'VAULT_LOCKED',
     });

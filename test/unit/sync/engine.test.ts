@@ -575,12 +575,12 @@ describe('a copy waited on for a day', () => {
     await syncNow();
     clock += 1;
     expect((await syncNow()).waitedOut).toBe(false);
-    expect((await replaceRemote()).error).toBe('CORRUPT_REMOTE');
+    expect((await replaceRemote('waited-out')).error).toBe('CORRUPT_REMOTE');
     expect(provider.removals).toHaveLength(0);
 
     clock += DAY - 1;
     expect((await syncNow()).waitedOut).toBe(true);
-    expect((await replaceRemote()).error).toBeNull();
+    expect((await replaceRemote('waited-out')).error).toBeNull();
     expect(provider.removals).toHaveLength(1);
   });
 
@@ -612,13 +612,13 @@ describe('a copy waited on for a day', () => {
     await syncNow();
 
     clock += DAY - 1;
-    const early = await replaceRemote();
+    const early = await replaceRemote('waited-out');
     expect(early.error).toBe('CORRUPT_REMOTE');
     expect(provider.removals).toHaveLength(0);
     expect(provider.pushes).toBe(0);
 
     clock += 1;
-    const replaced = await replaceRemote();
+    const replaced = await replaceRemote('waited-out');
     expect(replaced.error).toBeNull();
     expect(replaced.waitedOut).toBe(false);
     expect(provider.removals).toHaveLength(1);
@@ -647,7 +647,7 @@ describe('a copy waited on for a day', () => {
       return name;
     });
     use(changing);
-    const refused = await replaceRemote();
+    const refused = await replaceRemote('waited-out');
     expect(refused.error).toBe('CORRUPT_REMOTE');
     expect(changing.removals).toHaveLength(0);
     expect(changing.pushes).toBe(0);
@@ -669,7 +669,7 @@ describe('a copy waited on for a day', () => {
     torn = true;
     await syncNow();
     clock += DAY;
-    const failed = await replaceRemote();
+    const failed = await replaceRemote('waited-out');
     expect(failed.error).toBe('OFFLINE');
     expect(await readBaseMeta()).not.toBeNull();
   });
@@ -692,14 +692,15 @@ describe('a copy waited on for a day', () => {
       provider: () => provider,
       now: () => clock,
     });
-    expect((await replaceRemote()).phase).toBe('locked');
+    expect((await replaceRemote('mismatch')).phase).toBe('locked');
     expect(removals).toHaveLength(0);
   });
 
   it('replaces nothing when nothing is wrong', async () => {
     const provider = unreadable(() => 'unused', { peek: () => Promise.resolve(null) });
     use(provider);
-    expect((await replaceRemote()).error).toBeNull();
+    expect((await replaceRemote('waited-out')).error).toBeNull();
+    expect((await replaceRemote('mismatch')).error).toBeNull();
     expect(provider.removals).toHaveLength(0);
   });
 
@@ -730,11 +731,78 @@ describe('a copy waited on for a day', () => {
       use(provider);
       await syncNow();
       clock += DAY;
-      expect((await replaceRemote()).error).toBeNull();
+      expect((await replaceRemote('waited-out')).error).toBeNull();
       expect(calls).toEqual(['deleteLight']);
     } finally {
       await writeSettings(DEFAULT_SETTINGS);
     }
+  });
+
+  /*
+   * The request says which of the two offers was pressed, and the worker acts on that one only.
+   * Each confirmation says what its own replace discards — another vault's only synced copy, or an
+   * unfinished upload of this one — and a page drawn before the copy turned into the other must not
+   * have the worker do what the person was never told about.
+   */
+  describe('pressed on a page drawn before the copy changed', () => {
+    it.each(['chrome', 'drive'] as const)(
+      'does not delete another vault on %s for a press that confirmed the day’s wait',
+      async (id) => {
+        const calls: string[] = [];
+        let another = false;
+        const provider = stubProvider({
+          id,
+          peek: () =>
+            another
+              ? Promise.reject(new VaultMismatch('another vault'))
+              : Promise.reject(new CorruptRemote('unreadable header', { fingerprint: 'same' })),
+          disconnect: () => {
+            calls.push('disconnect');
+            return Promise.resolve();
+          },
+          ...(id === 'drive'
+            ? {
+                deleteLight: () => {
+                  calls.push('deleteLight');
+                  return Promise.resolve();
+                },
+                deleteRemote: () => {
+                  calls.push('deleteRemote');
+                  return Promise.resolve();
+                },
+              }
+            : {}),
+        });
+        await writeSettings({ ...DEFAULT_SETTINGS, providerId: id });
+        try {
+          use(provider);
+          await syncNow();
+          clock += DAY;
+          expect((await syncNow()).waitedOut).toBe(true);
+
+          another = true;
+          const answered = await replaceRemote('waited-out');
+          expect(answered.error).toBe('VAULT_MISMATCH');
+          expect(calls).toEqual([]);
+          expect(provider.pushes).toBe(0);
+        } finally {
+          await writeSettings(DEFAULT_SETTINGS);
+        }
+      },
+    );
+
+    it('does not replace a copy of this vault for a press that confirmed another vault’s', async () => {
+      const provider = unreadable(() => 'same');
+      use(provider);
+      await syncNow();
+      clock += DAY;
+      expect((await syncNow()).waitedOut).toBe(true);
+
+      const answered = await replaceRemote('mismatch');
+      expect(answered.error).toBe('CORRUPT_REMOTE');
+      expect(provider.removals).toHaveLength(0);
+      expect(provider.pushes).toBe(0);
+    });
   });
 });
 

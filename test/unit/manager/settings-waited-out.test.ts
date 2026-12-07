@@ -20,6 +20,7 @@ import { DEFAULT_SETTINGS } from '../../../src/vault/types.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
 let sent: string[];
+let requests: { readonly type: string; readonly offer?: unknown }[];
 let said: string[];
 let reopened: number;
 let answer: Partial<SyncStatusResponse>;
@@ -44,6 +45,7 @@ function syncStatus(over: Partial<SyncStatusResponse>): SyncStatusResponse {
 function worker(status: SyncStatusResponse): void {
   chrome.runtime.onMessage.addListener(((request: { type: string }, _sender, respond) => {
     sent.push(request.type);
+    requests.push(request);
     if (request.type === 'GET_SYNC_STATUS') respond(status);
     else if (request.type === 'REPLACE_REMOTE_VAULT') respond(syncStatus(answer));
     else respond({ type: 'ERROR', code: 'UNKNOWN' });
@@ -68,10 +70,12 @@ async function screen(status: SyncStatusResponse): Promise<HTMLElement> {
   return page;
 }
 
+function button(page: HTMLElement, label: string): HTMLButtonElement | undefined {
+  return [...page.querySelectorAll('button')].find((candidate) => candidate.textContent === label);
+}
+
 function replaceButton(page: HTMLElement): HTMLButtonElement | undefined {
-  return [...page.querySelectorAll('button')].find(
-    (button) => button.textContent === 'syncWaitedOutReplace',
-  );
+  return button(page, 'syncWaitedOutReplace');
 }
 
 /** Let the click's async handler run to its end. */
@@ -83,6 +87,7 @@ async function settled(): Promise<void> {
 beforeEach(() => {
   installChromeMock();
   sent = [];
+  requests = [];
   said = [];
   reopened = 0;
   answer = { phase: 'idle', error: null };
@@ -163,5 +168,19 @@ describe('a synced copy waited on', () => {
     const page = await screen(syncStatus({ error: 'VAULT_MISMATCH', waitedOut: false }));
     expect(replaceButton(page)).toBeUndefined();
     expect(page.textContent).toContain('syncMismatchReplace');
+  });
+
+  // The worker acts on the offer that was confirmed, and on no other: each says what it discards.
+  it.each([
+    ['syncWaitedOutReplace', syncStatus({ error: 'REMOTE_UNFINISHED', waitedOut: true }), 'waited-out'],
+    ['syncMismatchReplace', syncStatus({ error: 'VAULT_MISMATCH', waitedOut: false }), 'mismatch'],
+  ] as const)('sends %s as the offer it is', async (label, status, offer) => {
+    const page = await screen(status);
+    button(page, label)?.click();
+    button(page, label)?.click();
+    await settled();
+    expect(requests.filter((request) => request.type === 'REPLACE_REMOTE_VAULT')).toEqual([
+      { type: 'REPLACE_REMOTE_VAULT', offer },
+    ]);
   });
 });

@@ -216,7 +216,7 @@ const ROWS: { readonly [K in RequestType]: Row<K> } = {
     answer: 'COUNT',
   },
   REPLACE_REMOTE_VAULT: {
-    request: () => ({ type: 'REPLACE_REMOTE_VAULT' }),
+    request: () => ({ type: 'REPLACE_REMOTE_VAULT', offer: 'mismatch' }),
     answer: 'SYNC_STATUS',
   },
   ADOPT_REMOTE_VAULT: {

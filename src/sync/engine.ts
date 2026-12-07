@@ -102,15 +102,15 @@ export interface SyncStatus {
   readonly quotaBytes: number;
   /**
    * The error is `REMOTE_UNFINISHED` or `CORRUPT_REMOTE`, and syncs here have found the synced copy
-   * so over one and the same stamp for {@link WAIT_BEFORE_REPLACE_MS}: Settings may offer to replace
-   * it with this computer's copy (§6.3). What the page is told, never what the worker trusts —
-   * {@link replaceRemote} asks again.
+   * so, unchanged, for {@link WAIT_BEFORE_REPLACE_MS}: Settings may offer to replace it with this
+   * computer's copy (§6.3). What the page is told, never what the worker trusts — {@link
+   * replaceRemote} asks again.
    */
   readonly waitedOut: boolean;
 }
 
 /**
- * How long a copy stays torn or unreadable over one stamp before replacing it may be offered (§6.3):
+ * How long a copy stays torn or unreadable, unchanged, before replacing it may be offered (§6.3):
  * long enough for a computer cut short mid-push to come back and finish, and short enough that one
  * that never will is not a dead end for good.
  */
@@ -424,21 +424,31 @@ async function noteWaiting(
 }
 
 /**
- * Replace the synced copy with this vault, when it is one this request may replace (§6.3, §6.5.1).
+ * Which offer to replace the synced copy a request confirms (§6.3, §6.5.1): another vault's copy,
+ * found as `VAULT_MISMATCH`, or a copy of this vault waited on for a day.
+ */
+export type ReplaceOffer = 'mismatch' | 'waited-out';
+
+/**
+ * Replace the synced copy with this vault, when it is the copy the confirmed offer was for (§6.3,
+ * §6.5.1).
  *
- * Two copies are: another vault's, found as `VAULT_MISMATCH`, and a copy of this one that syncs here
- * have waited on for a day. The page offering it may be a while old, and the copy may have been
- * finished, pushed over or settled since, so the worker judges it again rather than trusting the
- * page: one sync, with the engine held so that nothing runs between it and the removal, and for a
- * waited-out copy one more look as the removal is about to start. Anything else is answered with
- * that sync's status, and nothing is removed.
+ * Two copies may be: another vault's, found as `VAULT_MISMATCH`, and a copy of this one that syncs
+ * here have waited on for a day. The request says which one was offered, and only that one goes:
+ * the two confirmations say different things are lost, and a page drawn before the copy turned into
+ * the other — another vault taking the area over a copy waited on, or the reverse — had the worker
+ * delete what nobody was told about, on Drive another vault's whole folder. The page may also be a
+ * while old and the copy finished, pushed over or settled since, so the worker judges it again
+ * rather than trusting the page: one sync, with the engine held so that nothing runs between it and
+ * the removal, and for a waited-out copy one more look as the removal is about to start. Anything
+ * else is answered with that sync's status, and nothing is removed.
  *
  * What goes is the area on Chrome sync. On Drive it is the whole folder for another vault, and the
  * vault file alone for this one: the pictures and icons beside it are this vault's. The base goes
  * once the copy has — a removal that failed leaves a remote the base still describes — and this
  * vault is then pushed into the space, as the first push to an empty backend is.
  */
-export async function replaceRemote(): Promise<SyncStatus> {
+export async function replaceRemote(offer: ReplaceOffer): Promise<SyncStatus> {
   return await holdSync(async () => {
     const judgedNow = await attempt(false);
     // A locked run judges nothing, and reports whatever the last one before the lock found.
@@ -446,10 +456,14 @@ export async function replaceRemote(): Promise<SyncStatus> {
     const settings = await readSettings();
     const provider = providerFor(settings.providerId);
     try {
-      if (judgedNow.error === 'VAULT_MISMATCH') {
+      if (offer === 'mismatch' && judgedNow.error === 'VAULT_MISMATCH') {
         if (provider.deleteRemote === undefined) await provider.disconnect();
         else await provider.deleteRemote();
-      } else if (judgedNow.waitedOut && (await stillWaitedOut(provider, settings.providerId))) {
+      } else if (
+        offer === 'waited-out' &&
+        judgedNow.waitedOut &&
+        (await stillWaitedOut(provider, settings.providerId))
+      ) {
         if (provider.deleteLight === undefined) await provider.disconnect();
         else await provider.deleteLight();
       } else {

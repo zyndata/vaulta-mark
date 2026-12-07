@@ -397,9 +397,15 @@ function sync(
  * asks for the other vault's password. Deliberately **not** something the engine decides on its own,
  * at any confidence.
  */
-/** "Keep this vault" for a profile that already syncs where the other vault is. */
+/**
+ * "Keep this vault" for a profile that already syncs where the other vault is.
+ *
+ * Says that it confirms the mismatch's offer: the same request replaces a copy of this vault waited
+ * on for a day, under a confirmation that says something else is lost, and the worker acts on the
+ * offer that was confirmed only (§6.5.1).
+ */
 async function replaceRemote(): Promise<string | null> {
-  const next = await send({ type: 'REPLACE_REMOTE_VAULT' });
+  const next = await send({ type: 'REPLACE_REMOTE_VAULT', offer: 'mismatch' });
   if (next.type === 'ERROR') return errorText(next.code);
   return next.error === null ? null : syncErrorText(next.error);
 }
@@ -500,11 +506,12 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
 /**
  * The way out of a synced copy nobody is going to finish (§6.3).
  *
- * Shown only once the worker says the copy has stayed unfinished or unreadable over one stamp for a
+ * Shown only once the worker says the copy has stayed unfinished or unreadable, unchanged, for a
  * day; before that, waiting is the answer and there is nothing to press. The replace is the one the
- * mismatch has, sent as the same request, and the worker judges the copy again before it removes
- * anything — this page may have been open since before another computer finished or pushed. So an
- * answer that is still one of the two waiting errors means nothing was replaced and the wait has
+ * mismatch has, sent as the same request naming this offer, and the worker judges the copy again
+ * before it removes anything — this page may have been open since before another computer finished
+ * or pushed, or before another vault took the area, which this confirmation says nothing about. So
+ * an answer that is still one of the two waiting errors means nothing was replaced and the wait has
  * started again, and is said that way rather than as the error, which would read as the replace
  * having broken something.
  *
@@ -533,7 +540,7 @@ function waitedOutChoice(deps: SettingsDeps): HTMLElement[] {
       replace.disabled = true;
       status.classList.remove('vm-danger');
       status.textContent = msg('syncMismatchReplaceWorking');
-      const next = await send({ type: 'REPLACE_REMOTE_VAULT' });
+      const next = await send({ type: 'REPLACE_REMOTE_VAULT', offer: 'waited-out' });
       replace.disabled = false;
       armed = false;
 

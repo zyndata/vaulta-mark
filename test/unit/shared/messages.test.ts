@@ -71,6 +71,20 @@ describe('parseRequest', () => {
     expect(parseRequest({ type: 'ADOPT_REMOTE_VAULT', from: 'chrome' })).toBeNull();
   });
 
+  // Each offer's confirmation says what its own replace discards, and the worker acts on that one
+  // only (§6.3): a request that does not say which was confirmed is not one to delete anything on.
+  it('requires a replace of the synced copy to name the offer it confirms', () => {
+    for (const offer of ['mismatch', 'waited-out'] as const) {
+      expect(parseRequest({ type: 'REPLACE_REMOTE_VAULT', offer })).toEqual({
+        type: 'REPLACE_REMOTE_VAULT',
+        offer,
+      });
+    }
+    for (const offer of [undefined, null, '', 'both', true, 42]) {
+      expect(parseRequest({ type: 'REPLACE_REMOTE_VAULT', offer })).toBeNull();
+    }
+  });
+
   it('treats CONNECT_DRIVE.replaceExisting as optional but typed', () => {
     expect(parseRequest({ type: 'CONNECT_DRIVE' })).toEqual({ type: 'CONNECT_DRIVE' });
     expect(parseRequest({ type: 'CONNECT_DRIVE', replaceExisting: true })).toEqual({

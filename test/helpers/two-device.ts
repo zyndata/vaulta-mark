@@ -1390,7 +1390,7 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
   async function replace(device: Device): Promise<SyncStatus> {
     useDevice(device);
     configure(device, backend.provider());
-    return await replaceRemote();
+    return await replaceRemote('waited-out');
   }
 
   it('is offered after a day over the same copy, and replaced on request', async () => {
@@ -1606,7 +1606,63 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
     expect(answered.error).toBeNull();
     expect(backend.remoteFingerprint()).toBe(before);
   }, 60_000);
+
+  /*
+   * The page drew the day's offer over this vault's copy, and by the second press another vault is
+   * in the area — Alice destroyed hers, made a new one and synced it. The confirmation said an
+   * unfinished upload would be lost, not another vault's only synced copy (on Drive, its folder),
+   * and the worker acts on the offer that was confirmed.
+   */
+  it('does not delete another vault that took the area after the offer was drawn', async () => {
+    await tornForGood();
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+    clock.advance(DAY);
+    expect((await sync(bob)).waitedOut).toBe(true);
+
+    const carol = await anotherVault('carol');
+    await add(carol, 'c', 'Carol’s');
+    useDevice(carol);
+    const area = backend.provider();
+    if (area.deleteRemote === undefined) await area.disconnect();
+    else await area.deleteRemote();
+    expect((await sync(carol)).error).toBeNull();
+    const hers = backend.remoteFingerprint();
+
+    const answered = await replace(bob);
+    expect(answered.error).toBe('VAULT_MISMATCH');
+    expect(backend.remoteFingerprint()).toBe(hers);
+    expect((await sync(carol)).error).toBeNull();
+    expect(titles(carol)).toEqual({ c: 'Carol’s' });
+  }, 60_000);
+
+  // And the other way: a page still showing the mismatch's offer, over a copy that is this vault's.
+  it('is not replaced by a press that confirmed another vault’s', async () => {
+    const torn = await tornForGood();
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+    clock.advance(DAY);
+    expect((await sync(bob)).waitedOut).toBe(true);
+
+    useDevice(bob);
+    configure(bob, backend.provider());
+    const answered = await replaceRemote('mismatch');
+    expect(answered.error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+  }, 60_000);
 });
+
+/**
+ * A device holding a vault of its own, under a key no other device here has: what a computer that
+ * destroyed its vault and made a new one, with the same password or not, is to the others.
+ */
+async function anotherVault(name: string): Promise<Device> {
+  const mock = createChromeMock({ clock, grantedPermissions: ['identity'] });
+  backend.attach(mock);
+  const device: Device = { name, mock, repo: new VaultRepository() };
+  useDevice(device);
+  await writeHeader({ ...template, deviceId: name });
+  await device.repo.unlockWithDek(crypto.getRandomValues(new Uint8Array(32)));
+  return device;
+}
 
 /* ---------------------------------------------------------------- a push inside a sync */
 

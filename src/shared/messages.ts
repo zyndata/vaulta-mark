@@ -301,12 +301,22 @@ export interface DestroyVaultRequest {
 /**
  * Put this vault in the sync area, over whatever is there.
  *
- * The escape from `VAULT_MISMATCH`. Answers with the sync status the run ended at, so the screen
- * that asked can say whether it worked without a second round trip.
+ * The escape from `VAULT_MISMATCH`, and from a copy of this vault that has stayed unfinished or
+ * unreadable for a day (ARCHITECTURE §6.3). Answers with the sync status the run ended at, so the
+ * screen that asked can say whether it worked without a second round trip.
  */
 export interface ReplaceRemoteVaultRequest {
   readonly type: 'REPLACE_REMOTE_VAULT';
+  /**
+   * Which of the two offers was confirmed. Not defaulted: each confirmation says what its own
+   * replace discards — another vault's only synced copy, or whatever an unfinished upload of this
+   * one carried — and the worker replaces only when it finds that same situation again. A page drawn
+   * before the copy turned into the other must not have it do what nobody was told about.
+   */
+  readonly offer: ReplaceOffer;
 }
+
+export type ReplaceOffer = 'mismatch' | 'waited-out';
 
 /**
  * Take the synced vault, and let this profile's own go.
@@ -1120,7 +1130,7 @@ export interface SyncStatusResponse {
   readonly usedBytes: number;
   readonly quotaBytes: number;
   /**
-   * The synced copy has been unfinished or unreadable over one stamp for a day, and may be replaced
+   * The synced copy has been unfinished or unreadable, unchanged, for a day, and may be replaced
    * with this computer's (§6.3). The worker checks again when asked; this only decides the offer.
    */
   readonly waitedOut: boolean;
@@ -1640,8 +1650,11 @@ export function parseRequest(raw: unknown): Request | null {
     case 'GET_ONBOARDING':
     case 'PREVIEW_HISTORY_CLEANUP':
     case 'HISTORY_PRESENCE':
-    case 'REPLACE_REMOTE_VAULT':
       return { type };
+    case 'REPLACE_REMOTE_VAULT': {
+      const offer = raw['offer'];
+      return offer === 'mismatch' || offer === 'waited-out' ? { type, offer } : null;
+    }
     case 'CLEAR_VAULTED_HISTORY': {
       const domains = raw['domains'];
       if (domains === undefined) return { type };

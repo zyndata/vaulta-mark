@@ -39,6 +39,7 @@ import {
   replaceRemote,
   status,
   syncNow,
+  type ReplaceOffer,
 } from '../sync/engine.js';
 import { migrateProvider, type MigrationDeps } from '../sync/migration.js';
 import type { Conflict } from '../sync/merge.js';
@@ -208,14 +209,14 @@ export async function destroyRemoteVault(): Promise<boolean> {
  * Deliberately not offered as a repair the engine performs on its own. It discards another vault's
  * only synced copy, or whatever an unfinished upload carried, and on a second computer either may
  * be what somebody still wants. The engine judges the copy again before it removes anything, and
- * answers with that judgement when it is neither of the two (`replaceRemote`).
+ * answers with that judgement when it is not the one `offer` names (`replaceRemote`).
  */
-export async function replaceRemoteVault(): Promise<SyncStatusResponse> {
+export async function replaceRemoteVault(offer: ReplaceOffer): Promise<SyncStatusResponse> {
   // Unlocked, or there is no vault to put there. Throws `VaultLockedError`, which the wire turns
   // into `VAULT_LOCKED` — the same answer every other vault operation gives.
   await requireVault();
   await session.touch();
-  return toWire(await replaceRemote());
+  return toWire(await replaceRemote(offer));
 }
 
 /**

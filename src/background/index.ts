@@ -283,7 +283,7 @@ export async function handleRequest(request: Request): Promise<Response> {
           count: await syncing.resolve(request.ids, request.resolution),
         };
       case 'REPLACE_REMOTE_VAULT':
-        return await syncing.replaceRemoteVault();
+        return await syncing.replaceRemoteVault(request.offer);
       case 'ADOPT_REMOTE_VAULT':
         return await syncing.adoptRemoteVault(request.password, request.from);
 
