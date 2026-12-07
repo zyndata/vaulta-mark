@@ -40,7 +40,7 @@ import {
 import type { VaultRepository } from '../storage/repo.js';
 import { BLOCK_RATIO, SYNC_QUOTA_BYTES, projectSyncUsage } from '../storage/quota.js';
 import type { SyncedSettings } from '../vault/settings-sync.js';
-import { isDeleted, type ItemMap, type VaultHeader } from '../vault/types.js';
+import { isDeleted, type EncryptedVault, type ItemMap, type VaultHeader } from '../vault/types.js';
 import { loadConflicts, saveBase } from './base.js';
 import { ChromeSyncProvider } from './chrome-provider.js';
 import { DriveSyncProvider } from './drive/provider.js';
@@ -310,7 +310,9 @@ function tooLarge(room: ChromeSyncRoom, joined: boolean): Refused {
  * so is a pull that cannot be read because a part is not there yet; a Drive file has no middle to be
  * caught in, and one that does not decode or does not open is `'unreadable'`, as is a header neither
  * backend can read. A pull that could not be read used to fall through to `'unknown'`, "that did
- * not work".
+ * not work". A Chrome-sync pull missing a part is judged on what of it is whole, as the engine
+ * judges it: none of that being this vault's is another vault's push cut short, and a mismatch like
+ * any other.
  */
 async function placeVault(
   repo: VaultRepository,
@@ -326,21 +328,27 @@ async function placeVault(
   if ('reason' in peeked) return peeked;
   let expect = peeked.read;
   if (expect !== null) {
-    const pull = await readable(() => to.pullLight(), torn);
-    if ('reason' in pull) return pull;
-    const pulled = pull.read;
+    let pulled: EncryptedVault | null = null;
+    try {
+      pulled = await to.pullLight();
+    } catch (error) {
+      if (!(error instanceof CorruptRemote)) throw error;
+      // What of it could be read is judged as a whole pull is below, as the engine judges it: a pull
+      // missing a part is another vault's push, cut short after it shrank a bucket, when none of
+      // what is whole is this vault's.
+      if (error.readable === null) return torn;
+      const refused = await notThisVault(repo, to, error.readable, deps, torn);
+      if (refused !== null) return refused;
+      expect = null;
+    }
     if (pulled !== null) {
       let found: { items: ItemMap; settings: SyncedSettings } | null = null;
       try {
         found = await repo.openVault(pulled);
       } catch (error) {
         if (!(error instanceof CorruptVaultError)) throw error;
-        if (await repo.recognises(pulled)) return torn;
-        if (deps.replaceExisting !== true) return { reason: 'mismatch' };
-        // "Clear the target", spelled the way each backend spells it: Drive keeps its files through
-        // a disconnect and deletes them on request, `storage.sync` has only the destructive one.
-        if (to.deleteRemote === undefined) await to.disconnect();
-        else await to.deleteRemote();
+        const refused = await notThisVault(repo, to, pulled, deps, torn);
+        if (refused !== null) return refused;
         expect = null;
       }
       if (found !== null) {
@@ -352,6 +360,27 @@ async function placeVault(
   const vault = await repo.sealSnapshot(items, vaultRev);
   const stamp = await to.pushLight(vault, expect);
   return { items, vaultRev, remoteHash: stamp.contentHash, kdfSalt: vault.header.kdf.salt };
+}
+
+/**
+ * A copy in the target that does not open: this vault torn when anything in it is this vault's, and
+ * otherwise another vault — left alone and reported, or cleared away when the person was told and
+ * chose to take the target over. `null` once it has been cleared.
+ */
+async function notThisVault(
+  repo: VaultRepository,
+  to: SyncProvider,
+  found: EncryptedVault,
+  deps: MigrationDeps,
+  torn: Refused,
+): Promise<Refused | null> {
+  if (await repo.recognises(found)) return torn;
+  if (deps.replaceExisting !== true) return { reason: 'mismatch' };
+  // "Clear the target", spelled the way each backend spells it: Drive keeps its files through a
+  // disconnect and deletes them on request, `storage.sync` has only the destructive one.
+  if (to.deleteRemote === undefined) await to.disconnect();
+  else await to.deleteRemote();
+  return null;
 }
 
 /** A read of the target, or — when what is there cannot be read — the refusal that says so. */

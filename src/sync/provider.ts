@@ -213,9 +213,24 @@ export class CorruptRemote extends SyncError {
    */
   readonly fingerprint: string | null;
 
-  constructor(message: string, options: ErrorOptions & { readonly fingerprint?: string } = {}) {
+  /**
+   * What of a pull could be read, when only part of it could: the header, and every bucket whose
+   * parts are all there, a bucket missing one left out. Enough to ask whether any of it is this
+   * vault's, which is what tells this vault torn from another vault's push cut short (§6.3); never
+   * enough to open as a vault. `null` where there is nothing of the sort to read.
+   */
+  readonly readable: EncryptedVault | null;
+
+  constructor(
+    message: string,
+    options: ErrorOptions & {
+      readonly fingerprint?: string;
+      readonly readable?: EncryptedVault;
+    } = {},
+  ) {
     super(message, options);
     this.fingerprint = options.fingerprint ?? null;
+    this.readable = options.readable ?? null;
   }
 }
 

@@ -109,20 +109,23 @@ export class ChromeSyncProvider implements SyncProvider {
     const stored = await area().get(wanted);
 
     const buckets = new Map<number, Bytes>();
+    let missing: string | null = null;
     for (const meta of header.buckets) {
       if (meta.parts === 0) continue;
-      let joined = '';
-      for (let part = 0; part < meta.parts; part++) {
-        const chunk = stored[partKey(meta.i, part)];
-        if (typeof chunk !== 'string') {
-          // A part the header promises and the area does not have is a torn push, or a device that
-          // ran out of quota half way. Either way these are not a vault, and pretending otherwise
-          // would decrypt a bucket short of its items and then push the result back as the truth.
-          throw new CorruptRemote(`Remote vault is missing part ${part} of bucket ${meta.i}.`);
-        }
-        joined += chunk;
+      const joined = joinParts(meta, stored);
+      if (joined === null) {
+        missing ??= `Remote vault is missing a part of bucket ${String(meta.i)}.`;
+        continue;
       }
       buckets.set(meta.i, decodePart(joined, meta.i));
+    }
+    if (missing !== null) {
+      // A part the header promises and the area does not have is a torn push, or a device that ran
+      // out of quota half way. Either way these are not a vault, and pretending otherwise would
+      // decrypt a bucket short of its items and then push the result back as the truth. What is
+      // whole goes with the refusal: it says whose push this is — this vault's, or another vault's
+      // cut short after it shrank a bucket — which nothing else here can (§6.3).
+      throw new CorruptRemote(missing, { readable: { header, buckets } });
     }
     return { header, buckets };
   }
@@ -392,12 +395,8 @@ async function holds(
   stored: Record<string, unknown>,
   verify: BucketCheck,
 ): Promise<boolean> {
-  let joined = '';
-  for (let part = 0; part < meta.parts; part++) {
-    const chunk = stored[partKey(meta.i, part)];
-    if (typeof chunk !== 'string') return false;
-    joined += chunk;
-  }
+  const joined = joinParts(meta, stored);
+  if (joined === null) return false;
   let sealed: Bytes;
   try {
     sealed = fromBase64Url(joined);
@@ -405,6 +404,17 @@ async function holds(
     return false;
   }
   return await verify(meta.i, sealed, meta.tag);
+}
+
+/** A bucket's parts as one string, or `null` when the area does not have one the header lists. */
+function joinParts(meta: VaultHeader['buckets'][number], stored: Record<string, unknown>): string | null {
+  let joined = '';
+  for (let part = 0; part < meta.parts; part++) {
+    const chunk = stored[partKey(meta.i, part)];
+    if (typeof chunk !== 'string') return null;
+    joined += chunk;
+  }
+  return joined;
 }
 
 function unfinishedBucket(index: number): RemoteUnfinished {

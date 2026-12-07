@@ -717,6 +717,13 @@ async function reconcile(
     pulled = await provider.pullLight();
   } catch (error) {
     if (!(error instanceof CorruptRemote)) throw error;
+    // What of it could be read is asked the question below asks of a whole pull. Another vault's
+    // push cut short after it shrank a bucket leaves a pull like this too, and sent straight to the
+    // wait it was this vault's unfinished push: the mismatch answers went, and a day later the copy
+    // was offered for replacing under a sentence about an upload of this vault.
+    if (error.readable !== null && !(await repo.recognises(error.readable))) {
+      throw new VaultMismatch('The synced vault was written by a different vault.', { cause: error });
+    }
     return await unfinished(repo, provider, providerId, pending, seen, error);
   }
   if (pulled === null) {

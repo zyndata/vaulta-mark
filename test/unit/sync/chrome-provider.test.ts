@@ -569,6 +569,26 @@ describe('when things are wrong', () => {
     await expect(provider().pullLight()).rejects.toBeInstanceOf(CorruptRemote);
   });
 
+  /*
+   * What is whole goes with the refusal: the header and every bucket whose parts are all there,
+   * which is what the engine asks whether this is this vault, torn, or another vault's push cut
+   * short (§6.3). A bucket missing a part is left out, never handed over short of its bytes.
+   */
+  it('hands over what of a torn push is whole, and nothing that is not', async () => {
+    const pushed = vault(new Map([[0, bytes(21_000)], [2, bytes(300, 7)]]));
+    await provider().pushLight(pushed, null);
+    await mock.storage.sync.remove(partKey(0, 2));
+    const error = await provider().pullLight().then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    expect(error).toBeInstanceOf(CorruptRemote);
+    const readable = (error as CorruptRemote).readable;
+    expect(readable?.header).toEqual(pushed.header);
+    expect([...(readable?.buckets.keys() ?? [])]).toEqual([2]);
+    expect(readable?.buckets.get(2)).toEqual(bytes(300, 7));
+  });
+
   it('reports a part that is not base64url', async () => {
     await provider().pushLight(vault(new Map([[0, bytes(400)]])), null);
     await mock.storage.sync.set({ [partKey(0, 0)]: 'not base64url!!' });

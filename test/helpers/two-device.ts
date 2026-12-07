@@ -1303,6 +1303,43 @@ describe('a push another computer has not finished (§6.3)', () => {
     useDevice(bob);
     expect((await readSettings()).providerId).toBe(from);
   }, 60_000);
+
+  /*
+   * The same copy, another vault's: what of it can be read is nothing of this vault's, and a move
+   * into the backend says so as the engine does — a different vault, with the answers to one, of
+   * which taking the area is the one that clears it. Said to be this vault's unfinished push, it
+   * offered nothing to do but wait for a computer this vault does not have.
+   */
+  it.runIf(chosen.midway !== undefined)(
+    'is another vault to a move into that backend when nothing that can be read of it is this vault’s',
+    async () => {
+      await add(alice, 'a', 'Alpha');
+      await settle([alice, bob]);
+      await tornByAnotherVault();
+      useDevice(bob);
+      await writeSettings({ ...(await readSettings()), providerId: 'drive' });
+      resetSync();
+      const torn = backend.remoteFingerprint();
+      const deps = {
+        repository: () => Promise.resolve(bob.repo),
+        provider: () => backend.provider(),
+        now: () => clock.now(),
+      };
+
+      expect(await migrateProvider('chrome', deps)).toEqual({
+        ok: false,
+        providerId: 'drive',
+        reason: 'mismatch',
+      });
+      expect(backend.remoteFingerprint()).toBe(torn);
+
+      expect((await migrateProvider('chrome', { ...deps, replaceExisting: true })).ok).toBe(true);
+      expect(backend.remoteFingerprint()).not.toBe(torn);
+      expect((await sync(alice)).error).toBeNull();
+      expect(titles(alice)).toEqual({ a: 'Alpha' });
+    },
+    60_000,
+  );
 });
 
 /* ---------------------------------------------------------------- a torn remote with no record */
@@ -1712,6 +1749,44 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
   }, 60_000);
 
   /*
+   * Another vault's push, cut short after it shrank a bucket: the header lists a part the area no
+   * longer has, and the pull cannot be read whole. What can be read — the header, every bucket whose
+   * parts are all there, the empty ones' tags — holds nothing of this vault's, so it is another
+   * vault, as it was a moment before. Waited on as this vault's unfinished push instead, it was
+   * offered a day later for replacing under a sentence about an upload of this vault, and the press
+   * deleted the other vault's only synced copy while its computer still held the record to finish
+   * it. A Drive file that does not decode has nothing to read it by (§6.3).
+   */
+  it.runIf(chosen.midway !== undefined)(
+    'is not waited on, or offered, when nothing that can be read of it is this vault’s',
+    async () => {
+      await add(alice, 'a', 'Alpha');
+      await settle([alice, bob]);
+      const carol = await tornByAnotherVault(async () => {
+        expect((await sync(bob)).error).toBe('VAULT_MISMATCH');
+      });
+      const torn = backend.remoteFingerprint();
+
+      expect((await sync(bob)).error).toBe('VAULT_MISMATCH');
+      clock.advance(DAY);
+      const later = await sync(bob);
+      expect(later.error).toBe('VAULT_MISMATCH');
+      expect(later.waitedOut).toBe(false);
+      expect((await replace(bob)).error).toBe('VAULT_MISMATCH');
+      expect(backend.remoteFingerprint()).toBe(torn);
+      useDevice(bob);
+      expect(await readWaitingOn()).toBeNull();
+
+      // Carol, whose push it is, finishes it; to Bob it is the other vault it always was.
+      expect((await sync(carol)).error).toBeNull();
+      expect(notes(carol)).toEqual({ a: '', x13: '', x20: '' });
+      expect((await sync(bob)).error).toBe('VAULT_MISMATCH');
+      expect(titles(bob)).toEqual({ a: 'Alpha' });
+    },
+    60_000,
+  );
+
+  /*
    * The page drew the day's offer over this vault's copy, and by the second press another vault is
    * in the area — Alice destroyed hers, made a new one and synced it. The confirmation said an
    * unfinished upload would be lost, not another vault's only synced copy (on Drive, its folder),
@@ -1766,6 +1841,30 @@ async function anotherVault(name: string): Promise<Device> {
   await writeHeader({ ...template, deviceId: name });
   await device.repo.unlockWithDek(crypto.getRandomValues(new Uint8Array(32)));
   return device;
+}
+
+/**
+ * Another vault takes the area, and its next push is cut short after it shrank a bucket — on Chrome
+ * sync a header listing a part the area no longer has, on Drive a file cut short in upload. Its
+ * computer keeps the record to finish it. `before` runs while its copy is still whole.
+ */
+async function tornByAnotherVault(before?: () => Promise<void>): Promise<Device> {
+  const carol = await anotherVault('carol');
+  for (const [id, seed] of [['a', 1], ['x13', 2], ['x20', 3]] as const) {
+    await add(carol, id, `Carol ${id}`);
+    await edit(carol, id, { note: noise(seed, 4_096) });
+  }
+  useDevice(carol);
+  const area = backend.provider();
+  if (area.deleteRemote === undefined) await area.disconnect();
+  else await area.deleteRemote();
+  expect((await sync(carol)).error).toBeNull();
+  await before?.();
+  for (const id of ['a', 'x13', 'x20']) await edit(carol, id, { note: '' });
+  await backend.tear(async () => {
+    await sync(carol);
+  });
+  return carol;
 }
 
 /**
