@@ -30,6 +30,7 @@ import {
   InvalidMutationError,
   ItemNotFoundError,
   UnsupportedUrlError,
+  VaultDamagedError,
   VaultLockedError,
   VaultStateError,
   WeakPasswordError,
@@ -72,6 +73,10 @@ export function toErrorCode(error: unknown): ErrorCode {
   if (error instanceof WrongPasswordError) return 'WRONG_PASSWORD';
   if (error instanceof WeakPasswordError) return 'PASSWORD_TOO_SHORT';
   if (error instanceof UnsupportedSchemaError) return 'UNSUPPORTED_SCHEMA';
+  // Before its parent class: the unlock form says which of the two it is (§5.4.2).
+  if (error instanceof VaultDamagedError) {
+    return error.repairable ? 'VAULT_REPAIR_FAILED' : 'VAULT_DAMAGED';
+  }
   if (error instanceof CorruptVaultError) return 'CORRUPT_VAULT';
   if (error instanceof VaultLockedError) return 'VAULT_LOCKED';
   if (error instanceof VaultStateError) return 'VAULT_STATE';
@@ -134,9 +139,10 @@ export async function handleRequest(request: Request): Promise<Response> {
       case 'CREATE_VAULT':
         await session.createVault(request.password);
         return { type: 'OK' };
-      case 'UNLOCK':
-        await session.unlock(request.password);
-        return { type: 'OK' };
+      case 'UNLOCK': {
+        const { repaired } = await session.unlock(request.password);
+        return repaired === null ? { type: 'OK' } : { type: 'REPAIRED', missing: repaired.missing };
+      }
       case 'LOCK':
         await session.lock(
           request.panic === true ? { reason: 'panic', flush: false } : { reason: 'manual' },

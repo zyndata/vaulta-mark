@@ -24,6 +24,7 @@ import {
   type ChromeMock,
   type StorageSnapshot,
 } from '../../mocks/chrome.js';
+import { withOldFlush } from '../../helpers/old-flush.js';
 
 const PASSWORD = 'correct horse battery staple';
 const TITLE = 'A vaulted bookmark';
@@ -96,7 +97,7 @@ function everythingStored(): string {
 
 describe('unlock', () => {
   it('puts the DEK in storage.session with a deadline and arms the alarm', async () => {
-    const unlockedUntil = await session.unlock(PASSWORD);
+    const { unlockedUntil } = await session.unlock(PASSWORD);
 
     expect(storedDek()).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(unlockedUntil).toBeGreaterThan(Date.now());
@@ -117,9 +118,50 @@ describe('unlock', () => {
 
   it('broadcasts SESSION_UNLOCKED', async () => {
     const seen = mock.observeMessages();
-    const unlockedUntil = await session.unlock(PASSWORD);
+    const { unlockedUntil } = await session.unlock(PASSWORD);
     expect(seen).toContainEqual({ type: 'SESSION_UNLOCKED', unlockedUntil });
   }, 30_000);
+});
+
+describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () => {
+  /** Rename the one bookmark, and stop the 1.2.3 flush after its bucket and before its header. */
+  async function tearSeed(): Promise<void> {
+    const repo = new VaultRepository({ coalesceMs: 60_000 });
+    await repo.unlock(PASSWORD);
+    const [item] = repo.getAll();
+    await withOldFlush(mock.storage.local, 1, async () => {
+      await repo.apply([{ kind: 'update', id: item!.id, patch: { title: 'Renamed' } }]);
+      await repo.flush();
+    });
+    await repo.lock({ flush: false });
+  }
+
+  it('repairs it, says so, and opens a session on what it repaired', async () => {
+    await tearSeed();
+    const { unlockedUntil, repaired } = await session.unlock(PASSWORD);
+    expect(repaired).toEqual({ missing: false });
+    expect(unlockedUntil).toBeGreaterThan(Date.now());
+    expect(storedDek()).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const repo = await session.currentRepository();
+    expect(repo?.getAll().map((item) => item.title)).toEqual(['Renamed']);
+  }, 60_000);
+
+  it('says nothing was repaired on an ordinary unlock', async () => {
+    await expect(session.unlock(PASSWORD)).resolves.toMatchObject({ repaired: null });
+  }, 30_000);
+
+  it('opens no session when the vault cannot be repaired', async () => {
+    await tearSeed();
+    const header = mock.storage.local.snapshot()[LOCAL_KEYS.meta] as VaultHeader;
+    const torn = header.buckets.find((meta) => meta.parts > 0)!;
+    const key = `${LOCAL_KEYS.bucketPrefix}${String(torn.i)}`;
+    const value = mock.storage.local.snapshot()[key] as string;
+    await mock.storage.local.set({ [key]: value.slice(0, -8) });
+
+    await expect(session.unlock(PASSWORD)).rejects.toThrow(vaultErrors.VaultDamagedError);
+    expect(mock.storage.session.snapshot()).toEqual({});
+    await expect(session.currentRepository()).resolves.toBeNull();
+  }, 60_000);
 });
 
 describe('createVault', () => {
@@ -394,7 +436,7 @@ describe('surviving a service-worker restart', () => {
   });
 
   it('locks instead of rehydrating once the deadline has passed', async () => {
-    const unlockedUntil = await session.unlock(PASSWORD);
+    const { unlockedUntil } = await session.unlock(PASSWORD);
     await restartWorker();
 
     vi.spyOn(Date, 'now').mockReturnValue(unlockedUntil + 1);
@@ -436,7 +478,7 @@ describe('surviving a service-worker restart', () => {
 
 describe('touch', () => {
   it('pushes the deadline out and re-arms the alarm', async () => {
-    const first = await session.unlock(PASSWORD);
+    const { unlockedUntil: first } = await session.unlock(PASSWORD);
     const firstAlarm = mock.alarms.get(AUTOLOCK_ALARM)?.scheduledTime;
 
     vi.spyOn(Date, 'now').mockReturnValue(first - 60_000);
@@ -462,7 +504,7 @@ describe('touch', () => {
   });
 
   it('locks a session that expired between actions', async () => {
-    const unlockedUntil = await session.unlock(PASSWORD);
+    const { unlockedUntil } = await session.unlock(PASSWORD);
     vi.spyOn(Date, 'now').mockReturnValue(unlockedUntil + 1);
     await expect(session.touch()).resolves.toBeNull();
     expect(mock.storage.session.snapshot()).toEqual({});
@@ -481,7 +523,7 @@ describe('touch', () => {
 
 describe('enforceDeadline', () => {
   it('re-arms rather than locking when the alarm fired early', async () => {
-    const unlockedUntil = await session.unlock(PASSWORD);
+    const { unlockedUntil } = await session.unlock(PASSWORD);
     await chrome.alarms.clearAll();
 
     await session.enforceDeadline();
@@ -491,7 +533,7 @@ describe('enforceDeadline', () => {
   }, 30_000);
 
   it('locks once the deadline really has passed', async () => {
-    const unlockedUntil = await session.unlock(PASSWORD);
+    const { unlockedUntil } = await session.unlock(PASSWORD);
     vi.spyOn(Date, 'now').mockReturnValue(unlockedUntil + 1);
 
     await session.enforceDeadline();
@@ -542,7 +584,7 @@ describe('state', () => {
   });
 
   it('reports an open vault', async () => {
-    const unlockedUntil = await session.unlock(PASSWORD);
+    const { unlockedUntil } = await session.unlock(PASSWORD);
     await expect(session.state()).resolves.toEqual({
       exists: true,
       adoptable: false,
@@ -568,7 +610,7 @@ describe('settings', () => {
   });
 
   it('shortens a live idle window immediately, not at the next user action', async () => {
-    const before = await session.unlock(PASSWORD);
+    const { unlockedUntil: before } = await session.unlock(PASSWORD);
     await session.updateSettings({ idleTimeoutMinutes: 1 });
     const after = mock.storage.session.snapshot()['vm.session'] as { unlockedUntil: number };
     expect(after.unlockedUntil).toBeLessThan(before);

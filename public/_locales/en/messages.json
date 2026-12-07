@@ -197,6 +197,14 @@
     "message": "Unlock",
     "description": "Submit button on the unlock form."
   },
+  "unlockRepaired": {
+    "message": "The vault on this computer was damaged by a save that was interrupted, and it has been repaired.",
+    "description": "Shown in the toolbar menu after an unlock repaired a vault that an interrupted save of an older version had left impossible to open."
+  },
+  "unlockRepairedMissing": {
+    "message": "The vault on this computer was damaged by a save that was interrupted, and it has been repaired — but part of it could not be recovered, so some bookmarks or folders may be missing.",
+    "description": "Shown instead of unlockRepaired when a part of the vault was not there to repair and was rebuilt as empty."
+  },
   "lockedManual": {
     "message": "The vault was locked.",
     "description": "Shown on the unlock screen after the user locked the vault."
@@ -646,6 +654,14 @@
   "errorCorruptVault": {
     "message": "The vault data on this device is damaged. Restore a backup to recover it.",
     "description": "Error shown when authenticated decryption fails."
+  },
+  "errorVaultDamaged": {
+    "message": "The vault on this computer is damaged in a way VaultaMark cannot repair, so it cannot be opened. It has been left as it was. A synced copy and backup files are not affected: to use them, remove VaultaMark from Chrome and add it again, then use the synced copy or import a backup.",
+    "description": "Unlock error: the password was right, and the vault on this computer cannot be repaired. Says what still works."
+  },
+  "errorVaultRepairFailed": {
+    "message": "The vault on this computer was damaged by a save that was interrupted. It can be repaired, but VaultaMark first keeps a copy of the damaged parts, and that copy could not be saved — Chrome’s storage for VaultaMark may be full. Nothing was changed, and you can try unlocking again. A synced copy and backup files are not affected.",
+    "description": "Unlock error: the password was right and the vault can be repaired, but the copy of the damaged data kept before a repair could not be written."
   },
   "errorUnsupportedSchema": {
     "message": "This vault was made by a newer version of VaultaMark. Update the extension to open it.",

@@ -44,6 +44,15 @@ startFocusBeacon();
 let lastLockReason: LockReason | null = null;
 
 /**
+ * What the unlock from this popup repaired (§5.4.2), or `null`.
+ *
+ * Kept here rather than drawn once, because the `SESSION_UNLOCKED` that follows every unlock
+ * repaints the whole shell and a sentence drawn by the screen before it would go with it. It stays
+ * until the popup closes or the vault locks: it is about this unlock, not the next.
+ */
+let lastRepair: { readonly missing: boolean } | null = null;
+
+/**
  * Which of the two unlocked screens is up.
  *
  * Held here rather than inside the vault screen because a broadcast re-renders the whole shell, and
@@ -214,6 +223,7 @@ function unlockScreen(): HTMLElement {
       return;
     }
     password.value = '';
+    lastRepair = response.type === 'REPAIRED' ? { missing: response.missing } : null;
     await refresh();
   }
 
@@ -305,6 +315,7 @@ async function refresh(): Promise<void> {
         refresh,
         errorText,
         patchSettings,
+        repaired: lastRepair,
         headerSlot: headerAction,
         openSettings: () => {
           unlockedScreen = 'settings';
@@ -353,6 +364,7 @@ onBroadcast((message) => {
         return;
       }
       lastLockReason = message.reason;
+      lastRepair = null;
       break;
     case 'SETTINGS_CHANGED':
       if (onlyTabChanged(drawnSettings, message.settings)) {

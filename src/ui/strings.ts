@@ -18,6 +18,8 @@ export const ERROR_KEYS: Record<ErrorCode, string> = {
   WRONG_PASSWORD: 'errorWrongPassword',
   PASSWORD_TOO_SHORT: 'errorPasswordTooShort',
   CORRUPT_VAULT: 'errorCorruptVault',
+  VAULT_DAMAGED: 'errorVaultDamaged',
+  VAULT_REPAIR_FAILED: 'errorVaultRepairFailed',
   UNSUPPORTED_SCHEMA: 'errorUnsupportedSchema',
   VAULT_LOCKED: 'errorVaultLocked',
   VAULT_STATE: 'errorVaultState',

@@ -738,6 +738,16 @@ export interface OkResponse {
 }
 
 /**
+ * The vault opened, after it was repaired: an interrupted save of 1.2.3 or earlier had left it
+ * impossible to open (ARCHITECTURE §5.4.2). The unlock form's one sentence about it.
+ */
+export interface RepairedResponse {
+  readonly type: 'REPAIRED';
+  /** A part of the vault was not there to repair, and was rebuilt as empty: items may be missing. */
+  readonly missing: boolean;
+}
+
+/**
  * The vault is gone from this profile. `remoteRemoved` says what happened to the synced copy.
  *
  * Three states, and the screen says a different sentence for each: `true` (it was removed), `false`
@@ -1368,6 +1378,10 @@ export type ErrorCode =
   | 'PASSWORD_TOO_SHORT'
   /** Authenticated data did not authenticate. A restore-from-backup situation. */
   | 'CORRUPT_VAULT'
+  /** The right password, and a vault on this computer that cannot be repaired (§5.4.2). */
+  | 'VAULT_DAMAGED'
+  /** The right password, and a repair that could be made and could not be written (§5.4.2). */
+  | 'VAULT_REPAIR_FAILED'
   /** The vault was written by a newer VaultaMark. Update, do not downgrade. */
   | 'UNSUPPORTED_SCHEMA'
   /** The operation needs an unlocked vault and the vault is locked. */
@@ -1401,7 +1415,7 @@ export interface ResponseMap {
   readonly PING: PongResponse;
   readonly GET_STATE: StateResponse;
   readonly CREATE_VAULT: OkResponse;
-  readonly UNLOCK: OkResponse;
+  readonly UNLOCK: OkResponse | RepairedResponse;
   readonly LOCK: OkResponse;
   readonly TOUCH: TouchedResponse;
   readonly GET_SETTINGS: SettingsResponse;
@@ -2045,6 +2059,7 @@ const RESPONSE_TYPES = namesOf<Response['type']>({
   PONG: true,
   STATE: true,
   OK: true,
+  REPAIRED: true,
   SETTINGS: true,
   TOUCHED: true,
   ADDED: true,

@@ -10,9 +10,11 @@ import {
   BLUR_SETTLE_MS,
   HOUSEKEEPING_ALARM,
 } from '../../../src/background/autolock.js';
+import { parseResponse } from '../../../src/shared/messages.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
-import { DEFAULT_SETTINGS, ROOT_ID } from '../../../src/vault/types.js';
+import { DEFAULT_SETTINGS, ROOT_ID, type VaultHeader } from '../../../src/vault/types.js';
 import { budgetMs } from '../../helpers/budget.js';
+import { withOldFlush } from '../../helpers/old-flush.js';
 import {
   installChromeMock,
   uninstallChromeMock,
@@ -180,6 +182,8 @@ describe('errors on the wire', () => {
     expect(worker.toErrorCode(new crypto.WrongPasswordError())).toBe('WRONG_PASSWORD');
     expect(worker.toErrorCode(new crypto.CorruptVaultError())).toBe('CORRUPT_VAULT');
     expect(worker.toErrorCode(new crypto.UnsupportedSchemaError(3, 2))).toBe('UNSUPPORTED_SCHEMA');
+    expect(worker.toErrorCode(new vault.VaultDamagedError(false))).toBe('VAULT_DAMAGED');
+    expect(worker.toErrorCode(new vault.VaultDamagedError(true))).toBe('VAULT_REPAIR_FAILED');
     expect(worker.toErrorCode(new vault.WeakPasswordError(10))).toBe('PASSWORD_TOO_SHORT');
     expect(worker.toErrorCode(new vault.VaultLockedError('reading'))).toBe('VAULT_LOCKED');
     expect(worker.toErrorCode(new vault.VaultStateError('nope'))).toBe('VAULT_STATE');
@@ -203,6 +207,64 @@ describe('errors on the wire', () => {
     const response = await mock.sendMessage({ type: 'UNLOCK', password: 'wrong' });
     expect(Object.keys(response as object).sort()).toEqual(['code', 'type']);
   }, 30_000);
+});
+
+describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () => {
+  /** Rename the seed, and stop the 1.2.3 flush after its bucket and before its header. */
+  async function tearSeed(): Promise<string> {
+    const repo = new VaultRepository({ coalesceMs: 60_000 });
+    await repo.unlock(PASSWORD);
+    const [item] = repo.getAll();
+    await withOldFlush(mock.storage.local, 1, async () => {
+      await repo.apply([{ kind: 'update', id: item!.id, patch: { title: 'Renamed' } }]);
+      await repo.flush();
+    });
+    await repo.lock({ flush: false });
+    const header = mock.storage.local.snapshot()['vm.meta'] as VaultHeader;
+    return `vm.buckets.${String(header.buckets.find((meta) => meta.parts > 0)!.i)}`;
+  }
+
+  it('answers REPAIRED, which a page reads as an answer and not as a failure', async () => {
+    await tearSeed();
+    const response = await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+    expect(response).toEqual({ type: 'REPAIRED', missing: false });
+    expect(parseResponse(response)).toEqual(response);
+    const state = (await mock.sendMessage({ type: 'GET_STATE' })) as { locked: boolean };
+    expect(state.locked).toBe(false);
+  }, 60_000);
+
+  it('says items may be missing when a listed bucket was not there to repair', async () => {
+    const key = await tearSeed();
+    await mock.storage.local.remove(key);
+    await expect(mock.sendMessage({ type: 'UNLOCK', password: PASSWORD })).resolves.toEqual({
+      type: 'REPAIRED',
+      missing: true,
+    });
+  }, 60_000);
+
+  it('answers VAULT_DAMAGED when a bucket does not open, and stays locked', async () => {
+    const key = await tearSeed();
+    const value = mock.storage.local.snapshot()[key] as string;
+    await mock.storage.local.set({ [key]: value.slice(0, -8) });
+    await expect(mock.sendMessage({ type: 'UNLOCK', password: PASSWORD })).resolves.toEqual({
+      type: 'ERROR',
+      code: 'VAULT_DAMAGED',
+    });
+    expect(mock.storage.session.snapshot()).toEqual({});
+  }, 60_000);
+
+  it('answers VAULT_REPAIR_FAILED when the damaged records cannot be set aside first', async () => {
+    await tearSeed();
+    const used = await mock.storage.local.getBytesInUse(null);
+    const filler = 'other.filler';
+    const room = mock.storage.local.QUOTA_BYTES - used - filler.length - 2 - 100;
+    await mock.storage.local.set({ [filler]: 'x'.repeat(room) });
+    await expect(mock.sendMessage({ type: 'UNLOCK', password: PASSWORD })).resolves.toEqual({
+      type: 'ERROR',
+      code: 'VAULT_REPAIR_FAILED',
+    });
+    expect(mock.storage.session.snapshot()).toEqual({});
+  }, 60_000);
 });
 
 describe('listeners registered during initial evaluation', () => {

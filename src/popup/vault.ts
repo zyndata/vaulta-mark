@@ -99,6 +99,8 @@ export interface VaultScreenDeps {
   readonly headerSlot: HTMLElement;
   /** Swap the popup over to the settings screen. */
   readonly openSettings: () => void;
+  /** What the unlock repaired (§5.4.2), said above everything else until the shell drops it. */
+  readonly repaired?: { readonly missing: boolean } | null;
 }
 
 export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
@@ -973,6 +975,14 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
      * `hidden`, because `hidden` takes it out of the accessibility tree along with the pixels.
      */
     h('h2', { class: 'vm-visually-hidden' }, msg('unlockedHeading')),
+    // Its own line rather than `notice`, which the add button and the "already saved" lookup write
+    // into: this one is about the unlock, and stays for as long as the shell keeps passing it.
+    deps.repaired != null &&
+      h(
+        'p',
+        { class: `vm-notice${deps.repaired.missing ? ' vm-notice--danger' : ''}`, role: 'status' },
+        msg(deps.repaired.missing ? 'unlockRepairedMissing' : 'unlockRepaired'),
+      ),
     notice,
     h('div', { class: 'vm-field vm-field--filter' }, filter),
     tabList,

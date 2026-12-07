@@ -533,6 +533,7 @@ describe('parseResponse / parseBroadcast', () => {
       PONG: true,
       STATE: true,
       OK: true,
+      REPAIRED: true,
       DESTROYED: true,
       SETTINGS: true,
       TOUCHED: true,

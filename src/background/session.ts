@@ -29,6 +29,7 @@ import {
   writeOnboarding,
   writeSettings,
 } from '../storage/local.js';
+import type { Repaired } from '../storage/repair.js';
 import { VaultRepository } from '../storage/repo.js';
 import {
   fetchRemote,
@@ -230,15 +231,21 @@ export async function createVault(password: string): Promise<number> {
  * nothing, so this is the first moment what changed elsewhere can be taken in. Forced past the
  * probe interval for that reason, and deferred rather than awaited so the unlock's answer does not
  * wait on Drive's round trip.
+ *
+ * `repaired` says whether the vault here was one the old flush left torn, repaired on the way in
+ * (§5.4.2) — always before the session, and so before anything could sync it.
  */
-export async function unlock(password: string): Promise<number> {
+export async function unlock(
+  password: string,
+): Promise<{ readonly unlockedUntil: number; readonly repaired: Repaired | null }> {
   const next = new VaultRepository();
-  if (await next.exists()) await next.unlock(password);
+  let repaired: Repaired | null = null;
+  if (await next.exists()) repaired = await next.unlock(password);
   else await adoptSyncedVault(next, password);
   repository = next;
   const unlockedUntil = await startSession(next);
   scheduleProbe(0, true);
-  return unlockedUntil;
+  return { unlockedUntil, repaired };
 }
 
 /**
