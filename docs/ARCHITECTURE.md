@@ -1163,8 +1163,9 @@ upload in progress to be caught in, so one it cannot read is damaged, whether by
 or by a tool. Saying another computer had not finished sent someone to wait for a computer that may
 never have existed. The computer whose upload it was, when there is one, knows it from its own record
 (below) and finishes it — and it is the only one that can say "mine", so nothing else says "theirs".
-Both verdicts cover what the pull cannot read at all and what it reads with a bucket that does not
-open, as long as something else in it does; nothing in a remote opening is `VaultMismatch` (below).
+Both verdicts cover what the pull cannot read whole and what it reads with a bucket that does not
+open, as long as something in it is this vault's; nothing in a remote being so is `VaultMismatch`
+(below).
 
 This section used to repair a torn remote by pushing the puller's own copy over it, and said that
 lost nothing, because "a torn remote is by definition a *partial* copy of some device's local state".
@@ -1271,6 +1272,18 @@ remote in which anything does is this vault, torn — including one where a buck
 at all, which is what a push that changed a bucket's part count leaves when it stops half way: the
 header lists one part, the area holds the first of two new ones, and truncated ciphertext opens under
 nothing.
+
+A pull that cannot be read whole is judged the same way, on what of it can be: on Chrome sync a
+header listing a part the area does not have still leaves the header, every bucket whose parts are
+all there, and the empty buckets' tags, and a remote in which none of those is this vault's is
+another vault's — caught half way through a push of its own, which is what one cut short after it
+shrank a bucket leaves. That pull used to go to the wait without being asked. The computer that had
+reported the other vault a moment before then said another computer had not finished sending, the
+answers to a mismatch went from Settings, and a day later the copy was offered for replacing under a
+sentence about an unfinished upload of this vault — another vault's only synced copy, whose own
+computer still held the record to finish it. A Drive file that does not decode has nothing in it to
+judge by, and is unreadable (above) whoever's it is; the confirmation of the day's offer over one
+names what goes in terms that hold either way — anything that is only in that copy.
 
 What this cannot close is the race a missing compare-and-swap leaves open (§6.1). Two computers
 pushing within the seconds Chrome takes to replicate can interleave so that the header one of them
@@ -1616,10 +1629,13 @@ Neither is ever something the engine decides on its own, at any confidence.
    `VaultMismatch` and nothing is touched — unless something in it does open under this key, which
    makes it this vault torn, the judgement the engine makes (§6.3), made here in the engine's terms.
    On Chrome sync the move then fails as `unfinished`, and so it does when the pull cannot be read
-   at all because a part the header lists is missing from the area — a push still arriving, or one
+   whole because a part the header lists is missing from the area — a push still arriving, or one
    cut short after it shrank a bucket: nothing is merged, nothing is written, the two answers to a
    mismatch are not offered — the first would delete a copy holding that push — and asking again
-   once it is complete is the way on. On Drive, where an upload has no middle, a file that does not
+   once it is complete is the way on. That pull is judged as the engine judges it, on what of it can
+   be read (§6.3), and when none of that is this vault's it is another vault's push, reported as
+   `VaultMismatch` like any other vault — it used to be `unfinished` too, a wait for a computer this
+   vault does not have. On Drive, where an upload has no middle, a file that does not
    decode or does not open is `unreadable`, worded as `CORRUPT_REMOTE` is: the copy there cannot be
    read, so nothing was written to it, and the vault has not moved. So is a target whose header
    cannot be read at all, on either backend. A move used to report both as `unknown`, "that did not
