@@ -677,7 +677,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
-| `vm.thumbsOnDrive` | `{ itemId: digest }`: for each picture, base64url of the SHA-256 of the sealed bytes Drive last answered for it — an upload Drive accepted, or a download Drive served. Written by the Drive provider and by nothing else, and only for a request made on the Drive connection still on record (`vm.drive`, §13.3); an item's entry goes before its Drive file is deleted, and the whole record when the Drive copy is deleted or the connection forgotten. Read by one thing: a repair at unlock short of room, which takes the cached pictures it proves Drive holds before any other (§5.4.2). Local only, never synced | no (the ids `vm.thumbsLru` already holds; a digest of ciphertext) |
+| `vm.thumbsOnDrive` | `{ itemId: digest }`: for each picture, base64url of the SHA-256 of the sealed bytes Drive last answered for it — an upload Drive accepted, or a download Drive served. Written by the Drive provider and by nothing else, and only for a request made on the Drive connection still on record (`vm.drive`, §13.3); an item's entry goes before its Drive file is deleted, or at the housekeeping sweep once the item has left the vault, whether this computer still holds the picture or not (§14.6), and the whole record when the Drive copy is deleted or the connection forgotten. Read by one thing: a repair at unlock short of room, which takes the cached pictures it proves Drive holds before any other (§5.4.2). Local only, never synced | no (the ids `vm.thumbsLru` already holds; a digest of ciphertext) |
 | `vm.icons.<name>` | sealed favicon bytes, one per host; `name` is keyed (§10.1) | yes (`k_thumbs`) |
 | `vm.iconsLru` | `{ name: lastShownMs }` | no (the names are HMACs) |
 | `vm.iconsOnDrive` | `{ name: digest }`: the same as `vm.thumbsOnDrive`, for the stored favicons (§10.1) | no (the names are HMACs; a digest of ciphertext) |
@@ -2851,7 +2851,10 @@ thumbnail cache and a much smaller number, because an icon is 1–3 KB where a p
 orphaned thumbnails (§14.6): the live hosts are keyed and compared against the stored names, and the
 difference goes. Sweeping by comparison rather than by list is also what catches the orphans a merge,
 an import or a rollback leaves behind — and a bookmark's *host* can stop being in the vault without
-any delete running at all, which is not true of an item id.
+any delete running at all, which is not true of an item id. The keyed live hosts are compared
+against the names in `vm.iconsOnDrive` (§5.1) as well, and the entries of hosts that have left go
+with them — those of icons the 1 MB cap evicted first included, which have no bytes here for the
+sweep to find, as for the thumbnails (§14.6).
 
 **A third way out, and the rarest: a repair with no room** (§5.4.2). A repair at unlock that Chrome
 refuses for room, with Drive the provider, takes once as much of the two caches as it needs, and
@@ -3361,8 +3364,9 @@ The folder and files are ordinary, user-visible Drive objects. Their *contents* 
 What Drive holds under `thumbs/` and `icons/` is noted locally by the provider as it learns it, and
 by nothing else: when Drive accepts an upload or serves a download, the SHA-256 of those exact bytes
 goes into `vm.thumbsOnDrive` or `vm.iconsOnDrive` under the item id or keyed name (§5.1); before a
-file is deleted its entry goes; and both records go when the Drive copy is deleted or the connection
-is forgotten.
+file is deleted its entry goes; an entry whose item, or host, has left the vault goes at the
+housekeeping sweep that finds it gone, whether or not its file is deleted then (§14.6); and both
+records go when the Drive copy is deleted or the connection is forgotten.
 
 **A note is written only on the connection its request was made on.** Each heavy-tier request takes
 a counter as it sets out, and every removal of the records or of `vm.drive` — a disconnect, deleting
@@ -3742,6 +3746,14 @@ merge, an import or a rollback leaves behind — none of which passes through th
 A remote deletion that fails is swallowed: the alternative is refusing to delete a bookmark because
 Drive is unreachable.
 
+The same sweep forgets what `vm.thumbsOnDrive` (§5.1) says Drive holds for every item that has left
+the vault — compared against the live item set too, not against the stored ids. A picture the cap
+evicted before its item was purged has no bytes here for the sweep to find, and one whose item went
+while Drive was out of reach has had its bytes here removed already; nothing else would ever come
+back for their entries, and the record, read and written whole at every note, would keep one for
+each until Drive was disconnected. Their files on Drive are left as they always were: the sweep
+deletes on Drive only what it finds stored here.
+
 **They are also dropped when the bookmark stops pointing at the page they came from.** Editing a
 bookmark's URL in the detail pane clears `thumb` and `og` in the same batch as the edit — one
 revision, one thing for the merge to see — and drops the bytes afterwards. A preview is a statement
@@ -3757,8 +3769,8 @@ recently viewed first and a picture with no LRU entry before those, with one thi
 every picture and icon Drive is on record as holding goes before any other. For a picture that is
 `vm.thumbsOnDrive` (§5.1) holding the SHA-256 of exactly the sealed bytes this computer has —
 written by the Drive provider when Drive accepted an upload of them or served a download of them,
-removed before the item's file is deleted on Drive, and dropped whole when the Drive copy is deleted
-or the connection forgotten. Like the cap it removes the local copy only, and like the cap it never
+removed before the item's file is deleted on Drive or by the sweep once the item has left the
+vault, and dropped whole when the Drive copy is deleted or the connection forgotten. Like the cap it removes the local copy only, and like the cap it never
 touches Drive or the item. On the Chrome tier it takes nothing: eviction there is genuinely lossy,
 and the repair answers `VAULT_REPAIR_FAILED` instead. A picture removed this way comes back as an
 evicted one does: opened, it is fetched from Drive and cached again, with its LRU entry; with Drive
