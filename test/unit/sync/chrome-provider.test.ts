@@ -15,6 +15,7 @@ import {
   SYNC_BUCKET_PREFIX,
   SYNC_META_KEY,
   partKey,
+  splitIntoParts,
   stampOf,
 } from '../../../src/sync/chrome-provider.js';
 import {
@@ -23,6 +24,7 @@ import {
   PreconditionFailed,
   QuotaExceeded,
   RemoteUnfinished,
+  type RemoteStamp,
 } from '../../../src/sync/provider.js';
 import { WriteBudget, type BudgetStore } from '../../../src/sync/rate.js';
 import { SYNC_PART_CHARS, partsFor } from '../../../src/storage/quota.js';
@@ -292,6 +294,61 @@ describe('the buckets a push leaves in place (§6.3)', () => {
       }),
     ).rejects.toBeInstanceOf(RemoteUnfinished);
     expect(asked).toBe(false);
+  });
+
+  /*
+   * An undone replace import puts a bucket back to exactly what the header lists — nothing to write
+   * by its tag — over the bytes this install's own interrupted push left there. Refusing that left
+   * the one computer that could finish the push unable to, for good.
+   */
+  describe('when the push that left one was this install’s own', () => {
+    // What a real check does with real ciphertext: the bytes hold what the tag says, or they do not.
+    const verify = (_index: number, sealed: Bytes, tag: string) =>
+      Promise.resolve(tag === `tag-${String(sealed.length)}-${String(sealed[0])}`);
+
+    async function tornByOwnPush(): Promise<RemoteStamp> {
+      const stamp = await provider().pushLight(vault(two(bytes(400, 1)), 1), null);
+      const original = mock.storage.sync.set;
+      mock.storage.sync.set = async (items) => {
+        if (SYNC_META_KEY in items) throw new Error('the browser went away');
+        await original(items);
+      };
+      try {
+        const imported = new Map([
+          [0, bytes(400, 1)],
+          [1, bytes(21_000, 3)],
+        ]);
+        await expect(provider().pushLight(vault(imported, 2), stamp)).rejects.toThrow();
+      } finally {
+        mock.storage.sync.set = original;
+      }
+      return stamp;
+    }
+
+    it('are written again over that very header, and the push goes through', async () => {
+      const stamp = await tornByOwnPush();
+
+      const undone = vault(two(bytes(410, 1)), 3);
+      await provider().pushLight(undone, stamp, verify);
+
+      const stored = mock.storage.sync.snapshot();
+      for (const [key, value] of splitIntoParts(undone)) expect(stored[key]).toBe(value);
+      expect(await provider().pullLight()).toEqual(undone);
+      expect(await readPushStarted()).toBeNull();
+    });
+
+    it('are refused all the same when its record names another header', async () => {
+      const stamp = await tornByOwnPush();
+      await mock.chrome.storage.local.set({
+        [LOCAL_KEYS.pushStarted]: { providerId: 'chrome', over: 'another header', overVersion: null, rev: 2 },
+      });
+      const before = JSON.stringify(mock.storage.sync.snapshot());
+
+      await expect(
+        provider().pushLight(vault(two(bytes(410, 1)), 3), stamp, verify),
+      ).rejects.toBeInstanceOf(RemoteUnfinished);
+      expect(JSON.stringify(mock.storage.sync.snapshot())).toBe(before);
+    });
   });
 
   it('are none on a first push, and none when every bucket is being written', async () => {

@@ -29,7 +29,12 @@
 import { fromBase64Url, toBase64Url, utf8, type Bytes } from '../crypto/codec.js';
 import { sha256 } from '../crypto/hash.js';
 import { canonicalJson } from '../vault/model.js';
-import { clearPushStarted, parseHeader, writePushStarted } from '../storage/local.js';
+import {
+  clearPushStarted,
+  parseHeader,
+  readPushStarted,
+  writePushStarted,
+} from '../storage/local.js';
 import {
   SYNC_PART_CHARS,
   SYNC_QUOTA_BYTES,
@@ -131,7 +136,8 @@ export class ChromeSyncProvider implements SyncProvider {
    *
    * `verify` checks the buckets this push does not write. The header it writes vouches for them as
    * well, so one that holds another push's bytes — in flight, or cut short — would be published as
-   * this vault's for good (§6.3). Checked before anything is written or charged.
+   * this vault's for good (§6.3). Checked before anything is written or charged. One that fails is
+   * written again instead when the push that left it was this install's own, over this very header.
    */
   async pushLight(
     vault: EncryptedVault,
@@ -153,8 +159,22 @@ export class ChromeSyncProvider implements SyncProvider {
     if (projected > SYNC_QUOTA_BYTES) {
       throw new QuotaExceeded(projected, SYNC_QUOTA_BYTES);
     }
-    if (verify !== undefined && current !== null) {
-      await verifyKept(keptBuckets(vault.header, changed), verify);
+    if (verify !== undefined && currentStamp !== null) {
+      const torn = await unverified(keptBuckets(vault.header, changed), verify);
+      const [first] = torn;
+      if (first !== undefined) {
+        // A replace import's undo puts a bucket back to exactly what the header lists, so the tag
+        // says there is nothing to write — over the bytes this install's own push left there. It
+        // alone can finish that push, and does, with the contents the header lists.
+        if (!(await this.#finishing(currentStamp))) throw unfinishedBucket(first.i);
+        for (const meta of torn) {
+          for (let part = 0; part < meta.parts; part++) {
+            const key = partKey(meta.i, part);
+            const value = parts.get(key);
+            if (value !== undefined) changed.set(key, value);
+          }
+        }
+      }
     }
 
     // One `set` for every changed part, one `remove` for what the vault outgrew, one `set` for the
@@ -245,6 +265,15 @@ export class ChromeSyncProvider implements SyncProvider {
     await area().remove(keys);
   }
 
+  /**
+   * Whether the push that left the remote torn under `over` was this install's own (§6.3): its
+   * record names that very header, which an interrupted push here never got as far as replacing.
+   */
+  async #finishing(over: RemoteStamp): Promise<boolean> {
+    const started = await readPushStarted();
+    return started?.providerId === this.id && started.over === over.contentHash;
+  }
+
   async #readHeader(): Promise<VaultHeader | null> {
     const raw = (await area().get(SYNC_META_KEY))[SYNC_META_KEY];
     if (raw === undefined) return null;
@@ -307,32 +336,46 @@ function keptBuckets(next: VaultHeader, changed: ReadonlyMap<string, string>): V
 }
 
 /**
- * Refuse a push that would vouch for bytes another push left.
+ * The kept buckets that do not hold what the header says: bytes another push left, or this
+ * install's own unfinished one.
  *
  * One read for every part of every kept bucket. A part missing is the same answer as bytes that do
- * not verify: some other push removed it, or has not delivered it yet.
+ * not verify: some push removed it, or has not delivered it yet.
  */
-async function verifyKept(kept: VaultHeader['buckets'], verify: BucketCheck): Promise<void> {
-  if (kept.length === 0) return;
+async function unverified(
+  kept: VaultHeader['buckets'],
+  verify: BucketCheck,
+): Promise<VaultHeader['buckets']> {
+  if (kept.length === 0) return [];
   const wanted = kept.flatMap((meta) =>
     Array.from({ length: meta.parts }, (_unused, part) => partKey(meta.i, part)),
   );
   const stored = await area().get(wanted);
+  const torn: VaultHeader['buckets'][number][] = [];
   for (const meta of kept) {
-    let joined = '';
-    for (let part = 0; part < meta.parts; part++) {
-      const chunk = stored[partKey(meta.i, part)];
-      if (typeof chunk !== 'string') throw unfinishedBucket(meta.i);
-      joined += chunk;
-    }
-    let sealed: Bytes;
-    try {
-      sealed = fromBase64Url(joined);
-    } catch {
-      throw unfinishedBucket(meta.i);
-    }
-    if (!(await verify(meta.i, sealed, meta.tag))) throw unfinishedBucket(meta.i);
+    if (!(await holds(meta, stored, verify))) torn.push(meta);
   }
+  return torn;
+}
+
+async function holds(
+  meta: VaultHeader['buckets'][number],
+  stored: Record<string, unknown>,
+  verify: BucketCheck,
+): Promise<boolean> {
+  let joined = '';
+  for (let part = 0; part < meta.parts; part++) {
+    const chunk = stored[partKey(meta.i, part)];
+    if (typeof chunk !== 'string') return false;
+    joined += chunk;
+  }
+  let sealed: Bytes;
+  try {
+    sealed = fromBase64Url(joined);
+  } catch {
+    return false;
+  }
+  return await verify(meta.i, sealed, meta.tag);
 }
 
 function unfinishedBucket(index: number): RemoteUnfinished {

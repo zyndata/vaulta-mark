@@ -24,6 +24,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Bytes } from '../../src/crypto/codec.js';
 import { WrongPasswordError } from '../../src/crypto/errors.js';
 import { applyImport } from '../../src/io/import-encrypted.js';
+import { restoreRollback } from '../../src/io/rollback.js';
 import { readHeader, readSettings, writeHeader, writeSettings } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import {
@@ -967,6 +968,61 @@ describe('a push another computer has not finished (§6.3)', () => {
     },
     60_000,
   );
+
+  /*
+   * A replace import and its undo install items as they were, with no new stamp — so the undo puts
+   * a bucket back exactly as the header still lists it, over the bytes the import's own push left
+   * when it stopped short of that header. By its tag, the push that finishes it has nothing to
+   * write for that bucket, and it finds its own bytes there.
+   */
+  it('is finished by the device that made it after an undone import put that bucket back', async () => {
+    await add(alice, 'a', 'Alpha');
+    await add(alice, 'b', 'Beta');
+    await settle([alice, bob]);
+
+    useDevice(alice);
+    const imported = new Map(alice.repo.items());
+    imported.set('a', { ...imported.get('a')!, title: 'Alpha, imported' });
+    await applyImport(alice.repo, imported, 'replace', { now: () => clock.now() });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+    useDevice(alice);
+    await restoreRollback(alice.repo, clock.now());
+
+    expect((await sync(alice)).error).toBeNull();
+    await add(bob, 'z', 'Zeta');
+    expect((await sync(bob)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(titles(alice)).toEqual({ a: 'Alpha', b: 'Beta', z: 'Zeta' });
+    expect(titles(bob)).toEqual(titles(alice));
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  // The same, where the import had emptied the bucket: its push removed the part, and the undo
+  // brought back a bucket the header lists and the area does not have.
+  it('is finished by the device that made it when the undone import had emptied that bucket', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    useDevice(alice);
+    const imported = new Map(alice.repo.items());
+    imported.delete('a');
+    await applyImport(alice.repo, imported, 'replace', { now: () => clock.now() });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+    useDevice(alice);
+    await restoreRollback(alice.repo, clock.now());
+
+    expect((await sync(alice)).error).toBeNull();
+    await add(bob, 'z', 'Zeta');
+    expect((await sync(bob)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(titles(alice)).toEqual({ a: 'Alpha', z: 'Zeta' });
+    expect(titles(bob)).toEqual(titles(alice));
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
 });
 
 /* ---------------------------------------------------------------- a push inside a sync */
