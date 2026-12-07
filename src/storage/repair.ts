@@ -14,8 +14,9 @@
  * before the header is replaced, and repairs run one at a time for the whole worker, each from a
  * fresh read — so a repair cut short is done again from the start, and two unlocks repair once.
  *
- * A repair Chrome refuses for room makes room once — from the cached pictures and icons Drive is on
- * record as holding, and from nothing else — and is made again from the start (§5.4.2).
+ * A repair Chrome refuses for room makes room once — with Drive the provider, from the cached
+ * pictures and icons and from nothing else, just enough and by their caps' own order — and is made
+ * again from the start (§5.4.2).
  */
 
 import { fromBase64Url, utf8 } from '../crypto/codec.js';
@@ -34,7 +35,7 @@ import { bucketTag, openBucket, openBucketWithTag } from './codec.js';
 import {
   LOCAL_KEYS,
   bucketKey,
-  evictRestorable,
+  makeRoomForRepair,
   parseHeader,
   parseRepairNotice,
   readBuckets,
@@ -42,6 +43,7 @@ import {
   refusedForRoom,
   writeRepairedHeader,
   writeSetAside,
+  type RepairWrites,
 } from './local.js';
 import { partsFor } from './quota.js';
 
@@ -119,10 +121,25 @@ async function openAsListed(header: VaultHeader, keys: BucketKeys): Promise<Open
 }
 
 /**
- * One repair, and — when Chrome refused it for room — one more, after room was made from the cached
- * pictures and icons Drive holds (§5.4.2, *When there is no room*). Each attempt reads afresh and
- * writes the copy before the header. Nothing to remove, or a second refusal, answers as the first
- * attempt would have; a failure for anything but room removes nothing.
+ * A repair Chrome refused for room, with what it was writing — ciphertext and a plaintext header,
+ * nothing decrypted — for the room to be measured against. Never leaves this module: the unlock is
+ * answered with `VaultDamagedError`.
+ */
+class RefusedForRoom extends Error {
+  constructor(
+    readonly writes: RepairWrites,
+    options: ErrorOptions,
+  ) {
+    super('storage.local had no room for the repair.', options);
+  }
+}
+
+/**
+ * One repair, and — when Chrome refused it for room — one more, after room was made from the
+ * picture and icon caches (§5.4.2, *When there is no room*). Each attempt reads afresh and writes the
+ * copy before the header. No room made, or a second refusal, answers as the first attempt would
+ * have; a failure for anything but room removes nothing. The first attempt's decrypted vault is gone
+ * with its frame before anything is removed: only what it was writing is carried over.
  */
 async function openOrRepair(
   proven: VaultHeader,
@@ -132,17 +149,17 @@ async function openOrRepair(
   try {
     return await repairOnce(proven, keys, now);
   } catch (error) {
-    if (!shortOfRoom(error)) throw error;
-    // A removal that fails part way has removed only what Drive holds; the next unlock goes on.
-    const removed = await evictRestorable().catch(() => 0);
-    if (removed === 0) throw error;
-    return await repairOnce(proven, keys, now);
+    if (!(error instanceof RefusedForRoom)) throw error;
+    // A removal that fails part way has removed only cache entries; the next unlock goes on.
+    const removed = await makeRoomForRepair(error.writes).catch(() => 0);
+    if (removed === 0) throw new VaultDamagedError(true, { cause: error.cause });
   }
-}
-
-/** A repair that could be made and could not be written, because `storage.local` is full. */
-function shortOfRoom(error: unknown): boolean {
-  return error instanceof VaultDamagedError && error.repairable && refusedForRoom(error.cause);
+  try {
+    return await repairOnce(proven, keys, now);
+  } catch (error) {
+    if (error instanceof RefusedForRoom) throw new VaultDamagedError(true, { cause: error.cause });
+    throw error;
+  }
 }
 
 async function repairOnce(
@@ -246,6 +263,9 @@ async function repairOnce(
     await writeSetAside(aside);
     await writeRepairedHeader(repaired, notice);
   } catch (error) {
+    if (refusedForRoom(error)) {
+      throw new RefusedForRoom({ aside, header: repaired, notice }, { cause: error });
+    }
     throw new VaultDamagedError(true, { cause: error });
   }
   return { ...vault, header: repaired };

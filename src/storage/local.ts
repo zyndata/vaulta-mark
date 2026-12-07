@@ -265,7 +265,11 @@ export async function writeRepairedHeader(
   header: VaultHeader,
   notice: RepairNotice,
 ): Promise<void> {
-  await area().set({ [LOCAL_KEYS.meta]: header, [LOCAL_KEYS.repairNotice]: notice });
+  await area().set(repairedHeaderRecord(header, notice));
+}
+
+function repairedHeaderRecord(header: VaultHeader, notice: RepairNotice): Record<string, unknown> {
+  return { [LOCAL_KEYS.meta]: header, [LOCAL_KEYS.repairNotice]: notice };
 }
 
 /** Take the untold notice off disk, if there is one: the caller is the one that says it (§5.4.2). */
@@ -279,7 +283,11 @@ export async function takeRepairNotice(): Promise<RepairNotice | null> {
 
 /** Keep what a repair replaces, under `vm.setAside`, before the repair is written (§5.4.2). */
 export async function writeSetAside(records: Record<string, unknown>): Promise<void> {
-  await area().set({ [LOCAL_KEYS.setAside]: records });
+  await area().set(setAsideRecord(records));
+}
+
+function setAsideRecord(records: Record<string, unknown>): Record<string, unknown> {
+  return { [LOCAL_KEYS.setAside]: records };
 }
 
 /* ------------------------------------------------------------------ merge base (Phase 7) */
@@ -613,13 +621,30 @@ export async function thumbBytesInUse(itemIds: readonly string[]): Promise<numbe
  * it with everything else.
  */
 export async function readThumbsLru(): Promise<Record<string, number>> {
-  const raw = (await area().get(LOCAL_KEYS.thumbsLru))[LOCAL_KEYS.thumbsLru];
-  if (raw === null || typeof raw !== 'object') return {};
+  return parseLru((await area().get(LOCAL_KEYS.thumbsLru))[LOCAL_KEYS.thumbsLru]);
+}
+
+/** A stored LRU map, keeping only the entries that are a time. */
+function parseLru(raw: unknown): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const [id, at] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof at === 'number' && Number.isFinite(at)) out[id] = at;
+  if (raw === null || typeof raw !== 'object') return out;
+  for (const [name, at] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof at === 'number' && Number.isFinite(at)) out[name] = at;
   }
   return out;
+}
+
+/**
+ * The order both caches give up their entries in (§14.6): least recently viewed (or shown) first,
+ * and an entry with no LRU time before all of those — the only way to have bytes and no entry is a
+ * write interrupted between the two, and a picture nobody has looked at is the cheapest to lose.
+ * Ties keep the order given. The caps use it, and so does a repair short of room (§5.4.2).
+ */
+export function oldestViewedFirst(
+  names: readonly string[],
+  lru: Readonly<Record<string, number>>,
+): string[] {
+  return [...names].sort((a, b) => (lru[a] ?? 0) - (lru[b] ?? 0));
 }
 
 export async function writeThumbsLru(lru: Record<string, number>): Promise<void> {
@@ -681,13 +706,7 @@ export async function iconBytesInUse(names: readonly string[]): Promise<number> 
  * derived from the master password, so unlike an item id they cannot be lined up against anything.
  */
 export async function readIconsLru(): Promise<Record<string, number>> {
-  const raw = (await area().get(LOCAL_KEYS.iconsLru))[LOCAL_KEYS.iconsLru];
-  if (raw === null || typeof raw !== 'object') return {};
-  const out: Record<string, number> = {};
-  for (const [name, at] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof at === 'number' && Number.isFinite(at)) out[name] = at;
-  }
-  return out;
+  return parseLru((await area().get(LOCAL_KEYS.iconsLru))[LOCAL_KEYS.iconsLru]);
 }
 
 export async function writeIconsLru(lru: Record<string, number>): Promise<void> {
@@ -826,62 +845,168 @@ export function refusedForRoom(error: unknown): boolean {
 }
 
 /**
- * Make room for a repair at unlock that was refused for it (§5.4.2): remove every cached picture and
- * icon whose exact sealed bytes Drive is on record as holding, and nothing else. Answers how many
- * went; `0` means nothing was written at all.
- *
- * Only with Drive the provider in force: on the Chrome tier nothing cached has a second copy, and on
- * Drive a miss is fetched again when it is next looked at. The LRU maps lose their entries first, in
- * one `set` — a smaller value, which Chrome takes from a full area — and the bytes go after, in one
- * `remove`. Cut in between, the bytes are left with no LRU entry, the state §14.6 already sorts
- * first, under records that still match them: the next call takes them. The records keep their
- * entries, because Drive still holds those bytes. Nothing is decrypted.
+ * What a repair asks for beyond the room it measures it needs (§5.4.2). Chrome counts a value as its
+ * key plus its JSON, as the measurement does, but writes a timestamp as a double (`….0`); and the
+ * worker may write a clock reading or the settings before the second attempt. Less than a picture.
  */
-export async function evictRestorable(): Promise<number> {
-  if ((await readSettings()).providerId !== 'drive') return 0;
-  const stored = await area().get(null);
-  const thumbs = await restorable(
-    stored,
-    LOCAL_KEYS.thumbPrefix,
-    readHeld(stored[LOCAL_KEYS.thumbsOnDrive]),
-  );
-  const icons = await restorable(
-    stored,
-    LOCAL_KEYS.iconPrefix,
-    readHeld(stored[LOCAL_KEYS.iconsOnDrive]),
-  );
-  if (thumbs.length + icons.length === 0) return 0;
+export const REPAIR_ROOM_MARGIN = 16 * 1024;
 
-  const lru: Record<string, Record<string, number>> = {};
-  const thumbsLru = without(stored[LOCAL_KEYS.thumbsLru], thumbs);
-  if (thumbsLru !== null) lru[LOCAL_KEYS.thumbsLru] = thumbsLru;
-  const iconsLru = without(stored[LOCAL_KEYS.iconsLru], icons);
-  if (iconsLru !== null) lru[LOCAL_KEYS.iconsLru] = iconsLru;
-  if (Object.keys(lru).length > 0) await area().set(lru);
-  await area().remove([...thumbs.map(thumbKey), ...icons.map(iconKey)].sort());
-  return thumbs.length + icons.length;
+/** The two `set`s a repair makes, as {@link writeSetAside} and {@link writeRepairedHeader} make them. */
+export interface RepairWrites {
+  readonly aside: Record<string, unknown>;
+  readonly header: VaultHeader;
+  readonly notice: RepairNotice;
 }
 
-/** The names under `prefix` whose stored value is, byte for byte, what `held` says Drive has. */
-async function restorable(
-  stored: Record<string, unknown>,
-  prefix: string,
-  held: ReadonlyMap<string, string>,
-): Promise<string[]> {
-  const names: string[] = [];
-  if (held.size === 0) return names;
-  for (const [key, value] of Object.entries(stored)) {
-    if (!key.startsWith(prefix) || typeof value !== 'string') continue;
-    const name = key.slice(prefix.length);
-    const digest = held.get(name);
-    if (digest === undefined) continue;
-    try {
-      if ((await digestOf(fromBase64Url(value))) === digest) names.push(name);
-    } catch {
-      // Not base64url: not anything Drive was sent, so not anything it can give back.
+/** One cached picture or icon, as a repair short of room may take it. */
+interface CacheEntry {
+  readonly kind: CachedKind;
+  readonly name: string;
+  readonly key: string;
+}
+
+const CACHES: Readonly<Record<CachedKind, { readonly prefix: string; readonly lru: string }>> = {
+  thumb: { prefix: LOCAL_KEYS.thumbPrefix, lru: LOCAL_KEYS.thumbsLru },
+  icon: { prefix: LOCAL_KEYS.iconPrefix, lru: LOCAL_KEYS.iconsLru },
+};
+
+/**
+ * Make room for a repair at unlock Chrome refused for it (§5.4.2), from the picture and icon caches
+ * and nothing else, and only with Drive the provider in force: there they are caches of what Drive
+ * holds, which their caps already evict without asking it; on the Chrome tier nothing cached has a
+ * second copy. `writes` is what the refused attempt was writing. Answers how many entries went; `0`
+ * means nothing was written at all.
+ *
+ * What Drive is on record as holding goes first, then the rest, pictures before icons and each cache
+ * by its cap's own order — just enough to free what the writes need, with {@link REPAIR_ROOM_MARGIN}.
+ * Nothing, when the whole of both caches would not free what they need without it; both caches whole,
+ * when the need cannot be measured. The LRU maps lose their entries first, in one `set` — a smaller
+ * value, which Chrome takes from a full area — and the bytes go after, in one `remove`. Cut in
+ * between, the bytes are left with no LRU entry, which the order puts first again. The records of
+ * what Drive holds are left as they are: removing this computer's copy changes nothing on Drive.
+ * Nothing is decrypted.
+ */
+export async function makeRoomForRepair(writes: RepairWrites): Promise<number> {
+  if ((await readSettings()).providerId !== 'drive') return 0;
+  const stored = await area().get(null);
+  const order = await evictionOrder(stored);
+  if (order.length === 0) return 0;
+  const short = await shortBy([
+    setAsideRecord(writes.aside),
+    repairedHeaderRecord(writes.header, writes.notice),
+  ]);
+  const taken = short === null ? order : await enoughOf(order, short);
+  if (taken.length === 0) return 0;
+
+  const lru: Record<string, Record<string, number>> = {};
+  for (const kind of ['thumb', 'icon'] as const) {
+    const names = taken.filter((entry) => entry.kind === kind).map((entry) => entry.name);
+    const kept = without(stored[CACHES[kind].lru], names);
+    if (kept !== null) lru[CACHES[kind].lru] = kept;
+  }
+  if (Object.keys(lru).length > 0) await area().set(lru);
+  await area().remove(taken.map((entry) => entry.key).sort());
+  return taken.length;
+}
+
+/**
+ * Every cached picture and icon, in the order a repair short of room takes them: those whose stored
+ * bytes Drive is on record as holding, then the rest; in each, pictures before icons — an icon serves
+ * every row on its host (§5.1) — and each cache least recently viewed first.
+ */
+async function evictionOrder(stored: Record<string, unknown>): Promise<CacheEntry[]> {
+  const proven: CacheEntry[] = [];
+  const rest: CacheEntry[] = [];
+  for (const kind of ['thumb', 'icon'] as const) {
+    const { prefix, lru } = CACHES[kind];
+    const held = readHeld(stored[ON_DRIVE[kind]]);
+    const names = Object.keys(stored)
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => key.slice(prefix.length));
+    for (const name of oldestViewedFirst(names, parseLru(stored[lru]))) {
+      const key = `${prefix}${name}`;
+      const entry = { kind, name, key };
+      ((await heldByDrive(stored[key], held.get(name))) ? proven : rest).push(entry);
     }
   }
-  return names;
+  return [...proven, ...rest];
+}
+
+/** Whether a stored value is, byte for byte, what a record says Drive holds. */
+async function heldByDrive(value: unknown, digest: string | undefined): Promise<boolean> {
+  if (digest === undefined || typeof value !== 'string') return false;
+  try {
+    return (await digestOf(fromBase64Url(value))) === digest;
+  } catch {
+    // Not base64url: not anything Drive was sent.
+    return false;
+  }
+}
+
+/**
+ * How many bytes `writes` — `set`s, in order — would take `storage.local` past its quota, at the
+ * fuller moment: what is stored, by Chrome's own count, and for each key set the key and its new
+ * value's JSON in place of what Chrome counts for the old one. `null` when that cannot be told:
+ * Chrome answers no quota or no count, or the count finds room where Chrome has just refused for
+ * want of it.
+ */
+async function shortBy(
+  writes: readonly Readonly<Record<string, unknown>>[],
+): Promise<number | null> {
+  try {
+    // Typed as numbers, and asked anyway: they are another program's answers.
+    const quota: unknown = area().QUOTA_BYTES;
+    const stored: unknown = await area().getBytesInUse(null);
+    if (!isCount(quota) || quota === 0 || !isCount(stored)) return null;
+    let used = stored;
+    let fullest = used;
+    const written = new Map<string, number>();
+    for (const write of writes) {
+      for (const [key, value] of Object.entries(write)) {
+        const replaced: unknown = written.get(key) ?? (await area().getBytesInUse(key));
+        if (!isCount(replaced)) return null;
+        const size = byteLength(key) + byteLength(JSON.stringify(value));
+        written.set(key, size);
+        used += size - replaced;
+      }
+      fullest = Math.max(fullest, used);
+    }
+    return fullest > quota ? fullest - quota : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The first entries of `order` that free `short` bytes and the margin — all of them, if they hold
+ * less than that — or none, if all of them would not free even `short`: emptying both caches is a
+ * loss worth taking only for a repair that then lands.
+ */
+async function enoughOf(
+  order: readonly CacheEntry[],
+  short: number,
+): Promise<readonly CacheEntry[]> {
+  const all: unknown = await area().getBytesInUse(order.map((entry) => entry.key));
+  if (!isCount(all)) return order;
+  if (all < short) return [];
+  const taken: CacheEntry[] = [];
+  let freed = 0;
+  for (const entry of order) {
+    if (freed >= short + REPAIR_ROOM_MARGIN) break;
+    const size: unknown = await area().getBytesInUse(entry.key);
+    if (isCount(size)) freed += size;
+    taken.push(entry);
+  }
+  return taken;
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+/** UTF-8 bytes, which is what Chrome counts a key and a value's JSON in. */
+function byteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
 }
 
 /** An LRU map without `names`, or `null` when it holds none of them and needs no write. */

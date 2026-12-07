@@ -21,6 +21,7 @@ import type { Bytes } from '../crypto/codec.js';
 import {
   deleteThumbs,
   listThumbIds,
+  oldestViewedFirst,
   readThumb,
   readThumbsLru,
   thumbBytesInUse,
@@ -220,8 +221,7 @@ export async function evictThumbs(cap: number = THUMB_CACHE_BYTES): Promise<read
   let used = await thumbBytesInUse(ids);
   if (used <= cap) return [];
 
-  const lru = await readThumbsLru();
-  const oldestFirst = [...ids].sort((a, b) => (lru[a] ?? 0) - (lru[b] ?? 0));
+  const oldestFirst = oldestViewedFirst(ids, await readThumbsLru());
 
   const evicted: string[] = [];
   for (const id of oldestFirst) {

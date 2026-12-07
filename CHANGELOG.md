@@ -147,9 +147,14 @@ below.
   unlock if the vault was locked, or Chrome closed, before the repairing unlock could. Nothing is
   repaired on a wrong password, and a vault damaged in a way that cannot be repaired is left exactly
   as it was, with a message that says what still works. If Chrome's storage for VaultaMark is too
-  full for the repair, it makes room by removing the preview pictures and site icons that this
-  computer has seen saved in your Google Drive — they are downloaded again when next shown — and
-  tries once more. A picture or icon that is only on this computer is never removed for it.
+  full for the repair and the vault syncs through Google Drive, it makes room by removing preview
+  pictures and site icons kept on this computer — first those this computer has seen saved in your
+  Drive, then the ones viewed longest ago, and only as many as the repair needs, with a little to
+  spare — and tries once more. Nothing else is removed for it. What is saved in your Drive is
+  downloaded again when it is next shown, once Chrome's storage has room for it. A vault damaged by
+  an earlier version has no record of what was saved there, so a preview or icon that version had
+  not yet uploaded can be lost: *Refresh preview and icon* on that page captures it again. On Chrome
+  sync nothing is removed, and the unlock says the repair could not be saved.
 - **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is
   already in your vault", with *Refresh preview and icon* beside it, was meant to appear as soon as
   the menu opened, and only ever showed up after *Add this page*. Deleting that page from the list

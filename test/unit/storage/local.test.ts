@@ -1,20 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { toBase64Url } from '../../../src/crypto/codec.js';
+import { fromBase64Url, toBase64Url } from '../../../src/crypto/codec.js';
 import { CorruptVaultError } from '../../../src/crypto/errors.js';
 import { sha256 } from '../../../src/crypto/hash.js';
 import {
   LOCAL_KEYS,
+  REPAIR_ROOM_MARGIN,
   bucketKey,
   clearOnDrive,
   clearPushStarted,
   clearVault,
   clearWaitingOn,
-  evictRestorable,
   forgetOnDrive,
   listVaultKeys,
   localBytesInUse,
+  makeRoomForRepair,
   noteOnDrive,
+  oldestViewedFirst,
   onDriveEpoch,
   parseHeader,
   parseRepairNotice,
@@ -39,6 +41,7 @@ import {
   writeRepairedHeader,
   writeSettings,
   writeWaitingOn,
+  type RepairWrites,
 } from '../../../src/storage/local.js';
 import {
   DEFAULT_SETTINGS,
@@ -48,7 +51,12 @@ import {
   VAULT_MAGIC,
   type VaultHeader,
 } from '../../../src/vault/types.js';
-import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
+import {
+  installChromeMock,
+  itemBytes,
+  uninstallChromeMock,
+  type ChromeMock,
+} from '../../mocks/chrome.js';
 
 let mock: ChromeMock;
 
@@ -776,22 +784,53 @@ describe('refused for room', () => {
 });
 
 describe('making room for a repair (§5.4.2)', () => {
-  const pushed = new Uint8Array([1, 1, 1, 1]);
-  const recaptured = new Uint8Array([2, 2, 2, 2]);
-  const pending = new Uint8Array([3, 3, 3, 3]);
-  const icon = new Uint8Array([4, 4, 4]);
+  /** A cached value of `length` base64url characters, from bytes that do not repeat. */
+  function sealed(seed: number, length: number): string {
+    const bytes = new Uint8Array(Math.floor((length * 3) / 4));
+    let state = seed;
+    for (let at = 0; at < bytes.length; at++) {
+      state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+      bytes[at] = state >>> 24;
+    }
+    return toBase64Url(bytes);
+  }
 
-  /** A cache with one picture Drive holds, one re-captured since, one never pushed; icons alike. */
+  const values = {
+    pushed: sealed(1, 10_000),
+    recaptured: sealed(2, 10_000),
+    pending: sealed(3, 10_000),
+    unviewed: sealed(4, 10_000),
+    held: sealed(5, 1_000),
+    local: sealed(6, 1_000),
+  };
+
+  /**
+   * In the order a repair takes them: what Drive is on record as holding — a picture, then an icon —
+   * then the rest, pictures before icons and each by its cap's order: no LRU entry first, then least
+   * recently viewed. The garbled value is a cache entry too; it is simply not one Drive was sent.
+   */
+  const ORDER = [
+    'vm.thumbs.pushed',
+    'vm.icons.held',
+    'vm.thumbs.unviewed',
+    'vm.thumbs.recaptured',
+    'vm.thumbs.pending',
+    'vm.thumbs.garbled',
+    'vm.icons.local',
+  ];
+
+  /** A cache with one picture Drive holds, one re-captured since, two never pushed; icons alike. */
   async function seed(providerId: 'drive' | 'chrome'): Promise<void> {
     await writeSettings({ ...DEFAULT_SETTINGS, providerId });
     await writeBucketsWithHeader(new Map([[0, new Uint8Array([9])]]), HEADER);
     await mock.storage.local.set({
-      'vm.thumbs.pushed': toBase64Url(pushed),
-      'vm.thumbs.recaptured': toBase64Url(recaptured),
-      'vm.thumbs.pending': toBase64Url(pending),
+      'vm.thumbs.pushed': values.pushed,
+      'vm.thumbs.recaptured': values.recaptured,
+      'vm.thumbs.pending': values.pending,
+      'vm.thumbs.unviewed': values.unviewed,
       'vm.thumbs.garbled': 42,
-      'vm.icons.held': toBase64Url(icon),
-      'vm.icons.local': toBase64Url(new Uint8Array([5])),
+      'vm.icons.held': values.held,
+      'vm.icons.local': values.local,
       [LOCAL_KEYS.thumbsLru]: { pushed: 1, recaptured: 2, pending: 3, garbled: 4 },
       [LOCAL_KEYS.iconsLru]: { held: 5, local: 6 },
       [LOCAL_KEYS.setAside]: { 'vm.meta': 'as it was' },
@@ -809,71 +848,174 @@ describe('making room for a repair (§5.4.2)', () => {
       'vm.drive': { mode: 'identity', folderId: 'f' },
       'other.extension.key': 'not ours',
     });
-    await noteOnDrive('thumb', 'pushed', pushed, onDriveEpoch());
+    await noteOnDrive('thumb', 'pushed', fromBase64Url(values.pushed), onDriveEpoch());
     // Drive last accepted other bytes for this one: what is cached here was captured since.
-    await noteOnDrive('thumb', 'recaptured', pending, onDriveEpoch());
-    await noteOnDrive('thumb', 'garbled', pushed, onDriveEpoch());
-    await noteOnDrive('icon', 'held', icon, onDriveEpoch());
+    await noteOnDrive('thumb', 'recaptured', fromBase64Url(values.pending), onDriveEpoch());
+    await noteOnDrive('thumb', 'garbled', fromBase64Url(values.pushed), onDriveEpoch());
+    await noteOnDrive('icon', 'held', fromBase64Url(values.held), onDriveEpoch());
     await mock.storage.session.set({ 'vm.session': { open: true } });
+  }
+
+  /** Leave `storage.local` `room` bytes short of its quota. */
+  async function fill(room: number): Promise<void> {
+    const used = await mock.storage.local.getBytesInUse(null);
+    const filler = 'other.filler';
+    await mock.storage.local.set({
+      [filler]: 'x'.repeat(mock.storage.local.QUOTA_BYTES - used - filler.length - 2 - room),
+    });
+  }
+
+  /** A repair whose copy is `size` characters of one stored value. */
+  function writes(size: number): RepairWrites {
+    return { aside: { 'vm.meta': 'x'.repeat(size) }, header: HEADER, notice: { missing: false } };
+  }
+
+  /** What those writes would take, by Chrome's count: the header is the one already stored. */
+  function cost(repair: RepairWrites): number {
+    return (
+      itemBytes(LOCAL_KEYS.setAside, repair.aside) +
+      itemBytes(LOCAL_KEYS.repairNotice, repair.notice) -
+      itemBytes(LOCAL_KEYS.repairNotice, { missing: true }) -
+      itemBytes(LOCAL_KEYS.setAside, { 'vm.meta': 'as it was' })
+    );
   }
 
   function stored(): Record<string, unknown> {
     return structuredClone(mock.storage.local.snapshot());
   }
 
-  it('removes exactly what Drive holds byte for byte, and keeps the LRU maps to what is left', async () => {
+  function gone(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+    return ORDER.filter((key) => key in before && !(key in after));
+  }
+
+  /** Every key but the caches and their LRU maps, with the value it had. */
+  function expectNothingElse(
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+  ): void {
+    const lru = new Set<string>([LOCAL_KEYS.thumbsLru, LOCAL_KEYS.iconsLru]);
+    const outside = (snapshot: Record<string, unknown>): Record<string, unknown> =>
+      Object.fromEntries(
+        Object.entries(snapshot).filter(
+          ([key]) => !ORDER.includes(key) && !lru.has(key) && !key.startsWith('vm.thumbs.'),
+        ),
+      );
+    expect(outside(after)).toEqual(outside(before));
+  }
+
+  it('takes what Drive holds first, then the rest by the caps’ order, and just enough', async () => {
     await seed('drive');
+    await fill(100);
     const before = stored();
     const session = structuredClone(mock.storage.session.snapshot());
+    const used = await mock.storage.local.getBytesInUse(null);
+    const repair = writes(10_000);
 
-    await expect(evictRestorable()).resolves.toBe(2);
+    await expect(makeRoomForRepair(repair)).resolves.toBe(4);
 
     const after = stored();
-    expect(Object.keys(after).sort()).toEqual(
-      Object.keys(before)
-        .filter((key) => key !== 'vm.thumbs.pushed' && key !== 'vm.icons.held')
-        .sort(),
-    );
-    for (const [key, value] of Object.entries(after)) {
-      if (key === LOCAL_KEYS.thumbsLru || key === LOCAL_KEYS.iconsLru) continue;
-      expect(value, key).toEqual(before[key]);
-    }
-    expect(after[LOCAL_KEYS.thumbsLru]).toEqual({ recaptured: 2, pending: 3, garbled: 4 });
+    const taken = gone(before, after);
+    expect(taken).toEqual(ORDER.slice(0, 4));
+    // Enough for the writes and the margin, and one entry fewer would not have been.
+    const need = cost(repair) - 100 + REPAIR_ROOM_MARGIN;
+    const freed = used - (await mock.storage.local.getBytesInUse(null));
+    expect(freed).toBeGreaterThanOrEqual(need);
+    expect(freed - itemBytes(taken.at(-1)!, before[taken.at(-1)!])).toBeLessThan(need);
+
+    expectNothingElse(before, after);
+    expect(after[LOCAL_KEYS.thumbsLru]).toEqual({ pending: 3, garbled: 4 });
     expect(after[LOCAL_KEYS.iconsLru]).toEqual({ local: 6 });
+    // The records still say what Drive holds: removing this computer's copy changes none of it.
+    expect(after[LOCAL_KEYS.thumbsOnDrive]).toEqual(before[LOCAL_KEYS.thumbsOnDrive]);
+    expect(after[LOCAL_KEYS.iconsOnDrive]).toEqual(before[LOCAL_KEYS.iconsOnDrive]);
     expect(mock.storage.session.snapshot()).toEqual(session);
   });
 
-  it('removes nothing, and writes nothing, on the Chrome tier', async () => {
+  it('takes nothing, and writes nothing, on the Chrome tier', async () => {
     await seed('chrome');
+    await fill(100);
     const before = stored();
-    await expect(evictRestorable()).resolves.toBe(0);
+    await expect(makeRoomForRepair(writes(10_000))).resolves.toBe(0);
     expect(stored()).toEqual(before);
   });
 
-  it('removes nothing, and writes nothing, when Drive is on record as holding none of it', async () => {
+  it('takes nothing, and writes nothing, when both caches whole could not make the room', async () => {
     await seed('drive');
-    await clearOnDrive();
+    await fill(100);
     const before = stored();
-    await expect(evictRestorable()).resolves.toBe(0);
+    await expect(makeRoomForRepair(writes(200_000))).resolves.toBe(0);
     expect(stored()).toEqual(before);
   });
 
-  it('takes the LRU entries first: cut before the bytes go, the next call removes them', async () => {
+  it('takes nothing, and writes nothing, when there is nothing cached', async () => {
+    await writeSettings({ ...DEFAULT_SETTINGS, providerId: 'drive' });
+    await fill(100);
+    const before = stored();
+    await expect(makeRoomForRepair(writes(10_000))).resolves.toBe(0);
+    expect(stored()).toEqual(before);
+  });
+
+  it.each([
+    [
+      'Chrome answers no count of what is stored',
+      async (): Promise<void> => {
+        await fill(100);
+        mock.storage.local.getBytesInUse = () => Promise.reject(new Error('IO error'));
+      },
+    ],
+    [
+      'Chrome names no quota',
+      async (): Promise<void> => {
+        await fill(100);
+        Object.defineProperty(mock.storage.local, 'QUOTA_BYTES', { value: undefined });
+      },
+    ],
+    // Not full at all: Chrome has refused for room, and the count finds plenty.
+    ['the count finds room where Chrome has just refused for want of it', () => Promise.resolve()],
+  ])('takes both caches whole when the need cannot be measured: %s', async (_name, arrange) => {
     await seed('drive');
+    await arrange();
+    const before = stored();
+    await expect(makeRoomForRepair(writes(1_000))).resolves.toBe(ORDER.length);
+    const after = stored();
+    expect(gone(before, after)).toEqual(ORDER);
+    expectNothingElse(before, after);
+    expect(after[LOCAL_KEYS.thumbsLru]).toEqual({});
+    expect(after[LOCAL_KEYS.iconsLru]).toEqual({});
+  });
+
+  it('takes the LRU entries first: cut before the bytes go, the next call takes the same', async () => {
+    await seed('drive');
+    await fill(100);
+    const before = stored();
     const area = mock.storage.local;
     const { remove } = area;
     area.remove = () => Promise.reject(new Error('The worker is gone.'));
     try {
-      await expect(evictRestorable()).rejects.toThrow('The worker is gone.');
+      await expect(makeRoomForRepair(writes(10_000))).rejects.toThrow('The worker is gone.');
     } finally {
       area.remove = remove;
     }
-    // Bytes with no LRU entry: the state §14.6 sorts first, under records that still match.
-    expect(stored()['vm.thumbs.pushed']).toBe(toBase64Url(pushed));
-    expect(stored()[LOCAL_KEYS.thumbsLru]).toEqual({ recaptured: 2, pending: 3, garbled: 4 });
+    // Bytes with no LRU entry: the state the caps' order puts first.
+    expect(gone(before, stored())).toEqual([]);
+    expect(stored()[LOCAL_KEYS.thumbsLru]).toEqual({ pending: 3, garbled: 4 });
 
-    await expect(evictRestorable()).resolves.toBe(2);
-    expect(stored()['vm.thumbs.pushed']).toBeUndefined();
-    expect(stored()['vm.icons.held']).toBeUndefined();
+    await expect(makeRoomForRepair(writes(10_000))).resolves.toBe(4);
+    expect(gone(before, stored()).sort()).toEqual(ORDER.slice(0, 4).sort());
+  });
+});
+
+describe("the caches' eviction order", () => {
+  it('is least recently viewed first, with no LRU entry before all of those', () => {
+    expect(oldestViewedFirst(['c', 'a', 'none', 'b'], { a: 1, b: 2, c: 3 })).toEqual([
+      'none',
+      'a',
+      'b',
+      'c',
+    ]);
+  });
+
+  it('keeps the order it was given for a tie', () => {
+    expect(oldestViewedFirst(['y', 'x', 'z'], { y: 5, x: 5 })).toEqual(['z', 'y', 'x']);
   });
 });

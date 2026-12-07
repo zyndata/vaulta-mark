@@ -24,6 +24,7 @@ import {
   deleteIcons,
   iconBytesInUse,
   listIconNames,
+  oldestViewedFirst,
   readIcon,
   readIconsLru,
   writeIcon,
@@ -329,8 +330,7 @@ export async function evictIcons(cap: number = ICON_CACHE_BYTES): Promise<readon
   let used = await iconBytesInUse(names);
   if (used <= cap) return [];
 
-  const lru = await readIconsLru();
-  const oldestFirst = [...names].sort((a, b) => (lru[a] ?? 0) - (lru[b] ?? 0));
+  const oldestFirst = oldestViewedFirst(names, await readIconsLru());
 
   const evicted: string[] = [];
   for (const name of oldestFirst) {

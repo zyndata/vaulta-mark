@@ -22,7 +22,9 @@ import {
 } from '../../../../src/sync/drive/provider.js';
 import {
   LOCAL_KEYS,
-  evictRestorable,
+  makeRoomForRepair,
+  noteOnDrive,
+  onDriveEpoch,
   readPushStarted,
   readThumb,
   writeThumb,
@@ -35,7 +37,7 @@ import {
 } from '../../../../src/sync/drive/record.js';
 import { configureSync, resetSync, syncNow } from '../../../../src/sync/engine.js';
 import { CorruptRemote, PreconditionFailed } from '../../../../src/sync/provider.js';
-import type { EncryptedVault } from '../../../../src/vault/types.js';
+import type { EncryptedVault, VaultHeader } from '../../../../src/vault/types.js';
 import { DriveMock } from '../../../mocks/drive.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../../mocks/chrome.js';
 
@@ -552,16 +554,35 @@ describe('what Drive is on record as holding', () => {
     expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
 
     // What a stale entry would have cost: Drive the provider again on a new connection, one that
-    // need not have the file, and a repair short of room — the picture here is the one that stays.
+    // need not have the file, and a repair short of room, which takes what the records say Drive
+    // holds before anything else. With no entry, the picture here waits behind one Drive does hold.
     const settings = await chrome.storage.local.get(LOCAL_KEYS.settings);
+    const filler = 'other.filler';
     try {
       await chrome.storage.local.set({ [LOCAL_KEYS.settings]: { providerId: 'drive' } });
       await writeDriveRecord(EMPTY_DRIVE_RECORD);
       await writeThumb('item-1', thumb);
-      await expect(evictRestorable()).resolves.toBe(0);
+      const onDrive = new Uint8Array(20_000).fill(7);
+      await writeThumb('item-2', onDrive);
+      await noteOnDrive('thumb', 'item-2', onDrive, onDriveEpoch());
+      const used = await mock.storage.local.getBytesInUse(null);
+      await mock.storage.local.set({
+        [filler]: 'x'.repeat(mock.storage.local.QUOTA_BYTES - used - filler.length - 2 - 10),
+      });
+      // Only its size is measured here.
+      const header = {} as VaultHeader;
+      await expect(
+        makeRoomForRepair({ aside: {}, header, notice: { missing: false } }),
+      ).resolves.toBe(1);
       expect(await readThumb('item-1')).toEqual(thumb);
+      expect(await readThumb('item-2')).toBeNull();
     } finally {
-      await chrome.storage.local.remove([LOCAL_KEYS.settings, 'vm.thumbs.item-1']);
+      await chrome.storage.local.remove([
+        LOCAL_KEYS.settings,
+        LOCAL_KEYS.thumbsOnDrive,
+        'vm.thumbs.item-1',
+        filler,
+      ]);
       await chrome.storage.local.set(settings);
     }
   });
