@@ -290,12 +290,15 @@ export async function rememberPastSalt(salt: string): Promise<void> {
  *
  * A push is the only write whose half-way state other computers can see, and they cannot tell an
  * unfinished push from anything else that leaves the remote torn. The computer that made it can,
- * with this: `over` is the stamp it was pushing over, `rev` the revision it carried. No content, so
- * nothing sealed, and nothing of it leaves this install.
+ * with this: `over` is the stamp it was pushing over, `overVersion` Drive's own change count for
+ * the file it was replacing (`null` on Chrome sync, which keeps none, and for a push that created
+ * the file), `rev` the revision it carried. No content, so nothing sealed, and nothing of it leaves
+ * this install.
  */
 export interface PushStarted {
   readonly providerId: VaultSettings['providerId'];
   readonly over: string | null;
+  readonly overVersion: string | null;
   readonly rev: number;
 }
 
@@ -304,11 +307,14 @@ export async function readPushStarted(): Promise<PushStarted | null> {
   try {
     const raw: unknown = (await area().get(LOCAL_KEYS.pushStarted))[LOCAL_KEYS.pushStarted];
     if (typeof raw !== 'object' || raw === null) return null;
-    const { providerId, over, rev } = raw as Record<string, unknown>;
+    const { providerId, over, overVersion = null, rev } = raw as Record<string, unknown>;
     if (providerId !== 'chrome' && providerId !== 'drive') return null;
     if (over !== null && typeof over !== 'string') return null;
+    // Absent is `null`, which on Drive matches no file: a record from before it was kept is waited
+    // on rather than trusted.
+    if (overVersion !== null && typeof overVersion !== 'string') return null;
     if (typeof rev !== 'number') return null;
-    return { providerId, over, rev };
+    return { providerId, over, overVersion, rev };
   } catch {
     return null;
   }
@@ -322,7 +328,11 @@ export async function writePushStarted(record: PushStarted): Promise<void> {
   await area().set({ [LOCAL_KEYS.pushStarted]: record });
 }
 
-/** Once the push has landed. Never throws: a record left behind matches no remote that follows. */
+/**
+ * Once the push has landed. Never throws: a record left behind matches no remote that follows — the
+ * header it names has been replaced (Chrome sync), or the file has moved on from the one change past
+ * it that a cut-short upload of this push would be (Drive).
+ */
 export async function clearPushStarted(): Promise<void> {
   try {
     await area().remove(LOCAL_KEYS.pushStarted);

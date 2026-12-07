@@ -82,6 +82,12 @@ export interface Backend {
    * long as the rest takes to arrive. A Drive file is replaced in one request and has no middle.
    */
   readonly midway?: (meanwhile: () => Promise<void>) => void;
+  /**
+   * Fail the next push before any of it reaches the remote, the way a connection that is down fails
+   * it. One-shot. The push has recorded itself by then (§6.3), so the record is left behind exactly
+   * as a push cut short would leave it.
+   */
+  dropNextPush(): void;
 }
 
 /** The clock every device and every backend shares. Advanced by the fuzz, never by the wall. */
@@ -1021,6 +1027,45 @@ describe('a push another computer has not finished (§6.3)', () => {
     await settle([alice, bob]);
     expect(titles(alice)).toEqual({ a: 'Alpha', z: 'Zeta' });
     expect(titles(bob)).toEqual(titles(alice));
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  /*
+   * A push that failed outright leaves its record behind as surely as one cut short, and the
+   * revision in it is a small number every computer counts up one edit at a time. Bob's push cut
+   * short at that same revision is not Alice's to finish: she never merged what Bob pushed before
+   * it, and her copy pushed over it would read on Bob as those pushes undone.
+   */
+  it('is not taken for its own by a device whose push at the same revision never left', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    for (const title of ['A1', 'A2', 'A3']) await edit(alice, 'a', { title });
+    backend.dropNextPush();
+    expect((await sync(alice)).error).not.toBeNull();
+    useDevice(alice);
+    const failedAt = alice.repo.header().vaultRev;
+
+    await add(bob, 'x', 'Xray');
+    expect((await sync(bob)).error).toBeNull();
+    for (let n = 0; bob.repo.header().vaultRev + 1 < failedAt; n++) {
+      await edit(bob, 'x', { note: `Note ${String(n)}` });
+      expect((await sync(bob)).error).toBeNull();
+    }
+    await edit(bob, 'x', { title: 'Xray, edited' });
+    await backend.tear(async () => {
+      await sync(bob);
+    });
+    expect(bob.repo.header().vaultRev).toBe(failedAt);
+    const torn = backend.remoteFingerprint();
+
+    expect((await sync(alice)).error).toBe('REMOTE_UNFINISHED');
+    expect(backend.remoteFingerprint()).toBe(torn);
+
+    expect((await sync(bob)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(titles(alice)).toEqual({ a: 'A3', x: 'Xray, edited' });
+    expect(titles(bob)).toEqual(titles(alice));
+    expect(await conflictCount(bob)).toBe(0);
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
   }, 60_000);
 });

@@ -224,10 +224,20 @@ describe('replaced wrappings', () => {
 describe('an unfinished push', () => {
   it('is recorded, read back and cleared', async () => {
     expect(await readPushStarted()).toBeNull();
-    await writePushStarted({ providerId: 'chrome', over: 'stamp', rev: 7 });
-    expect(await readPushStarted()).toEqual({ providerId: 'chrome', over: 'stamp', rev: 7 });
-    await writePushStarted({ providerId: 'drive', over: null, rev: 1 });
-    expect(await readPushStarted()).toEqual({ providerId: 'drive', over: null, rev: 1 });
+    await writePushStarted({ providerId: 'chrome', over: 'stamp', overVersion: null, rev: 7 });
+    expect(await readPushStarted()).toEqual({
+      providerId: 'chrome',
+      over: 'stamp',
+      overVersion: null,
+      rev: 7,
+    });
+    await writePushStarted({ providerId: 'drive', over: 'md5', overVersion: '12', rev: 1 });
+    expect(await readPushStarted()).toEqual({
+      providerId: 'drive',
+      over: 'md5',
+      overVersion: '12',
+      rev: 1,
+    });
     await clearPushStarted();
     expect(await readPushStarted()).toBeNull();
   });
@@ -243,14 +253,28 @@ describe('an unfinished push', () => {
       { providerId: 'chrome', over: 7, rev: 1 },
       { providerId: 'chrome', over: null, rev: '1' },
       { providerId: 'chrome', over: null },
+      { providerId: 'drive', over: 'md5', overVersion: 12, rev: 1 },
     ]) {
       await mock.storage.local.set({ [LOCAL_KEYS.pushStarted]: damaged });
       expect(await readPushStarted()).toBeNull();
     }
   });
 
+  // One kept before Drive's change count was: no count to be one change past, so it matches no file.
+  it('reads a record with no change count as having none', async () => {
+    await mock.storage.local.set({
+      [LOCAL_KEYS.pushStarted]: { providerId: 'drive', over: 'md5', rev: 3 },
+    });
+    expect(await readPushStarted()).toEqual({
+      providerId: 'drive',
+      over: 'md5',
+      overVersion: null,
+      rev: 3,
+    });
+  });
+
   it('goes with everything else when the vault does', async () => {
-    await writePushStarted({ providerId: 'chrome', over: null, rev: 1 });
+    await writePushStarted({ providerId: 'chrome', over: null, overVersion: null, rev: 1 });
     await clearVault();
     expect(await readPushStarted()).toBeNull();
   });

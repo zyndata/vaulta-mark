@@ -186,6 +186,7 @@ export class ChromeSyncProvider implements SyncProvider {
     await writePushStarted({
       providerId: this.id,
       over: currentStamp?.contentHash ?? null,
+      overVersion: null,
       rev: vault.header.vaultRev,
     });
     if (changed.size > 0) await area().set(Object.fromEntries(changed));

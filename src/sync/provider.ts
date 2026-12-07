@@ -27,6 +27,12 @@ export interface RemoteStamp {
   /** `md5Checksum` on Drive, a hash of `vm.s.meta` on Chrome sync. Cheap change detection. */
   readonly contentHash: string;
   readonly modifiedAt: number;
+  /**
+   * Drive's `version`: its own count of every change made to the file, as a decimal string. What
+   * tells a file one upload past another from one that has moved on further (§6.3). Chrome sync
+   * keeps no such count.
+   */
+  readonly version?: string;
 }
 
 export interface ProviderCapabilities {

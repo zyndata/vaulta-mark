@@ -206,16 +206,23 @@ describe('pull and push', () => {
     await expect(subject.pullLight()).rejects.toBeInstanceOf(CorruptRemote);
   });
 
-  // An upload can leave the new revision over half a body; the revision is how this install knows
-  // the file is its own to finish (§6.3).
+  // An upload can leave the new revision over half a body; that revision, on a file one `version`
+  // past the one the upload replaced, is how this install knows the file is its own (§6.3).
   it('records an upload before sending it, and clears the record once it has landed', async () => {
     const subject = provider();
     const first = await subject.pushLight(await snapshot(1), null);
     expect(await readPushStarted()).toBeNull();
+    expect(first.version).toBe(drive.vaultFile()?.version.toString());
 
     drive.truncateNextUpload = true;
     await expect(subject.pushLight(await snapshot(2), first)).rejects.toThrow();
-    expect(await readPushStarted()).toEqual({ providerId: 'drive', over: first.contentHash, rev: 2 });
+    expect(await readPushStarted()).toEqual({
+      providerId: 'drive',
+      over: first.contentHash,
+      overVersion: first.version,
+      rev: 2,
+    });
+    expect((await subject.peek())?.version).toBe(String(Number(first.version) + 1));
 
     const torn = await subject.peek();
     await subject.pushLight(await snapshot(2), torn);

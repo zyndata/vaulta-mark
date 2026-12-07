@@ -217,7 +217,12 @@ describe('the record of a push in progress (§6.3)', () => {
     };
     await provider().pushLight(vault(new Map([[0, bytes(500)]]), 2), stamp);
 
-    expect(seen[0]).toEqual({ providerId: 'chrome', over: stamp.contentHash, rev: 2 });
+    expect(seen[0]).toEqual({
+      providerId: 'chrome',
+      over: stamp.contentHash,
+      overVersion: null,
+      rev: 2,
+    });
     expect(await readPushStarted()).toBeNull();
   });
 
@@ -230,7 +235,12 @@ describe('the record of a push in progress (§6.3)', () => {
     };
 
     await expect(provider().pushLight(vault(new Map([[0, bytes(500)]]), 2), stamp)).rejects.toThrow();
-    expect(await readPushStarted()).toEqual({ providerId: 'chrome', over: stamp.contentHash, rev: 2 });
+    expect(await readPushStarted()).toEqual({
+      providerId: 'chrome',
+      over: stamp.contentHash,
+      overVersion: null,
+      rev: 2,
+    });
   });
 
   it('is not written by a push refused before it wrote anything', async () => {
@@ -340,7 +350,12 @@ describe('the buckets a push leaves in place (§6.3)', () => {
     it('are refused all the same when its record names another header', async () => {
       const stamp = await tornByOwnPush();
       await mock.chrome.storage.local.set({
-        [LOCAL_KEYS.pushStarted]: { providerId: 'chrome', over: 'another header', overVersion: null, rev: 2 },
+        [LOCAL_KEYS.pushStarted]: {
+          providerId: 'chrome',
+          over: 'another header',
+          overVersion: null,
+          rev: 2,
+        },
       });
       const before = JSON.stringify(mock.storage.sync.snapshot());
 

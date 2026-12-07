@@ -529,9 +529,13 @@ async function reconcile(
  *
  * The device that made the push is the exception, because it is the one device for which pushing
  * again undoes nothing: the remote under the torn bytes is one it had merged before it pushed, and
- * the torn bytes are its own. `vm.pushStarted` is how it knows. On Chrome sync the header never
- * moved, so the record's `over` is the stamp the torn remote still shows; on Drive the new
- * `appProperties` arrived with half a body, so the revision in them is the record's own.
+ * the torn bytes are its own. `vm.pushStarted` is how it knows, and only an exact match will do — a
+ * push that failed before a byte left leaves its record too. On Chrome sync the header never moved,
+ * so the record's `over` is the stamp the torn remote still shows. On Drive the new `appProperties`
+ * arrived with half a body, so the file carries the record's revision; but revisions are small
+ * numbers every computer counts up, and another computer's upload cut short at the same one is not
+ * this one's. So the file must also be one `version` past the one this push went over: then what it
+ * replaced is what this device had merged, whoever's upload it was.
  */
 async function unfinished(
   repo: VaultRepository,
@@ -545,7 +549,9 @@ async function unfinished(
   const mine =
     seen !== null &&
     started?.providerId === provider.id &&
-    (provider.id === 'chrome' ? started.over === seen.contentHash : started.rev === seen.vaultRev);
+    (provider.id === 'chrome'
+      ? started.over === seen.contentHash
+      : started.rev === seen.vaultRev && oneChangePast(started.overVersion, seen.version));
   if (!mine) {
     throw new RemoteUnfinished('Another device has not finished pushing to the synced vault.', {
       cause,
@@ -553,6 +559,16 @@ async function unfinished(
   }
   await publish(repo, provider, providerId, repo.items(), pending, repo.header().vaultRev, seen);
   return false;
+}
+
+/**
+ * Whether Drive's change count went from `before` to `after` in exactly one step. Anything else —
+ * no count to start from, a file that has moved on further, a count that is not a number — is no.
+ */
+function oneChangePast(before: string | null, after: string | undefined): boolean {
+  if (before === null || after === undefined) return false;
+  if (!/^\d{1,15}$/u.test(before) || !/^\d{1,15}$/u.test(after)) return false;
+  return Number(after) === Number(before) + 1;
 }
 
 /** What a merge left behind: what the remote now holds, at which revision, under which stamp. */

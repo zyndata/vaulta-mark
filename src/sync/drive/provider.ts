@@ -162,11 +162,12 @@ export class DriveSyncProvider implements SyncProvider {
     };
 
     // One request, but not one that cannot be cut short: an upload that dies half way can leave the
-    // new `appProperties` over a truncated body, and the revision in them is how this install knows
-    // the file is its own to finish (§6.3).
+    // new `appProperties` over a truncated body. The revision in them, on a file one `version` past
+    // the one replaced here, is how this install knows the file is its own to finish (§6.3).
     await writePushStarted({
       providerId: this.id,
       over: currentStamp?.contentHash ?? null,
+      overVersion: current?.version ?? null,
       rev: vault.header.vaultRev,
     });
     const written =
@@ -406,6 +407,7 @@ export function stampOf(file: DriveFile, modifiedAt: number): RemoteStamp {
     vaultRev: rev,
     contentHash: file.md5Checksum ?? '',
     modifiedAt: file.modifiedTime === undefined ? modifiedAt : Date.parse(file.modifiedTime),
+    ...(file.version === undefined ? {} : { version: file.version }),
   };
 }
 
