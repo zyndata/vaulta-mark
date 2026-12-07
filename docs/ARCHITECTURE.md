@@ -1047,10 +1047,11 @@ alone. Nothing can be pushed before the repair is complete: a sync needs an open
 session starts after step 5. What the next sync does with each state: A's bucket is newer than the
 base and goes out as an edit; C's items are additions; B's emptiness is the removal the torn write
 was making, worked out again from the same base; C′'s items are not in the vault that opens, so a
-sync sees the slot as the header has it — exactly what 1.2.3 saw, opening the same vault; D's items
-are what the base still holds, so a merge that had dropped them drops them again, and a purge's
-tombstones wait for the next purge. `test/integration/two-device-*.test.ts` tears one computer's
-vault with the old three calls, repairs it with the password and syncs both, on both backends.
+sync sees the slot as the header has it — as every build has read such a slot, 1.2.3 included, in a
+vault it could open — and what they were is in `vm.setAside`; D's items are what the base still
+holds, so a merge that had dropped them drops them again, and a purge's tombstones wait for the next
+purge. `test/integration/two-device-*.test.ts` tears one computer's vault with the old three calls,
+repairs it with the password and syncs both, on both backends.
 
 **What the person sees.** The popup's unlock form is the only unlock there is (the manager does not
 offer one). A repair answers `UNLOCK` with `REPAIRED` instead of `OK`, `missing: true` when B was
