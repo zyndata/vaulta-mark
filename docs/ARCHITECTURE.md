@@ -3770,13 +3770,14 @@ every picture and icon Drive is on record as holding goes before any other. For 
 `vm.thumbsOnDrive` (§5.1) holding the SHA-256 of exactly the sealed bytes this computer has —
 written by the Drive provider when Drive accepted an upload of them or served a download of them,
 removed before the item's file is deleted on Drive or by the sweep once the item has left the
-vault, and dropped whole when the Drive copy is deleted or the connection forgotten. Like the cap it removes the local copy only, and like the cap it never
-touches Drive or the item. On the Chrome tier it takes nothing: eviction there is genuinely lossy,
-and the repair answers `VAULT_REPAIR_FAILED` instead. A picture removed this way comes back as an
-evicted one does: opened, it is fetched from Drive and cached again, with its LRU entry; with Drive
-out of reach the card says it is stored in Drive. One Drive never received — a push that failed
-(§14.1) — is lost from this computer, as it is when the cap evicts it, and *Refresh preview* captures
-it again from the page.
+vault, and dropped whole when the Drive copy is deleted or the connection forgotten. Like the cap it
+removes the local copy only, and like the cap it never touches Drive or the item. On the Chrome
+tier it takes nothing: eviction there is genuinely lossy, and the repair answers
+`VAULT_REPAIR_FAILED` instead. A picture removed this way comes back as an evicted one does:
+opened, it is fetched from Drive and cached again, with its LRU entry; with Drive out of reach the
+card says it is stored in Drive. One Drive never received — a push that failed (§14.1) — is lost
+from this computer, as it is when the cap evicts it, and *Refresh preview* captures it again from
+the page.
 
 ---
 
