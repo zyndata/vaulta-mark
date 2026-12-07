@@ -12,10 +12,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WrongPasswordError } from '../../src/crypto/errors.js';
 import {
   readHeader,
+  readPushStarted,
   readSettings,
   readWaitingOn,
+  writePushStarted,
   writeSettings,
   writeWaitingOn,
+  type PushStarted,
 } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import { ChromeSyncProvider } from '../../src/sync/chrome-provider.js';
@@ -131,6 +134,79 @@ describe('chrome → drive', () => {
       since: 1,
       seen: 1,
     });
+  });
+
+  /*
+   * The record of a push this computer has not seen land is one record, and the move's own upload
+   * into Drive writes it before its first byte (§6.3). A move that does not happen leaves Chrome
+   * sync in force, whose push the record has to go on naming: this computer is the one that
+   * finishes it. One that does happen has no use for it.
+   */
+  describe('the record of an unfinished push', () => {
+    const unfinished: PushStarted = {
+      providerId: 'chrome',
+      over: 'the header it went over',
+      overVersion: null,
+      rev: 7,
+      touched: [3],
+    };
+
+    /** The upload dies on the way, the way a dropped connection kills it. */
+    function cutShort(): (id: ProviderId) => SyncProvider {
+      const unreachable: typeof fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/upload/')) return Promise.reject(new TypeError('Failed to fetch'));
+        return drive.fetch(input, init);
+      };
+      const auth = new DriveAuth({ clientId: 'test-client', fetch: drive.fetch });
+      const dying = new DriveSyncProvider({
+        auth,
+        api: new DriveApi({ auth, fetch: unreachable, sleep: () => Promise.resolve() }),
+      });
+      const others = providers();
+      return (id) => (id === 'drive' ? dying : others(id));
+    }
+
+    it.each([unfinished, null])('is put back when the upload is cut short (%o)', async (found) => {
+      await add('a', 'Alpha');
+      if (found !== null) await writePushStarted(found);
+      const result = await migrateProvider('drive', {
+        repository: () => Promise.resolve(repo),
+        provider: cutShort(),
+      });
+      expect(result).toEqual({ ok: false, providerId: 'chrome', reason: 'offline' });
+      expect(await readPushStarted()).toEqual(found);
+    }, 30_000);
+
+    it('is put back when the upload lands and does not read back', async () => {
+      await add('a', 'Alpha');
+      await writePushStarted(unfinished);
+      const others = providers();
+      const result = await migrateProvider('drive', {
+        repository: () => Promise.resolve(repo),
+        provider: (id) =>
+          id === 'drive'
+            ? new Proxy(drives, {
+                get(target, key) {
+                  if (key === 'pullLight') return () => Promise.resolve(null);
+                  const value: unknown = Reflect.get(target, key, target);
+                  return typeof value === 'function'
+                    ? (value as (...args: unknown[]) => unknown).bind(target)
+                    : value;
+                },
+              })
+            : others(id),
+      });
+      expect(result).toEqual({ ok: false, providerId: 'chrome', reason: 'verify' });
+      expect(await readPushStarted()).toEqual(unfinished);
+    }, 30_000);
+
+    it('is gone once the move has happened', async () => {
+      await add('a', 'Alpha');
+      await writePushStarted(unfinished);
+      expect(await migrate('drive')).toEqual({ ok: true, providerId: 'drive' });
+      expect(await readPushStarted()).toBeNull();
+    }, 30_000);
   });
 
   it('carries every item, verifies it, and flips only then', async () => {

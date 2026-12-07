@@ -27,11 +27,15 @@
 import { CorruptVaultError } from '../crypto/errors.js';
 import {
   clearBase,
+  clearPushStarted,
   clearWaitingOn,
   readBaseMeta,
   readPastSalts,
+  readPushStarted,
   readSettings,
+  writePushStarted,
   writeSettings,
+  type PushStarted,
 } from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { BLOCK_RATIO, SYNC_QUOTA_BYTES, projectSyncUsage } from '../storage/quota.js';
@@ -153,7 +157,37 @@ export async function migrateProvider(
 ): Promise<MigrationResult> {
   // With the engine held, from where the provider in force is read to the flip: an adoption writes
   // the vault and its conflicts as a sync does, and a sync beside it would write over them.
-  return await holdSync(() => move(target, deps));
+  return await holdSync(async () => {
+    const started = await readPushStarted();
+    let moved = false;
+    try {
+      const result = await move(target, deps);
+      moved = result.ok;
+      return result;
+    } finally {
+      if (!moved) await putBack(started);
+    }
+  });
+}
+
+/**
+ * Put back the record of a push this computer has not seen land, as the move found it (§6.3, §6.6).
+ *
+ * There is one record, and the move's push into the target writes it before its first byte and
+ * clears it once it has landed, as every push does. A move that does not happen leaves the backend
+ * it found in force, and the record is that backend's: a push cut short there is this computer's to
+ * finish, and only an exact match tells it so. Left as the move's own, or as none, it told this
+ * computer nothing, and it waited on its own push like every other.
+ */
+async function putBack(started: PushStarted | null): Promise<void> {
+  try {
+    const left = await readPushStarted();
+    if (JSON.stringify(left) === JSON.stringify(started)) return;
+    if (started === null) await clearPushStarted();
+    else await writePushStarted(started);
+  } catch {
+    // Nothing more to try: the record stays what the move left, as it did before this existed.
+  }
 }
 
 async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationResult> {

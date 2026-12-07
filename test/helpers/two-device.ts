@@ -26,10 +26,12 @@ import { WrongPasswordError } from '../../src/crypto/errors.js';
 import { applyImport } from '../../src/io/import-encrypted.js';
 import { restoreRollback } from '../../src/io/rollback.js';
 import {
+  clearPushStarted,
   readHeader,
   readSettings,
   readWaitingOn,
   writeHeader,
+  writePushStarted,
   writeSettings,
 } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
@@ -43,7 +45,7 @@ import {
   type SyncStatus,
 } from '../../src/sync/engine.js';
 import { migrateProvider, type MigrationResult } from '../../src/sync/migration.js';
-import type { SyncProvider } from '../../src/sync/provider.js';
+import { Offline, type ProviderId, type SyncProvider } from '../../src/sync/provider.js';
 import { stampSettings } from '../../src/vault/settings-sync.js';
 import { DEFAULT_SETTINGS, ROOT_ID, type VaultHeader, type VaultSettings } from '../../src/vault/types.js';
 import {
@@ -929,6 +931,51 @@ describe('a push another computer has not finished (§6.3)', () => {
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
   }, 60_000);
 
+  /*
+   * Between the push that was cut short and the sync that finishes it, Alice tries to move to the
+   * other backend, and the move does not happen: the connection drops half way through its upload,
+   * or what it uploaded does not read back. Its push into the target goes through the same record
+   * of an unfinished push, and the move used to leave its own there, or none — and Alice, the one
+   * computer that could finish hers, found nothing pointing at it and waited like everyone else.
+   * Her push follows a merge, as above, so that it is the record and nothing else that tells her.
+   */
+  it.each(['offline', 'verify'] as const)(
+    'is finished by the device that made it after a move away that failed (%s)',
+    async (how) => {
+      await add(alice, 'a', 'Alpha');
+      await settle([alice, bob]);
+      await add(bob, 'z', 'Zeta');
+      await sync(bob);
+      await edit(alice, 'a', { title: 'Alpha, edited' });
+      await backend.tear(async () => {
+        await sync(alice);
+      });
+
+      const here = backend.provider().id;
+      const there = here === 'chrome' ? 'drive' : 'chrome';
+      useDevice(alice);
+      await writeSettings({ ...(await readSettings()), providerId: here });
+      resetSync();
+      const moved = await migrateProvider(there, {
+        repository: () => Promise.resolve(alice.repo),
+        provider: (id) => (id === there ? uploadNotSeenThrough(there, how) : backend.provider()),
+        now: () => clock.now(),
+      });
+      expect(moved).toMatchObject({ ok: false, providerId: here, reason: how });
+
+      // Something to send, so that on Chrome sync Bob reads the torn copy at all — later than the
+      // copy of `z` Alice merged, as an edit made after it is on any real clock.
+      clock.advance(1_000);
+      await edit(bob, 'z', { title: 'Zeta, Bob' });
+      expect((await sync(bob)).error).toBe(chosen.cannotRead);
+      expect((await sync(alice)).error).toBeNull();
+      await settle([alice, bob]);
+      expect(titles(bob)).toEqual({ a: 'Alpha, edited', z: 'Zeta, Bob' });
+      expect(fingerprint(alice)).toEqual(fingerprint(bob));
+    },
+    60_000,
+  );
+
   it('is not taken for another vault when the bucket it was writing opens under no key at all', async () => {
     await add(alice, 'a', 'Alpha');
     await settle([alice, bob]);
@@ -1662,6 +1709,40 @@ async function anotherVault(name: string): Promise<Device> {
   await writeHeader({ ...template, deviceId: name });
   await device.repo.unlockWithDek(crypto.getRandomValues(new Uint8Array(32)));
   return device;
+}
+
+/**
+ * The other backend, empty, as a move into it that does not happen meets it. Its push records
+ * itself before its first byte, as every provider's does (§6.3), and then the connection drops
+ * (`'offline'`), or it lands — clearing its record, as a push that landed does — and does not read
+ * back as what was sent (`'verify'`).
+ */
+function uploadNotSeenThrough(id: ProviderId, how: 'offline' | 'verify'): SyncProvider {
+  let landed = false;
+  return {
+    id,
+    capabilities: { heavyTier: id === 'drive', maxLightBytes: 102_400 },
+    init: () => Promise.resolve(),
+    peek: () =>
+      Promise.resolve(landed ? { vaultRev: -1, contentHash: 'not what was sent', modifiedAt: 0 } : null),
+    pullLight: () => Promise.resolve(null),
+    async pushLight(vault) {
+      const rev = vault.header.vaultRev;
+      await writePushStarted({ providerId: id, over: null, overVersion: null, rev, touched: [] });
+      if (how === 'offline') throw new Offline('The connection dropped during the upload.');
+      await clearPushStarted();
+      landed = true;
+      return { vaultRev: rev, contentHash: 'what was sent', modifiedAt: 0 };
+    },
+    getThumb: () => Promise.resolve(null),
+    putThumb: () => Promise.resolve(),
+    deleteThumb: () => Promise.resolve(),
+    getIcon: () => Promise.resolve(null),
+    putIcon: () => Promise.resolve(),
+    deleteIcon: () => Promise.resolve(),
+    usage: () => Promise.resolve({ usedBytes: 0, quotaBytes: 0 }),
+    disconnect: () => Promise.resolve(),
+  };
 }
 
 /* ---------------------------------------------------------------- a push inside a sync */
