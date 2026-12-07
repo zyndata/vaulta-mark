@@ -119,6 +119,17 @@ export interface SyncProvider {
    * Optional for the reason {@link deleteRemote} is: on Chrome sync the area is the vault.
    */
   deleteLight?(): Promise<void>;
+
+  /**
+   * What the synced copy is, all of it, as a fingerprint: the same for the same bytes, different
+   * once anything of it is written, and nothing of what it holds.
+   *
+   * What a copy waited on for a day is kept against (§6.3), where a {@link RemoteStamp} does not
+   * move with every write. On Chrome sync a push that never finishes leaves the header where it was,
+   * so one cut short again, or one whose parts are arriving and whose header is not, rewrites the
+   * copy under the same stamp. Optional: Drive's stamp moves with every upload already.
+   */
+  fingerprint?(): Promise<string>;
 }
 
 /* ------------------------------------------------------------------ the error taxonomy */

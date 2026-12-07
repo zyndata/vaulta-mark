@@ -560,6 +560,44 @@ describe('a copy waited on for a day', () => {
     expect((await status()).waitedOut).toBe(false);
   });
 
+  // On Chrome sync the stamp stays put under a push that never finishes; the copy is what moves.
+  it('is kept against the whole copy where the provider can say what that is', async () => {
+    let copy = 'parts as they were';
+    const provider = unreadable(() => 'header', {
+      fingerprint: () => Promise.resolve(copy),
+    });
+    use(provider);
+    await syncNow();
+    expect((await readWaitingOn())?.stamp).toBe('parts as they were');
+
+    clock += DAY - 1;
+    copy = 'parts written again';
+    await syncNow();
+    clock += 1;
+    expect((await syncNow()).waitedOut).toBe(false);
+    expect((await replaceRemote()).error).toBe('CORRUPT_REMOTE');
+    expect(provider.removals).toHaveLength(0);
+
+    clock += DAY - 1;
+    expect((await syncNow()).waitedOut).toBe(true);
+    expect((await replaceRemote()).error).toBeNull();
+    expect(provider.removals).toHaveLength(1);
+  });
+
+  // The verdict is what the sync found; a copy that cannot be told apart is waited on from scratch.
+  it('starts again, and keeps the verdict, when what the copy is cannot be read', async () => {
+    await writeWaitingOn({ providerId: 'chrome', stamp: 'old', since: clock - DAY, seen: clock });
+    use(
+      unreadable(() => 'header', {
+        fingerprint: () => Promise.reject(new Error('storage is gone')),
+      }),
+    );
+    const found = await syncNow();
+    expect(found.error).toBe('CORRUPT_REMOTE');
+    expect(found.waitedOut).toBe(false);
+    expect(await readWaitingOn()).toBeNull();
+  });
+
   it('goes once a sync succeeds', async () => {
     await writeWaitingOn({ providerId: 'chrome', stamp: 'old', since: clock - 1, seen: clock - 1 });
     expect(await readWaitingOn()).not.toBeNull();

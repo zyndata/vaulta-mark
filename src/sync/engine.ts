@@ -376,10 +376,16 @@ function keyOf(stamp: RemoteStamp | null): string | null {
 /**
  * Keep the clock after a run that ended in `error` (§6.3).
  *
- * A verdict over the stamp the record names leaves its start alone, and notes the reading; over any
- * other — another computer finished, or pushed, or the provider changed — it starts again. A verdict
- * with nothing to key it to is not the same copy as anything, so the record goes. Other failures say
- * nothing about the copy and leave it as it is: a day offline is still a day.
+ * A verdict over the copy the record names leaves its start alone, and notes the reading; over any
+ * other — another computer finished, or pushed, or tried to, or the provider changed — it starts
+ * again. A verdict with nothing to key it to is not the same copy as anything, so the record goes.
+ * Other failures say nothing about the copy and leave it as it is: a day offline is still a day.
+ *
+ * The copy is what the provider's {@link SyncProvider.fingerprint} says, where it has one: on
+ * Chrome sync a push that never finishes leaves the header, and so the stamp, where it was, and a
+ * computer cut short again — still holding the record to finish — had its copy offered for
+ * replacing a day after the first time. Elsewhere it is the stamp the verdict was reached against,
+ * or what a header that cannot be read carries instead.
  *
  * Starting again starts at the latest reading of this clock there is, not at what it reads now. A
  * clock set back reads earlier than times it has already read, and the correction that follows looks
@@ -387,9 +393,22 @@ function keyOf(stamp: RemoteStamp | null): string | null {
  * was first seen. The record being replaced holds the latest reading of its own wait, and the last
  * successful sync's time is the latest of any wait that ended in one.
  */
-async function noteWaiting(providerId: ProviderId, error: unknown): Promise<void> {
+async function noteWaiting(
+  provider: SyncProvider,
+  providerId: ProviderId,
+  error: unknown,
+): Promise<void> {
   if (!(error instanceof CorruptRemote) && !(error instanceof RemoteUnfinished)) return;
-  const stamp = (error instanceof CorruptRemote ? error.fingerprint : null) ?? keyOf(judged);
+  let stamp: string | null;
+  try {
+    stamp =
+      provider.fingerprint === undefined
+        ? ((error instanceof CorruptRemote ? error.fingerprint : null) ?? keyOf(judged))
+        : await provider.fingerprint();
+  } catch {
+    // Nothing to tell this copy from another by: not the same one as anything (above).
+    stamp = null;
+  }
   const record = await readWaitingOn();
   if (stamp === null) {
     if (record !== null) await clearWaitingOn();
@@ -451,10 +470,14 @@ export async function replaceRemote(): Promise<SyncStatus> {
   });
 }
 
-/** Whether the copy there now is the one the record has waited a day on: a fresh look, not a sync. */
+/**
+ * Whether the copy there now is the one the record has waited a day on: a fresh look, not a sync —
+ * at the provider's fingerprint where it has one, as {@link noteWaiting} keyed it.
+ */
 async function stillWaitedOut(provider: SyncProvider, providerId: ProviderId): Promise<boolean> {
   const record = await waitedOn(providerId);
   if (record === null) return false;
+  if (provider.fingerprint !== undefined) return (await provider.fingerprint()) === record.stamp;
   let stamp: string | null;
   try {
     stamp = keyOf(await provider.peek());
@@ -517,7 +540,7 @@ async function attempt(force: boolean): Promise<SyncStatus> {
       phase = 'error';
       lastError = toSyncErrorCode(error);
       retryAfterMs = error instanceof RateLimited ? error.retryAfterMs : null;
-      await noteWaiting(settings.providerId, error);
+      await noteWaiting(provider, settings.providerId, error);
     }
 
     const current = await status();

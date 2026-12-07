@@ -277,6 +277,50 @@ describe('the record of a push in progress (§6.3)', () => {
   });
 });
 
+/* ------------------------------------------------------------------ what the copy is */
+
+/*
+ * What a copy waited on for a day is kept against (§6.3). A push cut short before its header leaves
+ * the stamp exactly where it was, and the copy is not the same one for that.
+ */
+describe('the fingerprint of the copy', () => {
+  it('moves with a push cut short before its header, which the stamp does not', async () => {
+    const stamp = await provider().pushLight(vault(new Map([[0, bytes(400)]])), null);
+    const before = await provider().fingerprint();
+    expect(await provider().fingerprint()).toBe(before);
+
+    const original = mock.storage.sync.set;
+    mock.storage.sync.set = async (items) => {
+      if (SYNC_META_KEY in items) throw new Error('the browser went away');
+      await original(items);
+    };
+    await expect(provider().pushLight(vault(new Map([[0, bytes(500)]]), 2), stamp)).rejects.toThrow();
+    mock.storage.sync.set = original;
+
+    expect((await provider().peek())?.contentHash).toBe(stamp.contentHash);
+    expect(await provider().fingerprint()).not.toBe(before);
+  });
+
+  it('is of the vault alone, and says nothing of what is in it', async () => {
+    await provider().pushLight(vault(new Map([[0, bytes(400)]])), null);
+    const before = await provider().fingerprint();
+    await mock.storage.sync.set({ 'some.other.key': 'x' });
+    expect(await provider().fingerprint()).toBe(before);
+
+    const stored = JSON.stringify(mock.storage.sync.snapshot());
+    expect(before).toMatch(/^[\w-]{43}$/u);
+    expect(stored).not.toContain(before);
+  });
+
+  // A header that cannot be read still makes a copy that can be told from another.
+  it('answers over a header that cannot be read', async () => {
+    await mock.storage.sync.set({ [SYNC_META_KEY]: 'not a header' });
+    const first = await provider().fingerprint();
+    await mock.storage.sync.set({ [SYNC_META_KEY]: 'not a header either' });
+    expect(await provider().fingerprint()).not.toBe(first);
+  });
+});
+
 /* ------------------------------------------------------------------ what a push vouches for */
 
 describe('the buckets a push leaves in place (§6.3)', () => {

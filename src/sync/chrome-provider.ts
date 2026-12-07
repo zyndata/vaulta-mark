@@ -269,6 +269,22 @@ export class ChromeSyncProvider implements SyncProvider {
   }
 
   /**
+   * A hash over every `vm.s.*` value in the area — the header and every part (§6.3).
+   *
+   * The header's stamp says nothing about the parts, and the parts are what a push that never
+   * finishes writes: cut short again, or with its parts arriving ahead of its header, it leaves a
+   * different copy under the same stamp. A local read, no ciphertext opened, and nothing of the
+   * contents in the answer.
+   */
+  async fingerprint(): Promise<string> {
+    const stored = await area().get(null);
+    const vault = Object.fromEntries(
+      Object.entries(stored).filter(([key]) => key.startsWith('vm.s.')),
+    );
+    return toBase64Url(await sha256(utf8(canonicalJson(vault))));
+  }
+
+  /**
    * Whether the push that left these buckets torn under `over` was this install's own (§6.3): its
    * record names that very header, which an interrupted push here never got as far as replacing,
    * and every one of these buckets among those it wrote or emptied.

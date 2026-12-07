@@ -1506,6 +1506,54 @@ describe('a copy nobody finishes, waited on for a day (§6.3)', () => {
     expect(backend.remoteFingerprint()).toBe(torn);
   }, 60_000);
 
+  /*
+   * Alice tries again an hour short of the day, and is cut short again. On Chrome sync the header
+   * of a push that never finishes stays where it was, so the copy's stamp does not move — but the
+   * copy did, and Alice, who still holds her record, can finish it. It is not one nobody touched.
+   */
+  it('starts again when the computer whose push it is writes to it again', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await tornByAlice('Alpha, Alice');
+    await add(bob, 'z', 'Zeta');
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+
+    clock.advance(DAY - HOUR);
+    const torn = await tornByAlice('Alpha, Alice, an hour ago');
+    clock.advance(HOUR);
+    const later = await sync(bob);
+    expect(later.error).toBe(chosen.cannotRead);
+    expect(later.waitedOut).toBe(false);
+    expect((await replace(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+
+    expect((await sync(alice)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(titles(bob)).toEqual({ a: 'Alpha, Alice, an hour ago', z: 'Zeta' });
+  }, 60_000);
+
+  // The parts of a push that are arriving change the copy as well, a header that is not there yet.
+  it.runIf(chosen.midway !== undefined)(
+    'starts again while a push is arriving over it',
+    async () => {
+      await add(alice, 'a', 'Alpha');
+      await add(alice, 'b', 'Beta');
+      await settle([alice, bob]);
+      await tornByAlice('Alpha, Alice');
+      await add(bob, 'z', 'Zeta');
+      expect((await sync(bob)).error).toBe(chosen.cannotRead);
+
+      clock.advance(DAY);
+      await edit(alice, 'b', { title: 'Beta, Alice' });
+      let during: SyncStatus | null = null;
+      await syncMidway(alice, async () => {
+        during = await sync(bob);
+      });
+      expect((during as SyncStatus | null)?.waitedOut).toBe(false);
+    },
+    60_000,
+  );
+
   it('starts again when the copy changes, and is offered a day after the change', async () => {
     await add(alice, 'a', 'Alpha');
     await settle([alice, bob]);
