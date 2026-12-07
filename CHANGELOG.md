@@ -192,6 +192,11 @@ below.
 - **Adding a page when the vault locks during the add no longer reports a failure.** The page was
   saved, but the toolbar showed the lock badge, and with Drive sync the page's icon was never sent
   to your other devices.
+- **Unlocking is no longer undone by VaultaMark's own background work.** If the periodic upkeep, a
+  sync, a request from an open page or the auto-lock timer arrived in the moment between your
+  password being accepted and the vault being opened, the vault was closed again and the unlock
+  failed saying the vault was locked, although nothing had locked it. That moment is left alone
+  now. A lock that really arrives in it still wins, and the vault stays locked.
 
 ### Changed
 

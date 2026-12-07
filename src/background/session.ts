@@ -156,6 +156,14 @@ const locksUnderWay = new Set<Promise<void>>();
  */
 const takenByLock = new WeakSet<VaultRepository>();
 
+/**
+ * Every repository an unlock, a create or an adoption has cached and not yet written the session
+ * record for (§5.5). In that window there is no record, which {@link forget} would otherwise read
+ * as a lock this worker missed — closing the vault being opened under the unlock, with no lock made.
+ * A real lock does not go through `forget` and takes it as any other. Weak, like `takenByLock`.
+ */
+const opening = new WeakSet<VaultRepository>();
+
 /** A lock started after `generation` was read, or one is under way now. Check in the write's tick. */
 function lockIntervened(generation: number): boolean {
   return locking > 0 || generation !== lockGeneration;
@@ -220,8 +228,7 @@ export async function createVault(password: string): Promise<number> {
   const generation = lockGeneration;
   const next = new VaultRepository();
   await next.create(password);
-  repository = next;
-  return await startSession(next, generation);
+  return await openSession(next, generation);
 }
 
 /**
@@ -254,8 +261,7 @@ export async function unlock(
   const here = await next.exists();
   if (here) repaired = await next.unlock(password);
   else await adoptSyncedVault(next, password);
-  repository = next;
-  const unlockedUntil = await startSession(next, generation);
+  const unlockedUntil = await openSession(next, generation);
   scheduleProbe(0, true);
   return { unlockedUntil, repaired: here ? await repairToSay(repaired) : null };
 }
@@ -320,10 +326,29 @@ export async function adoptRemoteVault(
 
   const next = new VaultRepository();
   await next.adoptOver(vault, password);
-  repository = next;
+  return await openSession(next, generation, async () => {
+    await writeSettings({ ...(await readSettings()), providerId });
+  });
+}
 
-  await writeSettings({ ...(await readSettings()), providerId });
-  return await startSession(next, generation);
+/**
+ * Cache a vault just opened and open the session on it, marked as being opened throughout (§5.5):
+ * until the record is written, or the opening gives way to a lock or fails, no request finding no
+ * record closes it. `first` runs inside the mark, before the session is started.
+ */
+async function openSession(
+  next: VaultRepository,
+  generation: number,
+  first?: () => Promise<void>,
+): Promise<number> {
+  repository = next;
+  opening.add(next);
+  try {
+    if (first !== undefined) await first();
+    return await startSession(next, generation);
+  } finally {
+    opening.delete(next);
+  }
 }
 
 /**
@@ -568,10 +593,12 @@ async function rehydrateForLock(): Promise<VaultRepository | null> {
  * Drop the cached repository without touching storage.
  *
  * Reached when `storage.session` no longer holds a record but this worker still has a decrypted
- * vault in memory — something locked us deliberately, so pending writes are not flushed.
+ * vault in memory — something locked us deliberately, so pending writes are not flushed. Except a
+ * vault still {@link opening}: no record is written for it *yet*, and that is not a lock (§5.5).
  */
 async function forget(): Promise<void> {
   const current = repository;
+  if (current !== null && opening.has(current)) return;
   repository = null;
   if (current !== null) await current.lock({ flush: false });
 }

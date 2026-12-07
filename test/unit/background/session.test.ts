@@ -119,6 +119,26 @@ function lockDuringFirst(
   });
 }
 
+/**
+ * Run `meanwhile` to the end in the middle of the first `storage.local` read of the settings: in an
+ * unlock, or a create, that is once the vault is open and cached and before the session record is
+ * written. Undone by `vi.restoreAllMocks()`.
+ */
+function duringFirstSettingsRead(meanwhile: () => Promise<unknown>): void {
+  const area = chrome.storage.local as unknown as { get: (keys?: unknown) => Promise<unknown> };
+  const get = area.get.bind(area);
+  let started = false;
+  vi.spyOn(area, 'get').mockImplementation(async (keys?: unknown) => {
+    const asked = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : [];
+    if (!started && asked.includes(LOCAL_KEYS.settings)) {
+      // Set first: what runs meanwhile may read the settings too.
+      started = true;
+      await meanwhile();
+    }
+    return await get(keys);
+  });
+}
+
 /** The base64url DEK currently in `storage.session`, or `undefined`. */
 function storedDek(): string | undefined {
   const record = mock.storage.session.snapshot()['vm.session'] as { dek?: string } | undefined;
@@ -231,6 +251,81 @@ describe('unlock', () => {
     expect(taken?.locked).toBe(true);
     expect(mock.storage.session.snapshot()).toEqual({});
     await expect(session.currentRepository()).resolves.toBeNull();
+  }, 30_000);
+
+  it('is not closed by work that needs the vault while it is still being opened', async () => {
+    // The housekeeping alarm, a sync, a page's request — or the auto-lock alarm a session the
+    // browser ended left armed — arriving once the unlock has opened its vault and before it has
+    // written the session record. No record reads as no session; it used to read as a lock this
+    // worker had missed, and close the unlock's vault under it: no lock, and `VAULT_LOCKED`.
+    let seen: unknown = 'not asked';
+    duringFirstSettingsRead(async () => {
+      seen = await session.currentRepository();
+      await session.enforceDeadline();
+      await session.housekeep();
+    });
+    const messages = mock.observeMessages();
+
+    const { unlockedUntil } = await session.unlock(PASSWORD);
+
+    // Not open yet, which is true until the record is written — and nothing closed for it.
+    expect(seen).toBeNull();
+    expect(storedDek()).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(mock.alarms.has(AUTOLOCK_ALARM)).toBe(true);
+    expect(messages).toContainEqual({ type: 'SESSION_UNLOCKED', unlockedUntil });
+    expect(messages).not.toContainEqual(expect.objectContaining({ type: 'SESSION_LOCKED' }));
+    const repo = await session.currentRepository();
+    expect(repo?.locked).toBe(false);
+    expect(repo?.getAll().map((item) => item.title)).toEqual([TITLE]);
+  }, 30_000);
+
+  it('still gives way to a real lock that lands while it is being opened (INV-7)', async () => {
+    // The same window, and then the lock button: the lock takes the vault the unlock opened, cleans
+    // history with it and closes it, and the unlock answers that the vault is locked.
+    let taken: VaultRepository | undefined;
+    let read: unknown;
+    session.configureLockHooks({
+      beforeLock: (repo) => {
+        taken = repo;
+        read = repo.getAll().map((item) => item.title);
+        return Promise.resolve();
+      },
+    });
+    duringFirstSettingsRead(async () => {
+      await session.currentRepository();
+      await session.lock();
+    });
+    const messages = mock.observeMessages();
+
+    await expect(session.unlock(PASSWORD)).rejects.toThrow(vaultErrors.VaultLockedError);
+
+    expect(read).toEqual([TITLE]);
+    expect(taken?.locked).toBe(true);
+    expect(mock.storage.session.snapshot()).toEqual({});
+    expect(mock.alarms.has(AUTOLOCK_ALARM)).toBe(false);
+    await expect(session.currentRepository()).resolves.toBeNull();
+    expect(messages).toContainEqual({ type: 'SESSION_LOCKED', reason: 'manual' });
+    expect(messages).not.toContainEqual(expect.objectContaining({ type: 'SESSION_UNLOCKED' }));
+  }, 30_000);
+
+  it('closes a vault it opened and could not open a session on, at the next request', async () => {
+    // Not the window above any more: the unlock failed, and what it cached is no longer opening.
+    const area = chrome.storage.session as unknown as { set: (items: unknown) => Promise<void> };
+    vi.spyOn(area, 'set').mockRejectedValueOnce(new Error('The worker is gone.'));
+    let taken: VaultRepository | undefined;
+    session.configureLockHooks({
+      beforeLock: (repo) => {
+        taken = repo;
+        return Promise.resolve();
+      },
+    });
+    await expect(session.unlock(PASSWORD)).rejects.toThrow('The worker is gone.');
+    vi.restoreAllMocks();
+
+    await expect(session.currentRepository()).resolves.toBeNull();
+    // Closed by that request: a lock now finds nothing cached to take.
+    await session.lock();
+    expect(taken).toBeUndefined();
   }, 30_000);
 });
 
@@ -348,6 +443,24 @@ describe('createVault', () => {
     expect(mock.storage.session.snapshot()).toEqual({});
     await expect(session.currentRepository()).resolves.toBeNull();
     await expect(session.state()).resolves.toMatchObject({ exists: true, locked: true });
+  }, 60_000);
+
+  it('is not closed by work that needs the vault while it is still being opened', async () => {
+    await mock.storage.local.clear();
+    await restartWorker();
+    let seen: unknown = 'not asked';
+    duringFirstSettingsRead(async () => {
+      seen = await session.currentRepository();
+      await session.enforceDeadline();
+    });
+
+    await session.createVault(PASSWORD);
+
+    expect(seen).toBeNull();
+    expect(storedDek()).toBeDefined();
+    const repo = await session.currentRepository();
+    expect(repo?.locked).toBe(false);
+    expect(repo?.getAll()).toEqual([]);
   }, 60_000);
 
   it('creates and opens a vault in one step', async () => {
