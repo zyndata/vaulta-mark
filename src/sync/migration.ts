@@ -310,9 +310,10 @@ function tooLarge(room: ChromeSyncRoom, joined: boolean): Refused {
  * so is a pull that cannot be read because a part is not there yet; a Drive file has no middle to be
  * caught in, and one that does not decode or does not open is `'unreadable'`, as is a header neither
  * backend can read. A pull that could not be read used to fall through to `'unknown'`, "that did
- * not work". A Chrome-sync pull missing a part is judged on what of it is whole, as the engine
- * judges it: none of that being this vault's is another vault's push cut short, and a mismatch like
- * any other.
+ * not work". A Chrome-sync pull missing a part is judged as the engine judges it: a mismatch like
+ * any other only when what of it can be read says it is another vault's, and `'unfinished'`
+ * otherwise. Judged on nothing in it being this vault's, a move with `replaceExisting` deleted this
+ * vault's own unfinished push from a vault with something in every bucket.
  */
 async function placeVault(
   repo: VaultRepository,
@@ -333,11 +334,11 @@ async function placeVault(
       pulled = await to.pullLight();
     } catch (error) {
       if (!(error instanceof CorruptRemote)) throw error;
-      // What of it could be read is judged as a whole pull is below, as the engine judges it: a pull
-      // missing a part is another vault's push, cut short after it shrank a bucket, when none of
-      // what is whole is this vault's.
-      if (error.readable === null) return torn;
-      const refused = await notThisVault(repo, to, error.readable, deps, torn);
+      // A pull missing a part is another vault's push, cut short after it shrank a bucket, only when
+      // what of it could be read says so — as the engine judges it. Nothing recognisable in it is
+      // also this vault's own push over every bucket, cut short, which nothing may delete.
+      if (error.readable === null || !(await repo.disowns(error.readable))) return torn;
+      const refused = await anotherVault(to, deps);
       if (refused !== null) return refused;
       expect = null;
     }
@@ -347,7 +348,8 @@ async function placeVault(
         found = await repo.openVault(pulled);
       } catch (error) {
         if (!(error instanceof CorruptVaultError)) throw error;
-        const refused = await notThisVault(repo, to, pulled, deps, torn);
+        if (await repo.recognises(pulled)) return torn;
+        const refused = await anotherVault(to, deps);
         if (refused !== null) return refused;
         expect = null;
       }
@@ -363,18 +365,10 @@ async function placeVault(
 }
 
 /**
- * A copy in the target that does not open: this vault torn when anything in it is this vault's, and
- * otherwise another vault — left alone and reported, or cleared away when the person was told and
- * chose to take the target over. `null` once it has been cleared.
+ * Another vault's copy in the target: left alone and reported, or cleared away when the person was
+ * told and chose to take the target over. `null` once it has been cleared.
  */
-async function notThisVault(
-  repo: VaultRepository,
-  to: SyncProvider,
-  found: EncryptedVault,
-  deps: MigrationDeps,
-  torn: Refused,
-): Promise<Refused | null> {
-  if (await repo.recognises(found)) return torn;
+async function anotherVault(to: SyncProvider, deps: MigrationDeps): Promise<Refused | null> {
   if (deps.replaceExisting !== true) return { reason: 'mismatch' };
   // "Clear the target", spelled the way each backend spells it: Drive keeps its files through a
   // disconnect and deletes them on request, `storage.sync` has only the destructive one.

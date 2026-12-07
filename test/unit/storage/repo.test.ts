@@ -817,6 +817,39 @@ describe('a vault that came off a provider', () => {
     expect(await repo.recognises({ header: untabled, buckets: new Map() })).toBe(false);
   });
 
+  /*
+   * §6.3: a pull read only in part is another vault's on positive evidence alone — an empty bucket
+   * whose tag only another key can have made. Nothing recognisable is not that: this vault's own
+   * torn copy, with something in every bucket and no bucket whole, has nothing to recognise either.
+   */
+  it('disowns only a pull whose empty buckets carry another key’s tag, and nothing of its own', async () => {
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', id: 'a', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    const sealed = await repo.sealSnapshot(repo.items());
+    const stored = sealed.header.buckets.find((meta) => meta.parts > 0)!;
+    const garbled = new Uint8Array(sealed.buckets.get(stored.i)!);
+    garbled[garbled.length - 1] = (garbled.at(-1) ?? 0) ^ 0x01;
+    const foreign: VaultHeader = {
+      ...sealed.header,
+      buckets: sealed.header.buckets.map((meta) => ({ ...meta, tag: foreignTag })),
+    };
+
+    // Another key's empty tag, and nothing that opens: another vault.
+    expect(await repo.disowns({ header: foreign, buckets: new Map() })).toBe(true);
+    // The same header beside a bucket that opens here: this vault, torn, whatever the tags say.
+    expect(await repo.disowns({ header: foreign, buckets: sealed.buckets })).toBe(false);
+    // No empty bucket to read, and no whole one that opens: nothing either way.
+    const full: VaultHeader = {
+      ...sealed.header,
+      buckets: sealed.header.buckets.map((meta) => ({ ...meta, parts: 1, tag: foreignTag })),
+    };
+    expect(await repo.disowns({ header: full, buckets: new Map() })).toBe(false);
+    expect(await repo.disowns({ header: full, buckets: new Map([[stored.i, garbled]]) })).toBe(false);
+    // This vault's own empty tags, nothing whole: this vault.
+    expect(await repo.disowns({ header: sealed.header, buckets: new Map() })).toBe(false);
+  });
+
   it('says whether stored bucket bytes hold what a tag says, and throws for none that do not', async () => {
     await repo.apply([
       { kind: 'add', input: { type: 'bookmark', id: 'a', url: 'https://example.org/a', title: 'A' } },

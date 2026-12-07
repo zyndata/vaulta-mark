@@ -850,6 +850,25 @@ export class VaultRepository {
     return false;
   }
 
+  /**
+   * Whether what could be read of a pull that could not be read whole shows it to be another
+   * vault's (§6.3): nothing in it is this vault's ({@link recognises}), and an empty bucket carries a
+   * tag that is not this vault's empty tag — one value per key, so another key wrote that header.
+   *
+   * Positive evidence only. Nothing recognisable is not it: a push that changed the part count of
+   * every bucket and stopped before its header leaves this vault's own copy with no whole bucket and
+   * no empty one, and a whole bucket that does not open looks the same whoever wrote it. Taken for
+   * another vault, this vault's torn copy lost its one computer able to finish it, and was offered
+   * to the overwrite.
+   */
+  async disowns(vault: EncryptedVault): Promise<boolean> {
+    if (await this.recognises(vault)) return false;
+    const emptyTag = utf8(await bucketTag(this.#requireHmacKey(), { items: [] }));
+    return vault.header.buckets.some(
+      (meta) => meta.parts === 0 && !equalBytes(utf8(meta.tag), emptyTag),
+    );
+  }
+
   /* ---------------------------------------------------------------- synced settings */
 
   /** The record as it stands. Empty on a vault where nothing has ever been changed from a default. */

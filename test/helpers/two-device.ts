@@ -1342,6 +1342,219 @@ describe('a push another computer has not finished (§6.3)', () => {
   );
 });
 
+/* ---------------------------------------------------------------- nothing whole to judge by */
+
+/*
+ * A vault with something in every bucket, and a push that changes the part count of every one of
+ * them and stops before its header: a replace import or its undo, the purge after everything was
+ * deleted. On Chrome sync that leaves the old header over no whole bucket and no empty one, and
+ * nothing that can be read of it says whose it is (§6.3). It is this vault's own push — the likeliest
+ * such copy there is — and it is waited for, and finished by the computer that made it. Judged on
+ * nothing in it being recognisable, it was reported as another vault: that computer could no longer
+ * finish it, and the answers to a mismatch put an older copy of the vault over it everywhere.
+ */
+describe('a torn copy with nothing whole in it to judge by (§6.3)', () => {
+  /** Enough bookmarks that every bucket holds one, added in one go. */
+  async function fill(device: Device): Promise<void> {
+    useDevice(device);
+    await device.repo.apply(
+      Array.from({ length: 120 }, (_, n) => ({
+        kind: 'add' as const,
+        input: {
+          type: 'bookmark' as const,
+          id: `f${String(n)}`,
+          url: `https://example.com/f${String(n)}`,
+          title: `F${String(n)}`,
+        },
+      })),
+    );
+    await device.repo.flush();
+    expect(device.repo.header().buckets.every((meta) => meta.parts > 0)).toBe(true);
+  }
+
+  /**
+   * Alice's last change reaches the synced copy and not Bob; then a replace import empties her vault,
+   * and its push is cut short — on Chrome sync after it removed every part, before the header.
+   */
+  async function emptiedByImport(device: Device): Promise<void> {
+    await edit(device, 'f0', { title: 'F0, edited' });
+    expect((await sync(device)).error).toBeNull();
+    useDevice(device);
+    await applyImport(device.repo, new Map(), 'replace', { now: () => clock.now() });
+    await backend.tear(async () => {
+      await sync(device);
+    });
+  }
+
+  /** Everything deleted and synced, then the tombstones purged and that push cut short. */
+  async function purgedAll(): Promise<void> {
+    useDevice(alice);
+    await alice.repo.apply(alice.repo.getAll().map((item) => ({ kind: 'delete' as const, id: item.id })));
+    await alice.repo.flush();
+    expect((await sync(alice)).error).toBeNull();
+    useDevice(alice);
+    // Every tombstone, however new: the housekeeping purge, a day of tombstone age early.
+    await alice.repo.purge(-1);
+    await alice.repo.flush();
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+  }
+
+  /** The overwrite answer to a mismatch, as Settings sends it, answered by the worker on `device`. */
+  async function overwrite(device: Device): Promise<SyncStatus> {
+    useDevice(device);
+    configure(device, backend.provider());
+    return await replaceRemote('mismatch');
+  }
+
+  beforeEach(async () => {
+    await fill(alice);
+    await settle([alice, bob]);
+  });
+
+  it('is waited for when a replace import emptied it', async () => {
+    await emptiedByImport(alice);
+    const torn = backend.remoteFingerprint();
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+  }, 60_000);
+
+  it('is not overwritten on request, and is finished by its computer after the import is undone', async () => {
+    await emptiedByImport(alice);
+    useDevice(alice);
+    await restoreRollback(alice.repo, clock.now());
+    const torn = backend.remoteFingerprint();
+
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+    expect((await overwrite(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+
+    await settle([alice, bob]);
+    expect(titles(alice)['f0']).toBe('F0, edited');
+    expect(titles(bob)['f0']).toBe('F0, edited');
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  // Her push follows a merge of Bob's password change, so it is her record, and nothing else, that
+  // tells her to finish it.
+  it('is finished by the computer that made it when that push followed a merge', async () => {
+    await changePassword(bob, PASSWORD, 'another reasonably long master password');
+    expect((await sync(bob)).error).toBeNull();
+    useDevice(alice);
+    await applyImport(alice.repo, new Map(), 'replace', { now: () => clock.now() });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+
+    expect((await sync(alice)).error).toBeNull();
+    await settle([alice, bob]);
+    expect(liveIds(alice)).toEqual([]);
+    expect(liveIds(bob)).toEqual([]);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  it('is waited for when the purge after everything was deleted was cut short', async () => {
+    await purgedAll();
+    const torn = backend.remoteFingerprint();
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+  }, 60_000);
+
+  it('keeps everything deleted when the overwrite answer is asked for over it', async () => {
+    await purgedAll();
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+    expect((await overwrite(bob)).error).toBe(chosen.cannotRead);
+
+    await settle([alice, bob]);
+    expect(liveIds(alice)).toEqual([]);
+    expect(liveIds(bob)).toEqual([]);
+  }, 60_000);
+
+  it('is not taken for another vault by a move into that backend, and is not replaced', async () => {
+    await emptiedByImport(alice);
+    const target = backend.provider().id;
+    const from = target === 'chrome' ? 'drive' : 'chrome';
+    useDevice(bob);
+    await writeSettings({ ...(await readSettings()), providerId: from });
+    resetSync();
+    const torn = backend.remoteFingerprint();
+
+    for (const replaceExisting of [false, true]) {
+      const result = await migrateProvider(target, {
+        repository: () => Promise.resolve(bob.repo),
+        provider: () => backend.provider(),
+        now: () => clock.now(),
+        replaceExisting,
+      });
+      expect(result).toEqual({
+        ok: false,
+        providerId: from,
+        reason: chosen.cannotRead === 'REMOTE_UNFINISHED' ? 'unfinished' : 'unreadable',
+      });
+    }
+    expect(backend.remoteFingerprint()).toBe(torn);
+    expect((await sync(alice)).error).toBeNull();
+  }, 60_000);
+
+  /*
+   * Chrome replicates a push key by key, and a push into an area that was emptied first — a replace
+   * of the synced copy, a move with `replaceExisting` — writes every part anew: Bob can hold its
+   * header and none of its parts.
+   */
+  it.runIf(chosen.midway !== undefined)(
+    'is waited for while a push into an emptied area is still arriving',
+    async () => {
+      await edit(alice, 'f0', { title: 'F0, edited' });
+      expect((await sync(alice)).error).toBeNull();
+      useDevice(bob);
+      const parts = Object.fromEntries(
+        Object.entries(await chrome.storage.sync.get(null)).filter(([key]) =>
+          key.startsWith('vm.s.b'),
+        ),
+      );
+      await chrome.storage.sync.remove(Object.keys(parts));
+      const arriving = backend.remoteFingerprint();
+
+      expect((await sync(bob)).error).toBe('REMOTE_UNFINISHED');
+      expect(backend.remoteFingerprint()).toBe(arriving);
+
+      useDevice(bob);
+      await chrome.storage.sync.set(parts);
+      expect((await sync(bob)).error).toBeNull();
+      expect(titles(bob)['f0']).toBe('F0, edited');
+    },
+    60_000,
+  );
+
+  /*
+   * What remains: another vault's copy torn the same way says no more about whose it is than this
+   * vault's does. It is waited on like this vault's and written over by nothing here; its own computer
+   * finishes it, and whole it is a different vault again.
+   */
+  it('is waited on when it is another vault’s, which nothing in it can show', async () => {
+    const carol = await anotherVault('carol');
+    await fill(carol);
+    useDevice(carol);
+    const area = backend.provider();
+    if (area.deleteRemote === undefined) await area.disconnect();
+    else await area.deleteRemote();
+    expect((await sync(carol)).error).toBeNull();
+    useDevice(carol);
+    await applyImport(carol.repo, new Map(), 'replace', { now: () => clock.now() });
+    await backend.tear(async () => {
+      await sync(carol);
+    });
+    const torn = backend.remoteFingerprint();
+
+    expect((await sync(bob)).error).toBe(chosen.cannotRead);
+    expect(backend.remoteFingerprint()).toBe(torn);
+    expect((await sync(carol)).error).toBeNull();
+    expect((await sync(bob)).error).toBe('VAULT_MISMATCH');
+    expect(liveIds(bob)).toHaveLength(120);
+  }, 60_000);
+});
+
 /* ---------------------------------------------------------------- a torn remote with no record */
 
 describe('a torn remote no record accounts for (§6.3)', () => {
