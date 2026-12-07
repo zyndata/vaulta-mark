@@ -2784,8 +2784,10 @@ or never ran — an add pushes last, and nothing re-pushes (§14.1) — has no e
 since has an entry for other bytes, and neither is removed; nor is anything when Chrome sync is the
 provider. An icon removed this way is **restorable the way a second computer's are**: the row asks,
 `_favicon/` answers with the globe, and `loadIcon` fetches it from Drive. If Chrome's cache has a
-real icon for the host by then, the row shows that one and the opportunistic upgrade stores it,
-because the store holds nothing — exactly what follows an eviction by the 1 MB cap.
+real icon for the host by then, the row shows that one and the opportunistic upgrade stores it —
+and pushes it over the copy on Drive, a page-sourced one included — because the store here holds
+nothing. That is exactly what already follows an eviction by the 1 MB cap, and it replaces an icon
+with a real one rather than with nothing.
 
 #### What it leaks, and what it costs
 
@@ -3282,9 +3284,12 @@ goes into `vm.thumbsOnDrive` or `vm.iconsOnDrive` under the item id or keyed nam
 file is deleted its entry goes; and both records go when the Drive copy is deleted or the connection
 is forgotten. A note is written only while a connection is on record in `vm.drive`, so an upload
 still in flight when Drive is disconnected does not leave one behind it, and a note that cannot be
-written is skipped — the push or the download it follows has already succeeded. It costs one read
-and, when the digest changed, one write of `storage.local` per heavy-tier request, and no request
-of its own. Its only reader is a repair at unlock short of room (§5.4.2).
+written is skipped — the push or the download it follows has already succeeded. Forgetting an entry
+is the other way round: if it cannot be written, the file is not deleted, and a record that still
+names a file Drive keeps is a true one. A note costs a SHA-256 of at most 40 KB, two reads of
+`storage.local` and, when the digest changed, one write — per heavy-tier request, which is itself a
+network round trip — and no request of its own. Its only reader is a repair at unlock short of room
+(§5.4.2).
 
 The vault file is JSON — `{ v, header, buckets: { "<i>": "<base64url>" } }` — which trades about a
 third in size for a file a person can open and recognise. §13.3 makes a point of the vault being a
