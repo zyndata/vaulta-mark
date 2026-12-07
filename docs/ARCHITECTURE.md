@@ -668,7 +668,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.base` | sealed merge base (item set as of the last successful sync) | yes (`k_items`) |
 | `vm.baseMeta` | `{ lastSyncedRev, providerId, syncedAt, remoteHash, kdfSalt }` (§6.2) | no (no content) |
 | `vm.pastSalts` | `kdf.salt` of each wrapping of the DEK this install has replaced, latest last, at most 32 (§6.3) | no (a salt is public) |
-| `vm.pushStarted` | `{ providerId, over, rev }`: a push this install began writing and has not seen land — the stamp it pushed over and the revision it carried (§6.3) | no (no content) |
+| `vm.pushStarted` | `{ providerId, over, overVersion, rev }`: a push this install began writing and has not seen land — the stamp it pushed over, Drive's `version` of the file it pushed over (`null` on Chrome sync and for a push that created the file), and the revision it carried (§6.3) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -1005,7 +1005,8 @@ the thumb methods; callers check `capabilities.heavyTier` first.
 
 Error taxonomy: `QuotaExceeded`, `RateLimited(retryAfterMs)`, `PreconditionFailed(currentStamp)`,
 `Offline`, `AuthRequired`, `HeavyTierUnsupported`, `CorruptRemote`, `RemoteUnfinished` (a push in
-flight or interrupted, waited for rather than written over — §6.3).
+flight or interrupted, waited for rather than written over — §6.3), `UnexpectedResponse` (an answer
+the backend gave that says something about the request and nothing about the synced copy — §13.6).
 
 ### 6.2 Revisions and lineage
 
@@ -1168,26 +1169,48 @@ merge of a vault no computer ever held.
 **The computer whose push was interrupted is the one that finishes it**, on its next sync, because it
 is the only one that knows the torn bytes are its own and that nothing in them is new to it. Before a
 push writes its first byte, the provider records locally what it is about to do — `vm.pushStarted`:
-the provider, the stamp it is pushing over and the revision it carries — and removes the record once
-the push has landed and read back. A sync that finds the remote torn or unreadable, and that record
-pointing at it, pushes again against it. *Pointing at it* means the very stamp the unfinished push
-was going over (Chrome sync, where the header never moved), or an unreadable file that carries the
-unfinished push's own revision (Drive, where the metadata arrived and the bytes did not). Pushing
-again is safe for the reason the first attempt was: the remote it replaces was this device's base, or
-a remote it had already merged and written locally before that attempt went out (the order of writes
-above). The record is local bookkeeping only. Nothing about it reaches the sync area, so a computer
-on an older version reads everything this one writes, and its own torn remotes are waited for like
-any other — and finished by it, which pushes the bucket it changed again on its next sync.
+the provider, the stamp it is pushing over (and on Drive that file's `version`), and the revision it
+carries — and removes the record once the push has landed and read back. A sync that finds the remote
+torn or unreadable, and that record pointing at it, pushes again against it. Pushing again is safe
+for the reason the first attempt was: the remote it replaces was this device's base, or a remote it
+had already merged and written locally before that attempt went out (the order of writes above).
+
+*Pointing at it* is exact on purpose. A record is left behind by every push that did not land — one
+that failed before a byte of it left as surely as one cut short — and taking one for a match it is
+not pushes this device's copy over a revision it never merged, which is the loss this section exists
+to prevent. On Chrome sync the header of an interrupted push never moved, so the match is the very
+stamp the push was going over. On Drive the new `appProperties` arrive with the bytes or not at all,
+so an unreadable file carries the revision of the upload that left it — but a revision is a small
+number every computer counts up one edit at a time, and another computer's upload cut short at the
+same one as an upload that failed here is not even unlikely. So the file must also be exactly one
+change past the one this device uploaded over: Drive's `version` counts every change made to a file,
+and one step on from the recorded `version` means the file the unreadable one replaced is the one
+this device had merged. Whoever's upload it was, pushing over it then undoes nothing anywhere. A
+Drive that counted one upload as more than one change, or a push that created the file and so has no
+`version` to count from, is a record that matches nothing — which is waiting, and loses nothing.
+
+The record is local bookkeeping only. Nothing about it reaches the sync area, so a computer on an
+older version reads everything this one writes — but it keeps no record, and it finishes its own torn
+remote only when its next sync happens to write that bucket again. 1.2.3 does when its interrupted
+push went over its base: its next sync finds the remote where it left it, and pushes the bucket it
+changed. When that push followed a merge, its next sync reads the torn remote back and reports
+`VaultMismatch`. Updated, it has no record of that push, and the remote is waited for by every
+computer — the race below, and mended the same way.
 
 **A push checks the buckets it leaves in place.** On Chrome sync a push writes only the buckets whose
 tag differs from the remote header's (§5.2), and the header it then writes vouches for all of them,
 the ones it did not write included. So before writing anything it reads those and verifies each
 against the header it is replacing, through a callback that holds the key the provider never sees. One
-that does not verify is another computer's push, in flight or interrupted, and the push is refused
-with `RemoteUnfinished`, having written nothing. It is never this device's own: a bucket its own
-unfinished push wrote is one whose contents it changed, every change stamps the items it touches
-with a new revision, so the bucket's tag cannot have come back to the header's — and the push writes
-that bucket again rather than leaving it in place.
+that does not verify is a push in flight or interrupted over that header, and the push is refused
+with `RemoteUnfinished`, having written nothing — unless `vm.pushStarted` says this device's own push
+went over that very header. Then the bucket is written again, with the contents the header lists, and
+the push goes on. Most of the time a bucket this device's unfinished push rewrote is one whose
+contents it changed, so the tags differ and the push writes it anyway. Not always: a replace import
+and the undo of one install items as the file or the snapshot has them, with no new stamp, so they
+can bring a bucket's contents back to exactly what the header lists — over this device's own torn
+bytes. Refused there, the one computer that could finish the push never did, and every other one
+waited on it for good. What else those bytes can be is a push in flight over the same header from another computer;
+writing the header's own contents back over them is the race below, and no worse than it.
 Without this check a computer that had not touched the torn bucket published its own header over it,
 and the split was permanent: the interrupted computer found a remote that had moved, could not open
 it, and had no record pointing at it, and the bucket stayed torn until some edit to a bookmark in it
@@ -1204,10 +1227,19 @@ nothing.
 What this cannot close is the race a missing compare-and-swap leaves open (§6.1). Two computers
 pushing within the seconds Chrome takes to replicate can interleave so that the header one of them
 wrote lists a bucket whose bytes the other wrote — each having read its own push back, neither
-holding a record. That remote is waited for like any other, and stays torn until a push rewrites the
-bucket: an edit, on either computer, to a bookmark in it. Before, the same race ended in
-`VaultMismatch` on one of them and a permanent split. A remote no unfinished push accounts for at all
-— a Drive file a tool mangled — is waited for in the same way, and nothing here replaces it on its own.
+holding a record. Only one of the two can mend that. The computer whose header lost holds a base the
+remote no longer has, so every sync it makes reads the remote, finds it torn and waits; editing the
+bookmark there changes nothing, because it never gets as far as a push. The computer whose header
+won holds that header as its base, so it has nothing to pull and reports nothing. It finds the torn
+bucket only when it next pushes, and its own check refuses a push that leaves that bucket in place.
+The remote mends when that computer writes the bucket again — an edit there to a bookmark in it —
+and the other computer then merges as usual. What the race itself overwrote stays overwritten: the
+losing computer's last change to that bookmark comes back as the winner's, or as a conflict if it was
+edited again meanwhile — §6.1's lost race, not something the mending adds. Before, the same race ended
+in `VaultMismatch` on one of them and a permanent split. A remote no record accounts for, such as a
+torn one an older version left (above), is waited for and mended the same way. A Drive file a tool
+mangled is waited for too, and nothing here replaces it on its own: every computer's sync reads it,
+none has it as its base.
 
 ### 6.4 The merge algorithm
 
@@ -2740,8 +2772,9 @@ Drive replaces a file's contents atomically and a failed upload leaves the previ
 A file that arrives truncated anyway — a connection that dropped mid-upload, a tool that mangled it
 — is rejected by the container reader as `CorruptRemote`, and the engine writes nothing over it: it
 is waited for, and finished by the computer whose upload it was, which knows it by the revision in
-`appProperties` (§6.3). It used to be repaired by pushing the reader's own copy over it, which
-undid, on every computer that had synced the revision before, whatever that revision had brought.
+`appProperties` and by Drive's `version` being one change past the file it uploaded over (§6.3). It
+used to be repaired by pushing the reader's own copy over it, which undid, on every computer that had
+synced the revision before, whatever that revision had brought.
 
 ### 13.4 Freshness check (metadata only)
 
@@ -2780,6 +2813,12 @@ Exponential backoff with full jitter on `403 rateLimitExceeded`/`userRateLimitEx
 `5xx`, honouring `Retry-After`. Base 1 s, cap 60 s, 6 attempts. `401` → one token refresh + retry.
 `404` on the vault file → treat as "no remote yet" and offer to create or to re-link an existing file
 via a picker. Offline → queue locally; the UI says "offline — your changes are saved on this device".
+Any other refusal (a `400`, a `409`), and an answer that is not JSON — the page a proxy or a captive
+portal puts in Drive's place — is `UnexpectedResponse`: a request that failed, reported as a failed
+sync and tried again at the next trigger. It used to be `CorruptRemote`, which is a statement about
+the synced copy rather than about a request, and which the engine waits on as another computer's
+unfinished upload (§6.3) — so a computer with no other computer at all was told one had not finished
+sending its changes.
 
 ---
 
