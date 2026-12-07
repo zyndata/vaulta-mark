@@ -1107,6 +1107,13 @@ card answers as it does on a computer the picture never reached (§14.1), and th
 page. That is the loss the 8 MB and 1 MB caps have always been able to cause on the Drive tier; a
 repair causes it once, by the same rule, rather than leave the vault shut.
 
+**Coming back needs room of its own.** The write that brings a picture back is a cache write like
+any other, and the caches write before they evict (§14.6). A repair leaves `storage.local` about as
+full as it was before the vault was torn, give or take the margin, and a storage that full refused
+such a write before the repair too: Chrome refuses it again, the preview answers as one with no
+picture would, and the picture comes back once something has freed room for it. A repair that
+emptied more than it needs would not fix that — it would only postpone it by a few pictures.
+
 **Just enough, with a margin.** Chrome counts a value against the quota as its key plus its JSON,
 and `getBytesInUse` answers in that count. So the need is `getBytesInUse` of everything stored, plus,
 for each key the two writes set, the key's length and the length of its new value's JSON less
