@@ -677,7 +677,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
-| `vm.thumbsOnDrive` | `{ itemId: digest }`: for each picture, base64url of the SHA-256 of the sealed bytes Drive last answered for it — an upload Drive accepted, or a download Drive served. Written by the Drive provider and by nothing else, while a Drive connection is on record (`vm.drive`); an item's entry goes before its Drive file is deleted, and the whole record when the Drive copy is deleted or the connection forgotten. Read by one thing: a repair at unlock short of room, to know which cached pictures Drive can give back (§5.4.2). Local only, never synced | no (the ids `vm.thumbsLru` already holds; a digest of ciphertext) |
+| `vm.thumbsOnDrive` | `{ itemId: digest }`: for each picture, base64url of the SHA-256 of the sealed bytes Drive last answered for it — an upload Drive accepted, or a download Drive served. Written by the Drive provider and by nothing else, and only for a request made on the Drive connection still on record (`vm.drive`, §13.3); an item's entry goes before its Drive file is deleted, and the whole record when the Drive copy is deleted or the connection forgotten. Read by one thing: a repair at unlock short of room, to know which cached pictures Drive can give back (§5.4.2). Local only, never synced | no (the ids `vm.thumbsLru` already holds; a digest of ciphertext) |
 | `vm.icons.<name>` | sealed favicon bytes, one per host; `name` is keyed (§10.1) | yes (`k_thumbs`) |
 | `vm.iconsLru` | `{ name: lastShownMs }` | no (the names are HMACs) |
 | `vm.iconsOnDrive` | `{ name: digest }`: the same as `vm.thumbsOnDrive`, for the stored favicons (§10.1) | no (the names are HMACs; a digest of ciphertext) |
@@ -3282,14 +3282,25 @@ What Drive holds under `thumbs/` and `icons/` is noted locally by the provider a
 by nothing else: when Drive accepts an upload or serves a download, the SHA-256 of those exact bytes
 goes into `vm.thumbsOnDrive` or `vm.iconsOnDrive` under the item id or keyed name (§5.1); before a
 file is deleted its entry goes; and both records go when the Drive copy is deleted or the connection
-is forgotten. A note is written only while a connection is on record in `vm.drive`, so an upload
-still in flight when Drive is disconnected does not leave one behind it, and a note that cannot be
-written is skipped — the push or the download it follows has already succeeded. Forgetting an entry
-is the other way round: if it cannot be written, the file is not deleted, and a record that still
-names a file Drive keeps is a true one. A note costs a SHA-256 of at most 40 KB, two reads of
-`storage.local` and, when the digest changed, one write — per heavy-tier request, which is itself a
-network round trip — and no request of its own. Its only reader is a repair at unlock short of room
-(§5.4.2).
+is forgotten.
+
+**A note is written only on the connection its request was made on.** Each heavy-tier request takes
+a counter as it sets out, and every removal of the records or of `vm.drive` — a disconnect, deleting
+the Drive copy, a destroy, an adoption over this vault — moves it on; a note that finds it moved, or
+finds no connection on record, is not written. The notes, the forgetting of entries and those
+removals take turns in the worker, so none of them lands between another's read and its write. An
+upload still in flight when Drive is disconnected therefore leaves no note behind it, even once
+Drive is connected again — to another account, or after the Drive copy was deleted — where a note
+would name a file that Drive does not have, and a repair short of room could remove the only copy
+(§5.4.2). The counter is the worker's, and so is every request it guards: a worker that ends takes
+both with it.
+
+A note that cannot be written is skipped — the push or the download it follows has already
+succeeded. Forgetting an entry is the other way round: if it cannot be written, the file is not
+deleted, and a record that still names a file Drive keeps is a true one. A note costs a SHA-256 of
+the sealed bytes, one read of `storage.local` and, when the digest changed, one write — per
+heavy-tier request, which is itself a network round trip — and no request of its own. Its only
+reader is a repair at unlock short of room (§5.4.2).
 
 The vault file is JSON — `{ v, header, buckets: { "<i>": "<base64url>" } }` — which trades about a
 third in size for a file a person can open and recognise. §13.3 makes a point of the vault being a
