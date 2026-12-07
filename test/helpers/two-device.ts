@@ -34,6 +34,7 @@ import {
   writePushStarted,
   writeSettings,
 } from '../../src/storage/local.js';
+import { bucketOf } from '../../src/storage/buckets.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import {
   configureSync,
@@ -58,6 +59,7 @@ import {
   type Clock,
 } from '../mocks/chrome.js';
 import { seededRandom } from './items.js';
+import { withOldFlush } from './old-flush.js';
 
 const PASSWORD = 'a reasonably long master password';
 
@@ -2355,6 +2357,107 @@ describe('a master password changed on one device', () => {
     await expectEverywhere(salt, NEW_PASSWORD, [PASSWORD, OTHER_PASSWORD]);
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
   }, 30_000);
+});
+
+/* ---------------------------------------------------------------- a vault the old flush tore */
+
+describe('a vault the old three-call flush left torn, repaired at unlock (§5.4.2)', () => {
+  /** Ids in distinct buckets, so one write can rewrite one bucket, fill another and empty a third. */
+  async function idsInDistinctBuckets(names: readonly string[]): Promise<string[]> {
+    const taken = new Set<number>();
+    const ids: string[] = [];
+    for (const name of names) {
+      for (let n = 0; ; n++) {
+        const id = `${name}${String(n)}`;
+        const index = await bucketOf(id, template.bucketCount);
+        if (taken.has(index)) continue;
+        taken.add(index);
+        ids.push(id);
+        break;
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * Make `edit` on Alice under 1.2.3's flush, cut after `survive` of its calls. Her worker is then
+   * gone, and the next unlock is the password one — the only one that repairs. Nothing syncs
+   * between the tear and the repair, and the repair itself must not reach the sync area.
+   */
+  async function tearAndRepair(edit: () => Promise<unknown>, survive: number): Promise<unknown> {
+    useDevice(alice);
+    await withOldFlush(alice.mock.storage.local, survive, async () => {
+      await edit();
+      await alice.repo.flush();
+    });
+    await alice.repo.lock({ flush: false });
+
+    const remote = backend.remoteFingerprint();
+    const fresh = new VaultRepository();
+    const repaired = await fresh.unlock(PASSWORD);
+    expect(backend.remoteFingerprint()).toBe(remote);
+    alice = { ...alice, repo: fresh };
+    return repaired;
+  }
+
+  it('loses nothing either computer had, and the two converge', async () => {
+    const [a, b, c, d] = (await idsInDistinctBuckets(['a', 'b', 'c', 'd'])) as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    await add(alice, a, 'Alpha');
+    await add(alice, b, 'Beta');
+    await settle([alice, bob]);
+    // Bob's own, which Alice has not seen when her vault tears.
+    await add(bob, c, 'Gamma');
+    await sync(bob);
+
+    // One write that renames a bookmark in a stored bucket (A) and adds one to a bucket Alice has
+    // never stored (C), stopped after the buckets and before the header.
+    const repaired = await tearAndRepair(async () => {
+      await alice.repo.apply([{ kind: 'update', id: a, patch: { title: 'Renamed by Alice' } }]);
+      await alice.repo.apply([
+        { kind: 'add', input: { type: 'bookmark', id: d, url: 'https://example.com/d', title: 'Delta' } },
+      ]);
+    }, 1);
+    expect(repaired).toEqual({ missing: false });
+    expect(titles(alice)).toEqual({ [a]: 'Renamed by Alice', [b]: 'Beta', [d]: 'Delta' });
+
+    await settle([alice, bob]);
+    for (const device of [alice, bob]) {
+      expect(titles(device), device.name).toEqual({
+        [a]: 'Renamed by Alice',
+        [b]: 'Beta',
+        [c]: 'Gamma',
+        [d]: 'Delta',
+      });
+    }
+    expect(await conflictCount(alice)).toBe(0);
+    expect(await conflictCount(bob)).toBe(0);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
+
+  it('rebuilds a removed bucket as empty, says items may be missing, and the two converge', async () => {
+    const [a, b] = (await idsInDistinctBuckets(['a', 'b'])) as [string, string];
+    await add(alice, a, 'Alpha');
+    await add(alice, b, 'Beta');
+    await remove(alice, b);
+    await settle([alice, bob]);
+
+    // A purge of the tombstone empties its bucket; the old flush removes it and stops before the
+    // header, which still lists it (B).
+    const repaired = await tearAndRepair(() => alice.repo.purge(-1), 1);
+    expect(repaired).toEqual({ missing: true });
+
+    await settle([alice, bob]);
+    expect(liveIds(alice)).toEqual([a]);
+    expect(liveIds(bob)).toEqual([a]);
+    expect(await conflictCount(alice)).toBe(0);
+    expect(await conflictCount(bob)).toBe(0);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 60_000);
 });
 
 /* ---------------------------------------------------------------- preferences */
