@@ -669,6 +669,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.baseMeta` | `{ lastSyncedRev, providerId, syncedAt, remoteHash, kdfSalt }` (§6.2) | no (no content) |
 | `vm.pastSalts` | `kdf.salt` of each wrapping of the DEK this install has replaced, latest last, at most 32 (§6.3) | no (a salt is public) |
 | `vm.pushStarted` | `{ providerId, over, overVersion, rev, touched }`: a push this install began writing and has not seen land — the stamp it pushed over, Drive's `version` of the file it pushed over (`null` on Chrome sync and for a push that created the file), the revision it carried, and the indices of the buckets a Chrome-sync push writes or removes parts of (empty on Drive) (§6.3) | no (no content) |
+| `vm.waitingOn` | `{ providerId, stamp, since }`: a synced copy this install's syncs have found torn or unreadable — the provider, the stamp they found it under (a fingerprint of the remote, never its contents), and the time it was first found so (§6.3) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -1004,9 +1005,11 @@ ciphertext and never sees a key. Providers that lack a heavy tier throw `HeavyTi
 the thumb methods; callers check `capabilities.heavyTier` first.
 
 Error taxonomy: `QuotaExceeded`, `RateLimited(retryAfterMs)`, `PreconditionFailed(currentStamp)`,
-`Offline`, `AuthRequired`, `HeavyTierUnsupported`, `CorruptRemote`, `RemoteUnfinished` (a push in
-flight or interrupted, waited for rather than written over — §6.3), `UnexpectedResponse` (an answer
-the backend gave that says something about the request and nothing about the synced copy — §13.6).
+`Offline`, `AuthRequired`, `HeavyTierUnsupported`, `CorruptRemote` (a synced copy that cannot be
+read; one whose header cannot be read at all carries a fingerprint of what is there instead of a
+stamp — §6.3), `RemoteUnfinished` (a push in flight or interrupted, waited for rather than written
+over — §6.3), `UnexpectedResponse` (an answer the backend gave that says something about the request
+and nothing about the synced copy — §13.6).
 
 ### 6.2 Revisions and lineage
 
@@ -1137,8 +1140,9 @@ since. The move took the old wrapping and pushed it, and the old password opened
 in the new backend while the new one was refused, with nothing said. One computer was enough: the
 Drive file a move to Chrome sync leaves behind by default, found again on the way back.
 
-**A torn remote is waited for — never merged, never written over.** A remote is torn when its
-header and its buckets come from different pushes. On Chrome sync that is the ordinary state of a
+**A torn remote is waited for — never merged, and never written over on the engine's own
+judgement** (one that stays so for a day can be replaced on request, below). A remote is torn when
+its header and its buckets come from different pushes. On Chrome sync that is the ordinary state of a
 push in flight, not only of a broken one: a push is three calls, and Chrome replicates the area to
 the other computers key by key, so one of them can hold a push's new parts for some seconds before
 its header arrives — or for days, when the computer that pushed lost its connection, or was closed,
@@ -1148,10 +1152,18 @@ replaced in one request and cannot be caught half way like that, but one that do
 upload that was cut short, a tool that mangled the file — is the same thing from here: a remote
 nobody can read.
 
-Either way the engine writes nothing — no merge, no push, no base — and says so. The run ends in
-`RemoteUnfinished` (`REMOTE_UNFINISHED` on the wire), which the UI words as another computer not
-having finished sending its changes yet, and the next trigger looks again; on Chrome sync the header
-arriving is itself that trigger (`storage.onChanged`).
+Either way the engine writes nothing — no merge, no push, no base — and says so, in the terms of the
+backend. On Chrome sync the run ends in `RemoteUnfinished` (`REMOTE_UNFINISHED` on the wire), which
+the UI words as another computer not having finished sending its changes yet, and the next trigger
+looks again; the header arriving is itself that trigger (`storage.onChanged`). On Drive it ends in
+`CorruptRemote` (`CORRUPT_REMOTE`), worded as the synced copy not being readable, so nothing was
+written to it. That is the whole of what this computer can know there: a file has no middle for an
+upload in progress to be caught in, so one it cannot read is damaged, whether by an upload cut short
+or by a tool. Saying another computer had not finished sent someone to wait for a computer that may
+never have existed. The computer whose upload it was, when there is one, knows it from its own record
+(below) and finishes it — and it is the only one that can say "mine", so nothing else says "theirs".
+Both verdicts cover what the pull cannot read at all and what it reads with a bucket that does not
+open, as long as something else in it does; nothing in a remote opening is `VaultMismatch` (below).
 
 This section used to repair a torn remote by pushing the puller's own copy over it, and said that
 lost nothing, because "a torn remote is by definition a *partial* copy of some device's local state".
@@ -1212,8 +1224,9 @@ with the header's tag, it finishes only when its next sync happens to write that
 it does when the interrupted push went over its base: its next sync finds the remote where it left
 it, and pushes the bucket it changed. When that push followed a merge, its next sync reads the torn
 remote back and reports `VaultMismatch`. Updated, it has no record of a push it left torn, and every
-computer waits on that remote and writes nothing over it. On Chrome sync it mends like the race
-below; a Drive file left so is, like one a tool mangled, mended by nothing here on its own.
+computer waits on that remote — or, on Drive, reports it unreadable — and writes nothing over it. On
+Chrome sync it mends like the race below; a Drive file left so is, like one a tool mangled, mended by
+nothing here on its own, until somebody asks for the replace below.
 
 **A push checks the buckets it leaves in place.** On Chrome sync a push writes only the buckets whose
 tag differs from the remote header's (§5.2), and the header it then writes vouches for all of them,
@@ -1267,8 +1280,42 @@ losing computer's last change to that bookmark comes back as the winner's, or as
 edited again meanwhile — §6.1's lost race, not something the mending adds. Before, the same race ended
 in `VaultMismatch` on one of them and a permanent split. Any Chrome-sync remote no record accounts
 for, such as one an older version tore (above), is waited for and mended the same way: by the
-computer whose header it is. A Drive file a tool mangled is waited for too, and nothing here replaces
-it on its own: every computer's sync reads it, none has it as its base.
+computer whose header it is. A Drive file a tool mangled is reported unreadable, and nothing here
+replaces it on its own: every computer's sync reads it, none has it as its base.
+
+**A copy waited on for a day can be replaced — on request, never by the engine.** Waiting is right
+while somebody can still finish, and a dead end once nobody will: the computer whose push was cut
+short was reset or retired, a torn remote an older version left has no record anywhere, a Drive file
+was mangled. So when a sync has reported `REMOTE_UNFINISHED` or `CORRUPT_REMOTE` over one and the
+same remote stamp for 24 hours, Settings → Sync offers *this computer's copy replaces the synced
+copy*. It is the replace §6.5.1 offers for `VaultMismatch`, not a mechanism of its own, behind a
+second press whose sentence says what goes: whatever the unfinished upload carried, and anything that
+is only in the synced copy. Every other computer then merges the new copy against the base it holds,
+as after any push (§6.4): what it changed since is kept or asked about, and what it had from the
+discarded copy — a revision it synced and this computer never read — reads there as undone. That is
+the loss the sentence names, and the reason a person decides it.
+
+The clock is `vm.waitingOn` (§5.1), local bookkeeping keyed to the provider and the stamp: the
+`peek()` the verdict was reached against, as `vaultRev`, `contentHash` and, on Drive, `version` — or,
+for a remote whose header cannot be read at all and so has no stamp, the fingerprint the provider's
+`CorruptRemote` carries of what is there (a hash of the unreadable header on Chrome sync; Drive's
+`version` and checksum of a file with no revision on it). A run that ends in either verdict over the
+stamp the record names leaves it alone; over any other, it starts the record again. Any successful
+sync removes it, and so do a provider change — a disconnect from Drive is one — and a destroy, which
+removes every `vm.` key. Another computer finishing, or pushing, changes the stamp, and the clock
+restarts: the offer is for a copy nobody has touched in a day, not one somebody is still working on.
+The first sighting is never moved while the stamp stays, so a clock set back cannot bring the offer
+forward: the wait is measured from a time this clock read, and a reading earlier than that is no day
+past it. A clock set forward can bring it early, and nothing here can tell that from a day that
+passed.
+
+The worker enforces it, never only the page. `REPLACE_REMOTE_VAULT` holds the engine, syncs once so
+that it judges the remote as it is now and not as the page last drew it, and replaces a copy with
+either verdict only when the record names the provider in force, is 24 hours old by this clock, and
+names the stamp a fresh `peek()` returns as the removal is about to start. Otherwise it removes
+nothing and answers with the status that sync reached. On Chrome sync what is removed is the area, as
+for a mismatch. On Drive it is the vault file alone: the pictures and icons beside it are this
+vault's, sealed under its keys and read by every computer, and nothing about them is unfinished.
 
 ### 6.4 The merge algorithm
 
@@ -1486,6 +1533,12 @@ the extension can know. Settings → Sync carries both, neither preselected and 
   `vm.baseMeta` — after a deletion the base is a lie, and a merge that believes it would read the
   next thing to appear there as a mass deletion — and push this vault with `force`. Gated on a
   second press, like destroying a vault is, because it discards another vault's only synced copy.
+  The worker syncs first, with the engine held, and goes on only when that sync still finds a
+  mismatch — or a copy of this vault waited on for a day, the one other thing this request replaces
+  (§6.3). Anything else is not what was offered, and is answered with the status that sync reached,
+  nothing removed: a page drawn before another computer settled the mismatch, or before a push
+  arrived over the torn copy, must not delete what is there now. The base is dropped once the
+  deletion has happened, not before; a removal that failed leaves a remote the base still describes.
 - **"Use the synced vault on this computer"** (`ADOPT_REMOTE_VAULT`, added in the same pass): pull
   it, and `VaultRepository.adoptOver` derives the KEK from the **pulled** header, unwraps the DEK and
   decrypts every bucket *before* `clearVault()` removes anything. A wrong password, a truncated pull
@@ -1507,10 +1560,18 @@ Neither is ever something the engine decides on its own, at any confidence.
    when it opens under this device's key — that is a second computer reconnecting, and uploading
    over it would destroy what the first one had. One that does not open is reported as
    `VaultMismatch` and nothing is touched — unless something in it does open under this key, which
-   makes it this vault torn by a push another computer has not finished, the judgement the engine
-   makes (§6.3). The move then fails as `unfinished`: nothing is merged, nothing is written, the
-   two answers to a mismatch are not offered — the first would delete a copy holding that push —
-   and asking again once it is complete is the way on. This holds for step 2's target as well.
+   makes it this vault torn, the judgement the engine makes (§6.3), made here in the engine's terms.
+   On Chrome sync the move then fails as `unfinished`, and so it does when the pull cannot be read
+   at all because a part the header lists is missing from the area — a push still arriving, or one
+   cut short after it shrank a bucket: nothing is merged, nothing is written, the two answers to a
+   mismatch are not offered — the first would delete a copy holding that push — and asking again
+   once it is complete is the way on. On Drive, where an upload has no middle, a file that does not
+   decode or does not open is `unreadable`, worded as `CORRUPT_REMOTE` is: the copy there cannot be
+   read, so nothing was written to it, and the vault has not moved. So is a target whose header
+   cannot be read at all, on either backend. A move used to report both as `unknown`, "that did not
+   work". Neither offers an answer on the migration's screen: the day's wait and the replace of
+   §6.3 belong to the backend in force, and the target is not in force yet. This holds for step 2's
+   target as well.
 
    **Adopting is a merge** (`mergeRemote`, the engine's own): the merge is written locally first,
    conflicts next, and then pushed against the stamp read *before* the pull (§6.3) — or not pushed
@@ -2804,13 +2865,18 @@ A push is **one request**, so the "buckets before the header" ordering a Chrome-
 Drive replaces a file's contents atomically and a failed upload leaves the previous revision intact.
 A file that arrives truncated anyway — a connection that dropped mid-upload, a tool that mangled it
 — is rejected by the container reader as `CorruptRemote`, and the engine writes nothing over it: it
-is waited for, and finished by a computer whose own unfinished upload went over the file the
-unreadable one replaced. It knows that by the revision in `appProperties` and by Drive's `version`
-being one change past the file it uploaded over (§6.3) — which is usually the computer whose upload
-it was, and is also one whose upload at that revision over that file never left: what is pushed over
-is then a file both had merged, and the one whose upload was cut short merges its changes back in.
-It used to be repaired by pushing the reader's own copy over it, which undid, on every computer that
-had synced the revision before, whatever that revision had brought.
+is finished by a computer whose own unfinished upload went over the file the unreadable one replaced.
+It knows that by the revision in `appProperties` and by Drive's `version` being one change past the
+file it uploaded over (§6.3) — which is usually the computer whose upload it was, and is also one
+whose upload at that revision over that file never left: what is pushed over is then a file both had
+merged, and the one whose upload was cut short merges its changes back in. Every other computer
+reports `CORRUPT_REMOTE` — the synced copy cannot be read, so nothing was written to it — and not an
+upload another computer has not finished: nothing here can be caught half way, so nothing else knows
+there is such a computer at all. One that stays unreadable and unchanged for a day can be replaced
+with a computer's own copy on request (§6.3), which deletes this file alone and leaves `thumbs/` and
+`icons/` as they are. It used to be repaired by pushing the reader's own copy over it, unasked,
+which undid, on every computer that had synced the revision before, whatever that revision had
+brought.
 
 ### 13.4 Freshness check (metadata only)
 
@@ -2856,9 +2922,11 @@ apart by its type: Drive serves a file's bytes under the type the file was creat
 every file this extension creates is `application/octet-stream`, and a download that says it is
 anything else — `text/html`, with a `200` — is `UnexpectedResponse` too. One with no type at all
 claims nothing else, and goes to the container reader. It used to be `CorruptRemote`, which is a statement about
-the synced copy rather than about a request, and which the engine waits on as another computer's
-unfinished upload (§6.3) — so a computer with no other computer at all was told one had not finished
-sending its changes.
+the synced copy rather than about a request — and which the engine then reported as another
+computer's unfinished upload (§6.3), so a computer with no other computer at all was told one had not
+finished sending its changes. Reported as an unreadable copy, which is what `CorruptRemote` now says
+on Drive, it would be wrong the other way: the copy is fine, the request failed, and after a day the
+copy would have been offered for replacing.
 
 ---
 
