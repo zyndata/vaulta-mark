@@ -148,6 +148,13 @@ let locking = 0;
  */
 const locksUnderWay = new Set<Promise<void>>();
 
+/**
+ * Every repository a lock has taken out of module scope. A lock closes what it takes, after its
+ * history hook has read it; anyone else holding the same repository must leave it to that lock.
+ * Weak, so it keeps nothing reachable a lock has closed (INV-7).
+ */
+const takenByLock = new WeakSet<VaultRepository>();
+
 /** A lock started after `generation` was read, or one is under way now. Check in the write's tick. */
 function lockIntervened(generation: number): boolean {
   return locking > 0 || generation !== lockGeneration;
@@ -307,7 +314,8 @@ export async function adoptRemoteVault(
  * Read by the caller before the password was tried: the key derivation, a repair (§5.4.2) and the
  * settings read below all await, and a lock landing in any of them has already cleared this area
  * and told every page. Writing the key after it would undo that (INV-7), so the vault is closed
- * instead and the caller answers that it is locked. What it wrote to `storage.local` stays.
+ * instead — by the lock, if it took it (§5.5) — and the caller answers that it is locked. What it
+ * wrote to `storage.local` stays.
  */
 async function startSession(repo: VaultRepository, generation: number): Promise<number> {
   await adoptVaultSettings(repo);
@@ -321,7 +329,9 @@ async function startSession(repo: VaultRepository, generation: number): Promise<
 
   if (lockIntervened(generation)) {
     if (repository === repo) repository = null;
-    await repo.lock({ flush: false });
+    // A lock that took it is reading it for the history cleanup and closes it afterwards; closing
+    // it here would empty it under that cleanup. One that has not is the unlock's to close.
+    if (!takenByLock.has(repo)) await repo.lock({ flush: false });
     throw new VaultLockedError('opening a session');
   }
   const dek = repo.exportDek();
@@ -415,6 +425,7 @@ async function lockNow(options: LockOptions): Promise<void> {
   // toolbar button on a popup that just woke us — and a hook that only ran when the cache happened
   // to be warm would run almost never in the field, and always in a test.
   let current = repository;
+  if (current !== null) takenByLock.add(current);
   if (flush && current === null && beforeLock !== null) current = await rehydrateForLock();
   repository = null;
 

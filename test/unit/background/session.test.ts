@@ -182,6 +182,56 @@ describe('unlock', () => {
     expect(mock.storage.session.snapshot()).toEqual({});
     await expect(session.currentRepository()).resolves.toBeNull();
   }, 30_000);
+
+  it('leaves the vault it opened to a lock that took it, for that lock to clean history with', async () => {
+    // Not the panic shortcut: the lock button, the idle timeout or the blur lock, which run the
+    // history cleanup on the vault they take before closing it. This one lands once the unlock has
+    // cached its vault, and takes it; the unlock, losing, must not close it under the cleanup.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const inHook = new Promise<void>((resolve) => (entered = resolve));
+    let taken: VaultRepository | undefined;
+    let read: unknown;
+    session.configureLockHooks({
+      beforeLock: async (repo) => {
+        taken = repo;
+        entered();
+        await gate;
+        try {
+          read = repo.getAll().map((item) => item.title);
+        } catch (error) {
+          read = error;
+        }
+      },
+    });
+
+    // The settings the session opens with: the lock starts there, and that read goes on once the
+    // lock is in its hook — the history cleanup's own reads take that long in the field.
+    let locked: Promise<void> | undefined;
+    let started = false;
+    const area = chrome.storage.local as unknown as { get: (keys?: unknown) => Promise<unknown> };
+    const get = area.get.bind(area);
+    vi.spyOn(area, 'get').mockImplementation(async (keys?: unknown) => {
+      const asked = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : [];
+      if (!started && asked.includes(LOCAL_KEYS.settings)) {
+        // Set first: the lock reads the settings too, from inside this call.
+        started = true;
+        locked = session.lock();
+        await inHook;
+      }
+      return await get(keys);
+    });
+
+    await expect(session.unlock(PASSWORD)).rejects.toThrow(vaultErrors.VaultLockedError);
+    release();
+    await locked;
+
+    expect(read).toEqual([TITLE]);
+    expect(taken?.locked).toBe(true);
+    expect(mock.storage.session.snapshot()).toEqual({});
+    await expect(session.currentRepository()).resolves.toBeNull();
+  }, 30_000);
 });
 
 describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () => {

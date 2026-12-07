@@ -383,6 +383,46 @@ describe('on lock', () => {
     expect([...mock.deletedHistory].sort()).toEqual([...IN_SCOPE].sort());
   });
 
+  it('clears every vaulted domain when the lock lands while an unlock is opening the session', async () => {
+    // The lock button pressed as the vault opened. The unlock gives way (§5.5); the vault it had
+    // opened is the one this lock took, and its cleanup reads it after the unlock has answered.
+    await send({ type: 'SET_SETTINGS', settings: { clearHistoryOnLock: true } });
+    await send({ type: 'LOCK', panic: true });
+    seedHistory();
+
+    let locked: Promise<Record<string, unknown>> | undefined;
+    let entered!: () => void;
+    const inCleanup = new Promise<void>((resolve) => (entered = resolve));
+    const local = chrome.storage.local as unknown as { get: (keys?: unknown) => Promise<unknown> };
+    const get = local.get.bind(local);
+    vi.spyOn(local, 'get').mockImplementation(async (keys?: unknown) => {
+      if (locked === undefined && new Error().stack?.includes('startSession') === true) {
+        locked = send({ type: 'LOCK' });
+        await inCleanup;
+      }
+      return await get(keys);
+    });
+    const permissions = chrome.permissions as unknown as {
+      contains: (request: { permissions?: string[] }) => Promise<boolean>;
+    };
+    const contains = permissions.contains.bind(permissions);
+    vi.spyOn(permissions, 'contains').mockImplementation(async (request) => {
+      if (locked !== undefined && request.permissions?.includes('history') === true) {
+        entered();
+        // The cleanup's own round trips, which in Chrome outlast what is left of the unlock.
+        await unlocked;
+      }
+      return await contains(request);
+    });
+
+    const unlocked = send({ type: 'UNLOCK', password: PASSWORD });
+    expect(await unlocked).toMatchObject({ type: 'ERROR', code: 'VAULT_LOCKED' });
+    expect(await locked).toEqual({ type: 'OK' });
+
+    expect([...mock.deletedHistory].sort()).toEqual([...IN_SCOPE].sort());
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+
   it('does not run on a panic-lock — the key goes first', async () => {
     seedHistory();
     await send({ type: 'SET_SETTINGS', settings: { clearHistoryOnLock: true } });
