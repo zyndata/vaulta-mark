@@ -1163,9 +1163,9 @@ upload in progress to be caught in, so one it cannot read is damaged, whether by
 or by a tool. Saying another computer had not finished sent someone to wait for a computer that may
 never have existed. The computer whose upload it was, when there is one, knows it from its own record
 (below) and finishes it — and it is the only one that can say "mine", so nothing else says "theirs".
-Both verdicts cover what the pull cannot read whole and what it reads with a bucket that does not
-open, as long as something in it is this vault's; nothing in a remote being so is `VaultMismatch`
-(below).
+Both verdicts cover what the pull reads with a bucket that does not open, as long as something in it
+is this vault's, and what it cannot read whole, unless what can be read of it says it is another
+vault's; either of those is `VaultMismatch` (below).
 
 This section used to repair a torn remote by pushing the puller's own copy over it, and said that
 lost nothing, because "a torn remote is by definition a *partial* copy of some device's local state".
@@ -1266,24 +1266,40 @@ listed one can still hold is another computer's push over the same header that w
 bucket, while an undone import here put it back; writing the header's contents over that is the race
 below, and no worse than it.
 
-**Another vault is a remote in which nothing is this vault's.** `VaultMismatch` (§6.5.1) is reported
-when no bucket opens under this vault's key and no empty bucket carries this vault's empty tag. A
-remote in which anything does is this vault, torn — including one where a bucket opens under no key
-at all, which is what a push that changed a bucket's part count leaves when it stops half way: the
-header lists one part, the area holds the first of two new ones, and truncated ciphertext opens under
-nothing.
+**Another vault is a remote, read whole, in which nothing is this vault's.** `VaultMismatch`
+(§6.5.1) is reported when no bucket opens under this vault's key and no empty bucket carries this
+vault's empty tag. A remote in which anything does is this vault, torn — including one where a
+bucket opens under no key at all, which is what a push that changed a bucket's part count leaves
+when it stops half way: the header lists one part, the area holds the first of two new ones, and
+truncated ciphertext opens under nothing.
 
-A pull that cannot be read whole is judged the same way, on what of it can be: on Chrome sync a
-header listing a part the area does not have still leaves the header, every bucket whose parts are
-all there, and the empty buckets' tags, and a remote in which none of those is this vault's is
-another vault's — caught half way through a push of its own, which is what one cut short after it
-shrank a bucket leaves. That pull used to go to the wait without being asked. The computer that had
-reported the other vault a moment before then said another computer had not finished sending, the
-answers to a mismatch went from Settings, and a day later the copy was offered for replacing under a
-sentence about an unfinished upload of this vault — another vault's only synced copy, whose own
-computer still held the record to finish it. A Drive file that does not decode has nothing in it to
-judge by, and is unreadable (above) whoever's it is; the confirmation of the day's offer over one
-names what goes in terms that hold either way — anything that is only in that copy.
+**A pull that cannot be read whole is another vault's only when what of it can be read says so.** On
+Chrome sync a header listing a part the area does not have still leaves the header, every bucket
+whose parts are all there, and the empty buckets' tags. Anything of those that is this vault's makes
+it this vault, torn, as above. An empty bucket whose tag is not this vault's empty tag makes it
+another vault's — that tag is one value per key, so another key wrote the header — caught half way
+through a push of its own, and that is `VaultMismatch`. A whole bucket that does not open says
+nothing either way: one whose parts two pushes wrote with an unchanged part count does not open under
+this key either, and one written under another key looks the same from here.
+
+A vault with something in every bucket has, as often as not, neither to show. A push that changes the
+part count of every bucket and stops before its header — the purge after everything was deleted, a
+replace import or the undo of one — leaves the old header over no whole bucket and no empty one, and
+so does a push still arriving after the area was emptied, whose header has come and none of whose
+parts have. Such a pull says nothing about whose it is, and it goes to the wait like any other torn
+remote: what this vault cannot read is far likelier its own push, which the computer that made it
+can still finish, than another vault's. For a while it was decided the other way, on nothing in it
+being recognisable, and this vault's own torn copy was reported as another vault: the computer whose
+push it was could no longer finish it, the day's wait never started, and *Overwrite the synced copy*
+(§6.5.1) put an older copy of this vault over it, which every other computer merged as that
+revision undone — on a vault whose bookmarks had all been deleted, every one of them back. A move into
+Chrome sync with `replaceExisting` (§6.6) deleted the copy outright. Before that, every such pull
+went to the wait without being asked, and another vault's copy caught half way, empty buckets and
+all, was offered a day later under a sentence about an unfinished upload of this vault while its own
+computer still held the record to finish it. What is left of that is another vault's copy with
+something in every bucket and nothing whole: it is waited on, and a day later offered for
+replacing, as this vault's would be (below). A Drive file that does not decode has nothing in it to
+judge by at all, and is unreadable (above) whoever's it is.
 
 What this cannot close is the race a missing compare-and-swap leaves open (§6.1). Two computers
 pushing within the seconds Chrome takes to replicate can interleave so that the header one of them
@@ -1632,10 +1648,12 @@ Neither is ever something the engine decides on its own, at any confidence.
    whole because a part the header lists is missing from the area — a push still arriving, or one
    cut short after it shrank a bucket: nothing is merged, nothing is written, the two answers to a
    mismatch are not offered — the first would delete a copy holding that push — and asking again
-   once it is complete is the way on. That pull is judged as the engine judges it, on what of it can
-   be read (§6.3), and when none of that is this vault's it is another vault's push, reported as
-   `VaultMismatch` like any other vault — it used to be `unfinished` too, a wait for a computer this
-   vault does not have. On Drive, where an upload has no middle, a file that does not
+   once it is complete is the way on. That pull is judged as the engine judges it (§6.3): it is
+   another vault's push, reported as `VaultMismatch` like any other vault, only when what of it can
+   be read says so — an empty bucket under another key's tag — and `unfinished` otherwise, which
+   leaves the copy alone under `replaceExisting` too. Judged on nothing in it being this vault's, a
+   move with `replaceExisting` deleted this vault's own unfinished push from a vault with something in
+   every bucket. On Drive, where an upload has no middle, a file that does not
    decode or does not open is `unreadable`, worded as `CORRUPT_REMOTE` is: the copy there cannot be
    read, so nothing was written to it, and the vault has not moved. So is a target whose header
    cannot be read at all, on either backend. A move used to report both as `unknown`, "that did not
