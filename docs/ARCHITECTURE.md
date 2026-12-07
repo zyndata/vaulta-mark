@@ -672,6 +672,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.waitingOn` | `{ providerId, stamp, since, seen }`: a synced copy this install's syncs have found torn or unreadable — the provider, the stamp they found it under (a fingerprint of the remote — on Chrome sync of everything the vault has in the area — never its contents), the time the wait is measured from, and the latest time a sync here found it so (§6.3) | no (no content) |
 | `vm.clockSeen` | the latest reading of this install's clock the worker has noted: a number, written — while a vault exists — by a sync (the vault locked or not), a start of the worker or a wake from idle, the housekeeping alarm, or a lock, whichever finds the clock an hour or more past it. Never moved back: one taken while the clock ran ahead stays until the clock passes it, through any number of syncs, and only a destroy removes it. An adoption over this vault keeps it: it is a reading of this install's clock, not of the vault the adoption erases (§6.3, §6.5.1) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
+| `vm.setAside` | what a repair at unlock replaced (§5.4.2): `{ <storage key>: <value as it was stored> }` for `vm.meta` and each bucket whose header entry the repair rebuilt — a byte-exact copy, written before the repair. Local only, never synced, read by nothing in this release; kept until a destroy or an adoption over this vault erases it, or a later repair replaces it | the buckets are (`k_items`), the header is what `vm.meta` is |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
@@ -905,7 +906,8 @@ without its bucket lists one that is not there, and a vault that will not open c
 adopted over or destroyed from inside the extension. Chrome writes the keys of one `set` as a single
 LevelDB batch, so a worker that dies mid-flush leaves the old revision whole or the new one whole.
 This section used to say "buckets before the header", on the reasoning that the tag would detect
-the gap — which it does, by refusing the vault for good.
+the gap — which it does, by refusing the vault for good. Vaults that 1.2.3 and earlier left torn
+that way are repaired at the next password unlock (§5.4.2).
 
 Buckets that became empty are **removed after** that call, because no single call both sets and
 removes. Stopped in between, the header already says the bucket is empty, so no open reads it, and
@@ -920,6 +922,132 @@ push it is finishes it — so there the order stays buckets first, header last.
 `lock()` flushes pending writes first by default — losing the last thing a user typed to a lock timer
 is a bug, not a security feature. Panic-lock (Phase 4) passes `flush: false`, where being immediate
 is the whole point.
+
+### 5.4.2 Repair at unlock: vaults the old flush left torn
+
+Up to and including 1.2.3, a flush was three `storage.local` calls: the dirty buckets in one `set`,
+the buckets that came out empty in one `remove`, then the header in a second `set`. A worker that
+ended between two of them left a vault that no longer matched its header, and nothing in the
+extension could get past one that refused to open. §5.4.1's one-call write stops new ones; this is
+what happens to the ones already on disk (maintainer decision 4, 2026-12-04: *repair at unlock*).
+No format changes: the repair writes a header of the shape every build writes.
+
+**What the old flush could leave.** Each call is one LevelDB batch, so a cut falls between calls,
+never inside one: after the first, or after the second.
+
+| | Left by | Until now | At a password unlock now |
+| --- | --- | --- | --- |
+| **A** a stored bucket whose tag is not its entry's | a bucket rewritten in place, header not written | *"Integrity tag does not match"* on every open | **taken**: its tag and part count go into the header |
+| **B** a bucket the header lists, not stored | a bucket emptied and removed, header not written | *"lists bucket i, which is not stored"* on every open | **rebuilt as empty**, and the person is told that items may be missing |
+| **C** a stored bucket the header says is empty, holding an item newer than its entry | a bucket written for the first time, header not written | ignored on open, and its items overwritten by the next write to it | **taken**, like A |
+| **D** a bucket that was to be emptied, still stored | a cut after the first call, when a removal was to follow | opens: its bytes still match the old header | **nothing to do**: what the write was removing stays — undone, not lost |
+
+A cut after the first call leaves A, C and D together; after the second, A, B and C. A flush that only
+emptied buckets had no first call, and one that only changed the header — a password change — was
+one call. The same shapes are what two repositories writing one vault in one 1.2.3 worker could
+leave (a header written from a bucket table another one had moved on from), and they are repaired
+the same way.
+
+**B is rebuilt as empty because only an emptied bucket was ever removed.** The old flush removed a
+bucket when its new contents were nothing — a purge's tombstones aged out, or a merge, a
+replace-import or an undo that left nothing in it — so empty is what the write that tore meant it to
+hold, and the next sync works out the same removal again from the same base. A bucket removed by
+anything else — by hand, by a tool — is indistinguishable from that, and what it held is gone with
+it either way; so the sentence the person sees says that items may be missing whenever B was
+rebuilt, rather than promising they are not.
+
+**C is a test, not a rule, because the current flush leaves its own stored-but-empty bucket.** §5.4.1
+removes emptied buckets after its one `set`, and a worker that ends in between leaves the header
+saying *empty* over bytes that are the bucket as it was *before*: items a purge, a merge or a
+replace-import had just removed. Taking those back would undo that. So a stored bucket the header
+lists as empty is taken only when it holds an item whose `rev` is greater than its entry's `rev`. The
+entry records the revision at which the bucket last changed, so an item past it was written after
+the header was — which is C; the items a removal left behind all changed before the bucket was
+emptied — which is the current flush's leftover, and it is ignored as it always was. The test misses
+three first writes, each of which has another road back: bucket 0 carrying only the synced settings
+(no item to read a revision off; the settings are still in this computer's `vm.settings` and travel
+at their next change), items a merge brought in with older revisions (still on the remote, and the
+base never recorded them, so the next sync takes them again as *added remotely*, §6.4), and items an
+import brought in with older revisions (still in the file). The other way round, an import keeps the
+revisions its file carried, so imported items with revisions above the vault's own that a later
+removal left behind would be taken back: undone, not lost.
+
+**Only with the right password.** The wrapped DEK opening under the KEK derived from what was typed
+(§4.1) is the proof, and the only one taken. A wrong password is `WrongPasswordError` before a single
+bucket is read, and never an integrity failure. A header that does not parse, or a wrap that is
+malformed, is `CorruptVaultError` as before (§4.3): there is no key to rebuild a header with. A
+worker rebuilding from `storage.session` (§7.1) does not repair either; it opens as it did, refusing
+A and B and ignoring C. That costs nothing, because a torn vault is first met at a password unlock:
+the update that brings this release in reloads the extension, which clears `storage.session`, and no
+session can have opened a vault since it tore.
+
+**What stops a repair.** Any bucket the header lists as stored that does not open under the key — a
+GCM or AAD failure (truncated, another slot's, another key's), padding, gzip or JSON that does not
+decode, no items array — or whose stored value is not a base64url string; a bucket table that is not
+exactly one entry for each index in `[0, bucketCount)`; or an item set that the schema migration
+refuses. Nothing is written, and the unlock answers `VAULT_DAMAGED`. What sits in a slot the header
+says is empty and does not open, or opens and holds nothing newer, is ignored, as it always was.
+
+**The order.**
+
+1. One `get` of `vm.meta` and every `vm.buckets.<i>` of the table: one consistent read, so a write
+   landing between two reads cannot pass for damage. Its header must carry the KDF salt and the
+   wrapped DEK the password was just proven against; otherwise the vault moved during the unlock and
+   it answers `VAULT_STATE`.
+2. Every bucket opened, every tag computed, the item set decoded — nothing written yet.
+3. **The damaged records set aside**: `vm.setAside` is written with `vm.meta` exactly as it was
+   stored and every stored bucket whose entry the repair rebuilds (A and C), keyed by their storage
+   keys, in one `set`. If that write fails — Chrome's storage for the extension is full — nothing
+   else is written and the unlock answers `VAULT_REPAIR_FAILED`.
+4. **The repaired header**, in one `set` of `vm.meta`. No bucket is rewritten: their bytes are what
+   the header now describes. A failure here answers `VAULT_REPAIR_FAILED` as well, with the vault as
+   it was.
+5. The vault opened in memory from what step 2 decoded.
+
+The repaired header is the stored one with `vaultRev` moved past everything it could have missed —
+one above the greater of the stored `vaultRev` and the highest `rev` of an item in a rebuilt bucket —
+`updatedAt` now, and the rebuilt entries at that revision with the tag and part count of the bytes
+stored (B: `parts: 0`, the empty tag). Every other entry and field is as stored.
+
+**Restartable, and one at a time.** The worker can end after any step. Until step 4 lands, nothing
+the vault is made of has changed, and the next unlock does it all again — step 3 writes the same
+bytes a second time. Once it has landed, the next unlock finds a whole vault and opens it; what a cut
+there loses is the sentence on screen, not anything stored. Repairs run in one queue for every
+repository in the worker, and each starts again from step 1 inside it, so two unlocks at once — two
+popups — repair once, and the second opens what the first wrote.
+
+**`vm.setAside` is kept for as long as the vault is on this computer.** Nothing in this release reads
+it. It is the one copy of what a repair chose not to use — a header that is gone, buckets the next
+write overwrites — kept so that a repair that was wrong can still be undone, by hand or by a later
+release. A destroy and an adoption over this vault remove it with every other `vm.` key (§5.1); a
+later repair replaces it. It holds ciphertext and a plaintext header, as `vm.buckets.*` and
+`vm.meta` do, so INV-6 is untouched; it is never synced and never logged.
+
+**A repair is a local edit to the sync engine.** `vaultRev` moves past `lastSyncedRev`, so the next
+sync merges or pushes the repaired vault like any other change (§6.3), and the merge base is left
+alone. Nothing can be pushed before the repair is complete: a sync needs an open session, and the
+session starts after step 5. What the next sync does with each state: A's bucket is newer than the
+base and goes out as an edit; C's items are additions; B's emptiness is the removal the torn write
+was making, worked out again from the same base; D's items are what the base still holds, so a merge
+that had dropped them drops them again, and a purge's tombstones wait for the next purge.
+`test/integration/two-device-*.test.ts` tears one computer's vault with the old three calls, repairs
+it with the password and syncs both, on both backends.
+
+**What the person sees.** The popup's unlock form is the only unlock there is (the manager does not
+offer one). A repair answers `UNLOCK` with `REPAIRED` instead of `OK`, `missing: true` when B was
+rebuilt, and the quick menu shows one sentence until the popup closes or the vault locks: the vault
+on this computer was damaged by an interrupted save and has been repaired — and, with `missing`, that
+some bookmarks or folders may be missing. `VAULT_DAMAGED` and `VAULT_REPAIR_FAILED` are errors on the
+unlock form, and each says what still works: the vault here was left as it was, a synced copy and
+backup files are not affected, and removing VaultaMark and adding it again clears this computer's
+copy, after which the synced copy can be joined with the same password (§6.5.1) or a backup imported
+into a new vault — flows that exist already; this adds none. Nothing is logged, here or anywhere:
+the repair's only output is that answer.
+
+**What it lets someone do.** A repair takes any bucket that opens under the key, so a person able to
+write the profile directory can put back an older copy of one bucket and have it opened — with the
+sentence — where it used to be refused. The same person can put back an older copy of the whole
+vault, header included, which no tag detects at all; the repair adds nothing to that.
 
 ### 5.5 `chrome.storage.session` — key custody
 
