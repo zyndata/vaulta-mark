@@ -19,7 +19,12 @@ import { DriveSyncProvider, VAULT_FILE_NAME } from '../../src/sync/drive/provide
 import { configureSync, resetSync, syncNow } from '../../src/sync/engine.js';
 import { migrateProvider } from '../../src/sync/migration.js';
 import { WriteBudget, type BudgetStore } from '../../src/sync/rate.js';
-import { RemoteUnfinished, type ProviderId, type SyncProvider } from '../../src/sync/provider.js';
+import {
+  CorruptRemote,
+  RemoteUnfinished,
+  type ProviderId,
+  type SyncProvider,
+} from '../../src/sync/provider.js';
 import { DEFAULT_SETTINGS } from '../../src/vault/types.js';
 import { incompressibleText } from '../helpers/bytes.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../mocks/chrome.js';
@@ -273,6 +278,72 @@ describe('chrome → drive', () => {
     const result = await migrateProvider('drive', { repository: () => Promise.resolve(null) });
     expect(result).toEqual({ ok: false, providerId: 'chrome', reason: 'locked' });
   });
+
+  /*
+   * A Drive file that cannot be read, met by a move: what the engine says of it is that the copy
+   * cannot be read (§6.3), and the move says the same — not "that did not work", which reads as a
+   * fault in the move. Neither a merge nor a replace applies, `replaceExisting` included.
+   */
+  describe('a Drive file that cannot be read', () => {
+    function unreadableAt(step: 'peek' | 'pullLight'): SyncProvider {
+      return new Proxy(drives, {
+        get(target, key) {
+          if (key === step) return () => Promise.reject(new CorruptRemote('cannot be read'));
+          const value: unknown = Reflect.get(target, key, target);
+          return typeof value === 'function'
+            ? (value as (...args: unknown[]) => unknown).bind(target)
+            : value;
+        },
+      });
+    }
+
+    it.each(['peek', 'pullLight'] as const)(
+      'says the copy there cannot be read when its %s fails, and writes nothing',
+      async (step) => {
+        await add('a', 'Alpha');
+        await drives.pushLight(await repo.sealSnapshot(repo.items(), 1), null);
+        const before = drive.vaultFile()?.version;
+        for (const replaceExisting of [false, true]) {
+          const result = await migrateProvider('drive', {
+            repository: () => Promise.resolve(repo),
+            provider: (id) => (id === 'drive' ? unreadableAt(step) : new ChromeSyncProvider()),
+            replaceExisting,
+          });
+          expect(result).toEqual({ ok: false, providerId: 'chrome', reason: 'unreadable' });
+        }
+        expect(drive.vaultFile()?.version).toBe(before);
+        expect((await readSettings()).providerId).toBe('chrome');
+      },
+      30_000,
+    );
+
+    // A file that decodes, with this vault's bucket in it damaged: no upload is half way in a file
+    // that decodes, so this is the same damaged copy, not another computer's unfinished push.
+    it('says the copy there cannot be read when a bucket in it does not open', async () => {
+      await add('a', 'Alpha');
+      await drives.pushLight(await repo.sealSnapshot(repo.items(), 1), null);
+      const file = drive.vaultFile();
+      if (file === undefined) throw new Error('no vault file');
+      const parsed = JSON.parse(new TextDecoder().decode(file.content)) as {
+        buckets: Record<string, string>;
+      };
+      const [index, sealed] = Object.entries(parsed.buckets)[0] ?? [];
+      if (index === undefined || sealed === undefined) throw new Error('no stored bucket');
+      parsed.buckets[index] = `${sealed.slice(0, 40)}${sealed[40] === 'A' ? 'B' : 'A'}${sealed.slice(41)}`;
+      file.content = new TextEncoder().encode(JSON.stringify(parsed));
+      const before = drive.vaultFile()?.version;
+
+      for (const replaceExisting of [false, true]) {
+        expect(await migrate('drive', { replaceExisting })).toEqual({
+          ok: false,
+          providerId: 'chrome',
+          reason: 'unreadable',
+        });
+      }
+      expect(drive.vaultFile()?.version).toBe(before);
+      expect((await readSettings()).providerId).toBe('chrome');
+    }, 30_000);
+  });
 });
 
 describe('drive → chrome', () => {
@@ -343,6 +414,44 @@ describe('drive → chrome', () => {
     await writeSettings({ ...DEFAULT_SETTINGS, providerId: 'drive' });
 
     expect(await migrate('chrome')).toEqual({ ok: true, providerId: 'chrome' });
+  }, 60_000);
+
+  /*
+   * Chrome sync whose pull cannot be read because a part the header lists is not in the area: a
+   * push on its way, or one cut short after it shrank a bucket. The engine waits for it (§6.3), and
+   * the move says so — while a header that cannot be read at all is a copy that cannot be read, on
+   * this backend as on Drive.
+   */
+  it.each([
+    ['a part missing from the pull', 'pullLight', 'unfinished'],
+    ['a header that cannot be read', 'peek', 'unreadable'],
+  ] as const)('says what is there when it meets %s', async (_what, step, reason) => {
+    await add('a', 'Alpha');
+    await writeSettings({ ...DEFAULT_SETTINGS, providerId: 'drive' });
+    const chrome = new ChromeSyncProvider({
+      budget: new WriteBudget({ store: roomyBudget, perMinute: 1e9, perHour: 1e9 }),
+    });
+    await chrome.pushLight(await repo.sealSnapshot(repo.items(), 1), null);
+    const before = JSON.stringify(mock.storage.sync.snapshot());
+    const torn = new Proxy(chrome, {
+      get(target, key) {
+        if (key === step) return () => Promise.reject(new CorruptRemote('cannot be read'));
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+    for (const replaceExisting of [false, true]) {
+      const result = await migrateProvider('chrome', {
+        repository: () => Promise.resolve(repo),
+        provider: (id) => (id === 'chrome' ? torn : drives),
+        replaceExisting,
+      });
+      expect(result).toEqual({ ok: false, providerId: 'drive', reason });
+    }
+    expect(JSON.stringify(mock.storage.sync.snapshot())).toBe(before);
+    expect((await readSettings()).providerId).toBe('drive');
   }, 60_000);
 });
 

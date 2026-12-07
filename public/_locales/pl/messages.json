@@ -3842,6 +3842,9 @@
   "syncMigrateFailedUnfinished": {
     "message": "Inne urządzenie nie skończyło jeszcze wysyłać tam swoich zmian, więc Twój sejf się nie przeniósł. Spróbuj ponownie, gdy skończy."
   },
+  "syncMigrateFailedUnreadable": {
+    "message": "Kopii Twojego sejfu, która już tam jest, nie da się odczytać, więc nic do niej nie zapisano, a Twój sejf się nie przeniósł."
+  },
   "syncMigrateFailedUnknown": {
     "message": "To nie zadziałało, więc Twój sejf się nie przeniósł."
   },

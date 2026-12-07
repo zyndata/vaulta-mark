@@ -3576,6 +3576,10 @@
     "message": "Another device has not finished sending its changes there yet, so your vault has not moved. Try again once it has.",
     "description": "Migration failed: the target holds this same vault with another computer's push in it, half delivered or cut short. Nothing there was merged or replaced. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
   },
+  "syncMigrateFailedUnreadable": {
+    "message": "The copy of your vault already there cannot be read, so nothing was written to it and your vault has not moved.",
+    "description": "Migration failed: the target holds a copy that cannot be read — on Google Drive a vault file that is damaged or was cut short in upload, or on either backend a header that cannot be read. Nothing there was merged or replaced. Worded like syncErrorCorruptRemote. syncMigrateFailedMerged may follow it, so it must not say nothing changed."
+  },
   "syncMigrateFailedUnknown": {
     "message": "That did not work, so your vault has not moved.",
     "description": "Migration failed: anything else. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."

@@ -1206,6 +1206,49 @@ describe('a push another computer has not finished (§6.3)', () => {
       expect((await readSettings()).providerId).toBe('drive');
     }, 60_000);
   });
+
+  /*
+   * A copy the pull cannot read at all, met by a move into that backend: on Chrome sync a part the
+   * header lists and the area does not have — a push cut short after it shrank a bucket — and on
+   * Drive a file cut short in upload. The move judges it as the engine does, in the engine's terms,
+   * and writes nothing; it used to say only "that did not work".
+   */
+  it('cannot be read on its pull, and a move into that backend says so in the engine’s terms', async () => {
+    await add(alice, 'a', 'Alpha');
+    await add(alice, 'x13', 'Beside Alpha');
+    await add(alice, 'x20', 'Also beside Alpha');
+    for (const [id, seed] of [['a', 1], ['x13', 2], ['x20', 3]] as const) {
+      await edit(alice, id, { note: noise(seed, 4_096) });
+    }
+    await settle([alice, bob]);
+    for (const id of ['a', 'x13', 'x20']) await edit(alice, id, { note: '' });
+    await backend.tear(async () => {
+      await sync(alice);
+    });
+
+    const target = backend.provider().id;
+    const from = target === 'chrome' ? 'drive' : 'chrome';
+    useDevice(bob);
+    await writeSettings({ ...(await readSettings()), providerId: from });
+    resetSync();
+    const before = backend.remoteFingerprint();
+    for (const replaceExisting of [false, true]) {
+      const result = await migrateProvider(target, {
+        repository: () => Promise.resolve(bob.repo),
+        provider: () => backend.provider(),
+        now: () => clock.now(),
+        replaceExisting,
+      });
+      expect(result).toEqual({
+        ok: false,
+        providerId: from,
+        reason: chosen.cannotRead === 'REMOTE_UNFINISHED' ? 'unfinished' : 'unreadable',
+      });
+    }
+    expect(backend.remoteFingerprint()).toBe(before);
+    useDevice(bob);
+    expect((await readSettings()).providerId).toBe(from);
+  }, 60_000);
 });
 
 /* ---------------------------------------------------------------- a torn remote with no record */

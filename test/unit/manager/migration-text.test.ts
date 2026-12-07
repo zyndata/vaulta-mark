@@ -64,6 +64,7 @@ describe('migrationFailureText', () => {
     ['offline', 'syncMigrateFailedOffline'],
     ['verify', 'syncMigrateFailedVerify'],
     ['unfinished', 'syncMigrateFailedUnfinished'],
+    ['unreadable', 'syncMigrateFailedUnreadable'],
     ['unknown', 'syncMigrateFailedUnknown'],
   ] as const)('after a merge, a %s failure says the merge stays', (reason, key) => {
     expect(migrationFailureText(failed({ reason, merged: true }))).toBe(

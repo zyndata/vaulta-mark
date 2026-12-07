@@ -1269,6 +1269,7 @@ export interface MigrationResponse {
     | 'too-large'
     | 'mismatch'
     | 'unfinished'
+    | 'unreadable'
     | 'verify'
     | 'unknown';
   /** Roughly how many bookmarks Chrome sync would hold, when the answer is `too-large`. */

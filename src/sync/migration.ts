@@ -43,6 +43,7 @@ import { holdSync, mergeRemote, planMerge } from './engine.js';
 import { sameItems } from './merge.js';
 import {
   AuthRequired,
+  CorruptRemote,
   Offline,
   RemoteUnfinished,
   type ProviderId,
@@ -72,9 +73,15 @@ export type MigrationFailure =
   | 'mismatch'
   /**
    * The target holds this vault, torn by a push another computer has not finished (§6.3). Neither
-   * merged nor written over: tried again, it is complete.
+   * merged nor written over: tried again, it is complete. Chrome sync only.
    */
   | 'unfinished'
+  /**
+   * The copy in the target cannot be read: a Drive file that does not decode or does not open, or a
+   * header that cannot be read on either backend — what the engine reports as `CORRUPT_REMOTE`
+   * (§6.3). Neither merged nor written over, and no answer to it is offered here (§6.6).
+   */
+  | 'unreadable'
   /** The copy did not read back as what was sent. Nothing was flipped. */
   | 'verify'
   | 'unknown';
@@ -258,11 +265,14 @@ function tooLarge(room: ChromeSyncRoom, joined: boolean): Refused {
  * and a stamp for a vault that is no longer there would fail its own precondition.
  *
  * A target in which anything opens under this vault's key is not another vault, whatever else in it
- * fails: it is this one, caught between a push's buckets and its header — the judgement the engine
- * makes (§6.3), and it has to be made the same way here. Called a mismatch, it was offered with the
- * two answers to one beside it, and the first deleted a copy holding another computer's push.
- * Neither those answers nor a merge apply, so it is `'unfinished'`, and `replaceExisting` does not
- * change that.
+ * fails: it is this one, torn — the judgement the engine makes (§6.3), and it has to be made the same
+ * way here, and said in the same terms. Called a mismatch, it was offered with the two answers to one
+ * beside it, and the first deleted a copy holding another computer's push. Neither those answers nor
+ * a merge apply, and `replaceExisting` does not change that: on Chrome sync it is `'unfinished'`, and
+ * so is a pull that cannot be read because a part is not there yet; a Drive file has no middle to be
+ * caught in, and one that does not decode or does not open is `'unreadable'`, as is a header neither
+ * backend can read. A pull that could not be read used to fall through to `'unknown'`, "that did
+ * not work".
  */
 async function placeVault(
   repo: VaultRepository,
@@ -271,18 +281,23 @@ async function placeVault(
   deps: MigrationDeps,
   adoption: Adoption,
 ): Promise<Placed | Refused> {
+  const torn: Refused = { reason: to.id === 'drive' ? 'unreadable' : 'unfinished' };
   // Read before the pull, and the only stamp anything here pushes against: a device writing in the
   // gap is refused rather than overwritten (§6.3).
-  let expect = await to.peek();
+  const peeked = await readable(() => to.peek(), { reason: 'unreadable' });
+  if ('reason' in peeked) return peeked;
+  let expect = peeked.read;
   if (expect !== null) {
-    const pulled = await to.pullLight();
+    const pull = await readable(() => to.pullLight(), torn);
+    if ('reason' in pull) return pull;
+    const pulled = pull.read;
     if (pulled !== null) {
       let found: { items: ItemMap; settings: SyncedSettings } | null = null;
       try {
         found = await repo.openVault(pulled);
       } catch (error) {
         if (!(error instanceof CorruptVaultError)) throw error;
-        if (await repo.recognises(pulled)) return { reason: 'unfinished' };
+        if (await repo.recognises(pulled)) return torn;
         if (deps.replaceExisting !== true) return { reason: 'mismatch' };
         // "Clear the target", spelled the way each backend spells it: Drive keeps its files through
         // a disconnect and deletes them on request, `storage.sync` has only the destructive one.
@@ -299,6 +314,19 @@ async function placeVault(
   const vault = await repo.sealSnapshot(items, vaultRev);
   const stamp = await to.pushLight(vault, expect);
   return { items, vaultRev, remoteHash: stamp.contentHash, kdfSalt: vault.header.kdf.salt };
+}
+
+/** A read of the target, or — when what is there cannot be read — the refusal that says so. */
+async function readable<T>(
+  read: () => Promise<T>,
+  refused: Refused,
+): Promise<{ readonly read: T } | Refused> {
+  try {
+    return { read: await read() };
+  } catch (error) {
+    if (error instanceof CorruptRemote) return refused;
+    throw error;
+  }
 }
 
 /**
