@@ -670,7 +670,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.pastSalts` | `kdf.salt` of each wrapping of the DEK this install has replaced, latest last, at most 32 (§6.3) | no (a salt is public) |
 | `vm.pushStarted` | `{ providerId, over, overVersion, rev, touched }`: a push this install began writing and has not seen land — the stamp it pushed over, Drive's `version` of the file it pushed over (`null` on Chrome sync and for a push that created the file), the revision it carried, and the indices of the buckets a Chrome-sync push writes or removes parts of (empty on Drive) (§6.3) | no (no content) |
 | `vm.waitingOn` | `{ providerId, stamp, since, seen }`: a synced copy this install's syncs have found torn or unreadable — the provider, the stamp they found it under (a fingerprint of the remote — on Chrome sync of everything the vault has in the area — never its contents), the time the wait is measured from, and the latest time a sync here found it so (§6.3) | no (no content) |
-| `vm.clockSeen` | the latest reading of this install's clock the worker has noted: a number, written — while a vault exists — by a sync (the vault locked or not), a start of the worker or a wake from idle, the housekeeping alarm, or a lock, whichever finds the clock an hour or more past it. Never moved back: one taken while the clock ran ahead stays until the clock passes it, through any number of syncs, and only a destroy or an adoption over this vault removes it (§6.3) | no (no content) |
+| `vm.clockSeen` | the latest reading of this install's clock the worker has noted: a number, written — while a vault exists — by a sync (the vault locked or not), a start of the worker or a wake from idle, the housekeeping alarm, or a lock, whichever finds the clock an hour or more past it. Never moved back: one taken while the clock ran ahead stays until the clock passes it, through any number of syncs, and only a destroy removes it. An adoption over this vault keeps it: it is a reading of this install's clock, not of the vault the adoption erases (§6.3, §6.5.1) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -1401,17 +1401,28 @@ notes nothing meanwhile, and all of that time can come off the wait: a clock set
 still later than any it noted is something nothing here can tell from time that passed. A clock set
 forward can bring the offer early for the same reason.
 
+The note is a reading of this computer's clock, not part of a vault, so an adoption over this vault
+(§6.5.1) keeps it while it erases every other `vm.` key. It used to go with the rest. The next note
+was then the reading at the next run, so a computer that took the synced vault over its own while
+its clock was behind started its next wait at the backdated time, and the correction offered a push
+another computer was still holding the record to finish a minute after this one first met it. A
+destroy does remove the note, as it removes every `vm.` key, and a profile with no vault notes
+nothing. So a vault made or joined on a profile that had none — a new install, or one after a
+destroy — has no note from before it arrived: if the clock was already set back then, there is no
+note from before the set-back to bound it, and the whole set-back can come off a wait started before
+the clock is put right.
+
 The note is never moved back, and that costs something on the other side. A reading taken while the
 clock ran ahead — set forward by hand, or a bad time from the network — stays the note until the
 clock passes it again, through any number of syncs, and every wait started on this computer before
 then starts at it: a clock that ran a year ahead for one wake of the worker postpones the offer on
-this computer for that year. Only a destroy, or an adoption over this vault (§6.5.1), which remove
-every `vm.` key, clear it. That is left so on purpose. A rule that lowered a note found too far
-ahead of the clock is a rule a clock set back by more than that margin passes too, and that large
-error is one that does happen — a computer whose clock battery has died starts years in the past —
-which would then be offered the copy at once over a push its computer can still finish. The
-postponing side deletes nothing: the copy stays waited on, every other computer keeps its own wait
-by its own clock, and the computer whose push it is can still finish it.
+this computer for that year. Only a destroy, which removes every `vm.` key, clears it; an adoption
+over this vault (§6.5.1) keeps it, as above. That is left so on purpose. A rule that lowered a note
+found too far ahead of the clock is a rule a clock set back by more than that margin passes too, and
+that large error is one that does happen — a computer whose clock battery has died starts years in
+the past — which would then be offered the copy at once over a push its computer can still finish.
+The postponing side deletes nothing: the copy stays waited on, every other computer keeps its own
+wait by its own clock, and the computer whose push it is can still finish it.
 
 The worker enforces it, never only the page. `REPLACE_REMOTE_VAULT` names the offer it confirms —
 `offer: 'mismatch'` for §6.5.1's, `'waited-out'` for this one — because the two are made over
@@ -1673,7 +1684,9 @@ the extension can know. Settings → Sync carries both, neither preselected and 
   be a way to erase this one. The merge base is recorded exactly as an adoption from an empty
   profile records it, and the erase takes `vm.settings` with everything else, so the backend is
   written back before the session starts and the Drive record is put back minus its refresh token
-  (that token is sealed under the departed vault's `k_items` and is noise now — §13.2).
+  (that token is sealed under the departed vault's `k_items` and is noise now — §13.2). The one key
+  the erase leaves is `vm.clockSeen`, a reading of this computer's clock and of no vault, which the
+  day's wait on a copy nobody finishes is measured against (§6.3).
 
 Neither is ever something the engine decides on its own, at any confidence.
 
