@@ -1249,6 +1249,21 @@ wrote to `storage.local` on the way — a repair, an adoption, a new vault — s
 not the session, and the next unlock opens it. A repair overtaken so keeps its sentence too: it
 is on disk beside the header, and the next unlock says it (§5.4.2).
 
+**Opening is not a lock nobody made.** Between caching the repository and writing the record, an
+unlock's vault sits in module scope with no record beside it — which is also what a cached vault
+looks like after some lock has cleared this area. Anything that needs the vault and arrives in that
+window reads no record: the housekeeping alarm, a sync or a freshness probe, a page's request, an
+auto-lock alarm a session the browser ended left armed. That path drops a cached repository as a
+lock this worker missed, and it used to drop the unlock's own: no lock had been made, and the
+unlock answered `VAULT_LOCKED` all the same. So the unlock marks the repository it caches as being
+opened, until the record is written or the unlock gives way, and that path leaves a repository so
+marked where it is: the request is answered as on a locked vault — true until the record is
+written — and nothing is closed. The mark is weak and module-scoped, like the lock's own, and
+keeps nothing alive. A real lock is not that path: it takes the repository as it takes any other,
+and the unlock gives way to it as above, so INV-7 holds unchanged. An unlock that fails for any other
+reason after caching drops the mark too, and the next request closes what it cached. The same holds
+for creating a vault and for adopting one.
+
 `chrome.storage.session` is memory-backed, cleared when the browser exits, and (with the default
 access level) unreachable from content scripts. We additionally call
 `chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })` at startup to make that
