@@ -51,10 +51,24 @@ function use(mock: ChromeMock): void {
   (globalThis as { chrome?: typeof chrome }).chrome = mock.chrome;
 }
 
+type Session = typeof import('../../src/background/session.js');
+
 /** `session.ts` reads the ambient `chrome`, so it is imported fresh per profile. */
-async function sessionFor(mock: ChromeMock): Promise<typeof import('../../src/background/session.js')> {
+async function sessionFor(mock: ChromeMock): Promise<Session> {
   use(mock);
   return await import('../../src/background/session.js');
+}
+
+/**
+ * Unlock, and cancel the freshness probe an unlock schedules (§13.4).
+ *
+ * Every sync in this file is run by hand, on the profile the test has just switched to. The
+ * unlock's probe fires a moment later into whichever profile is current by then, and a test's own
+ * sync that starts while it runs joins it — and returns before its own change has gone out.
+ */
+async function unlock(session: Session): Promise<void> {
+  await session.unlock(PASSWORD);
+  resetSync();
 }
 
 function configure(repo: VaultRepository | null): void {
@@ -171,7 +185,7 @@ describe('a second profile with a synced vault waiting', () => {
     const joined = new VaultRepository();
     configure(joined);
 
-    await session.unlock(PASSWORD);
+    await unlock(session);
 
     const repo = await session.currentRepository();
     expect(repo).not.toBeNull();
@@ -191,7 +205,7 @@ describe('a second profile with a synced vault waiting', () => {
 
     second = profile();
     const session = await sessionFor(second);
-    await session.unlock(PASSWORD);
+    await unlock(session);
     const repo = await session.currentRepository();
 
     // `deviceId` labels the sides of a conflict. Two devices claiming to be the same one would
@@ -226,7 +240,7 @@ describe('a second profile with a synced vault waiting', () => {
 
     second = profile();
     const session = await sessionFor(second);
-    await session.unlock(PASSWORD);
+    await unlock(session);
     const repo = await session.currentRepository();
     configure(repo);
 
@@ -244,7 +258,7 @@ describe('a second profile with a synced vault waiting', () => {
 
     second = profile();
     const session = await sessionFor(second);
-    await session.unlock(PASSWORD);
+    await unlock(session);
     const joined = (await session.currentRepository())!;
 
     // The joined profile adds something and pushes it.
@@ -476,7 +490,7 @@ describe('the preferences that come with the vault', () => {
 
     const session = await sessionFor(second);
     configure(null);
-    await session.unlock(PASSWORD);
+    await unlock(session);
 
     const settings = await readSettings();
     // What travelled.
@@ -502,7 +516,7 @@ describe('the preferences that come with the vault', () => {
 
     const session = await sessionFor(second);
     configure(null);
-    await session.unlock(PASSWORD);
+    await unlock(session);
 
     const settings = await readSettings();
     expect(settings.theme).toBe('dark');
