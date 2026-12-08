@@ -804,6 +804,44 @@ describe('destroy', () => {
     ).toEqual([]);
     await expect(repo.exists()).resolves.toBe(false);
   }, 30_000);
+
+  // A save is sealed first and written after (§5.1). Erased in between, its bucket and the header
+  // came back after the erase: a header with no vault behind it, which neither unlocks nor lets a
+  // new vault be created.
+  it('waits for a write already under way, and erases what it wrote', async () => {
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/a', title: 'A' } },
+    ]);
+
+    const set = mock.storage.local.set;
+    let reached!: () => void;
+    const atWrite = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    mock.storage.local.set = async (items) => {
+      if (LOCAL_KEYS.meta in items) {
+        mock.storage.local.set = set;
+        reached();
+        await held;
+      }
+      await set(items);
+    };
+
+    const flushing = repo.flush();
+    await atWrite;
+    const destroyed = repo.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await Promise.all([flushing, destroyed]);
+
+    expect(
+      Object.keys(mock.storage.local.snapshot()).filter((key) => key.startsWith('vm.')),
+    ).toEqual([]);
+    await expect(repo.exists()).resolves.toBe(false);
+  }, 30_000);
 });
 
 describe('damaged storage', () => {

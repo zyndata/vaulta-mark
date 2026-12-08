@@ -34,6 +34,7 @@ import { VaultRepository } from '../storage/repo.js';
 import {
   fetchRemote,
   hasRemoteVault,
+  holdSync,
   markAdopted,
   noteClock,
   scheduleProbe,
@@ -799,7 +800,8 @@ export async function changePassword(current: string, next: string): Promise<voi
  * erase goes ahead without one. The repository is asked for again rather than held across the
  * round trip, where it would be a key outliving that lock; and the lock is let finish first, because
  * it saves what is pending, and a save landing after the erase would leave a bucket and a header
- * on a profile just told it had none.
+ * on a profile just told it had none. For the same reason the erase waits for any save already
+ * under way, and a sync already running finishes before any of it.
  *
  * Ordered so that a failure part-way through cannot leave a usable key beside an erased vault: the
  * repository drops its keys and clears `storage.local` first, then the session record goes, then
@@ -808,22 +810,27 @@ export async function changePassword(current: string, next: string): Promise<voi
  */
 export async function destroyVault<T>(beforeErase: () => Promise<T>): Promise<T> {
   if ((await currentRepository()) === null) throw new VaultLockedError('destroying the vault');
-  const before = await beforeErase();
-  let repo: VaultRepository | null;
-  do {
-    await Promise.allSettled([...locksUnderWay]);
-    repo = await currentRepository();
-  } while (locksUnderWay.size > 0);
-  lockGeneration += 1;
-  locking += 1;
-  try {
-    repository = null;
-    // `null` when a lock has closed it: nothing left to drop keys from, only bytes on disk.
-    await (repo === null ? clearVault() : repo.destroy());
-    await chrome.storage.session.clear();
-  } finally {
-    locking -= 1;
-  }
+  // With the sync engine to itself (§5.1): a sync already running lands its push and its records
+  // before the synced copy goes and the erase runs, rather than after them.
+  const before = await holdSync(async () => {
+    const removed = await beforeErase();
+    let repo: VaultRepository | null;
+    do {
+      await Promise.allSettled([...locksUnderWay]);
+      repo = await currentRepository();
+    } while (locksUnderWay.size > 0);
+    lockGeneration += 1;
+    locking += 1;
+    try {
+      repository = null;
+      // `null` when a lock has closed it: nothing left to drop keys from, only bytes on disk.
+      await (repo === null ? clearVault() : repo.destroy());
+      await chrome.storage.session.clear();
+    } finally {
+      locking -= 1;
+    }
+    return removed;
+  });
   await clearAutolock();
   await clearFocusWatch();
   forgetIncognitoAccess();

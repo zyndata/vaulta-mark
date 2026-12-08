@@ -1196,6 +1196,50 @@ describe('destroying the vault', () => {
     expect(localVaultKeys()).toEqual([]);
     expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false });
   }, 30_000);
+
+  /*
+   * Writes already under way when the destroy begins, with no lock involved (§5.1). Each is sealed
+   * first and written after, and one let go once the erase had run used to come back after it: an
+   * add's bucket and header — a profile that then neither unlocked, nor took a new vault, nor
+   * destroyed again — or a sync's push and the records it keeps after one.
+   */
+  it('lets a save already under way land before erasing, so nothing it saves survives', async () => {
+    await addBookmark('https://example.com/a', 'A secret bookmark');
+
+    const save = holdNext(mock.storage.local, 'set', (items) =>
+      Object.keys(items as Record<string, unknown>).some((key) => key.startsWith('vm.buckets.')),
+    );
+    const adding = send({ type: 'ADD_URL', url: 'https://example.com/b', title: 'Added just then' });
+    await save.reached;
+    const destroyed = send({ type: 'DESTROY_VAULT', deleteRemote: false });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    save.release();
+
+    await adding;
+    expect(await destroyed).toEqual({ type: 'DESTROYED', remoteRemoved: null });
+    expect(localVaultKeys()).toEqual([]);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false });
+    expect(await send({ type: 'CREATE_VAULT', password: PASSWORD })).toEqual({ type: 'OK' });
+  }, 30_000);
+
+  it('lets a sync already under way finish first, so neither its push nor its records survive', async () => {
+    await addBookmark('https://example.com/a', 'A secret bookmark');
+
+    const push = holdNext(mock.storage.sync, 'set', (items) =>
+      Object.keys(items as Record<string, unknown>).some((key) => key.startsWith('vm.s.')),
+    );
+    const syncing = send({ type: 'SYNC_NOW' });
+    await push.reached;
+    const destroyed = send({ type: 'DESTROY_VAULT' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    push.release();
+
+    await syncing;
+    expect(await destroyed).toEqual({ type: 'DESTROYED', remoteRemoved: true });
+    expect(syncedKeys()).toEqual([]);
+    expect(localVaultKeys()).toEqual([]);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false, adoptable: false });
+  }, 30_000);
 });
 
 /* ------------------------------------------------------------------ tracking parameters */

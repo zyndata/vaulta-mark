@@ -495,11 +495,26 @@ export class VaultRepository {
     this.#index = null;
   }
 
-  /** Lock, then remove every trace of the vault from this profile. Irreversible, by design. */
+  /**
+   * Lock, then remove every trace of the vault from this profile. Irreversible, by design.
+   *
+   * The erase comes after the writes already under way (§5.1): a save is sealed first and written
+   * after, and one that landed after the erase put a bucket and the header back on a profile just
+   * told it had none.
+   */
   async destroy(): Promise<void> {
     await this.lock({ flush: false });
+    await this.settled();
     this.#deferredError = null;
     await clearVault();
+  }
+
+  /**
+   * Settles once no write this repository began is still under way. On a locked one that is for
+   * good: a flush finds no header to write, and an edit no key to make.
+   */
+  async settled(): Promise<void> {
+    while (this.#flushing !== null) await this.#flushing.catch(() => undefined);
   }
 
   /* ---------------------------------------------------------------- reads */

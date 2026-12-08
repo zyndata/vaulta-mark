@@ -54,6 +54,12 @@ below.
   locked while its synced copy was being removed, the synced copy was deleted but the vault on this
   computer was kept, and the manager said only that the vault was locked. The destroy now finishes;
   one that arrives after the vault has already locked changes nothing and says so.
+- **Destroying the vault while a change is being saved or a sync is running erases everything.**
+  A bookmark being saved at that moment, or a sync still sending, could write part of the vault
+  back after the destroy: on this computer, a damaged vault that would neither unlock nor let a new
+  one be created; in Chrome sync, the copy the destroy had just removed, so this computer offered to
+  bring back the vault it had just destroyed. The destroy now lets both finish first, then removes
+  what they wrote.
 - **A new master password stays changed on every computer.** If another computer synced before this
   one had sent the change, or had made more edits offline, sync put the old password back: the new
   one was refused as wrong, and the old one — perhaps the reason for changing it — opened the vault
