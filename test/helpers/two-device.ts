@@ -2583,6 +2583,19 @@ describe('the computer whose password change lost is told, and no other (§6.3)'
     });
   }
 
+  /** Move `device` into this suite's backend from the other one, as Settings does (§6.6). */
+  async function moveInto(device: Device): Promise<MigrationResult> {
+    const target = backend.provider().id;
+    useDevice(device);
+    await writeSettings({ ...(await readSettings()), providerId: target === 'chrome' ? 'drive' : 'chrome' });
+    resetSync();
+    return await migrateProvider(target, {
+      repository: () => Promise.resolve(device.repo),
+      provider: () => backend.provider(),
+      now: () => clock.now(),
+    });
+  }
+
   it.each([false, true])('says so on the loser until a password opens it (Bob edited: %s)', async (edited) => {
     await add(alice, 'a', 'Alpha');
     await settle([alice, bob]);
@@ -2804,19 +2817,36 @@ describe('the computer whose password change lost is told, and no other (§6.3)'
     expect((await sync(alice)).error).toBeNull();
     await changePassword(bob, PASSWORD, BOB_PASSWORD);
 
-    const target = backend.provider().id;
-    const from = target === 'chrome' ? 'drive' : 'chrome';
-    useDevice(bob);
-    await writeSettings({ ...(await readSettings()), providerId: from });
-    resetSync();
-    const moved = await migrateProvider(target, {
-      repository: () => Promise.resolve(bob.repo),
-      provider: () => backend.provider(),
-      now: () => clock.now(),
-    });
-    expect(moved).toEqual({ ok: true, providerId: target });
+    expect(await moveInto(bob)).toEqual({ ok: true, providerId: backend.provider().id });
     expect(await storedSalt(bob)).toBe(aliceSalt);
     expect(await answers(bob, BOB_PASSWORD)).toBe('wrong');
+  }, 60_000);
+
+  // Bob was told his change lost and has typed no password since. A move then adopts a copy holding
+  // another wrapping — here a third computer's later change, but as well a copy left behind before
+  // his record of wrappings was kept, and nothing here can tell which (§6.3). The notice stays where
+  // it was, and says nothing while his vault holds another wrapping.
+  it('leaves a notice where it was when a move into the backend adopts another wrapping', async () => {
+    const CAROL_PASSWORD = 'the password a third computer set';
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    const carol = await makeDevice('carol');
+    expect((await sync(carol)).error).toBeNull();
+
+    const aliceSalt = await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    await changePassword(bob, PASSWORD, BOB_PASSWORD);
+    await settle([alice, bob, carol]);
+    expect(await answers(bob, BOB_PASSWORD)).toBe('elsewhere');
+    const carolSalt = await changePassword(carol, ALICE_PASSWORD, CAROL_PASSWORD);
+    expect((await sync(carol)).error).toBeNull();
+
+    expect(await moveInto(bob)).toEqual({ ok: true, providerId: backend.provider().id });
+    expect(await storedSalt(bob)).toBe(carolSalt);
+    for (const typed of [BOB_PASSWORD, ALICE_PASSWORD]) {
+      expect(await answers(bob, typed), typed).toBe('wrong');
+    }
+    expect(await answers(bob, CAROL_PASSWORD)).toBe('opens');
+    expect(bob.mock.storage.local.snapshot()['vm.passwordNotice']).toEqual({ salt: aliceSalt });
   }, 60_000);
 });
 
