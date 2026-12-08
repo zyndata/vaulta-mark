@@ -96,8 +96,13 @@ export async function openVaulted(url: string, options: OpenOptions = {}): Promi
  */
 export const HISTORY_QUEUE_KEY = 'vm.historyQueue';
 
-/** Queue a URL's host for the history cleanup Phase 9 performs. Duplicates collapse. */
-export async function queueHistoryCleanup(url: string): Promise<void> {
+/**
+ * Queue a URL's host for the history cleanup Phase 9 performs. Duplicates collapse.
+ *
+ * `open` is the session's lock check, taken by the caller before the open began (§5.5): the window
+ * opens first, and a lock landing meanwhile has emptied this area, so the host is not put back.
+ */
+export async function queueHistoryCleanup(url: string, open: () => boolean): Promise<void> {
   let host: string;
   try {
     // `hostname`, not `host`: the cleanup takes each entry's registrable domain and compares it to
@@ -111,6 +116,7 @@ export async function queueHistoryCleanup(url: string): Promise<void> {
   const queued = new Set(await readHistoryQueue());
   if (queued.has(host)) return;
   queued.add(host);
+  if (!open()) return;
   await chrome.storage.session.set({ [HISTORY_QUEUE_KEY]: [...queued] });
 }
 

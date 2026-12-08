@@ -252,6 +252,20 @@ describe('opening without incognito access', () => {
     await send({ type: 'LOCK' });
     expect(mock.storage.session.snapshot()[HISTORY_QUEUE_KEY]).toBe(undefined);
   });
+
+  // INV-7: the panic shortcut pressed while the window was opening. The lock emptied the session
+  // area before the open got to its queue, and the queue must not put the host back into it.
+  it('queues nothing into the session area once a lock has landed during the open', async () => {
+    const windows = chrome.windows as unknown as { create: (data: unknown) => Promise<unknown> };
+    const create = windows.create.bind(windows);
+    vi.spyOn(windows, 'create').mockImplementation(async (data: unknown) => {
+      await send({ type: 'LOCK', panic: true });
+      return await create(data);
+    });
+
+    await send({ type: 'OPEN_ITEM', id: itemId, force: true, clearHistoryAfter: true });
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
 });
 
 describe('INV-6, over the whole Phase-5 journey', () => {

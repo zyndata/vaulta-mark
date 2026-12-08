@@ -706,8 +706,9 @@ export async function touch(): Promise<number | null> {
 export const POPUP_FOLDER_KEY = 'vm.popupFolder';
 
 /**
- * The lock check for a write to `storage.session` made outside this file — the sync engine's probe
- * timestamp. Take it before the first `await`; ask it in the tick of the write.
+ * The lock check for a write to `storage.session` made outside this file — the history queue an open
+ * leaves, and the sync engine's probe timestamp, Drive token and write budget (§5.5). Take it when
+ * the work begins, before its first `await`; ask it in the tick of the write.
  */
 export function sessionWriteGuard(): () => boolean {
   const generation = lockGeneration;

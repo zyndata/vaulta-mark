@@ -297,6 +297,9 @@ function folderTitles(items: ItemMap): (parentId: string) => readonly string[] |
  * vault.
  */
 export async function open(id: string, options: OpenOptions = {}): Promise<OpenStatus> {
+  // Before the first `await`: the window opens before the host is queued, and the queue must not
+  // land in a session area a lock emptied meanwhile (§5.5).
+  const unlocked = session.sessionWriteGuard();
   const repo = await requireVault();
   const item = repo.getItem(id);
   if (item === undefined || isDeleted(item) || !isBookmark(item)) throw new ItemNotFoundError(id);
@@ -309,7 +312,7 @@ export async function open(id: string, options: OpenOptions = {}): Promise<OpenS
   if (status === 'needs-incognito-access') return status;
 
   if (status === 'normal' && options.clearHistoryAfter === true) {
-    await queueHistoryCleanup(item.url);
+    await queueHistoryCleanup(item.url, unlocked);
   }
 
   await repo.apply([

@@ -204,7 +204,7 @@ describe('extensionSettingsUrl', () => {
 
 describe('the history-cleanup queue', () => {
   it('lives in storage.session, never in storage.local (INV-6)', async () => {
-    await queueHistoryCleanup('https://private.example/page?a=1');
+    await queueHistoryCleanup('https://private.example/page?a=1', () => true);
 
     expect(await readHistoryQueue()).toEqual(['private.example']);
     expect(mock.storage.session.snapshot()[HISTORY_QUEUE_KEY]).toEqual(['private.example']);
@@ -212,23 +212,28 @@ describe('the history-cleanup queue', () => {
   });
 
   it('collapses duplicates', async () => {
-    await queueHistoryCleanup('https://a.example/one');
-    await queueHistoryCleanup('https://a.example/two');
-    await queueHistoryCleanup('https://b.example/');
+    await queueHistoryCleanup('https://a.example/one', () => true);
+    await queueHistoryCleanup('https://a.example/two', () => true);
+    await queueHistoryCleanup('https://b.example/', () => true);
     expect(await readHistoryQueue()).toEqual(['a.example', 'b.example']);
   });
 
   it('ignores a URL with no host to clean up', async () => {
-    await queueHistoryCleanup('not a url');
+    await queueHistoryCleanup('not a url', () => true);
     expect(await readHistoryQueue()).toEqual([]);
   });
 
   it('queues the hostname without a port, which is what history URLs are matched by', async () => {
     // The cleanup takes each entry's registrable domain; with the port kept, "192.168.1.10:5000"
     // failed the IPv4 test and came out as "1.10:5000", which no history entry belongs to.
-    await queueHistoryCleanup('http://192.168.1.10:5000/admin');
-    await queueHistoryCleanup('https://dev.example:8443/');
+    await queueHistoryCleanup('http://192.168.1.10:5000/admin', () => true);
+    await queueHistoryCleanup('https://dev.example:8443/', () => true);
     expect(await readHistoryQueue()).toEqual(['192.168.1.10', 'dev.example']);
+  });
+
+  it('writes nothing once the lock check says a lock has begun since the open started', async () => {
+    await queueHistoryCleanup('https://private.example/page', () => false);
+    expect(mock.storage.session.snapshot()).toEqual({});
   });
 
   it('reads a corrupted queue as an empty one', async () => {
