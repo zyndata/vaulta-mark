@@ -631,11 +631,13 @@ test('says nothing when a drop moved nothing', async () => {
   const seed = await openPage('manager.html');
   const parent = (await ask(seed, { type: 'CREATE_FOLDER', title: 'Already there' }))['id'] as string;
   const ids: string[] = [];
-  for (const title of ['Golf', 'Hotel']) {
+  // Not in A–Z order, so the listing this test opens on — whatever sort the last test left saved —
+  // is told apart from the one it reads by hand, and waiting for that one waits for its repaint.
+  for (const title of ['Hotel', 'Golf']) {
     const url = `https://still-e2e.invalid/${title.toLowerCase()}`;
     ids.push(((await ask(seed, { type: 'ADD_URL', url, title }))['item'] as { id: string }).id);
   }
-  // Appended one after the other, so Hotel's place is exactly the one an append computes again.
+  // Appended one after the other, so Golf's place is exactly the one an append computes again.
   await ask(seed, { type: 'MOVE_ITEMS', ids, parentId: parent });
   await seed.close();
 
@@ -670,25 +672,28 @@ test('says nothing when a drop moved nothing', async () => {
 
   await page.getByRole('treeitem', { name: /Already there/ }).click();
   await page.getByLabel('Sort by').selectOption('manual');
-  await expectRowOrder(page, 'Golf', 'Hotel');
+  await expectRowOrder(page, 'Hotel', 'Golf');
+  // The click and the sort each reload, and a drag measured while one of them repaints finds its
+  // row gone. Nothing in flight means both have painted.
+  await expect.poll(settledMoves).toEqual([]);
 
   // Into the folder it is already last in.
-  await dragOnto(page, row(page, 'Hotel'), page.getByRole('treeitem', { name: /Already there/ }));
+  await dragOnto(page, row(page, 'Golf'), page.getByRole('treeitem', { name: /Already there/ }));
   await expect.poll(settledMoves).toEqual([0]);
   await expect(status).not.toContainText('Moved');
 
   // Onto its own place in the list.
-  await dragBeside(page, row(page, 'Hotel'), row(page, 'Hotel'), 'bottom');
+  await dragBeside(page, row(page, 'Golf'), row(page, 'Golf'), 'bottom');
   await expect.poll(settledMoves).toEqual([0, 0]);
   await expect(status).not.toContainText('Moved');
-  await expectRowOrder(page, 'Golf', 'Hotel');
+  await expectRowOrder(page, 'Hotel', 'Golf');
 
   // A move that does move something is still confirmed, by what the worker counted.
-  await row(page, 'Golf').click();
+  await row(page, 'Hotel').click();
   await page.keyboard.press('Alt+ArrowDown');
   await expect.poll(settledMoves).toEqual([0, 0, 1]);
   await expect(status).toContainText('Moved.');
-  await expectRowOrder(page, 'Hotel', 'Golf');
+  await expectRowOrder(page, 'Golf', 'Hotel');
 
   await page.getByLabel('Sort by').selectOption('title');
   await expect(page.locator('#vm-status .vm-notice--danger')).toHaveCount(0);
