@@ -106,6 +106,10 @@ below.
   the moment the vault opened — the check meant to run when the browser starts always found the
   vault still locked — so they arrived only with the next edit here, or after pressing *Sync now*.
   Unlocking now syncs straight away.
+- **Changing a setting on another computer no longer keeps this one unlocked for longer.** Every
+  setting that arrived by sync — even a new sort order — restarted this computer's idle timer, so a
+  vault left unlocked here stayed open for another full timeout each time something was changed
+  elsewhere. A shorter timeout chosen on another computer still applies here at once.
 - **Changes another computer has not finished sending are waited for, not overwritten.** Chrome
   sync delivers a computer's changes piece by piece, and while only part of them had arrived — or
   for good, if that computer was closed half way through — this one called the synced copy a

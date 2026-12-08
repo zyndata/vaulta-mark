@@ -1010,6 +1010,62 @@ describe('settings', () => {
     await session.updateSettings({ idleTimeoutMinutes: 1 });
     expect(mock.storage.session.snapshot()).toEqual({});
   });
+});
+
+/*
+ * A merge brought settings across from another computer (§6.7). That is not activity here, so the
+ * deadline may come earlier and never later. The record needs no real key for this: the session
+ * re-arms the window it finds, and nothing here opens the vault.
+ */
+describe('settings arriving from another computer', () => {
+  const MINUTE = 60_000;
+
+  async function sessionUntil(unlockedUntil: number, idleTimeoutMinutes: number): Promise<void> {
+    await mock.storage.session.set({
+      'vm.session': { dek: 'AAAA', unlockedUntil, providerId: 'chrome', focusWindowId: null },
+    });
+    await mock.storage.local.set({
+      [LOCAL_KEYS.settings]: { ...(await readSettings()), idleTimeoutMinutes },
+    });
+  }
+
+  function deadline(): number {
+    return (mock.storage.session.snapshot()['vm.session'] as { unlockedUntil: number })
+      .unlockedUntil;
+  }
+
+  it('leave a deadline a minute away where it is, though the window is ten', async () => {
+    const soon = Date.now() + MINUTE;
+    await sessionUntil(soon, 10);
+    const writes = vi.spyOn(chrome.storage.session, 'set');
+
+    await session.settingsArrived();
+    expect(deadline()).toBe(soon);
+    // Nothing moved, so nothing is written.
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it('bring the deadline forward when the window they carry is shorter', async () => {
+    await sessionUntil(Date.now() + 30 * MINUTE, 1);
+    const before = Date.now();
+    await session.settingsArrived();
+    expect(deadline()).toBeGreaterThanOrEqual(before + MINUTE);
+    expect(deadline()).toBeLessThanOrEqual(Date.now() + MINUTE);
+    expect(mock.alarms.has(AUTOLOCK_ALARM)).toBe(true);
+  });
+
+  it('switch a never-locking session to the window they carry, and back to never', async () => {
+    await sessionUntil(NEVER_EXPIRES, 10);
+    await session.settingsArrived();
+    expect(deadline()).toBeLessThanOrEqual(Date.now() + 10 * MINUTE);
+
+    await mock.storage.local.set({
+      [LOCAL_KEYS.settings]: { ...(await readSettings()), idleTimeoutMinutes: 0 },
+    });
+    await session.settingsArrived();
+    expect(deadline()).toBe(NEVER_EXPIRES);
+    expect(mock.alarms.has(AUTOLOCK_ALARM)).toBe(false);
+  });
 
   it('binds the blur lock to a window when it is switched on, and keeps it through other changes', async () => {
     mock.openWindows.push(

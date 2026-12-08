@@ -425,6 +425,9 @@ async function adoptVaultSettings(repo: VaultRepository): Promise<void> {
  * The engine has already written `vm.settings`; what is left is the part that is not a file — the
  * auto-lock alarm has to be re-armed against a possibly shorter idle window, and every open page
  * has to hear about it.
+ *
+ * Shorter, never longer (§6.7): another computer's change is not activity on this one, so the
+ * deadline is the earlier of the two — except to or from "never", where there is no earlier.
  */
 export async function settingsArrived(): Promise<void> {
   const settings = await readSettings();
@@ -434,9 +437,15 @@ export async function settingsArrived(): Promise<void> {
   // A lock in the gap would be undone by writing the record back — the DEK with it.
   if (record !== null && !lockIntervened(generation)) {
     const now = Date.now();
-    const unlockedUntil = deadlineFrom(settings, now);
-    await writeRecord({ ...record, unlockedUntil });
-    await armAutolock(unlockedUntil, now);
+    const proposed = deadlineFrom(settings, now);
+    const unlockedUntil =
+      neverExpires(proposed) || neverExpires(record.unlockedUntil)
+        ? proposed
+        : Math.min(proposed, record.unlockedUntil);
+    if (unlockedUntil !== record.unlockedUntil) {
+      await writeRecord({ ...record, unlockedUntil });
+      await armAutolock(unlockedUntil, now);
+    }
     await armFocusWatch(settings);
   }
   await broadcast({ type: 'SETTINGS_CHANGED', settings });
