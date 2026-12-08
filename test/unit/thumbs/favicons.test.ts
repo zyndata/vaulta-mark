@@ -17,7 +17,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
+import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 import { fakeDrive, chromeTier } from '../../helpers/provider.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { toBase64Url, utf8, type Bytes } from '../../../src/crypto/codec.js';
@@ -50,6 +50,7 @@ import type { SyncProvider } from '../../../src/sync/provider.js';
 const PASSWORD = 'a reasonably long master password';
 
 let repo: VaultRepository;
+let mock: ChromeMock;
 
 function deps(provider: SyncProvider | null): IconStoreDeps {
   return { cipher: repo.iconCipher(), provider };
@@ -64,7 +65,7 @@ function png(bytes = 646, seed = 7): Bytes {
 }
 
 beforeAll(async () => {
-  installChromeMock();
+  mock = installChromeMock();
   repo = new VaultRepository({ coalesceMs: 0 });
   await repo.create(PASSWORD);
 });
@@ -263,6 +264,42 @@ describe('reading one back', () => {
     const drive = fakeDrive();
     const offline: SyncProvider = { ...drive, getIcon: () => Promise.reject(new Error('offline')) };
     expect(await loadIcon(deps(offline), 'github.com')).toBeNull();
+  });
+
+  it.each(['QUOTA_BYTES quota exceeded', 'IO error: database is locked'])(
+    'shows what the backend serves when this computer cannot keep it: %s',
+    async (message) => {
+      // The row is drawn now; the cache is for the next one (§10.1, §14.6).
+      const drive = fakeDrive();
+      const bytes = png();
+      const { name } = await saveIcon(deps(drive), 'github.com', bytes);
+      await chrome.storage.local.remove(`${LOCAL_KEYS.iconPrefix}${name}`);
+      const area = mock.storage.local;
+      const { set } = area;
+      area.set = () => Promise.reject(new Error(message));
+      let loaded: Awaited<ReturnType<typeof loadIcon>>;
+      try {
+        loaded = await loadIcon(deps(drive), 'github.com');
+      } finally {
+        area.set = set;
+      }
+      expect(loaded).toEqual({ source: 'chrome', bytes });
+      expect(await readIcon(name)).toBeNull();
+    },
+  );
+
+  it('shows a cached icon when the view cannot write down that it was shown', async () => {
+    const drive = fakeDrive();
+    const bytes = png();
+    await saveIcon(deps(drive), 'github.com', bytes);
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = () => Promise.reject(new Error('QUOTA_BYTES quota exceeded'));
+    try {
+      expect(await loadIcon(deps(drive), 'github.com')).toEqual({ source: 'chrome', bytes });
+    } finally {
+      area.set = set;
+    }
   });
 });
 

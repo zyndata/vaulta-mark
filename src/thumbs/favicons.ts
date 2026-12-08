@@ -229,7 +229,7 @@ export async function loadIcon(deps: IconStoreDeps, host: string): Promise<Store
   if (cached !== null) {
     const bytes = await openQuietly(deps, name, cached);
     if (bytes !== null) {
-      await touchIcon(deps, name);
+      await touchIcon(deps, name).catch(() => undefined);
       return unframeIcon(bytes);
     }
     // Sealed bytes that will not open belong to another vault, or to an older schema (§10.1). Drop
@@ -254,9 +254,11 @@ export async function loadIcon(deps: IconStoreDeps, host: string): Promise<Store
   const bytes = await openQuietly(deps, name, fetched);
   if (bytes === null) return null;
 
-  await writeIcon(name, fetched, deps.cipher.epoch);
-  await touchIcon(deps, name);
-  await evictIcons();
+  // Kept if it can be, as a picture is (§14.6): the row is drawn now, the cache is for the next.
+  await writeIcon(name, fetched, deps.cipher.epoch)
+    .then(() => touchIcon(deps, name))
+    .catch(() => undefined);
+  await evictIcons().catch(() => undefined);
   return unframeIcon(bytes);
 }
 

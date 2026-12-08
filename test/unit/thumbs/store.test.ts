@@ -13,7 +13,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
+import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import { sha256 } from '../../../src/crypto/hash.js';
@@ -42,6 +42,7 @@ import { chromeTier, fakeDrive } from '../../helpers/provider.js';
 const PASSWORD = 'a reasonably long master password';
 
 let repo: VaultRepository;
+let mock: ChromeMock;
 
 function deps(provider: SyncProvider | null, now?: () => number): ThumbStoreDeps {
   return { cipher: repo.thumbCipher(), provider, ...(now === undefined ? {} : { now }) };
@@ -76,7 +77,7 @@ function containsMagic(text: string, magic: readonly number[]): boolean {
 }
 
 beforeAll(async () => {
-  installChromeMock();
+  mock = installChromeMock();
   repo = new VaultRepository({ coalesceMs: 0 });
   await repo.create(PASSWORD);
 });
@@ -349,6 +350,98 @@ describe('a view that a capture’s write overlapped', () => {
       started();
     }
     expect(await readThumb('item-a')).toBeNull();
+  });
+});
+
+/*
+ * The bytes Drive serves are the picture; the cache write after them is for the next view (§14.6).
+ * A `storage.local` that will not keep them — full, most likely after a repair short of room — must
+ * not cost this view its picture.
+ */
+describe('a picture Drive serves that this computer cannot keep', () => {
+  /** Refuse every `set` that touches a key `refuse` picks, with `message`; the rest land. */
+  async function refusing<T>(
+    refuse: (key: string) => boolean,
+    message: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = (items) =>
+      Object.keys(items).some(refuse) ? Promise.reject(new Error(message)) : set(items);
+    try {
+      return await run();
+    } finally {
+      area.set = set;
+    }
+  }
+
+  it.each(['QUOTA_BYTES quota exceeded', 'IO error: database is locked'])(
+    'is shown all the same, and not kept: %s',
+    async (message) => {
+      const drive = fakeDrive();
+      const plain = webp(900);
+      await saveThumb(deps(drive), 'item-a', plain);
+      await chrome.storage.local.remove(`${LOCAL_KEYS.thumbPrefix}item-a`);
+
+      const loaded = await refusing(
+        (key) => key.startsWith(LOCAL_KEYS.thumbPrefix),
+        message,
+        () => loadThumb(deps(drive), 'item-a', undefined),
+      );
+
+      expect(loaded).toEqual({ state: 'ready', bytes: plain });
+      expect(await readThumb('item-a')).toBeNull();
+    },
+  );
+
+  it('is shown when the view cannot write down that it was viewed, on a hit and on a miss', async () => {
+    const drive = fakeDrive();
+    const plain = webp(900);
+    await saveThumb(deps(drive), 'item-a', plain);
+    const lru = (key: string): boolean => key === LOCAL_KEYS.thumbsLru;
+
+    expect(
+      await refusing(lru, 'QUOTA_BYTES quota exceeded', () => loadThumb(deps(drive), 'item-a')),
+    ).toEqual({ state: 'ready', bytes: plain });
+
+    await chrome.storage.local.remove(`${LOCAL_KEYS.thumbPrefix}item-a`);
+    expect(
+      await refusing(lru, 'QUOTA_BYTES quota exceeded', () => loadThumb(deps(drive), 'item-a')),
+    ).toEqual({ state: 'ready', bytes: plain });
+  });
+
+  it('leaves room for the next view after a refusal for room', async () => {
+    // Pictures cached under the old caps, and a vault filling the rest, as a repair that took just
+    // enough leaves it: the write that brings a picture back is refused, and the caches are fitted
+    // to the room the vault leaves them all the same.
+    const drive = fakeDrive();
+    const plain = webp(900);
+    await saveThumb(deps(drive), 'item-a', plain);
+    await chrome.storage.local.remove(`${LOCAL_KEYS.thumbPrefix}item-a`);
+    const old = Array.from({ length: 10 }, (_, n) => `old-${n + 1}`);
+    await chrome.storage.local.set({
+      ...Object.fromEntries(
+        old.map((id) => [`${LOCAL_KEYS.thumbPrefix}${id}`, 'x'.repeat(450_000)]),
+      ),
+      [LOCAL_KEYS.thumbsLru]: Object.fromEntries(old.map((id, n) => [id, n + 1])),
+    });
+    const filler = 'other.vault';
+    const used = await chrome.storage.local.getBytesInUse(null);
+    await chrome.storage.local.set({
+      [filler]: 'x'.repeat(chrome.storage.local.QUOTA_BYTES - used - filler.length - 2 - 100),
+    });
+    try {
+      expect(await loadThumb(deps(drive), 'item-a')).toEqual({ state: 'ready', bytes: plain });
+      expect(await readThumb('item-a')).toBeNull();
+      expect(await readThumb('old-1')).toBeNull();
+      expect(await readThumb('old-10')).not.toBeNull();
+
+      expect(await loadThumb(deps(drive), 'item-a')).toEqual({ state: 'ready', bytes: plain });
+      expect(await readThumb('item-a')).not.toBeNull();
+    } finally {
+      await chrome.storage.local.remove(filler);
+    }
   });
 });
 

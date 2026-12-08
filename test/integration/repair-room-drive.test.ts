@@ -241,11 +241,16 @@ describe('a repair short of room on the Drive tier', () => {
     expect(free).toBeGreaterThanOrEqual(REPAIR_ROOM_MARGIN);
     expect(free).toBeLessThan((before[thumbKey('p1')] as string).length);
 
-    // Looked at again, it comes back from Drive, byte for byte, and is cached and noted again —
-    // given room for its own write, which a storage this full refuses, repair or none.
+    // Looked at while the storage is still that full, it is shown all the same, and not kept.
+    const again = { cipher: opened.thumbCipher(), provider: provider(), now: () => NOW };
+    const shown = await loadThumb(again, 'p1');
+    expect(shown.state).toBe('ready');
+    expect([...(shown.bytes ?? [])]).toEqual([...pictures.get('p1')!]);
+    expect(stored()[thumbKey('p1')]).toBeUndefined();
+
+    // Looked at again, it comes back from Drive, byte for byte, and is cached and noted again.
     await mock.storage.local.remove(FILLER);
     const count = downloads();
-    const again = { cipher: opened.thumbCipher(), provider: provider(), now: () => NOW };
     const loaded = await loadThumb(again, 'p1');
     expect(loaded.state).toBe('ready');
     expect([...(loaded.bytes ?? [])]).toEqual([...pictures.get('p1')!]);

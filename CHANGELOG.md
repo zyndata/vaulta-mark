@@ -238,16 +238,18 @@ below.
   pictures and site icons kept on this computer — first those this computer has seen saved in your
   Drive, then the ones viewed longest ago, and only as many as the repair needs, with a little to
   spare — and tries once more. Nothing else is removed for it. What is saved in your Drive is
-  downloaded again when it is next shown, once Chrome's storage has room for it. A vault damaged by
-  an earlier version has no record of what was saved there, so a preview or icon that version had
-  not yet uploaded can be lost: *Refresh preview and icon* on that page captures it again. On Chrome
-  sync nothing is removed, and the unlock says the repair could not be saved.
+  downloaded again when it is next shown. A vault damaged by an earlier version has no record of
+  what was saved there, so a preview or icon that version had not yet uploaded can be lost:
+  *Refresh preview and icon* on that page captures it again. On Chrome sync nothing is removed, and
+  the unlock says the repair could not be saved.
 - **A large vault on Google Drive keeps saving when Chrome's storage for VaultaMark is full.**
   Preview pictures and site icons kept on this computer could take 9 of its 10 MB, and past a few
   thousand bookmarks every change failed to save and was lost when the vault locked. They now keep
   less as the vault grows, and a change that still finds no room removes as many of them as it
   needs, and is saved. Those in your Drive come back when next shown. On Chrome sync nothing is
   removed to save a change.
+- **A preview or site icon from Google Drive is shown even when Chrome's storage for VaultaMark is
+  full.** It was downloaded and then not shown at all, because this computer could not keep a copy.
 - **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is
   already in your vault", with *Refresh preview and icon* beside it, was meant to appear as soon as
   the menu opened, and only ever showed up after *Add this page*. Deleting that page from the list

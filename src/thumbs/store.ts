@@ -191,6 +191,9 @@ function settled(stamp: number): boolean {
  * `stamp` is {@link pictureStamp} from when `expected` was read. If a capture wrote since, the cache
  * may hold a picture a newer record names, and nothing is dropped or cached — each check is made in
  * the same tick as the storage call it guards, so the call is queued before any later capture's.
+ *
+ * Bytes that are the picture are answered even when this computer cannot keep them, or cannot note
+ * that they were viewed: those writes are for the next view, and a refusal is its round trip.
  */
 export async function loadThumb(
   deps: ThumbStoreDeps,
@@ -202,7 +205,7 @@ export async function loadThumb(
   if (cached !== null) {
     const bytes = await openQuietly(deps, itemId, cached);
     if (bytes !== null && (await names(expected, bytes))) {
-      await touchThumb(deps, itemId);
+      await touchThumb(deps, itemId).catch(() => undefined);
       return { state: 'ready', bytes };
     }
     // Sealed bytes that will not open are bytes from another vault, or a damaged value; bytes that
@@ -230,9 +233,13 @@ export async function loadThumb(
   if (!(await names(expected, bytes))) return { state: 'remote', bytes: null };
 
   if (settled(stamp)) {
-    await writeThumb(itemId, fetched, deps.cipher.epoch);
-    await touchThumb(deps, itemId);
-    await evictThumbs();
+    // Kept if it can be (§14.6). The bytes are in hand and are the picture, so a storage that will
+    // not keep them — full, most likely — costs the next view a round trip, never this one the
+    // picture. The caches are fitted to their room either way, which makes room for the next.
+    await writeThumb(itemId, fetched, deps.cipher.epoch)
+      .then(() => touchThumb(deps, itemId))
+      .catch(() => undefined);
+    await evictThumbs().catch(() => undefined);
   }
   return { state: 'ready', bytes };
 }
