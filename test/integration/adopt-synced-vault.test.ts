@@ -13,7 +13,7 @@
  * own `storage.local` and `storage.session`, sharing one sync area.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { UnsupportedSchemaError, WrongPasswordError } from '../../src/crypto/errors.js';
 import {
@@ -510,6 +510,164 @@ describe('joining the synced vault instead of the one that is here', () => {
     expect(repo).not.toBeNull();
     expect(repo!.getAll().map((item) => item.id)).toEqual(['z']);
   }, 60_000);
+
+  /*
+   * The session on the vault here, while the adoption runs (§5.5). It used to stay open on the old
+   * key in `storage.session` until the adopted vault's record replaced it: a request in the second
+   * the key derivation takes rebuilt the old vault and cached it, a write through that could land
+   * after the adopted vault's, the adopted vault was handed out under the old record, and a touch
+   * already reading the old record wrote it back over the new one.
+   */
+  describe('the session on the vault being replaced', () => {
+    interface Held {
+      readonly reached: Promise<void>;
+      readonly release: () => void;
+    }
+
+    // A test that fails while a call is held would leave the adoption hanging inside the Drive-record
+    // queue it shares with every later test, so each one is let go and waited out here.
+    const held: Held[] = [];
+    const running: Promise<unknown>[] = [];
+
+    afterEach(async () => {
+      for (const hold of held.splice(0)) hold.release();
+      await Promise.allSettled(running.splice(0));
+    });
+
+    /** Stop the next `storage.local` call to `method` that `matches` until `release`. */
+    function holdNext(
+      method: 'get' | 'set' | 'remove',
+      matches: (arg: unknown) => boolean,
+    ): Held {
+      const area = second.storage.local as unknown as Record<
+        string,
+        (arg: unknown) => Promise<unknown>
+      >;
+      const original = area[method]!;
+      let arrive: () => void = () => undefined;
+      let release: () => void = () => undefined;
+      const reached = new Promise<void>((resolve) => (arrive = resolve));
+      const letGo = new Promise<void>((resolve) => (release = resolve));
+      area[method] = async (arg: unknown): Promise<unknown> => {
+        if (matches(arg)) {
+          area[method] = original;
+          arrive();
+          await letGo;
+        }
+        return await original(arg);
+      };
+      const hold = { reached, release };
+      held.push(hold);
+      return hold;
+    }
+
+    function dekInSession(): string | undefined {
+      const record = second.storage.session.snapshot()['vm.session'] as { dek?: string } | undefined;
+      return record?.dek;
+    }
+
+    const asksForSettings = (keys: unknown): boolean =>
+      keys === LOCAL_KEYS.settings || (Array.isArray(keys) && keys.includes(LOCAL_KEYS.settings));
+
+    it('hands out neither vault once the password is proven, and closes the one rebuilt before', async () => {
+      await seedFirstProfile();
+      const session = await collide();
+      use(second);
+      const pulled = await providerFor().pullLight();
+      const erase = holdNext('remove', (keys) => Array.isArray(keys) && keys.includes(LOCAL_KEYS.meta));
+
+      const adopting = session.adoptRemoteVault(pulled!, PASSWORD, 'chrome');
+      running.push(adopting);
+      // While the key is derived, a page or the upkeep needs the vault, and rebuilds it.
+      const rebuilt = await session.currentRepository();
+      expect(rebuilt?.getItem('z')).toBeDefined();
+
+      await erase.reached;
+      await expect(session.currentRepository()).resolves.toBeNull();
+      expect(rebuilt?.locked).toBe(true);
+      expect(dekInSession()).toBeUndefined();
+      erase.release();
+      await adopting;
+
+      const adopted = (await session.currentRepository())!;
+      expect(adopted.getAll().map((item) => item.id).sort()).toEqual(['a', 'b', 'f']);
+    }, 60_000);
+
+    it('lets a save the replaced vault began land before the erase, never after the adopted vault', async () => {
+      await seedFirstProfile();
+      const session = await collide();
+      use(second);
+      const pulled = await providerFor().pullLight();
+      const theirs = pulled!.header.kdf.salt;
+
+      const adopting = session.adoptRemoteVault(pulled!, PASSWORD, 'chrome');
+      running.push(adopting);
+      const rebuilt = (await session.currentRepository())!;
+      const ours = rebuilt.header().kdf.salt;
+      await rebuilt.apply([
+        { kind: 'add', input: { type: 'bookmark', id: 'late', url: 'https://example.com/late', title: 'Late' } },
+      ]);
+      const save = holdNext('set', (items) => {
+        const meta = (items as Record<string, { kdf?: { salt?: string } } | undefined>)[LOCAL_KEYS.meta];
+        return meta?.kdf?.salt === ours;
+      });
+      const saving = rebuilt.flush();
+      running.push(saving);
+      await save.reached;
+      // Let it go once the session it belonged to is over.
+      const before = dekInSession();
+      await vi.waitFor(() => {
+        expect(dekInSession()).not.toBe(before);
+      }, { timeout: 30_000 });
+      save.release();
+      await Promise.all([adopting, saving]);
+
+      expect(second.storage.local.snapshot()[LOCAL_KEYS.meta]).toMatchObject({ kdf: { salt: theirs } });
+      const reopened = new VaultRepository();
+      await reopened.unlock(PASSWORD);
+      expect(reopened.getAll().map((item) => item.id).sort()).toEqual(['a', 'b', 'f']);
+    }, 60_000);
+
+    it('hands out the adopted vault only under its own record', async () => {
+      await seedFirstProfile();
+      const session = await collide();
+      use(second);
+      const pulled = await providerFor().pullLight();
+      // The adopted vault is cached, and the settings it opens with are being read.
+      const opening = holdNext('get', asksForSettings);
+
+      const adopting = session.adoptRemoteVault(pulled!, PASSWORD, 'chrome');
+      running.push(adopting);
+      await opening.reached;
+      await expect(session.currentRepository()).resolves.toBeNull();
+      expect(dekInSession()).toBeUndefined();
+      opening.release();
+      await adopting;
+
+      expect(dekInSession()).toBeDefined();
+      expect((await session.currentRepository())!.getItem('a')).toBeDefined();
+    }, 60_000);
+
+    it('is not put back over the adopted vault’s by a touch that read it before', async () => {
+      await seedFirstProfile();
+      const session = await collide();
+      use(second);
+      const pulled = await providerFor().pullLight();
+      // A touch has read the session record and is reading the settings when the adoption runs.
+      const reading = holdNext('get', asksForSettings);
+      const touched = session.touch();
+      running.push(touched);
+      await reading.reached;
+
+      await session.adoptRemoteVault(pulled!, PASSWORD, 'chrome');
+      const adopted = dekInSession();
+      reading.release();
+      await touched;
+
+      expect(dekInSession()).toBe(adopted);
+      expect((await session.currentRepository())!.getItem('a')).toBeDefined();
+    }, 60_000);
+  });
 
   it('refuses to adopt a vault written by a newer VaultaMark, and erases nothing', async () => {
     await seedFirstProfile();

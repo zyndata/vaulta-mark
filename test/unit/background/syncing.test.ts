@@ -13,6 +13,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { onBroadcast } from '../../../src/shared/messages.js';
 import type { Conflict } from '../../../src/sync/merge.js';
 import type { VaultItem } from '../../../src/vault/types.js';
+import { fakeDrive } from '../../helpers/provider.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -404,6 +405,78 @@ describe('adopting a mismatched synced vault', () => {
     await vi.waitFor(() => {
       expect(mock.actionTitle()).toBe('Notes');
     });
+  }, 60_000);
+
+  // The vault being replaced may be syncing to the other backend when the adoption begins (§6.5.1).
+  // Its run went on beside the adoption, and a push of it cut short left its record behind on the
+  // adopted vault, written after the erase.
+  it('lets a sync of the vault being replaced finish before anything is erased', async () => {
+    const { ChromeSyncProvider } = await import('../../../src/sync/chrome-provider.js');
+    const { configureSync } = await import('../../../src/sync/engine.js');
+    const { LOCAL_KEYS, readPushStarted } = await import('../../../src/storage/local.js');
+    const session = await import('../../../src/background/session.js');
+
+    // The vault to join, kept as Drive would keep it; Chrome sync goes to the one replacing it.
+    await addBookmark('https://example.com/one', 'One');
+    await send({ type: 'SYNC_NOW' });
+    const synced = new ChromeSyncProvider();
+    const stamp = (await synced.peek())!;
+    const vault = (await synced.pullLight())!;
+    await send({ type: 'DESTROY_VAULT', deleteRemote: true });
+    await send({ type: 'CREATE_VAULT', password: OTHER_PASSWORD });
+    await addBookmark('https://example.com/two', 'Two');
+    expect((await send({ type: 'SYNC_NOW' }))['error']).toBeNull();
+    const inDrive = {
+      ...fakeDrive(),
+      peek: () => Promise.resolve(stamp),
+      pullLight: () => Promise.resolve(vault),
+    };
+    configureSync({
+      repository: () => session.currentRepository(),
+      provider: (id) => (id === 'drive' ? inDrive : new ChromeSyncProvider()),
+    });
+
+    // Its next push is under way, and is cut short once its record is written.
+    await addBookmark('https://example.com/three', 'Three');
+    const local = mock.storage.local as unknown as Record<string, (arg: unknown) => Promise<unknown>>;
+    const sync = mock.storage.sync as unknown as Record<string, (arg: unknown) => Promise<unknown>>;
+    const set = local['set']!;
+    const remove = local['remove']!;
+    const syncSet = sync['set']!;
+    let release: () => void = () => undefined;
+    let recording: () => void = () => undefined;
+    const recorded = new Promise<void>((resolve) => (recording = resolve));
+    const letGo = new Promise<void>((resolve) => (release = resolve));
+    local['set'] = async (items) => {
+      if (LOCAL_KEYS.pushStarted in (items as object)) {
+        local['set'] = set;
+        recording();
+        await letGo;
+      }
+      await set(items);
+    };
+    sync['set'] = (items) => {
+      sync['set'] = syncSet;
+      return Promise.reject(new Error(`cut short before ${Object.keys(items as object).length} keys`));
+    };
+    let erased: () => void = () => undefined;
+    const erasing = new Promise<void>((resolve) => (erased = resolve));
+    local['remove'] = async (keys) => {
+      await remove(keys);
+      if (Array.isArray(keys) && keys.includes(LOCAL_KEYS.meta)) erased();
+    };
+
+    const syncing = send({ type: 'SYNC_NOW' });
+    await recorded;
+    const adopting = send({ type: 'ADOPT_REMOTE_VAULT', password: PASSWORD, from: 'drive' });
+    // Held until the erase has run, or for as long as it would have taken to.
+    await Promise.race([erasing, new Promise((resolve) => setTimeout(resolve, 2_000))]);
+    release();
+    await syncing;
+
+    expect(await adopting).toMatchObject({ type: 'SYNC_STATUS', error: null });
+    expect((await itemsOf()).map((item) => item.title)).toEqual(['One']);
+    expect(await readPushStarted()).toBeNull();
   }, 60_000);
 
   it('records the base, so joining does not push the vault straight back', async () => {

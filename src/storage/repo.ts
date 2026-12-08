@@ -347,16 +347,23 @@ export class VaultRepository {
    * going. Everything the *connection* needs — the Drive file ids — is the caller's to put back,
    * because this layer does not know a provider exists. The keys it leaves describe this computer
    * and no vault (§6.5.1): `vm.clockSeen` (§6.3), the setup guide's progress, and the settings.
+   *
+   * `beforeErase` runs once the adopted vault is proven to open and before anything is erased: the
+   * caller's moment to stand down whatever still reads or writes the vault that is going (§5.5).
    */
-  async adoptOver(vault: EncryptedVault, password: string): Promise<void> {
+  async adoptOver(
+    vault: EncryptedVault,
+    password: string,
+    beforeErase?: () => Promise<void>,
+  ): Promise<void> {
     this.#throwDeferred();
-    await this.#adoptFrom(vault, password, { over: true });
+    await this.#adoptFrom(vault, password, { over: true, beforeErase });
   }
 
   async #adoptFrom(
     vault: EncryptedVault,
     password: string,
-    options: { readonly over: boolean },
+    options: { readonly over: boolean; readonly beforeErase?: (() => Promise<void>) | undefined },
   ): Promise<void> {
     if (vault.header.schemaVersion > SCHEMA_VERSION) {
       throw new UnsupportedSchemaError(vault.header.schemaVersion, SCHEMA_VERSION);
@@ -378,6 +385,7 @@ export class VaultRepository {
     const { items, settings } = await this.openVault(vault);
 
     if (options.over) {
+      await options.beforeErase?.();
       // Past this line the old vault is gone, so it must not still have a write in flight: the
       // coalescer holds edits for 300 ms, and one landing after the erase would put a bucket of the
       // erased vault back beside the adopted header, under a key that cannot open it.

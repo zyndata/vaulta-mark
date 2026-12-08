@@ -34,6 +34,7 @@ import {
   canKeepBoth,
   fetchRemote,
   forgetConflicts,
+  holdSync,
   listConflicts,
   markAdopted,
   replaceRemote,
@@ -262,16 +263,19 @@ export async function adoptRemoteVault(
   if (remote === null) {
     throw new VaultStateError('There is no vault in that sync area to join.');
   }
-  const drive = await readDriveRecord();
 
-  await session.adoptRemoteVault(remote.vault, password, from);
+  // The engine is the adoption's until the base is recorded (§6.5.1): a sync of the vault being
+  // replaced finishes before anything is erased, and none starts on either vault meanwhile.
+  await holdSync(async () => {
+    const drive = await readDriveRecord();
+    await session.adoptRemoteVault(remote.vault, password, from);
+    if (from === 'drive') await writeDriveRecord({ ...drive, refreshToken: null });
 
-  if (from === 'drive') await writeDriveRecord({ ...drive, refreshToken: null });
-
-  // The merge base, for the same reason the empty-profile adoption records one: without it the next
-  // sync reads every item as a local add and pushes the whole vault back where it came from.
-  const repo = await requireVault();
-  await markAdopted(repo, repo.items(), remote.stamp, remote.vault.header);
+    // The merge base, for the same reason the empty-profile adoption records one: without it the
+    // next sync reads every item as a local add and pushes the whole vault back where it came from.
+    const repo = await requireVault();
+    await markAdopted(repo, repo.items(), remote.stamp, remote.vault.header);
+  });
 
   // Every open page is now showing another vault's bookmarks. `VAULT_CHANGED` is what makes the
   // manager reload its list, and `settingsArrived` is the same call a merge makes when preferences

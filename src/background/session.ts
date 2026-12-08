@@ -316,21 +316,47 @@ async function adoptSyncedVault(repo: VaultRepository, password: string): Promis
  * session starts — it describes this device, and no vault can carry it. The session start lays the
  * adopted vault's record over the rest.
  *
- * On failure `repository` is left null with the *old* DEK still in `storage.session`, which is what
- * makes a wrong password free: the next `currentRepository()` rebuilds the vault that is still here.
+ * On a wrong password `repository` is left null with the *old* DEK still in `storage.session`, which
+ * is what makes it free: the next `currentRepository()` rebuilds the vault that is still here. Once
+ * the password is proven that session ends, before anything is erased (§5.5): the record goes, every
+ * read of it so far stands down as before a lock, and the erase waits for the old vault's writes.
+ * A failure past that point leaves this profile locked rather than the old key over an erased vault.
  */
 export async function adoptRemoteVault(
   vault: EncryptedVault,
   password: string,
   providerId: VaultSettings['providerId'],
 ): Promise<number> {
-  const generation = lockGeneration;
+  let generation = lockGeneration;
   const previous = repository;
   repository = null;
   if (previous !== null) await previous.lock();
 
   const next = new VaultRepository();
-  await next.adoptOver(vault, password);
+  // Set in the hook, which the narrowing of a `let` cannot see.
+  let ended = false as boolean;
+  try {
+    await next.adoptOver(vault, password, async () => {
+      ended = true;
+      // A lock before the proof still wins, as over an unlock. The bump is what a rebuild, a touch
+      // or a settings write that read the old record checks in its own tick; the record leaves in
+      // the same one, so a request from here on finds none.
+      const won = lockIntervened(generation);
+      lockGeneration += 1;
+      if (!won) generation = lockGeneration;
+      const stale = repository;
+      repository = null;
+      await chrome.storage.session.remove(SESSION_KEY);
+      while (locksUnderWay.size > 0) await Promise.allSettled([...locksUnderWay]);
+      // Rebuilt from the old record while the key was derived, and maybe being written through.
+      await stale?.lock({ flush: false });
+      await stale?.settled();
+    });
+  } catch (error) {
+    await next.lock({ flush: false });
+    if (ended) await broadcast({ type: 'SESSION_LOCKED', reason: 'manual' });
+    throw error;
+  }
   return await openSession(next, generation, async () => {
     await writeSettings({ ...(await readSettings()), providerId });
   });

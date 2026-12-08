@@ -320,6 +320,12 @@ below.
   every preference the synced vault had no value of its own for, such as the idle timeout. They now
   stay as they were, and the synced vault's own preferences are laid over them, as when another
   computer joins it.
+- **"Use the synced vault on this computer" can no longer leave a vault that will not open.** While
+  it ran, an open VaultaMark page, the vault's own upkeep or a sync still under way could write part
+  of the vault being replaced back over the synced one, or put that vault's key back in place of the
+  synced vault's: the vault on this computer then would not open, or VaultaMark reported errors
+  until it was locked. The vault being replaced is now closed before anything is erased, and a sync
+  still under way finishes first.
 - **Destroying the vault stops the focus check.** With "Lock when this window loses focus" on,
   destroying the vault left that check running, waking VaultaMark every 30 seconds on a computer
   with no vault left, until a new vault was created. It now stops with the destroy, and a computer
