@@ -3795,6 +3795,9 @@
   "syncMigrateFailedMismatch": {
     "message": "W tym folderze na Dysku jest już inny sejf. Niekoniecznie z innym hasłem — sejf utworzony po raz drugi to nowy sejf, cokolwiek mu nadano do otwierania, więc komputer, który stracił swoją kopię i zaczął od nowa, też tu trafia. Tych dwóch nie da się scalić i nic nie zostało zmienione. Wybierz poniżej, który z nich zachować."
   },
+  "syncMigrateFailedMismatchChrome": {
+    "message": "W synchronizacji Chrome jest już inny sejf, więc Twój sejf się nie przeniósł: nadal synchronizuje się przez Dysk Google. Niekoniecznie z innym hasłem — sejf utworzony po raz drugi to nowy sejf, cokolwiek mu nadano do otwierania. Tych dwóch nie da się scalić i nic nie zostało zmienione."
+  },
   "syncMigrateFailedTooLarge_one": {
     "message": "Ten sejf już nie mieści się w synchronizacji Chrome: zawiera 1 zakładkę, a zmieściłoby się około $FITS$. Zrób kopię zapasową i usuń część albo zostań przy Dysku.",
     "placeholders": {

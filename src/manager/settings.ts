@@ -764,8 +764,13 @@ function driveSection(
       return;
     }
     if (!response.ok) {
-      say(migrationFailureText(response), true);
-      if (response.reason === 'mismatch') {
+      // A refused move back to Chrome sync names it, and is offered no answer: the other vault is
+      // in Chrome sync, and both answers below act on the Drive folder — this vault's own copy,
+      // which the first would connect to again and the second would swap this vault for (§6.6).
+      const mismatch = response.reason === 'mismatch';
+      const back = mismatch && request !== 'connect';
+      say(back ? msg('syncMigrateFailedMismatchChrome') : migrationFailureText(response), true);
+      if (mismatch && !back) {
         render(escape, ...mismatchChoices({ from: 'drive', keepLocal: takeOverDrive }, deps));
       }
       return;

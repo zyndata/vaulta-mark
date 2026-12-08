@@ -3596,6 +3596,10 @@
     "message": "There is already a different vault in that Drive folder. Not a different password, necessarily — a vault created a second time is a new vault whatever it was given to open it, so a computer that lost its copy and started again lands here too. The two cannot be merged and nothing was changed. Choose below which of them to keep.",
     "description": "Migration failed: the target holds another vault."
   },
+  "syncMigrateFailedMismatchChrome": {
+    "message": "There is already a different vault in Chrome sync, so your vault has not moved: it still syncs through Google Drive. Not a different password, necessarily — a vault created a second time is a new vault whatever it was given to open it. The two cannot be merged, and nothing was changed.",
+    "description": "Moving back to Chrome sync failed: Chrome sync holds another vault. Nothing was changed and the vault still syncs through Google Drive. No choice follows it, so it must not point below. The same refusal on the way to Drive is syncMigrateFailedMismatch; word the two alike."
+  },
   "syncMigrateFailedTooLarge_one": {
     "message": "This vault no longer fits in Chrome sync: it holds 1 bookmark and about $FITS$ would fit. Export a backup and remove some, or stay on Drive.",
     "description": "Migration failed: the vault is too large for chrome.storage.sync. Plural family (src/ui/plural.ts), the \"one\" form.",

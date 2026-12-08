@@ -1,13 +1,15 @@
 /**
  * @vitest-environment jsdom
  *
- * Settings → Sync → Google Drive, while Drive is the provider (ARCHITECTURE §13.2, §6.6).
+ * Settings → Sync → Google Drive (ARCHITECTURE §13.2, §6.6).
  *
  * The worker is stood in for by a listener answering what the screen sends, so the status and the
  * Drive state it draws from can say exactly what each case needs. What the worker does with the
  * requests is proved over the real router in `test/unit/background/drive-sign-in.test.ts`.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { settingsScreen, type SettingsDeps } from '../../../src/manager/settings.js';
@@ -28,6 +30,8 @@ let signIn: Response;
 let duringSignIn: Partial<SyncStatusResponse> | null;
 let permissionGranted: boolean;
 let permissionAsks: number;
+/** The answer to `CONNECT_DRIVE` and `DISCONNECT_DRIVE`. */
+let migration: Response;
 
 const DRIVE: DriveStateResponse = {
   type: 'DRIVE_STATE',
@@ -69,6 +73,8 @@ function worker(status: SyncStatusResponse, drive: DriveStateResponse): void {
     else if (request.type === 'REAUTHORIZE_DRIVE') {
       if (duringSignIn !== null) broadcast(duringSignIn);
       respond(signIn);
+    } else if (request.type === 'CONNECT_DRIVE' || request.type === 'DISCONNECT_DRIVE') {
+      respond(migration);
     } else respond({ type: 'ERROR', code: 'UNKNOWN' });
     return true;
   }) as Parameters<typeof chrome.runtime.onMessage.addListener>[0]);
@@ -99,6 +105,29 @@ function signInButton(page: HTMLElement): HTMLButtonElement | undefined {
   return button(page, 'syncDriveSignIn');
 }
 
+/** jsdom's `<dialog>` is inert. Enough of one to open, close and fire `close` (as in dialog.test). */
+function shimDialog(): void {
+  const proto = window.HTMLDialogElement.prototype as unknown as {
+    showModal: () => void;
+    close: () => void;
+  };
+  proto.showModal = function showModal(this: HTMLDialogElement): void {
+    this.open = true;
+  };
+  proto.close = function close(this: HTMLDialogElement): void {
+    if (!this.open) return;
+    this.open = false;
+    this.dispatchEvent(new Event('close'));
+  };
+}
+
+/** Confirm the open dialog, the way Enter does. */
+function confirmDialog(): void {
+  document
+    .querySelector('dialog form')
+    ?.dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
 async function settled(): Promise<void> {
   for (let turn = 0; turn < 10; turn++) await Promise.resolve();
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -113,6 +142,8 @@ beforeEach(() => {
   duringSignIn = { phase: 'idle', error: null };
   permissionGranted = true;
   permissionAsks = 0;
+  migration = { type: 'MIGRATION', ok: false, providerId: 'drive', reason: 'mismatch' };
+  shimDialog();
   // Whether the person grants it is theirs to say, not the mock's: it grants everything.
   (mock.chrome.permissions as { request: unknown }).request = () => {
     permissionAsks += 1;
@@ -214,4 +245,63 @@ describe('signing in to Google again', () => {
     await settled();
     expect(signInButton(page)?.parentElement?.textContent).toContain('errorVaultLocked');
   });
+});
+
+/*
+ * Both moves can be refused because the other backend holds another vault, and the Drive section
+ * reports both. Only the way *to* Drive has answers wired for it — they act on the Drive folder —
+ * so on the way back the sentence names Chrome sync, where the other vault is, and nothing on the
+ * Drive folder is offered as an answer to it (§6.6).
+ */
+describe('a move refused because the other backend holds another vault', () => {
+  /** The sentence for a refused connect, which says the other vault is in the Drive folder. */
+  const DRIVE_FOLDER_SENTENCE = /syncMigrateFailedMismatch(?!Chrome)/u;
+
+  it('names Chrome sync on the way back to it, and offers no answer wired to Drive', async () => {
+    const page = await screen(syncStatus({ phase: 'idle', error: null }));
+    button(page, 'syncDriveDisconnect')?.click();
+    await settled();
+    confirmDialog();
+    await settled();
+
+    expect(sent).toContain('DISCONNECT_DRIVE');
+    expect(page.textContent).toContain('syncMigrateFailedMismatchChrome');
+    expect(DRIVE_FOLDER_SENTENCE.test(page.textContent)).toBe(false);
+    expect(button(page, 'syncMismatchKeepRemote')).toBeUndefined();
+    expect(button(page, 'syncMismatchReplace')).toBeUndefined();
+    expect(sent).not.toContain('CONNECT_DRIVE');
+  });
+
+  it('names the Drive folder on the way to it, and offers both answers there', async () => {
+    migration = { type: 'MIGRATION', ok: false, providerId: 'chrome', reason: 'mismatch' };
+    const page = await screen(syncStatus({ providerId: 'chrome', phase: 'idle', error: null }), {
+      ...DRIVE,
+      connected: false,
+      email: null,
+    });
+    button(page, 'syncDriveConnect')?.click();
+    await settled();
+
+    expect(sent).toContain('CONNECT_DRIVE');
+    expect(DRIVE_FOLDER_SENTENCE.test(page.textContent)).toBe(true);
+    expect(page.textContent).not.toContain('syncMigrateFailedMismatchChrome');
+    expect(button(page, 'syncMismatchKeepRemote')).toBeDefined();
+    expect(button(page, 'syncMismatchReplace')).toBeDefined();
+  });
+
+  it.each([
+    ['en', /Chrome sync/u, /Google Drive/u, /Drive folder/u],
+    ['pl', /synchronizacji Chrome/u, /Dysk Google/u, /folderze na Dysku/u],
+  ] as const)(
+    'says in %s that the other vault is in Chrome sync and this one stays on Drive',
+    (locale, chromeSync, drive, driveFolder) => {
+      const shipped = JSON.parse(
+        readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+      ) as Record<string, { message: string } | undefined>;
+      const sentence = shipped['syncMigrateFailedMismatchChrome']?.message ?? '';
+      expect(sentence).toMatch(chromeSync);
+      expect(sentence).toMatch(drive);
+      expect(sentence).not.toMatch(driveFolder);
+    },
+  );
 });

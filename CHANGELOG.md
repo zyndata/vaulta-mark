@@ -180,6 +180,13 @@ below.
   again, and a vault too big for Chrome sync could not switch back at all. Settings → Sync now shows
   **Sign in to Google again** in the Google Drive part while sync needs it; your vault stays on
   Drive.
+- **Switching back to Chrome sync when it holds a different vault says so.** The refusal said the
+  different vault was in your Drive folder, and offered the two choices meant for that case. But on
+  the way back the other vault is in Chrome sync, and both choices acted on Drive, where the copy is
+  your own vault's: one connected Drive again and said the synced copy had been replaced, the other
+  swapped the vault on this computer for its own copy in Drive, losing anything that had not reached
+  Drive yet. It now says the different vault is in Chrome sync, that your vault still syncs through
+  Google Drive and that nothing was changed, and offers neither choice.
 - **Connecting Google Drive on a second computer keeps what the first one did there.** The second
   computer uploaded its own copy over the vault it found in Drive, so bookmarks added or changed on
   the first computer after it moved to Drive disappeared from both. The two are now merged, and a
