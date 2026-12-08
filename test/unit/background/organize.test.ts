@@ -1087,6 +1087,21 @@ describe('cleaning tracking parameters out of a vault that already has them', ()
     // Sorted newest-first by default; what this asserts is that both are still there.
     expect([...(await titles())].sort()).toEqual(['From one', 'From two']);
   });
+
+  it('cleans an address saved before the length limit like any other, since it only shortens', async () => {
+    // Written the way 1.2.3 stored it: no door lets an address this long in any more.
+    const head = `https://grafana.example.com/d/abc?${'var-host=a&'.repeat(300)}`;
+    const session = await import('../../../src/background/session.js');
+    const repo = await session.currentRepository();
+    const [item] = await repo!.apply([
+      { kind: 'add', input: { type: 'bookmark', url: `${head}utm_source=mail`, title: 'Dashboard' } },
+    ]);
+    await repo!.flush();
+
+    expect(await send({ type: 'COUNT_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 1 });
+    expect(await send({ type: 'STRIP_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 1 });
+    expect((await detail(item!.id))?.['url']).toBe(head.slice(0, -1));
+  });
 });
 
 /* ------------------------------------------------------------------ the locked vault */
