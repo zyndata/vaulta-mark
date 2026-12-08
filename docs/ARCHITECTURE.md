@@ -436,7 +436,8 @@ written case for a runtime dependency. This is not that case.
   Where it applies is one rule: **an address coming into a vault for the first time is held to
   it, and an address a vault already holds is carried as it is.** So it applies at every door
   `vaultableUrl` guards: the four add gestures, the detail pane's address box, and an import from
-  Chrome's bookmarks, which skips such a bookmark and counts it with the refused schemes (§11.1).
+  Chrome's bookmarks, which skips such a bookmark, counts it with the refused schemes, and keeps it
+  out of the deletion of the originals that follows (§11.1).
   Chrome keeps a bookmark of any length, and one copied in from there fills Chrome sync exactly as
   one saved from a page would. A `.vmv` restore — a backup or the Drive container — and a sync
   merge apply neither this nor the scheme allowlist: they carry a vault's own contents, saved
@@ -3476,6 +3477,19 @@ bookmarks*, *Mobile bookmarks*), and Chrome refuses to remove any of them; a tic
 contents, which go, while the folder itself stays. Naming the folder instead deletes nothing, and the
 picker ticks a folder whenever everything in it is ticked, so that is what "delete my whole bar" used
 to send. The confirmation counts what will be removed, which is never one of those folders.
+
+**Nor does it ever take a bookmark an import skipped.** The screen offers the deletion right after
+the import, and a bookmark the import left behind is in neither place once Chrome's copy is gone.
+So `IMPORT_NATIVE` answers with the Chrome ids of everything it skipped (`skippedIds`: whatever
+`vaultableUrl` refused — a bookmarklet, a Chrome page, a local file, an address over the limit), and
+the manager page keeps them while it is open, across imports and visits to the screen. When the
+deletion is pressed, any of them still ticked are unticked first, which unticks every folder that
+holds one, so `removeTree` is never asked for a folder with one inside; the confirmation says in one
+sentence how many stay in Chrome, and when nothing else is left ticked that sentence is all there is,
+with nothing to confirm. A duplicate is not among them: the vault holds that page already, and taking
+the Chrome copy out of the omnibox is what the step is for. The ids are Chrome's and name nothing of
+the vault. Reloading the manager forgets them, and the deletion is then what it is for a bookmark
+that was never imported: what is ticked goes.
 
 The permission is requested **from the page**, during the click: `chrome.permissions.request` needs a
 user gesture and refuses to run in a service worker at all. Reading the tree is then the worker's

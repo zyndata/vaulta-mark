@@ -212,6 +212,9 @@ than 2,048 characters:
    folders, so a ticked *Bookmarks bar* is never asked for: everything inside it goes, the bar
    itself stays, and no failure is reported. Tick the bar alone — and, separately, every bookmark in
    it one by one, which ticks the bar too — and check the confirmation counts what is inside it.
+   Then tick the folder holding a bookmark the import skipped: pressing the button unticks that
+   bookmark and its folder, the confirmation says how many stay in Chrome, and after confirming
+   they are still in `chrome://bookmarks`.
 7. Type one of the deleted bookmarks' addresses into the omnibox: it should no longer be suggested.
    That is the whole point of the second step, and the only way to see it is to look.
 8. Take the permission back on `chrome://extensions` and confirm the screen returns to step 2.
