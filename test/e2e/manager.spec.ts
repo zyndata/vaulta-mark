@@ -620,7 +620,9 @@ test('a bookmark reaches the top of the bookmarks under a subfolder made after t
  *
  * Dropping a bookmark into the folder it is already last in, or back onto its own place, leaves the
  * vault as it was and the worker answers a count of 0. The status line used to read that out as
- * "Moved 0 items." — a confirmation of nothing, in the same place and voice as a real one.
+ * "Moved 0 items." — a confirmation of nothing, in the same place and voice as a real one. And
+ * once a neighbour had been deleted it said "Moved.": the key minted for the same place was not
+ * the one the bookmark had, so the worker wrote it and counted it.
  *
  * Asserting that something is *not* said needs to know when the manager has finished answering, so
  * `chrome.runtime.sendMessage` is wrapped before the page's own script runs: it counts the requests
@@ -633,12 +635,13 @@ test('says nothing when a drop moved nothing', async () => {
   const ids: string[] = [];
   // Not in A–Z order, so the listing this test opens on — whatever sort the last test left saved —
   // is told apart from the one it reads by hand, and waiting for that one waits for its repaint.
-  for (const title of ['Hotel', 'Golf']) {
+  for (const title of ['Hotel', 'India', 'Golf']) {
     const url = `https://still-e2e.invalid/${title.toLowerCase()}`;
     ids.push(((await ask(seed, { type: 'ADD_URL', url, title }))['item'] as { id: string }).id);
   }
-  // Appended one after the other, so Golf's place is exactly the one an append computes again.
   await ask(seed, { type: 'MOVE_ITEMS', ids, parentId: parent });
+  // The gap India leaves is what makes a fresh key for Golf's place differ from the one it has.
+  await ask(seed, { type: 'DELETE_ITEMS', ids: [ids[1]] });
   await seed.close();
 
   const page = await context.newPage();

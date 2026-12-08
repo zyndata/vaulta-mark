@@ -34,6 +34,7 @@ import {
 } from '../shared/messages.js';
 import {
   allTags,
+  applyMutations,
   countsByFolder,
   deleteFolderMutations,
   listChildren,
@@ -304,6 +305,12 @@ export async function editItem(id: string, patch: ItemEdit): Promise<void> {
  *
  * `beforeId` becomes the `afterId` it means — whatever precedes it in key order, `null` when nothing
  * does — counted without the items being moved, which are about to stop being there.
+ *
+ * A move among items already in `parentId` that leaves it drawn as it was is not made, and counts 0
+ * (ARCHITECTURE §5.1). `moveItem`'s own check compares keys, and the key minted for the same place
+ * often differs from the one there: a deleted neighbour leaves a gap, and a subfolder's key can sit
+ * among the bookmarks' where the folders-first listing never shows it. Those moves wrote a revision
+ * and synced it, and the manager said "Moved." over a list that had not changed.
  */
 export async function moveItems(
   ids: readonly string[],
@@ -311,10 +318,11 @@ export async function moveItems(
   at: { readonly afterId?: string | null; readonly beforeId?: string } = {},
 ): Promise<number> {
   const repo = await requireVault();
+  const items = repo.items();
   let anchor = at.afterId;
   if (at.beforeId !== undefined) {
     const moving = new Set(ids);
-    const siblings = listChildren(repo.items(), parentId).filter((item) => !moving.has(item.id));
+    const siblings = listChildren(items, parentId).filter((item) => !moving.has(item.id));
     const index = siblings.findIndex((item) => item.id === at.beforeId);
     if (index < 0) {
       throw new InvalidMutationError(`Item ${at.beforeId} is not a live child of ${parentId}.`);
@@ -327,7 +335,14 @@ export async function moveItems(
     anchor = id;
     return mutation;
   });
-  return (await commit(repo, mutations)).length;
+  const drawn = (map: ItemMap): string =>
+    sortItems(listChildren(map, parentId), 'manual', { foldersFirst: true })
+      .map((item) => item.id)
+      .join();
+  const still =
+    ids.every((id) => items.get(id)?.parentId === parentId) &&
+    drawn(applyMutations(items, mutations, { now: 0, rev: 0 }).items) === drawn(items);
+  return (await commit(repo, still ? [] : mutations)).length;
 }
 
 /** Delete a folder, either with everything in it or after lifting its children to its parent. */

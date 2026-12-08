@@ -287,10 +287,12 @@ below.
   where it was while saying it had moved. It now lands where it was put. A bookmark is no longer
   offered a place among the subfolders, nor a folder a place among the bookmarks, since neither
   could ever be shown there.
-- **Dropping something where it already is no longer says "Moved 0 items."** Dragging a bookmark
-  into the folder it was already last in, or back onto its own place in the list, changed nothing,
-  and the manager confirmed it all the same. It now says nothing, and a move with the keyboard
-  counts what actually moved rather than what was selected.
+- **Dropping something where it already is no longer says it moved.** Dragging a bookmark into the
+  folder it was already last in, or back onto its own place in the list, changed nothing, and the
+  manager confirmed it all the same: "Moved 0 items.", or "Moved." once a bookmark beside it had
+  been deleted or a subfolder made among the bookmarks, when it was also saved and synced as a
+  change. It now says nothing and saves nothing, and a move with the keyboard counts what actually
+  moved rather than what was selected.
 
 ### Changed
 

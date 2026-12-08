@@ -711,6 +711,55 @@ describe('bulk operations', () => {
       expect(await titles({ sort: 'manual' })).toEqual(['One', 'Three', 'Two']);
     });
 
+    /*
+     * A move that leaves every listing drawn as it was is not made, and counts 0.
+     *
+     * Each request below is one the manager sends for a drop where the items already are. They used
+     * to come back 1 whenever the key the move minted differed from the key the item had, while the
+     * list stayed exactly as it was and the status line said "Moved.". Two ordinary vaults do that:
+     * one where a bookmark was deleted, which leaves a gap the new key fills, and one where a
+     * subfolder was made between two bookmarks, whose key sits among theirs where no listing ever
+     * shows it.
+     */
+    it('moves nothing and counts nothing when a drop leaves the listing as it was', async () => {
+      const order = async (): Promise<string[]> => await titles({ sort: 'manual' });
+      /** What the worker counted — absent from an error, which therefore fails every assertion. */
+      const move = async (ids: string[], at: Record<string, string> = {}): Promise<unknown> =>
+        (await send({ type: 'MOVE_ITEMS', ids, parentId: 'root', ...at }))['count'];
+      const ids = await seedThree();
+      await send({ type: 'DELETE_ITEMS', ids: [ids[1]!] });
+      const [one, , three] = ids as [string, string, string];
+      expect(await order()).toEqual(['One', 'Three']);
+      const unmoved = await rev();
+
+      // Each back onto its own place, named the way the manager names it, and the last one dropped
+      // into the folder it already ends.
+      expect(await move([one], { beforeId: three })).toBe(0);
+      expect(await move([three], { afterId: one })).toBe(0);
+      expect(await move([three])).toBe(0);
+      expect(await move([one, three])).toBe(0);
+      expect(await order()).toEqual(['One', 'Three']);
+      expect(await rev()).toBe(unmoved);
+
+      // A subfolder made between them: drawn first, keyed in the middle.
+      const archive = await addFolder('Archive');
+      const five = await addBookmark('https://example.com/5', 'Five');
+      expect(await order()).toEqual(['Archive', 'One', 'Three', 'Five']);
+      const arranged = await rev();
+      expect(await move([five], { afterId: three })).toBe(0);
+      expect(await move([three], { beforeId: five })).toBe(0);
+      expect(await move([three, five])).toBe(0);
+      expect(await move([archive])).toBe(0);
+      expect(await order()).toEqual(['Archive', 'One', 'Three', 'Five']);
+      expect(await rev()).toBe(arranged);
+
+      // And a drop that does change what is drawn is made and counted, gaps and all.
+      expect(await move([five], { beforeId: three })).toBe(1);
+      expect(await order()).toEqual(['Archive', 'One', 'Five', 'Three']);
+      expect(await move([one])).toBe(1);
+      expect(await order()).toEqual(['Archive', 'Five', 'Three', 'One']);
+    });
+
     it('refuses a malformed "before", one sent with an "after", and one that is not a sibling', async () => {
       const ids = await seedThree();
       const work = await addFolder('Work');
