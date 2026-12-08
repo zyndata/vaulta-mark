@@ -3866,13 +3866,41 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
   to the worker's own gate on every tier.
 
   **A refresh replaces; an add merely adds.** A re-capture writes down what the page publishes *now*,
-  including that it publishes nothing: a page that has lost its `og:image` loses its stored picture
-  and bytes, and one that has lost its card loses `og` with it. The alternative was reported as
-  "Refresh preview does nothing" — the notice said the page offered no preview picture while the
-  previous page's card stayed on screen. The clearing is conditioned on the injection having actually
-  run: a restricted page or a missing `activeTab` grant is *no information*, not evidence of an
-  absence, and must not throw away a good preview. Nothing is written when there was nothing to
-  clear, so the ordinary picture-less refresh still costs no revision and no sync push.
+  including that it publishes nothing: a page that no longer *declares* an `og:image` loses its
+  stored picture — the record, the bytes here and the copy on Drive — and one that has lost its card
+  loses `og` with it. The alternative was reported as "Refresh preview does nothing" — the notice
+  said the page offered no preview picture while the previous page's card stayed on screen. The
+  clearing is conditioned on the page having said so. A restricted page or a missing `activeTab`
+  grant is *no information*, not evidence of an absence, and must not throw away a good preview —
+  and neither is a page that still declares a picture this refresh could not get or could not keep:
+  a fetch that failed in the page (a network error, a 503 or 429, the eight-second timeout, CORS, a
+  redirect off `https:`), a picture past 5 MB, or one §14.2 refuses. In every such case the previous
+  picture stays, record, bytes and Drive copy alike, and the card's words — which the page did
+  publish — are written down as usual. Nothing is written when there was nothing to change, so the
+  ordinary picture-less refresh still costs no revision and no sync push. A refresh that did write —
+  a new picture, a picture cleared, or only the words — tells open pages (`VAULT_CHANGED`) and
+  schedules a sync, as any other edit does; until it did, a row kept its eye after the card was gone,
+  and the other devices heard of it only at the next unrelated sync.
+
+  **The answer says what the capture came to** (`ThumbResponse.capture`), and the popup's sentence
+  for the picture is chosen from it. There used to be one sentence for every outcome that was not a
+  new picture — "This page offered no preview picture." — and it was false for most of them: after
+  a failed fetch the page *had* offered one, and with Drive out of reach, or a page that would not
+  take the injection, the page was never asked.
+
+  | `capture` | What happened | What the popup says |
+  | --- | --- | --- |
+  | `stored` | The page's picture is the stored one now | Preview updated. |
+  | `none` | The page declares no picture; any stored one is gone | This page offered no preview picture. |
+  | `blocked` | It declares one and the fetch in the page failed; the old one stays | This page's preview picture could not be downloaded. |
+  | `refused` | It declares one this vault will not keep, or that could not be stored; the old one stays | This page's preview picture could not be used. |
+  | `unread` | The page could not be read — a restricted page, no grant, or a tab that has moved on; nothing written | This page could not be read, so nothing was changed. |
+  | `offline` | Drive is the provider and could not be reached, so nothing was injected | Google Drive could not be reached, so nothing was changed. |
+  | `off` | This tier keeps no pictures (§14.4) — a popup drawn before the setting changed | Preview pictures are not kept on this computer, so nothing was changed. |
+
+  The icon's sentence (§10.1) follows only when the page was read — `stored`, `none`, `blocked`,
+  `refused` — because with nothing read, "This page offered no icon this vault can keep" would be
+  the same false sentence about the other half.
 
   **A refresh of a deleted bookmark is refused** with `ITEM_NOT_FOUND`, before the page is read —
   the answer `OPEN_ITEM` gives one. A tombstone is still in the item map, so it passes for a bookmark
