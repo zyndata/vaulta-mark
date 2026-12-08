@@ -431,14 +431,16 @@ written case for a runtime dependency. This is not that case.
   the address — a dashboard with every filter in its query — and the refusal says to save the
   site's shorter link instead.
 
-  It applies at every door `vaultableUrl` guards: the four add gestures, the detail pane's address
-  box, and an import from Chrome's bookmarks, which skips such a bookmark and counts it with the
-  refused schemes (§11.1). An edit is held to the larger of the limit and the address the bookmark
-  already has (`replacing`), so an address saved before the limit existed — or restored, or synced
-  from a computer without it — survives a save of the bookmark's title and may be shortened, but is
-  never made longer; the tracking tidy-up above is held to the same rule. A `.vmv` restore and a
-  sync merge apply neither this nor the scheme allowlist: they carry a vault's own contents rather
-  than a page's say-so, and a restore that dropped what had been saved would not be one (§11.1).
+  It applies at every door `vaultableUrl` guards: the four add gestures and the detail pane's
+  address box. Not to an import from Chrome's bookmarks, which takes the scheme allowlist alone
+  (`allowedUrl`): that carries the user's own bookmarks, and skipping one there would leave it to
+  the deletion of the originals that follows (§11.1). An edit is held to the larger of the limit
+  and the address the bookmark already has (`replacing`), so an address saved before the limit
+  existed — or imported, restored, or synced from a computer without it — survives a save of the
+  bookmark's title and may be shortened, but is never made longer; the tracking tidy-up above is
+  held to the same rule. A `.vmv` restore and a sync merge apply neither this nor the scheme
+  allowlist: they carry a vault's own contents rather than a page's say-so, and a restore that
+  dropped what had been saved would not be one (§11.1).
 
   The limit is on what goes *in*, so a page that is already saved is found whatever its length. An
   add asks whether the page is there before it measures, and answers `duplicate` for one that is;
@@ -3241,10 +3243,17 @@ to send. The confirmation counts what will be removed, which is never one of tho
 
 The permission is requested **from the page**, during the click: `chrome.permissions.request` needs a
 user gesture and refuses to run in a service worker at all. Reading the tree is then the worker's
-job. Imported URLs go through the same gate as every other way into the vault
-(`background/add.ts`) — the scheme allowlist and the length limit alike (§3.5) — so an import cannot
-store what the add button would refuse; what it skips is counted and reported rather than dropped in
-silence.
+job. Imported URLs go through the same scheme allowlist as every other way into the vault
+(`allowedUrl` in `background/add.ts`), so an import cannot store an address the add button would
+refuse to reopen; what it skips is counted and reported rather than dropped in silence.
+
+**The length limit is not applied here** (§3.5), for the reason a restore does not apply it: a
+Chrome bookmark is the user's own record, not a page's say-so, and the next thing this screen offers
+is deleting the originals from Chrome. An import that left a long one behind would count it with
+the `javascript:` bookmarks under "skipped", name neither, and leave it among what the user ticks
+again for a deletion with no undo — and what is long is an ordinary page someone meant to keep: a
+dashboard with its filters, a route on a map. Up to the limit's arrival such bookmarks came across,
+and they still do.
 
 An import commits as **one batch** — the `addMany` mutation (§3.4), which lays each parent's new
 children out in a single pass using `ordersBetween`. Adding items one at a time is quadratic twice
