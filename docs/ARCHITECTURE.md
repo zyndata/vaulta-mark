@@ -1379,6 +1379,9 @@ nothing here, and stops nothing else: the token is still used for the request it
 and a write the budget did not record is one the lock's `clear()` had forgotten along with every
 other. `src/sync/**` cannot see the session, so the check is handed to the engine with its other
 dependencies, and the engine and the router hand it to each provider they build for a piece of work.
+Signing in to Google again (§13.2) takes the same check, handed to the `DriveAuth` it asks through,
+for the access token Google sends back: its window can stay open for minutes, and a lock can land
+before it answers.
 
 **Taken while a lock is under way, the check stays shut after that lock**, as one taken before it
 does. Not everything that began unlocked takes it at its first step: an add holds the vault from
@@ -3787,6 +3790,19 @@ exactly what is cached: the consent would never run, no refresh token would be s
 end would come back on the hour. Nothing moves: the vault stays on Drive, and a refresh token that
 arrives is sealed under this vault's `k_items`. Disconnecting and connecting again was the only way
 out before, and a vault too large for Chrome sync cannot disconnect at all (§6.6).
+
+**The vault has to be unlocked when Google answers, not only when the button is pressed.** The
+window can stay up for minutes — an account picker, a password, a second factor — and nothing
+touches the session from inside it, so a one-minute idle timeout runs out in that time. A refresh
+token that comes back to a locked vault is dropped, as above, so the press is answered as on a
+locked vault (`VAULT_LOCKED`) and not as a sign-in: once the vault is unlocked, sync still says it
+needs one and the button is still there. The access token Google sent is not kept either, because
+the lock emptied `storage.session` and INV-7 says it stays empty (§5.5). On the PKCE route the press
+counts as a sign-in only once a refresh token is sealed: an access token alone is a sign-in that
+ends with the hour, and saying otherwise brought the dead end back behind a success message. A
+vault locked and unlocked again before Google answered is open when the answer arrives, so the
+refresh token is sealed under its key, and the next sync fetches the access token that was not
+kept.
 
 This fallback is the only reason `https://oauth2.googleapis.com/` is on
 `build/url-allowlist.json` (INV-3): the authorization-code exchange and the refresh both POST to the
