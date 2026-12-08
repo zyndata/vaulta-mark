@@ -142,6 +142,40 @@ export interface LoadedThumb {
 }
 
 /**
+ * Every start and finish of a capture's picture write in this worker, and how many are under way.
+ *
+ * A capture writes the picture before its record and a view reads the record before the cache, so a
+ * view in between sees bytes its record does not name and would drop — or overwrite with Drive's —
+ * the picture the record is about to name (§14.6). Memory is enough: a view and a capture run in the
+ * same worker, and a worker torn down takes both with it.
+ */
+let pictureWrites = 0;
+let picturesWriting = 0;
+
+/**
+ * Count a picture write as under way, from before its bytes reach the cache until its record is
+ * written. Call what comes back once, when the record is down or the attempt gave up.
+ */
+export function writingPicture(): () => void {
+  pictureWrites++;
+  picturesWriting++;
+  return () => {
+    pictureWrites++;
+    picturesWriting--;
+  };
+}
+
+/** Where picture writes stand, taken by a view in the same tick as it reads the record. */
+export function pictureStamp(): number {
+  return pictureWrites;
+}
+
+/** Whether no picture write started, finished or was under way since `stamp`. */
+function settled(stamp: number): boolean {
+  return pictureWrites === stamp && picturesWriting === 0;
+}
+
+/**
  * The plaintext bytes of one thumbnail.
  *
  * Local cache first, and on a miss the provider — which is a network request and therefore happens
@@ -154,11 +188,16 @@ export interface LoadedThumb {
  * push comes after it and a failed one is swallowed. Cached bytes that do not match are dropped and
  * fetched again; fetched bytes that do not match are not cached, and answer `remote` so that the
  * next view asks again.
+ *
+ * `stamp` is {@link pictureStamp} from when `expected` was read. If a capture wrote since, the cache
+ * may hold a picture a newer record names, and nothing is dropped or cached — each check is made in
+ * the same tick as the storage call it guards, so the call is queued before any later capture's.
  */
 export async function loadThumb(
   deps: ThumbStoreDeps,
   itemId: string,
   expected?: string,
+  stamp = pictureStamp(),
 ): Promise<LoadedThumb> {
   const cached = await readThumb(itemId);
   if (cached !== null) {
@@ -170,7 +209,7 @@ export async function loadThumb(
     // Sealed bytes that will not open are bytes from another vault, or a damaged value; bytes that
     // open and do not match are an older picture of this item. Either way this device does not have
     // the picture; drop the value so the miss path can replace it.
-    await deleteThumbs([itemId]);
+    if (settled(stamp)) await deleteThumbs([itemId]);
   }
 
   if (!hasHeavyTier(deps.provider)) return { state: 'remote', bytes: null };
@@ -191,9 +230,11 @@ export async function loadThumb(
   if (bytes === null) return { state: 'none', bytes: null };
   if (!(await names(expected, bytes))) return { state: 'remote', bytes: null };
 
-  await writeThumb(itemId, fetched);
-  await touchThumb(deps, itemId);
-  await evictThumbs();
+  if (settled(stamp)) {
+    await writeThumb(itemId, fetched);
+    await touchThumb(deps, itemId);
+    await evictThumbs();
+  }
   return { state: 'ready', bytes };
 }
 

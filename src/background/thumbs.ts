@@ -32,8 +32,10 @@ import {
   dropThumbs,
   hasHeavyTier,
   loadThumb,
+  pictureStamp,
   runUploads,
   saveThumb,
+  writingPicture,
   type DeferUpload,
   type ThumbStoreDeps,
   type Upload,
@@ -262,24 +264,30 @@ async function captureLocally(
     const thumb = await processThumb(raw, contentType);
     const deps = storeDeps(repo, provider);
     const digest = toBase64Url(await sha256(thumb.bytes));
-    const { sealedBytes } = await saveThumb(deps, itemId, thumb.bytes, defer);
-
-    await repo.apply([
-      {
-        kind: 'update',
-        id: itemId,
-        patch: {
-          thumb: {
-            sha256: digest,
-            w: thumb.width,
-            h: thumb.height,
-            bytes: sealedBytes,
-            src: result.src ?? 'og',
-            at: Date.now(),
+    // From before the bytes reach the cache until the record names them, so a view in between
+    // does not drop them as a picture its record does not name (§14.6).
+    const written = writingPicture();
+    try {
+      const { sealedBytes } = await saveThumb(deps, itemId, thumb.bytes, defer);
+      await repo.apply([
+        {
+          kind: 'update',
+          id: itemId,
+          patch: {
+            thumb: {
+              sha256: digest,
+              w: thumb.width,
+              h: thumb.height,
+              bytes: sealedBytes,
+              src: result.src ?? 'og',
+              at: Date.now(),
+            },
           },
         },
-      },
-    ]);
+      ]);
+    } finally {
+      written();
+    }
     wrote = true;
     await repo.flush();
     return { thumb: 'stored', icon: iconOutcome, wrote };
@@ -553,6 +561,8 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
   const item = repo.getItem(itemId);
   const bookmark = item !== undefined && isBookmark(item) ? item : undefined;
   const meta = bookmark?.thumb;
+  // In the same tick as the record, so a capture that writes before the cache is read is seen.
+  const stamp = pictureStamp();
 
   /*
    * The card's text is answered whether or not there is a picture, which is why this no longer
@@ -570,7 +580,7 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
   const provider = await activeProvider();
   // The record's digest, so a picture this cache or Drive holds for an earlier record is not
   // served as this one (§14.6).
-  const loaded = await loadThumb(storeDeps(repo, provider), itemId, meta.sha256);
+  const loaded = await loadThumb(storeDeps(repo, provider), itemId, meta.sha256, stamp);
   return {
     type: 'THUMB',
     id: itemId,

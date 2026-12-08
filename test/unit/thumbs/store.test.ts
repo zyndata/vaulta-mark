@@ -29,8 +29,10 @@ import {
   evictThumbs,
   hasHeavyTier,
   loadThumb,
+  pictureStamp,
   saveThumb,
   touchThumb,
+  writingPicture,
   type ThumbStoreDeps,
 } from '../../../src/thumbs/store.js';
 import type { SyncProvider } from '../../../src/sync/provider.js';
@@ -292,6 +294,60 @@ describe('the Drive tier', () => {
     const result = await saveThumb(deps(unreachable), 'item-a', webp(900));
     expect(result.pushed).toBe(false);
     expect(await readThumb('item-a')).not.toBeNull();
+  });
+});
+
+/*
+ * A capture writes the picture before its record, and a view reads the record before the cache. A
+ * view that a capture's write overlapped cannot tell a stale picture from the one a newer record is
+ * about to name, so it leaves the cache as it found it and the next view decides (§14.6).
+ */
+describe('a view that a capture’s write overlapped', () => {
+  it('drops nothing when a write started after the record was read, or was under way then', async () => {
+    await saveThumb(deps(chromeTier()), 'item-a', webp(800));
+    const other = await digest(webp(1_000));
+
+    const before = pictureStamp();
+    const started = writingPicture();
+    const during = pictureStamp();
+    try {
+      expect(await loadThumb(deps(chromeTier()), 'item-a', other, before)).toEqual({
+        state: 'remote',
+        bytes: null,
+      });
+      expect(await loadThumb(deps(chromeTier()), 'item-a', other, during)).toEqual({
+        state: 'remote',
+        bytes: null,
+      });
+    } finally {
+      started();
+    }
+    // Finished, but after either view read its record: the cache may hold what a newer one names.
+    await loadThumb(deps(chromeTier()), 'item-a', other, before);
+    await loadThumb(deps(chromeTier()), 'item-a', other, during);
+    expect(await readThumb('item-a')).not.toBeNull();
+
+    // A view that read its record with nothing under way, and saw nothing start, drops it.
+    await loadThumb(deps(chromeTier()), 'item-a', other);
+    expect(await readThumb('item-a')).toBeNull();
+  });
+
+  it('answers with a fetched picture its record names, and caches nothing, while a write is under way', async () => {
+    const drive = fakeDrive();
+    const plain = webp(900);
+    await saveThumb(deps(drive), 'item-a', plain);
+    await chrome.storage.local.remove(`${LOCAL_KEYS.thumbPrefix}item-a`);
+
+    const started = writingPicture();
+    try {
+      expect(await loadThumb(deps(drive), 'item-a', await digest(plain))).toEqual({
+        state: 'ready',
+        bytes: plain,
+      });
+    } finally {
+      started();
+    }
+    expect(await readThumb('item-a')).toBeNull();
   });
 });
 

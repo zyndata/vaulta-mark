@@ -745,3 +745,130 @@ describe('a cached picture the record no longer names (§14.6)', () => {
     expect(await cached(id)).toBe(won.sealed);
   });
 });
+
+/* ------------------------------------------------------------ a view that overlaps a capture */
+
+/**
+ * A view and a capture of the same item run in the same worker and interleave at every `await`. A
+ * view reads the record, then the cache; a capture writes the cache, then the record. A view that
+ * compared the bytes a capture had just written with the record from before it, and dropped them as
+ * a picture the record does not name, deleted the only copy the record was about to name (§14.6).
+ */
+describe('a view that overlaps a capture on this computer (§14.6)', () => {
+  function key(id: string): string {
+    return `${LOCAL_KEYS.thumbPrefix}${id}`;
+  }
+
+  async function cached(id: string): Promise<unknown> {
+    return (await chrome.storage.local.get(key(id)))[key(id)];
+  }
+
+  interface Gate {
+    /** Whether anything has started waiting on it. */
+    reached: boolean;
+    readonly wait: () => Promise<void>;
+    readonly open: () => void;
+  }
+
+  function gate(): Gate {
+    let release = (): void => undefined;
+    const opened = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const state: Gate = {
+      reached: false,
+      wait: () => {
+        state.reached = true;
+        return opened;
+      },
+      open: () => {
+        release();
+      },
+    };
+    return state;
+  }
+
+  /** Pictures kept on this computer only: the cache is the one copy there is. */
+  async function onTheChromeTier(): Promise<void> {
+    provider = chromeTier();
+    configureSync({ repository: () => Promise.resolve(repo), provider: () => provider });
+    await chrome.storage.local.set({ [LOCAL_KEYS.settings]: { localThumbnails: true } });
+  }
+
+  it('keeps the refreshed picture when a view read the record before the refresh', async () => {
+    await onTheChromeTier();
+    const { id } = await addLikeTheProductDoes();
+    const held = gate();
+    const init = provider.init.bind(provider);
+    vi.spyOn(provider, 'init').mockImplementationOnce(async () => {
+      await held.wait();
+      await init();
+    });
+
+    // A hover: it has read the record and waits on the backend before it reads the cache.
+    const viewing = get(repo, id);
+    await vi.waitFor(() => {
+      expect(held.reached).toBe(true);
+    });
+    encodedFill = 7;
+    expect(await refresh(repo, id)).toMatchObject({ state: 'ready', capture: 'stored' });
+    const refreshed = await cached(id);
+    held.open();
+    await viewing;
+
+    expect(await cached(id)).toBe(refreshed);
+    expect(await get(repo, id)).toMatchObject({ state: 'ready' });
+  });
+
+  it('keeps the refreshed picture when a view ran between its bytes and its record', async () => {
+    await onTheChromeTier();
+    const { id } = await addLikeTheProductDoes();
+    const held = gate();
+    const apply = repo.apply.bind(repo);
+    vi.spyOn(repo, 'apply').mockImplementation(async (ops) => {
+      if (ops.some((op) => op.kind === 'update' && op.patch.thumb !== undefined)) await held.wait();
+      return apply(ops);
+    });
+
+    encodedFill = 7;
+    const refreshing = refresh(repo, id);
+    await vi.waitFor(() => {
+      expect(held.reached).toBe(true);
+    });
+    // The new bytes are in the cache, and the record still names the old ones.
+    const refreshed = await cached(id);
+    await get(repo, id);
+    held.open();
+    expect(await refreshing).toMatchObject({ state: 'ready', capture: 'stored' });
+
+    expect(await cached(id)).toBe(refreshed);
+    expect(await get(repo, id)).toMatchObject({ state: 'ready' });
+  });
+
+  it('does not put Drive’s older picture over one a refresh wrote while it was fetching', async () => {
+    const { id } = await addLikeTheProductDoes();
+    await chrome.storage.local.remove(key(id));
+    const held = gate();
+    const getThumb = provider.getThumb.bind(provider);
+    vi.spyOn(provider, 'getThumb').mockImplementationOnce(async (itemId) => {
+      await held.wait();
+      return getThumb(itemId);
+    });
+    // The refresh's push fails, so Drive keeps the picture before and the cache holds the only
+    // copy of the new one.
+    vi.spyOn(provider, 'putThumb').mockRejectedValue(new Error('offline'));
+
+    const viewing = get(repo, id);
+    await vi.waitFor(() => {
+      expect(held.reached).toBe(true);
+    });
+    encodedFill = 7;
+    expect(await refresh(repo, id)).toMatchObject({ state: 'ready', capture: 'stored' });
+    const refreshed = await cached(id);
+    held.open();
+    await viewing;
+
+    expect(await cached(id)).toBe(refreshed);
+    expect(await get(repo, id)).toMatchObject({ state: 'ready' });
+  });
+});

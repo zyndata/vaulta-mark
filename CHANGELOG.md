@@ -226,6 +226,10 @@ below.
   computer's storage. A preview is now shown only while it is the picture the bookmark records;
   otherwise the new one is fetched from Google Drive, and while Drive does not have it yet the
   preview is shown as stored in Drive.
+- **A preview refreshed while it was being opened keeps the new picture.** With Google Drive, a
+  preview opened from Drive — a hover, or the manager's details — at the moment it was refreshed on
+  the same computer could put the picture before back over the new one, which this computer then
+  went on showing. A preview opened during a refresh now leaves the stored pictures as they are.
 - **"Clear this site's history" works for addresses with a port**, such as a NAS at
   `192.168.1.10:5000` or a development server. The port made the site's name one that no history
   entry could match, so those visits stayed in history.
