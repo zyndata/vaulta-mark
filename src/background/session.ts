@@ -368,15 +368,21 @@ export async function adoptRemoteVault(
       // Which hosts have no stored icon is a fact about the vault going (§10.1).
       resetIconMisses();
     });
+    return await openSession(next, generation, async () => {
+      await writeSettings({ ...(await readSettings()), providerId });
+    });
   } catch (error) {
-    await next.lock({ flush: false });
-    // Its record is gone and its vault part-erased: what is left of the session goes as at a lock.
-    if (ended) await lock();
+    // Past the proof the old record is gone and its vault part-erased, or the adopted vault is
+    // cached with no session around it: what is left goes as at a lock, the adopted vault with it —
+    // unless a lock since has done that already (§5.5).
+    try {
+      if (ended && !lockIntervened(generation)) await lock();
+    } finally {
+      // A lock that took it closes it after its history cleanup, as at an unlock.
+      if (!takenByLock.has(next)) await next.lock({ flush: false });
+    }
     throw error;
   }
-  return await openSession(next, generation, async () => {
-    await writeSettings({ ...(await readSettings()), providerId });
-  });
 }
 
 /**

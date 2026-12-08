@@ -619,6 +619,40 @@ describe('joining the synced vault instead of the one that is here', () => {
       expect(seen).toContainEqual({ type: 'SESSION_LOCKED', reason: 'manual' });
     }, 60_000);
 
+    // The same, one step later: the adopted vault is written and cached, and starting its session
+    // fails. That step was outside the failure handling, so the adopted vault stayed cached and open,
+    // the pages kept the replaced vault's list, and the alarms and the session area were left as they
+    // were.
+    it('leaves the profile locked when the adopted vault’s session cannot be started', async () => {
+      await seedFirstProfile();
+      const session = await collide();
+      use(second);
+      const pulled = await providerFor().pullLight();
+      const theirs = pulled!.header.kdf.salt;
+      await second.storage.session.set({ [session.POPUP_FOLDER_KEY]: 'f' });
+      expect([...second.alarms.keys()]).toContain('vm.autolock');
+      const area = second.storage.local as unknown as Record<string, (arg: unknown) => Promise<unknown>>;
+      const set = area['set']!;
+      let written = false;
+      area['set'] = (items) => {
+        const record = items as Record<string, { kdf?: { salt?: string } } | undefined>;
+        if (record[LOCAL_KEYS.meta]?.kdf?.salt === theirs) written = true;
+        if (!written || !(LOCAL_KEYS.settings in record)) return set(items);
+        area['set'] = set;
+        return Promise.reject(new Error('the disk is full'));
+      };
+      const seen = second.observeMessages();
+
+      await expect(session.adoptRemoteVault(pulled!, PASSWORD, 'chrome')).rejects.toThrow(
+        'the disk is full',
+      );
+
+      expect(second.storage.session.snapshot()).toEqual({});
+      await expect(session.currentRepository()).resolves.toBeNull();
+      expect([...second.alarms.keys()]).not.toContain('vm.autolock');
+      expect(seen).toContainEqual({ type: 'SESSION_LOCKED', reason: 'manual' });
+    }, 60_000);
+
     it('lets a save the replaced vault began land before the erase, never after the adopted vault', async () => {
       await seedFirstProfile();
       const session = await collide();

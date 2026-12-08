@@ -333,7 +333,9 @@ below.
   synced vault's: the vault on this computer then would not open, or VaultaMark reported errors
   until it was locked. The vault being replaced is now closed before anything is erased, and a sync
   or a save still under way finishes first — a save too when the panic shortcut was pressed
-  meanwhile, which locks without waiting for it.
+  meanwhile, which locks without waiting for it. One that fails once the password is accepted — a
+  full disk, say — leaves VaultaMark locked, as a lock does, rather than with the synced vault open
+  and every open page still showing the bookmarks it replaced.
 - **Destroying the vault stops the focus check.** With "Lock when this window loses focus" on,
   destroying the vault left that check running, waking VaultaMark every 30 seconds on a computer
   with no vault left, until a new vault was created. It now stops with the destroy, and a computer
