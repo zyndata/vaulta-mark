@@ -800,8 +800,9 @@ between two of its folders would be a place it can never show: a folder dropped 
 goes *into* it, over the whole row, and the keyboard's way to the same move is the toolbar's *Move
 to…*. Where a folder sits among its siblings is set in the list — inside its parent, under `manual`
 — and read by the list and the toolbar menu's *Folders* tab (§19), never by the tree. Keyboard
-equivalent: **Alt+↑ / Alt+↓**, in the list. `manual` is deliberately not the default — a fresh vault has never been arranged, so it would
-present the order things happened to be added in as a choice somebody made.
+equivalent: **Alt+↑ / Alt+↓**, in the list. `manual` is deliberately not the default — a fresh
+vault has never been arranged, so it would present the order things happened to be added in as a
+choice somebody made.
 
 `sortBy` is one order for the whole manager rather than one per folder, and that is a privacy
 decision rather than a simplification. A per-folder preference has to be keyed by folder id, and
