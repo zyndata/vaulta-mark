@@ -744,7 +744,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
-| `vm.thumbsOnDrive` | `{ itemId: digest }`: for each picture, base64url of the SHA-256 of the sealed bytes Drive last answered for it — an upload Drive accepted, or a download Drive served. Written by the Drive provider and by nothing else, and only for a request made on the Drive connection still on record (`vm.drive`, §13.3); an item's entry goes before its Drive file is deleted, or at the housekeeping sweep once the item has left the vault, whether this computer still holds the picture or not (§14.6), and the whole record when the Drive copy is deleted or the connection forgotten. Read by one thing: a repair at unlock short of room, which takes the cached pictures it proves Drive holds before any other (§5.4.2). Local only, never synced | no (the ids `vm.thumbsLru` already holds; a digest of ciphertext) |
+| `vm.thumbsOnDrive` | `{ itemId: digest }`: for each picture, base64url of the SHA-256 of the sealed bytes Drive last answered for it — an upload Drive accepted, or a download Drive served. Written by the Drive provider and by nothing else, and only for a request made on the Drive connection still on record (`vm.drive`, §13.3); an item's entry goes before its Drive file is deleted, or at the housekeeping sweep once the item has left the vault, whether this computer still holds the picture or not (§14.6), and the whole record when the Drive copy is deleted or the connection forgotten. Read by two things, both short of room: a repair at unlock (§5.4.2) and a save of the vault (§5.1), which take the cached pictures it proves Drive holds before any other. Local only, never synced | no (the ids `vm.thumbsLru` already holds; a digest of ciphertext) |
 | `vm.icons.<name>` | sealed favicon bytes, one per host; `name` is keyed (§10.1) | yes (`k_thumbs`) |
 | `vm.iconsLru` | `{ name: lastShownMs }` | no (the names are HMACs) |
 | `vm.iconsOnDrive` | `{ name: digest }`: the same as `vm.thumbsOnDrive`, for the stored favicons (§10.1) | no (the names are HMACs; a digest of ciphertext) |
@@ -916,6 +916,43 @@ LRU. Two caches rather than one shared cap, because they are not interchangeable
 costs one round trip for one item, while an evicted icon costs one for every row on that host, and a
 vault whose pictures filled the cache would leave a restored profile looking exactly as it did
 before this feature existed.
+
+**The caches give way to the vault.** The two caps together left 1 MB of the 10 for everything else,
+and everything else is chiefly the vault stored twice — the buckets and the merge base — and three
+times for a day after a replace import. A Drive vault with both caches full filled that megabyte at
+about 4,000 bookmarks (measured 2026-12-07 against `test/mocks/chrome.ts`, which counts as Chrome
+does; real vaults compress differently), and past it every save was refused: the change stayed in
+memory, a sync stopped at its first step, and a lock dropped it. So the caps are ceilings, and two
+rules keep the vault's room:
+
+- **The room.** The two caches together keep no more than `QUOTA_BYTES` less half again of
+  everything else stored, less 256 KB: `QUOTA_BYTES − 1.5 × other − 256 KB`, where `other` is
+  `getBytesInUse(null)` less the bytes of `vm.thumbs.*` and `vm.icons.*`. What that leaves free is
+  the vault's to grow into — by half again, an import or a replace import's undo, plus a quarter of
+  a megabyte — before a cache write measures again. Below about 2,000 bookmarks the 8 MB and 1 MB
+  caps are the smaller numbers and nothing changes; above, the caches keep less as the vault grows.
+  It is measured by the pass the caps already run after every cache write (§14.6): the icons are
+  brought under the smaller of their cap and the room, then the pictures under the smaller of theirs
+  and what the room leaves beside the icons — pictures give way first, for the reason above — each
+  cache least recently viewed (or shown) first. Chrome naming no `QUOTA_BYTES` leaves the caps alone
+  in force. The pass runs on every tier: on the Chrome tier it evicts what the caps would, a picture
+  kept on this device only being a loss its opt-in already accepts (§14.4), and with Chrome sync's
+  vault held small by its own quota (§5.3) the room rarely binds there.
+- **A save refused for room** — the vault grew faster than the caches were measured, as an import
+  with no picture viewed during it does — takes its room from the caches by the rule a repair short
+  of room does (§5.4.2), and is made once more. A save is a `set` of the buckets with their header,
+  the merge base, the pending conflicts or a replace import's undo, and *refused for room* is
+  Chrome's `quota exceeded`. The room taken is what the save would add, plus the 16 KB margin, and
+  just that: what Drive is on record as holding first, then the rest, pictures before icons, each
+  least recently viewed first. Only with Drive the provider in force: on the Chrome tier nothing
+  cached has a second copy, and a save removes nothing, as a repair does not. A measurement that
+  finds room, or cannot be made, removes nothing either. The second attempt is made whatever was
+  removed, and its answer is the save's.
+
+What is left is the vault alone, stored twice, filling the 10 MB: tens of thousands of bookmarks,
+well past the 5,000 PLAN targets. Neither rule is a format change: the caches are local-only and
+lossy by design (§14.6), and on the Drive tier what they give up comes back from Drive when it is
+next looked at — shown even when there is no room to keep it (§14.6, §10.1).
 
 ### 5.2 `chrome.storage.sync` — the ChromeSyncProvider transport
 
@@ -1173,7 +1210,8 @@ the real service worker: `Resource::kQuotaBytes quota exceeded`, in the promise'
 other quota — no cap per item, no count of items — so nothing else says it. Any other failure, a
 worker going away mid-write among them, removes nothing and answers as before. A repair that writes
 nothing is never short of room, so an unlock that repairs nothing still writes nothing, however full
-the storage; and no other write in the extension makes room this way.
+the storage. The vault's own saves make room the same way (§5.1, *The caches give way to the
+vault*), and no other write in the extension does.
 
 **What may be removed: the two caches, on the Drive tier, by their caps' own rule.** A picture
 `vm.thumbs.<itemId>` or an icon `vm.icons.<name>`, and only when Drive is the provider in force —
@@ -1220,12 +1258,12 @@ card answers as it does on a computer the picture never reached (§14.1), and th
 page. That is the loss the 8 MB and 1 MB caps have always been able to cause on the Drive tier; a
 repair causes it once, by the same rule, rather than leave the vault shut.
 
-**Coming back needs room of its own.** The write that brings a picture back is a cache write like
-any other, and the caches write before they evict (§14.6). A repair leaves `storage.local` about as
-full as it was before the vault was torn, give or take the margin, and a storage that full refused
-such a write before the repair too: Chrome refuses it again, the preview answers as one with no
-picture would, and the picture comes back once something has freed room for it. A repair that
-emptied more than it needs would not fix that — it would only postpone it by a few pictures.
+**Coming back needs no room.** The write that brings a picture back is a cache write like any
+other, and the caches write before they evict (§14.6). A repair leaves `storage.local` about as full
+as it was before the vault was torn, give or take the margin, so Chrome may refuse that write: the
+picture Drive served is shown all the same, and not kept. The caches are then brought within the
+room the vault leaves them (§5.1), and a later view has room to keep it. A repair that emptied more
+than it needs would add nothing to that.
 
 **Just enough, with a margin.** Chrome counts a value against the quota as its key plus its JSON,
 and `getBytesInUse` answers in that count. So the need is `getBytesInUse` of everything stored, plus,
@@ -3239,6 +3277,9 @@ from a context menu, on a site never browsed normally, whose owner never opens t
 `VaultaMark/icons/f_<name>.vmi` on Drive (§13.3). Drive is the system of record and the local copy is
 a cache, capped at **1 MB** and evicted least-recently-shown first — the same arrangement as the
 thumbnail cache and a much smaller number, because an icon is 1–3 KB where a picture is up to 40.
+Both caches are kept within the room the vault leaves them, the pictures giving way first (§5.1, *The
+caches give way to the vault*). An icon Drive serves is shown whether or not this computer can keep
+it, as a picture is (§14.6).
 
 **Deletion happens at purge, not at delete**, through the housekeeping alarm that already sweeps
 orphaned thumbnails (§14.6): the live hosts are keyed and compared against the stored names, and the
@@ -3263,7 +3304,8 @@ on Drive, a page-sourced one included — because the store here holds nothing. 
 already follows an eviction by the 1 MB cap, and it replaces an icon with a real one rather than with
 nothing. An icon whose push failed or never ran — an add pushes last, and nothing re-pushes (§14.1) —
 has no copy on Drive to come back from: as after the cap, its row shows what `_favicon/` gives, or
-the letter, until *Refresh preview and icon* stores it again.
+the letter, until *Refresh preview and icon* stores it again. A save of the vault refused for room
+takes its room the same way, by the same order (§5.1).
 
 #### What it leaks, and what it costs
 
@@ -4244,7 +4286,9 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
 ### 14.6 Cache management
 
 `storage.local` thumbnails are capped (default **8 MB** without `unlimitedStorage`; see §5.1) and
-evicted least-recently-viewed first. Evicted thumbnails are re-fetched from Drive on demand when
+evicted least-recently-viewed first — and, with the icons, kept within the room the vault leaves
+them, measured by the same pass after every write to either cache (§5.1, *The caches give way to the
+vault*). Evicted thumbnails are re-fetched from Drive on demand when
 `capabilities.heavyTier` is true; on the Chrome tier eviction is genuinely lossy, which is part of
 what the opt-in in §14.4 is asking about. A thumbnail with no LRU entry sorts as never-viewed and
 goes first — the only way to have bytes and no entry is a write interrupted between the two.
@@ -4316,6 +4360,15 @@ worker's memory and covers captures of every item: a view and a capture run in t
 worker torn down takes both with it, and a capture writes for milliseconds, so a view that holds
 back for another item's capture only leaves its tidying to the next view.
 
+**A picture Drive serves is shown whether or not it can be kept.** Fetched and matching its record,
+the bytes are in hand and are the picture; the cache write after them is a convenience for the next
+view. So a `storage.local` that refuses it — for room, or for anything else — costs the next view a
+round trip, never this one its picture: the answer is `ready` with the bytes, and nothing is kept.
+The view's LRU entry is written on the same terms, on a hit as on a miss, and the caches are brought
+within their room (§5.1) after the attempt either way, which makes room for the next view's. A
+capture is different: its write is the only copy of a picture there is until the push, and a
+refused one fails the capture as before (§14.1).
+
 **A third reason a cached picture leaves this computer: a repair with no room** (§5.4.2). A repair at
 unlock that Chrome refuses for room, on the Drive tier, takes once as many cached pictures — and
 icons, after them — as it needs to, and tries again. It takes them by this section's rule, least
@@ -4332,6 +4385,11 @@ opened, it is fetched from Drive and cached again, with its LRU entry; with Driv
 card says it is stored in Drive. One Drive never received — a push that failed (§14.1) — is lost
 from this computer, as it is when the cap evicts it, and *Refresh preview* captures it again from
 the page.
+
+**A fourth: a save with no room** (§5.1, *The caches give way to the vault*). A save of the vault
+that Chrome refuses for room takes its room exactly as a repair does — the same order, just enough
+with the same margin, on the Drive tier only — and is made once more. What it removes comes back
+the same way.
 
 ---
 
