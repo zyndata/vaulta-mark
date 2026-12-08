@@ -786,8 +786,16 @@ anything: under a derived order the list re-sorts itself on the next reload, so 
 rows would be a gesture with no effect and no explanation. The manager therefore withdraws the
 gesture rather than making it a no-op — reordering is offered only under `manual`, inside a folder,
 with the search box empty, because order keys are unique within a parent and every cross-folder view
-(a search, a tag filter, "Untagged") interleaves parents. The folder **tree** offers it
-unconditionally: folders have always been in their own order and there is no sort selector over the
+(a search, a tag filter, "Untagged") interleaves parents. Inside a folder there is one more line
+a position stays on its own side of: the listing draws subfolders before bookmarks whatever their
+keys say, and the two kinds share one key order, so a subfolder's key can sit anywhere among the
+bookmarks'. A bookmark is therefore offered positions among the bookmarks and a folder among the
+folders, a drag carrying both is offered none (only a folder to drop into), and Alt+↑ on the first
+bookmark stays where it is, as it does on the first row. A position is named by a row of the moved
+block's own kind — *before* the next one (`MOVE_ITEMS`'s `beforeId`) wherever there is one, *after*
+the last one only at the end of its kind — never by the row drawn above it, which for the first
+bookmark is the last folder and names wherever that folder's key happens to be. The folder **tree**
+offers it unconditionally: folders have always been in their own order and there is no sort selector over the
 tree to disagree with. Keyboard equivalent throughout: **Alt+↑ / Alt+↓**, in both the list and the
 tree. `manual` is deliberately not the default — a fresh vault has never been arranged, so it would
 present the order things happened to be added in as a choice somebody made.

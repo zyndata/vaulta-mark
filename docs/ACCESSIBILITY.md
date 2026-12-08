@@ -117,7 +117,9 @@ keyboard route in the toolbar's *Move to…*.
 
 Reordering only applies where a position is visible: the **My own order** sort, inside a folder, with
 the search box empty. Pressing Alt+arrow anywhere else says so in the status line rather than doing
-nothing silently.
+nothing silently. A folder lists its subfolders first whatever the order, so a bookmark moves among
+the bookmarks and a folder among the folders: Alt+↑ on the first bookmark stays where it is, as it
+does on the first row.
 
 **Everywhere else**: dialogs are real `<dialog>` elements, so Escape closes them and focus is
 trapped and restored by the browser. **Escape also leaves the three full-window screens** — Settings,
