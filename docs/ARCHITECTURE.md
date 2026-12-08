@@ -3486,16 +3486,27 @@ to send. The confirmation counts what will be removed, which is never one of tho
 
 **Nor does it ever take a bookmark an import skipped.** The screen offers the deletion right after
 the import, and a bookmark the import left behind is in neither place once Chrome's copy is gone.
-So `IMPORT_NATIVE` answers with the Chrome ids of everything it skipped (`skippedIds`: whatever
-`vaultableUrl` refused — a bookmarklet, a Chrome page, a local file, an address over the limit), and
-the manager page keeps them while it is open, across imports and visits to the screen. When the
-deletion is pressed, any of them still ticked are unticked first, which unticks every folder that
-holds one, so `removeTree` is never asked for a folder with one inside; the confirmation says in one
-sentence how many stay in Chrome, and when nothing else is left ticked that sentence is all there is,
-with nothing to confirm. A duplicate is not among them: the vault holds that page already, and taking
-the Chrome copy out of the omnibox is what the step is for. The ids are Chrome's and name nothing of
-the vault. Reloading the manager forgets them, and the deletion is then what it is for a bookmark
-that was never imported: what is ticked goes.
+So `IMPORT_NATIVE` answers with the Chrome ids of everything it skipped that the vault has no copy
+of (`skippedIds`: whatever `vaultableUrl` refused — a bookmarklet, a Chrome page, a local file, an
+address over the limit — and the duplicates below), and the manager page keeps them while it is
+open, across imports and visits to the screen. When the deletion is pressed, any of them still
+ticked are unticked first, which unticks every folder that holds one, so `removeTree` is never
+asked for a folder with one inside; the confirmation says in one sentence how many stay in Chrome,
+and when nothing else is left ticked that sentence is all there is, with nothing to confirm.
+
+A duplicate is among them when the vault holds its page under another address. `duplicateKeyOf`
+drops the fragment, and for an app that routes by it — `…/#/inbox` and `…/#/settings`, two mail
+labels — the fragment is the page: the import keeps the first and counts the second as a
+duplicate, with or without an earlier vault, and the vault then has no copy of the second. So a
+duplicate is held back unless the vault holds its address as the import would store it, fragment
+included, compared after the key's own normalization (query order, a bare origin's slash; an empty
+`#` is no fragment). A section of a page the vault holds (`…/guide#install` beside `…/guide`) is
+held back too: the address differs, and keeping is the side that loses nothing. A duplicate whose
+address the vault holds — the same address, or one that differs only in a tracking parameter the
+strip took off — is not: taking the Chrome copy out of the omnibox is what the step is for.
+
+The ids are Chrome's and name nothing of the vault. Reloading the manager forgets them, and the
+deletion is then what it is for a bookmark that was never imported: what is ticked goes.
 
 The permission is requested **from the page**, during the click: `chrome.permissions.request` needs a
 user gesture and refuses to run in a service worker at all. Reading the tree is then the worker's
