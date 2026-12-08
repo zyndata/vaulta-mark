@@ -1401,6 +1401,10 @@ origin — which D26's permission table does not contain. Building it starts wit
 - Bundle analysis committed as a report artifact; tree-shaking verified; dead code removed.
 - Drag-and-drop reordering and re-parenting in the folder tree and list (the one optional feature
   promoted into 1.0 because the manager feels incomplete without it), with full keyboard equivalents.
+  **Amended after 1.2.3** (maintainer decision, 2026-12-07): the tree is drawn A–Z and always was,
+  so its reordering moved folders nowhere it could show. The tree keeps re-parenting (a drop onto a
+  folder) and loses reordering; a folder's place among its siblings is set in the list
+  (ARCHITECTURE §5.1).
 - Accessibility: axe clean on every page, keyboard-only walkthrough documented, screen-reader labels
   for the tree/list/dialogs, `prefers-reduced-motion` respected everywhere.
 - Error handling sweep: every `catch` produces a user-comprehensible message; no raw stack traces in

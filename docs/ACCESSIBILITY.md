@@ -108,18 +108,19 @@ The sidebar and the list are **one stop each**, not one per row — that is what
 | **Enter** / **Space** | Go to that folder |
 | **F2** | Open that folder's panel — rename it, or delete it |
 | **Delete** | Delete the folder, after asking what happens to its contents |
-| **Alt+↑ / Alt+↓** | **Move the folder one place among its siblings** |
 
 **Reordering is the one place where a pointer gesture needed a deliberate equivalent**, and Alt+arrow
 is it — not a lesser version but the same operation: repeated, it reaches every position, and it
 needs no "pick up / put down" mode for a screen reader to narrate. Re-parenting has always had its
 keyboard route in the toolbar's *Move to…*.
 
-Reordering only applies where a position is visible: the **My own order** sort, inside a folder, with
-the search box empty. Pressing Alt+arrow anywhere else says so in the status line rather than doing
-nothing silently. A folder lists its subfolders first whatever the order, so a bookmark moves among
-the bookmarks and a folder among the folders: Alt+↑ on the first bookmark stays where it is, as it
-does on the first row.
+Reordering only applies where a position is visible: in the list, under the **My own order** sort,
+inside a folder, with the search box empty. Pressing Alt+arrow in any other view of the list says so
+in the status line rather than doing nothing silently. A folder lists its subfolders first whatever
+the order, so a bookmark moves among the bookmarks and a folder among the folders: Alt+↑ on the first
+bookmark stays where it is, as it does on the first row. The folder tree is always A–Z, so it offers
+no reordering at all: a folder dragged onto another goes into it, and a folder's place among its
+siblings is set in the list, inside its parent.
 
 **Everywhere else**: dialogs are real `<dialog>` elements, so Escape closes them and focus is
 trapped and restored by the browser. **Escape also leaves the three full-window screens** — Settings,

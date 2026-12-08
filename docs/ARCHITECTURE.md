@@ -795,9 +795,12 @@ bookmark stays where it is, as it does on the first row. A position is named by 
 block's own kind — *before* the next one (`MOVE_ITEMS`'s `beforeId`) wherever there is one, *after*
 the last one only at the end of its kind — never by the row drawn above it, which for the first
 bookmark is the last folder and names wherever that folder's key happens to be. The folder **tree**
-offers it unconditionally: folders have always been in their own order and there is no sort selector over the
-tree to disagree with. Keyboard equivalent throughout: **Alt+↑ / Alt+↓**, in both the list and the
-tree. `manual` is deliberately not the default — a fresh vault has never been arranged, so it would
+offers no position at all. It is drawn A–Z at every level whatever the list is sorted by, so a line
+between two of its folders would be a place it can never show: a folder dropped on a folder there
+goes *into* it, over the whole row, and the keyboard's way to the same move is the toolbar's *Move
+to…*. Where a folder sits among its siblings is set in the list — inside its parent, under `manual`
+— and read by the list and the toolbar menu's *Folders* tab (§19), never by the tree. Keyboard
+equivalent: **Alt+↑ / Alt+↓**, in the list. `manual` is deliberately not the default — a fresh vault has never been arranged, so it would
 present the order things happened to be added in as a choice somebody made.
 
 `sortBy` is one order for the whole manager rather than one per folder, and that is a privacy
