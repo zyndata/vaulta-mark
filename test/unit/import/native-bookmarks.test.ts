@@ -235,15 +235,35 @@ describe('importNative', () => {
     expect(urlsIn(repo)).not.toContain('javascript:alert(1)');
   }, 30_000);
 
-  it('skips an address longer than the add pipeline takes, and counts it with the others', async () => {
-    // Chrome stores a bookmark of any length; the vault is held to the same limit here as at every
-    // other door, and what it leaves behind is counted rather than dropped in silence.
-    const long = `https://example.com/report?${'filter=a&'.repeat(300)}`;
-    mock.bookmarkRoots[0]!.children![1]!.children!.push({ id: '21', title: 'Report', url: long });
+  /*
+   * The add limit is on what a page chooses (§3.5). A Chrome bookmark is the user's own record, like
+   * a backup's, and the step after this one offers to delete the originals from Chrome — so one the
+   * import left behind for its length would be lost with nothing to say which.
+   */
+  it('takes an address longer than the add limit, as a restore does', async () => {
+    const long = `https://grafana.example.com/d/abc?${'var-host=h:9100&'.repeat(200)}from=now-1h`;
+    expect(long.length).toBeGreaterThan(2_048);
+    mock.bookmarkRoots[0]!.children![1]!.children!.push({ id: '21', title: 'Dashboard', url: long });
     const repo = await repository();
-    const result = await importNative(repo, await readNativeTree(), ['20', '21']);
-    expect(result).toMatchObject({ bookmarks: 1, skipped: 1 });
-    expect(urlsIn(repo)).toEqual(['https://elsewhere.test/']);
+    const result = await importNative(repo, await readNativeTree(), ['20', '21'], {
+      stripTrackingParams: true,
+    });
+    expect(result).toMatchObject({ bookmarks: 2, skipped: 0 });
+    expect(urlsIn(repo).sort()).toEqual([long, 'https://elsewhere.test/'].sort());
+  }, 30_000);
+
+  it('takes one under the limit exactly as Chrome holds it, with the strip on', async () => {
+    // The strip used to re-encode the whole query, and `:` alone took this one past 2,048.
+    const dashboard = `https://grafana.example.com/d/abc?${'var-host=h:9100&'.repeat(120)}from=now-1h`;
+    mock.bookmarkRoots[0]!.children![1]!.children!.push({
+      id: '21',
+      title: 'Dashboard',
+      url: `${dashboard}&utm_source=mail`,
+    });
+    const repo = await repository();
+    const result = await importNative(repo, await readNativeTree(), ['21'], { stripTrackingParams: true });
+    expect(result).toMatchObject({ bookmarks: 1, skipped: 0 });
+    expect(urlsIn(repo)).toEqual([dashboard]);
   }, 30_000);
 
   it('skips a page the vault already holds', async () => {
