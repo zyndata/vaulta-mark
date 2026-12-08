@@ -632,7 +632,7 @@
     "message": "VaultaMark zapisuje adresy internetowe; tego nie potrafiłby otworzyć ponownie."
   },
   "errorUrlTooLong": {
-    "message": "Ten adres jest za długi, żeby VaultaMark mógł go zapisać. Jeśli witryna udostępnia krótszy odnośnik do tej samej strony, zapisz go zamiast tego."
+    "message": "Ten adres jest za długi, żeby został zapisany. Użyj krótszego adresu, jeśli to możliwe."
   },
   "errorUnreachable": {
     "message": "Usługa działająca w tle nie odpowiada. Spróbuj otworzyć to okno na nowo."
