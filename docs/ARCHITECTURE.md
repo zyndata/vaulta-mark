@@ -941,16 +941,31 @@ rules keep the vault's room:
 - **A save refused for room** — the vault grew faster than the caches were measured, as an import
   with no picture viewed during it does — takes its room from the caches by the rule a repair short
   of room does (§5.4.2), and is made once more. A save is a `set` of the buckets with their header,
-  the merge base, the pending conflicts or a replace import's undo, and *refused for room* is
-  Chrome's `quota exceeded`. The room taken is what the save would add, plus the 16 KB margin, and
-  just that: what Drive is on record as holding first, then the rest, pictures before icons, each
-  least recently viewed first. Only with Drive the provider in force: on the Chrome tier nothing
-  cached has a second copy, and a save removes nothing, as a repair does not. A measurement that
-  finds room, or cannot be made, removes nothing either. The second attempt is made whatever was
-  removed, and its answer is the save's.
+  the merge base, the pending conflicts, a replace import's undo, or a push's record that it has
+  started (`vm.pushStarted`, §6.3), and *refused for room* is Chrome's `quota exceeded`. The room
+  taken is what the save would add, plus the 16 KB margin: what Drive is on record as holding first,
+  then the rest, pictures before icons, each least recently viewed first. Only with Drive the
+  provider in force: on the Chrome tier nothing cached has a second copy, and a save removes nothing,
+  as a repair does not. A measurement that finds room, or cannot be made, removes nothing either.
+  The second attempt is made whatever was removed, and its answer is the save's. Once a save that
+  took room has landed, the caches are brought within the room by the first rule's pass, so what is
+  left free is the room rather than the margin.
+
+**Why the push's record is a save, and why a save leaves the room behind it.** Just enough, alone,
+left `storage.local` the margin from full, and the saves after it spent the margin. The push's
+record — a sync's first write, and a new key each time — was then refused while every save before it
+still landed: a sync failed at every retry and the change stayed off Drive, beside caches holding
+megabytes that could have given way (measured 2026-12-08 against `test/mocks/chrome.ts`). The pass
+after the save ends that state; the record making its own room covers a storage the saves walked
+down to its last bytes without one of them being refused.
+
+A **capture's write refused for room** — a picture an add or a refresh captured (§14.1), or a site's
+icon (§10.1) — has the caches brought within the room first, which is what the pass after the write
+would have done had there been room for it, and is written once more. On every tier, as the pass
+runs on every tier. Refused again, or for anything else, the capture fails as before (§14.6).
 
 What is left is the vault alone, stored twice, filling the 10 MB: tens of thousands of bookmarks,
-well past the 5,000 PLAN targets. Neither rule is a format change: the caches are local-only and
+well past the 5,000 PLAN targets. None of this is a format change: the caches are local-only and
 lossy by design (§14.6), and on the Drive tier what they give up comes back from Drive when it is
 next looked at — shown even when there is no room to keep it (§14.6, §10.1).
 
@@ -1210,8 +1225,9 @@ the real service worker: `Resource::kQuotaBytes quota exceeded`, in the promise'
 other quota — no cap per item, no count of items — so nothing else says it. Any other failure, a
 worker going away mid-write among them, removes nothing and answers as before. A repair that writes
 nothing is never short of room, so an unlock that repairs nothing still writes nothing, however full
-the storage. The vault's own saves make room the same way (§5.1, *The caches give way to the
-vault*), and no other write in the extension does.
+the storage. The vault's own saves, a push's record among them, make room the same way (§5.1, *The
+caches give way to the vault*), a capture's write makes it by the caches' room (§5.1), and no other
+write in the extension does.
 
 **What may be removed: the two caches, on the Drive tier, by their caps' own rule.** A picture
 `vm.thumbs.<itemId>` or an icon `vm.icons.<name>`, and only when Drive is the provider in force —
@@ -3279,7 +3295,8 @@ a cache, capped at **1 MB** and evicted least-recently-shown first — the same 
 thumbnail cache and a much smaller number, because an icon is 1–3 KB where a picture is up to 40.
 Both caches are kept within the room the vault leaves them, the pictures giving way first (§5.1, *The
 caches give way to the vault*). An icon Drive serves is shown whether or not this computer can keep
-it, as a picture is (§14.6).
+it, as a picture is (§14.6), and one a capture stores that Chrome refuses for room is written again
+once the caches are within that room, as a captured picture is.
 
 **Deletion happens at purge, not at delete**, through the housekeeping alarm that already sweeps
 orphaned thumbnails (§14.6): the live hosts are keyed and compared against the stored names, and the
@@ -4366,8 +4383,9 @@ view. So a `storage.local` that refuses it — for room, or for anything else �
 round trip, never this one its picture: the answer is `ready` with the bytes, and nothing is kept.
 The view's LRU entry is written on the same terms, on a hit as on a miss, and the caches are brought
 within their room (§5.1) after the attempt either way, which makes room for the next view's. A
-capture is different: its write is the only copy of a picture there is until the push, and a
-refused one fails the capture as before (§14.1).
+capture is different: its write is the only copy of a picture there is until the push. Refused for
+room, it is made once more after the caches are brought within their room (§5.1); refused again, or
+for anything else, it fails the capture as before (§14.1).
 
 **A third reason a cached picture leaves this computer: a repair with no room** (§5.4.2). A repair at
 unlock that Chrome refuses for room, on the Drive tier, takes once as many cached pictures — and
@@ -4388,8 +4406,8 @@ the page.
 
 **A fourth: a save with no room** (§5.1, *The caches give way to the vault*). A save of the vault
 that Chrome refuses for room takes its room exactly as a repair does — the same order, just enough
-with the same margin, on the Drive tier only — and is made once more. What it removes comes back
-the same way.
+with the same margin, on the Drive tier only — and is made once more; landed, it brings the caches
+within their room by this section's rule. What it removes comes back the same way.
 
 ---
 
