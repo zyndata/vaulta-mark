@@ -1256,6 +1256,7 @@ describe('a save refused for room (§5.1)', () => {
   }
 
   const META = { lastSyncedRev: 2, providerId: 'drive', syncedAt: 5, remoteHash: 'h' } as const;
+  const STARTED = { providerId: 'drive', over: 'h', overVersion: '3', rev: 2, touched: [] } as const;
 
   const saves: readonly (readonly [string, () => Promise<void>, string, unknown])[] = [
     [
@@ -1276,6 +1277,12 @@ describe('a save refused for room (§5.1)', () => {
       () => writeRollback(SAVED, { createdAt: 1, expiresAt: 2 }),
       LOCAL_KEYS.rollback,
       toBase64Url(SAVED),
+    ],
+    [
+      "a push's record that it has started",
+      () => writePushStarted(STARTED),
+      LOCAL_KEYS.pushStarted,
+      STARTED,
     ],
   ];
 

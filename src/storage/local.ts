@@ -484,6 +484,9 @@ function isBucketIndex(value: unknown): value is number {
  * written — and a merge that still took it for a change never synced would tell this computer its
  * change lost when another computer had taken it and changed the password from it since. Allowed to
  * throw for the same reason as the record.
+ *
+ * Saved as the vault is, making its room when refused for it (§5.1): it is a new key at every push,
+ * so a storage the saves have walked to its last bytes refuses it while they still land.
  */
 export async function writePushStarted(record: PushStarted, carries?: string): Promise<void> {
   if (
@@ -492,7 +495,7 @@ export async function writePushStarted(record: PushStarted, carries?: string): P
   ) {
     await area().remove(LOCAL_KEYS.ownWrapping);
   }
-  await area().set({ [LOCAL_KEYS.pushStarted]: record });
+  await setVault({ [LOCAL_KEYS.pushStarted]: record });
 }
 
 /**
@@ -1096,14 +1099,15 @@ export async function makeRoomForRepair(writes: RepairWrites): Promise<number> {
 
 /**
  * One `set` of what the vault is made of — the buckets with their header, the merge base, the
- * pending conflicts, a replace import's undo (§5.1). Refused for room, it takes its room from the
- * caches as a repair does, measuring an unmeasurable need as none, and is made once more: the vault
- * grew since a cache write last measured the room they leave it, and a save that fails is an edit a
- * lock drops. The second answer is the save's.
+ * pending conflicts, a replace import's undo — or of a push's record that it has started, which a
+ * sync cannot go on without (§5.1). Refused for room, it takes its room from the caches as a repair
+ * does, measuring an unmeasurable need as none, and is made once more: the vault grew since a cache
+ * write last measured the room they leave it, and a save that fails is an edit a lock drops. The
+ * second answer is the save's.
  *
  * Landed after taking room, it brings the caches within the room too. Just enough leaves the margin
- * and no more, and the saves after it spend that, until a write that is not a save — a sync's first
- * among them — is refused while every save still lands.
+ * and no more, and the saves after it spend that, until a write that is not a save is refused while
+ * every save still lands.
  */
 async function setVault(items: Record<string, unknown>): Promise<void> {
   try {
