@@ -417,10 +417,10 @@ written case for a runtime dependency. This is not that case.
   part (§5.2) — and 4.1 KB with a 300-character title of random CJK beside it: still one part, with
   nearly half of it to spare, and less than the 5 % (5,120 bytes) that §5.3 keeps between its add
   block and the quota. Twice the limit, 4,096, measures 4.8 KB with the ordinary title and 6.2 KB
-  with the other: four-fifths of a part, and more than that 5 %. 2,048 is also the longest address
-  the sitemap protocol accepts, so a page meant to be linked to is rarely longer; what is longer is
-  mostly an application keeping its whole state in the address — a dashboard with every filter in
-  its query — and the refusal says to save the site's shorter link instead.
+  with the other: four-fifths of a part, and more than that 5 %. 2,048 is also where the sitemap
+  protocol draws its line for an address, so a page meant to be linked to is rarely longer; what is
+  longer is mostly an application keeping its whole state in the address — a dashboard with every
+  filter in its query — and the refusal says to save the site's shorter link instead.
 
   It applies at every door `vaultableUrl` guards: the four add gestures, the detail pane's address
   box, and an import from Chrome's bookmarks, which skips such a bookmark and counts it with the
@@ -432,8 +432,8 @@ written case for a runtime dependency. This is not that case.
   than a page's say-so, and a restore that dropped what had been saved would not be one (§11.1).
 - **The title *Add link to VaultaMark* saves** is the click's `selectionText`, which is the page's,
   not the link's: Chrome hands over the whole frame selection whenever the right-click lands inside
-  one (it is the link's own text only on macOS, which selects the link first), a page can select
-  whatever it likes and hide the highlight, and nothing on Chrome's side shortens it. So
+  one (it is the link's own text only when that is all that happens to be selected), a page can
+  select whatever it likes and hide the highlight, and nothing on Chrome's side shortens it. So
   `background/contextmenu.ts` treats it as page input. Format characters (`\p{Cf}`: zero-width
   spaces, direction overrides) are removed, every run of whitespace and control characters becomes
   one space, and the ends are trimmed. What is then empty, or longer than **300** characters — the
