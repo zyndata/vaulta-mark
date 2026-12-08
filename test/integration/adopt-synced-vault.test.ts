@@ -593,6 +593,32 @@ describe('joining the synced vault instead of the one that is here', () => {
       expect(adopted.getAll().map((item) => item.id).sort()).toEqual(['a', 'b', 'f']);
     }, 60_000);
 
+    // Past the proof the vault here is being erased, so a failure cannot hand it back: the profile
+    // is locked, as a lock leaves it (INV-7), and every page is told.
+    it('leaves the profile locked when the adopted vault cannot be written', async () => {
+      await seedFirstProfile();
+      const session = await collide();
+      use(second);
+      const pulled = await providerFor().pullLight();
+      const theirs = pulled!.header.kdf.salt;
+      await second.storage.session.set({ [session.POPUP_FOLDER_KEY]: 'f' });
+      const area = second.storage.local as unknown as Record<string, (arg: unknown) => Promise<unknown>>;
+      const set = area['set']!;
+      area['set'] = (items) => {
+        const meta = (items as Record<string, { kdf?: { salt?: string } } | undefined>)[LOCAL_KEYS.meta];
+        if (meta?.kdf?.salt !== theirs) return set(items);
+        area['set'] = set;
+        return Promise.reject(new Error('the disk is full'));
+      };
+      const seen = second.observeMessages();
+
+      await expect(session.adoptRemoteVault(pulled!, PASSWORD, 'chrome')).rejects.toThrow();
+
+      expect(second.storage.session.snapshot()).toEqual({});
+      await expect(session.currentRepository()).resolves.toBeNull();
+      expect(seen).toContainEqual({ type: 'SESSION_LOCKED', reason: 'manual' });
+    }, 60_000);
+
     it('lets a save the replaced vault began land before the erase, never after the adopted vault', async () => {
       await seedFirstProfile();
       const session = await collide();

@@ -321,7 +321,7 @@ async function adoptSyncedVault(repo: VaultRepository, password: string): Promis
  * is what makes it free: the next `currentRepository()` rebuilds the vault that is still here. Once
  * the password is proven that session ends, before anything is erased (§5.5): the record goes, every
  * read of it so far stands down as before a lock, and the erase waits for the old vault's writes.
- * A failure past that point leaves this profile locked rather than the old key over an erased vault.
+ * A failure past that point locks this profile rather than leave the old key over an erased vault.
  */
 export async function adoptRemoteVault(
   vault: EncryptedVault,
@@ -357,7 +357,8 @@ export async function adoptRemoteVault(
     });
   } catch (error) {
     await next.lock({ flush: false });
-    if (ended) await broadcast({ type: 'SESSION_LOCKED', reason: 'manual' });
+    // Its record is gone and its vault part-erased: what is left of the session goes as at a lock.
+    if (ended) await lock();
     throw error;
   }
   return await openSession(next, generation, async () => {
