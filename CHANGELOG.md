@@ -394,6 +394,9 @@ below.
   destroying the vault left that check running, waking VaultaMark every 30 seconds on a computer
   with no vault left, until a new vault was created. It now stops with the destroy, and a computer
   it was left running on stops it the next time it runs.
+- **At 95 % Settings no longer says Chrome sync is full.** The red notice under the sync storage
+  bar said storage was full and new bookmarks stayed on this device, but they still synced. It now
+  says storage is almost full, and suggests deleting some bookmarks or connecting Google Drive.
 
 ### Changed
 

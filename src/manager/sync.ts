@@ -106,6 +106,9 @@ const BLOCK_RATIO = 0.95;
  * A bar rather than a number, because the number that matters is not "42 kB" but "how much room is
  * left" — and because the honest answer to a vault that is 96 % of the way through a hard ceiling
  * is a red bar, not a sentence someone has to parse.
+ *
+ * Red says "almost full", never "full": nothing is refused at 95 % (§5.3), and a push that no
+ * longer fits is reported by the sync status in its own words.
  */
 export function syncQuotaBar(status: SyncStatusResponse): HTMLElement {
   const ratio = status.quotaBytes === 0 ? 0 : status.usedBytes / status.quotaBytes;
@@ -143,7 +146,7 @@ export function syncQuotaBar(status: SyncStatusResponse): HTMLElement {
       : h(
           'p',
           { class: `vm-notice${level === 'full' ? ' vm-notice--danger' : ''}` },
-          msg(level === 'full' ? 'syncQuotaFull' : 'syncQuotaWarn'),
+          msg(level === 'full' ? 'syncQuotaAlmostFull' : 'syncQuotaWarn'),
         ),
   );
 }

@@ -2202,8 +2202,8 @@
   "syncQuotaWarn": {
     "message": "Ten sejf zapełnia synchronizację Chrome. Dysk Google mieści znacznie więcej — podłącz go w Ustawienia → Synchronizacja."
   },
-  "syncQuotaFull": {
-    "message": "Pamięć synchronizacji Chrome jest pełna. Nowe zakładki zostają na tym urządzeniu, dopóki nie zwolnisz miejsca."
+  "syncQuotaAlmostFull": {
+    "message": "Pamięć synchronizacji Chrome jest prawie pełna. Usuń część zakładek albo podłącz Dysk Google."
   },
   "conflictBanner_one": {
     "message": "Jedna zakładka zmieniła się na dwóch urządzeniach naraz.",
