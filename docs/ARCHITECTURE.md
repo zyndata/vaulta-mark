@@ -3403,7 +3403,7 @@ So the same fact is offered a second way, at the granularity of a bookmark:
   and what a screen reader reaches instead of it.
 
 Both are drawn from `HISTORY_PRESENCE`, which is **one scan for the whole vault**: `scanHistory` over
-the vault's registrable domains, exactly as the dry run does, and then two set lookups per bookmark.
+the vault's registrable domains, exactly as the dry run does, and then one set lookup per bookmark.
 A query per row would be a `history.search` IPC per row — five thousand of them on a large vault, to
 draw an icon. The answer on the wire is a list of **ids and nothing else**: the page drew those rows,
 so it already knows their titles and addresses, and the reply carries no vault content of its own.
@@ -3421,18 +3421,41 @@ bookmark; deleting a domain's worth of unrelated history from there would be an 
 search is only how the candidates are found — `search` over-matches, so every result is re-checked
 first for the domain (`urlBelongsTo`) and then for the page (`isSamePage`).
 
-Matching a stored URL to a history entry is `src/history/match.ts`, and the rule is asymmetric on
-purpose:
+Matching a stored URL to a history entry is `src/history/match.ts`, and the rule is one comparison,
+made the same way from both sides:
 
-1. Compare origin, path and query, all normalized, ignoring the fragment.
-2. **Only when the bookmark itself carries no query**, also accept an entry that differs from it by
-   having one.
+1. Take the **tracking parameters** off both addresses — the list the add-time strip uses (§3.5,
+   `isTrackingParam` in `vault/model.ts`). The caller hands the list in, so `match.ts` stays as
+   dependency-free as `domain.ts`.
+2. Compare origin, path and what is left of the query **exactly**, all normalized: host lowercased,
+   fragment and trailing slash dropped, parameters sorted by name and re-encoded — so `x=1%26y=2`
+   stays one parameter rather than reading as the two of `x=1&y=2`.
 
-Clause 2 exists because `stripTrackingParams` is on by default, so the vault routinely holds
-`example.com/post` for a page whose history entry is `example.com/post?utm_source=x`. It cannot fire
-in the other direction — `youtube.com/watch?v=a` and `?v=b` are two videos, and a rule that ignored
-the query would offer to forget one and delete both. The bookmark is the thing being asked about, so
-it is the bookmark's lack of a query that widens the match, never the entry's.
+Step 1 exists because `stripTrackingParams` is on by default, so the vault routinely holds
+`example.com/post` for a page whose history entry is `example.com/post?utm_source=x` — and holds
+`product.php?id=5` for a visit to `product.php?id=5&utm_source=newsletter`, which is the same strip
+on a page whose address has a query of its own. With the setting off, a bookmark that kept its
+`utm_source` matches a visit that carried none, for the same reason. Step 2 is exact because a query
+is often the identity of the page: `youtube.com/watch?v=a` and `?v=b` are two videos, and
+`index.php` and `index.php?topic=101` are a forum's front page and one of its topics.
+
+**This replaced an asymmetric rule, and why is worth keeping.** Up to 1.2.3 it was the bookmark's
+lack of a query that widened the match: a bookmark with no query accepted *any* entry on its path.
+That was written for the tracking-parameter case and was wrong about it in both directions. A
+bookmark with a query of its own whose visit carried a campaign parameter never matched, so it never
+showed the warning. And a query-less bookmark stood for every page its path routes to — `index.php`
+for every topic of a forum, `/` for every search on a site — so the row warned about a page that may
+never have been opened, and *Delete this page from history* deleted pages its confirmation says are
+not touched.
+
+**Accepted consequence.** A decoration that is not on the tracking list — `?ref=x`, `?source=rss`, a
+site's own campaign parameter — is a parameter like any other. A bookmark saved without it does not
+match a visit that carried it, so that visit is neither warned about nor deleted from here; the
+site-wide cleanup in §12.2 still reaches it. Missing a page is the recoverable direction of the two:
+the other is somebody's browsing history, deleted with no undo under the title of a different page.
+A decoration that turns out to be common, and is as safe to drop as the rest (§3.5), belongs on the
+list — and adding it there changes the add-time strip in the same move, which is the point of there
+being one list.
 
 ---
 
