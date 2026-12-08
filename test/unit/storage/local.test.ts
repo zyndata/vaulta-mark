@@ -5,6 +5,7 @@ import { CorruptVaultError } from '../../../src/crypto/errors.js';
 import { sha256 } from '../../../src/crypto/hash.js';
 import {
   LOCAL_KEYS,
+  CACHE_HEADROOM,
   REPAIR_ROOM_MARGIN,
   bucketKey,
   clearOnDrive,
@@ -1210,18 +1211,35 @@ describe('a save refused for room (§5.1)', () => {
 
   /** Viewed in this order. The icon was shown before any of them, and still goes after them. */
   const PICTURES = ['p1', 'p2', 'p3', 'p4'];
+  /** Viewed after them, and the most of what is stored: caches that fill a vault's storage. */
+  const BULK = Array.from({ length: 240 }, (_, n) => `b${String(n).padStart(3, '0')}`);
   const SAVED = new Uint8Array(9_000).fill(7);
 
-  async function seed(providerId: 'drive' | 'chrome'): Promise<void> {
+  async function seed(providerId: 'drive' | 'chrome', bulk: readonly string[] = []): Promise<void> {
     await writeSettings({ ...DEFAULT_SETTINGS, providerId });
     await writeBucketsWithHeader(new Map([[0, new Uint8Array([9])]]), HEADER);
     await mock.storage.local.set({
       ...Object.fromEntries(PICTURES.map((id, n) => [`vm.thumbs.${id}`, sealed(n + 1, 10_000)])),
+      ...Object.fromEntries(bulk.map((id) => [`vm.thumbs.${id}`, 'y'.repeat(40_000)])),
       'vm.icons.held': sealed(9, 1_000),
-      [LOCAL_KEYS.thumbsLru]: { p1: 10, p2: 20, p3: 30, p4: 40 },
+      [LOCAL_KEYS.thumbsLru]: {
+        ...{ p1: 10, p2: 20, p3: 30, p4: 40 },
+        ...Object.fromEntries(bulk.map((id, n) => [id, 100 + n])),
+      },
       [LOCAL_KEYS.iconsLru]: { held: 1 },
       'vm.drive': { mode: 'identity', folderId: 'f' },
     });
+  }
+
+  /** The two caches' bytes, and `QUOTA_BYTES − 1.5 × other − 256 KB`, as §5.1 measures them. */
+  async function caches(): Promise<{ readonly held: number; readonly room: number }> {
+    const area = mock.storage.local;
+    const keys = Object.keys(area.snapshot()).filter(
+      (key) => key.startsWith('vm.thumbs.') || key.startsWith('vm.icons.'),
+    );
+    const held = await area.getBytesInUse(keys);
+    const other = (await area.getBytesInUse(null)) - held;
+    return { held, room: area.QUOTA_BYTES - 1.5 * other - CACHE_HEADROOM };
   }
 
   /** Leave `storage.local` `room` bytes short of its quota: a vault grown with nothing viewed. */
@@ -1239,47 +1257,81 @@ describe('a save refused for room (§5.1)', () => {
 
   const META = { lastSyncedRev: 2, providerId: 'drive', syncedAt: 5, remoteHash: 'h' } as const;
 
-  const saves: readonly (readonly [string, () => Promise<void>, string])[] = [
+  const saves: readonly (readonly [string, () => Promise<void>, string, unknown])[] = [
     [
       'the buckets and their header',
       () => writeBucketsWithHeader(new Map([[1, SAVED]]), { ...HEADER, vaultRev: 2 }),
       bucketKey(1),
+      toBase64Url(SAVED),
     ],
-    ['the merge base', () => writeBase(SAVED, META), LOCAL_KEYS.base],
-    ['the pending conflicts', () => writeConflicts(SAVED), LOCAL_KEYS.conflicts],
+    ['the merge base', () => writeBase(SAVED, META), LOCAL_KEYS.base, toBase64Url(SAVED)],
+    [
+      'the pending conflicts',
+      () => writeConflicts(SAVED),
+      LOCAL_KEYS.conflicts,
+      toBase64Url(SAVED),
+    ],
     [
       "a replace import's undo",
       () => writeRollback(SAVED, { createdAt: 1, expiresAt: 2 }),
       LOCAL_KEYS.rollback,
+      toBase64Url(SAVED),
     ],
   ];
 
   it.each(saves)(
-    'lands on the Drive tier, the pictures viewed longest ago making just the room: %s',
-    async (_name, save, key) => {
-      await seed('drive');
-      await fill(100);
+    'lands on the Drive tier, and leaves the caches within their room, oldest viewed first: %s',
+    async (_name, save, key, value) => {
+      await seed('drive', BULK);
+      await fill(20);
       const before = stored();
 
       await expect(save()).resolves.toBeUndefined();
 
       const after = stored();
-      expect(after[key]).toBe(toBase64Url(SAVED));
-      // 12 KB of base64url and the 16 KB margin, less the 100 bytes left: three 10 KB pictures.
-      const gone = PICTURES.filter((id) => !(`vm.thumbs.${id}` in after));
-      expect(gone).toEqual(['p1', 'p2', 'p3']);
+      expect(after[key]).toEqual(value);
+      // Just the room first, then the room the caches are allowed: far more than the margin is left
+      const order = [...PICTURES, ...BULK];
+      const gone = order.filter((id) => !(`vm.thumbs.${id}` in after));
+      expect(gone).toEqual(order.slice(0, gone.length));
+      expect(gone.length).toBeGreaterThan(PICTURES.length);
+      expect(gone.length).toBeLessThan(order.length);
+      const { held, room } = await caches();
+      expect(held).toBeLessThanOrEqual(room);
+      expect(Object.keys(after[LOCAL_KEYS.thumbsLru] as object)).toEqual(order.slice(gone.length));
+      // Pictures give way first; what is not a cache is not touched.
       expect(after['vm.icons.held']).toBe(before['vm.icons.held']);
-      expect(after[LOCAL_KEYS.thumbsLru]).toEqual({ p4: 40 });
       expect(after['other.filler']).toBe(before['other.filler']);
       expect(after['vm.drive']).toEqual(before['vm.drive']);
     },
   );
 
+  it('takes what Drive is on record as holding first, then the room the caches are allowed', async () => {
+    await seed('drive', BULK);
+    const newest = BULK.at(-1) ?? '';
+    const digest = toBase64Url(await sha256(fromBase64Url('y'.repeat(40_000))));
+    await mock.storage.local.set({ [LOCAL_KEYS.thumbsOnDrive]: { [newest]: digest } });
+    await fill(20);
+
+    await writeBase(SAVED, META);
+
+    const after = stored();
+    // The newest picture made the save's room, as Drive holds it; the oldest made the caches'.
+    expect(`vm.thumbs.${newest}` in after).toBe(false);
+    expect(`vm.thumbs.${BULK.at(-2) ?? ''}` in after).toBe(true);
+    const order = [...PICTURES, ...BULK.slice(0, -1)];
+    const gone = order.filter((id) => !(`vm.thumbs.${id}` in after));
+    expect(gone.length).toBeGreaterThan(0);
+    expect(gone).toEqual(order.slice(0, gone.length));
+    const { held, room } = await caches();
+    expect(held).toBeLessThanOrEqual(room);
+  });
+
   it.each(saves)(
     'is refused as before on the Chrome tier, and nothing is removed: %s',
     async (_name, save) => {
       await seed('chrome');
-      await fill(100);
+      await fill(20);
       const before = stored();
       await expect(save()).rejects.toThrow('quota exceeded');
       expect(stored()).toEqual(before);

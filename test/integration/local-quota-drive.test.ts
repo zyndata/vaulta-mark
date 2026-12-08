@@ -185,9 +185,24 @@ describe('a Drive vault growing beside full caches', () => {
   }, 120_000);
 });
 
+/**
+ * Pictures viewed after the twelve, standing in for a cache that fills the rest of a storage: the
+ * room the caches are allowed is then most of it, as it is beside a real vault, rather than none.
+ */
+const BULK = Array.from({ length: 220 }, (_, n) => `bulk${n}`);
+
+async function bulk(): Promise<void> {
+  const lru = stored()[LOCAL_KEYS.thumbsLru] as Record<string, number>;
+  await mock.storage.local.set({
+    ...Object.fromEntries(BULK.map((id) => [thumbKey(id), 'y'.repeat(40_000)])),
+    [LOCAL_KEYS.thumbsLru]: { ...lru, ...Object.fromEntries(BULK.map((id, n) => [id, NOW + n])) },
+  });
+}
+
 describe('a save with no room left by the caches', () => {
   it('lands on the Drive tier, and what was added survives a lock', async () => {
     const repo = await cached('drive');
+    await bulk();
     await fill(100);
     const before = stored();
 
@@ -212,12 +227,14 @@ describe('a save with no room left by the caches', () => {
     expect(opened.getItem('b350')?.title).toMatch(/^Bookmark 350 /u);
     await opened.lock({ flush: false });
 
-    // The pictures viewed longest ago made the room; the newest, the icon and the filler stayed.
+    // The pictures viewed longest ago made the room, and then the room the caches are allowed: the
+    // newest, the icon and the filler stayed.
     const after = stored();
-    const gone = PICTURES.filter((id) => !(thumbKey(id) in after));
-    expect(gone.length).toBeGreaterThan(0);
-    expect(gone).toEqual(PICTURES.slice(0, gone.length));
-    expect(after[thumbKey(PICTURES.at(-1)!)]).toBe(before[thumbKey(PICTURES.at(-1)!)]);
+    const order = [...PICTURES, ...BULK];
+    const gone = order.filter((id) => !(thumbKey(id) in after));
+    expect(gone.length).toBeGreaterThan(PICTURES.length);
+    expect(gone).toEqual(order.slice(0, gone.length));
+    expect(after[thumbKey(BULK.at(-1)!)]).toBe(before[thumbKey(BULK.at(-1)!)]);
     const icon = Object.keys(before).find((key) => key.startsWith(LOCAL_KEYS.iconPrefix))!;
     expect(icon).toBe(iconKey(icon.slice(LOCAL_KEYS.iconPrefix.length)));
     expect(after[icon]).toBe(before[icon]);

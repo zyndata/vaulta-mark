@@ -245,9 +245,9 @@ below.
 - **A large vault on Google Drive keeps saving when Chrome's storage for VaultaMark is full.**
   Preview pictures and site icons kept on this computer could take 9 of its 10 MB, and past a few
   thousand bookmarks every change failed to save and was lost when the vault locked. They now keep
-  less as the vault grows, and a change that still finds no room removes as many of them as it
-  needs, and is saved. Those in your Drive come back when next shown. On Chrome sync nothing is
-  removed to save a change.
+  less as the vault grows, and a change that still finds no room removes enough of them to be
+  saved and to leave room for what follows it, syncing first. Those in your Drive come back when
+  next shown. On Chrome sync nothing is removed to save a change.
 - **A preview or site icon from Google Drive is shown even when Chrome's storage for VaultaMark is
   full.** It was downloaded and then not shown at all, because this computer could not keep a copy.
 - **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is

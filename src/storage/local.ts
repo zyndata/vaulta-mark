@@ -1100,14 +1100,19 @@ export async function makeRoomForRepair(writes: RepairWrites): Promise<number> {
  * caches as a repair does, measuring an unmeasurable need as none, and is made once more: the vault
  * grew since a cache write last measured the room they leave it, and a save that fails is an edit a
  * lock drops. The second answer is the save's.
+ *
+ * Landed after taking room, it brings the caches within the room too. Just enough leaves the margin
+ * and no more, and the saves after it spend that, until a write that is not a save — a sync's first
+ * among them — is refused while every save still lands.
  */
 async function setVault(items: Record<string, unknown>): Promise<void> {
   try {
     await area().set(items);
   } catch (error) {
     if (!refusedForRoom(error)) throw error;
-    await makeRoom([items], false).catch(() => 0);
+    const took = await makeRoom([items], false).catch(() => 0);
     await area().set(items);
+    if (took > 0) await fitCaches({}).catch(() => undefined);
   }
 }
 
