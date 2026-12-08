@@ -736,7 +736,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.pushStarted` | `{ providerId, over, overVersion, rev, touched }`: a push this install began writing and has not seen land — the stamp it pushed over, Drive's `version` of the file it pushed over (`null` on Chrome sync and for a push that created the file), the revision it carried, and the indices of the buckets a Chrome-sync push writes or removes parts of (empty on Drive) (§6.3) | no (no content) |
 | `vm.waitingOn` | `{ providerId, stamp, since, seen }`: a synced copy this install's syncs have found torn or unreadable — the provider, the stamp they found it under (a fingerprint of the remote — on Chrome sync of everything the vault has in the area — never its contents), the time the wait is measured from, and the latest time a sync here found it so (§6.3) | no (no content) |
 | `vm.clockSeen` | the latest reading of this install's clock the worker has noted: a number, written — while a vault exists — by a sync (the vault locked or not), a start of the worker or a wake from idle, the housekeeping alarm, or a lock, whichever finds the clock an hour or more past it. Never moved back: one taken while the clock ran ahead stays until the clock passes it, through any number of syncs, and only a destroy removes it. An adoption over this vault keeps it: it is a reading of this install's clock, not of the vault the adoption erases (§6.3, §6.5.1) | no (no content) |
-| `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
+| `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles. An adoption over this vault keeps it, and lays the adopted vault's record over it (§6.5.1, §6.7) | no (no vault content) |
 | `vm.setAside` | what a repair at unlock replaced (§5.4.2): `{ <storage key>: <value as it was stored> }` for `vm.meta`, each bucket whose header entry the repair rebuilt, and each bucket stored in a slot the repaired header still lists as empty — a byte-exact copy, written before the repair. Local only, never synced, read by nothing in this release; kept until a destroy or an adoption over this vault erases it, or a later repair replaces it | the buckets are (`k_items`), the header is what `vm.meta` is |
 | `vm.repairNotice` | `{ missing }`: a repair at unlock (§5.4.2) the person has not been told about yet — written in the same `set` as the repaired header, taken off by the next password unlock that opens a session, which says it. Local only, never synced; kept until then, or until a destroy or an adoption over this vault erases it | no (no content) |
 | `vm.ownWrapping` | the `kdf.salt` of the wrapping of the DEK the last password change on this install made, while no push has begun to carry it: written before that change's header reaches `vm.meta`, and taken off before the first byte of a push carrying it, ahead of `vm.pushStarted`. Read by a sync's merge, to tell a password change made here and never offered to the sync area from a wrapping taken from another computer (§6.3). Local only, never synced; erased by a destroy or an adoption over this vault | no (a salt is public) |
@@ -751,7 +751,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.conflicts` | sealed pending-conflict records | yes (`k_items`) |
 | `vm.rollback` | sealed pre-replace-import snapshot (§11) | yes (`k_items`) |
 | `vm.rollbackMeta` | `{ createdAt, expiresAt }` | no (no content) |
-| `vm.onboarding` | `{ completedAt, step, incognitoSkipped }` (§12.5) | no (no content) |
+| `vm.onboarding` | `{ completedAt, step, incognitoSkipped }` (§12.5). An adoption over this vault keeps it: it is the person at this computer's progress, not the vault's (§6.5.1) | no (no content) |
 | `vm.historyQueue` | the hosts the incognito fallback queued for a history cleanup (§9), sealed: base64url of a JSON array of hostnames under AAD purpose `history`, id `''`. Written beside the session area's copy by an open in a normal window with *Clear this site from my history afterwards* ticked; removed by the lock that drains the queue, or by the drain after the next unlock. What a session that ended with no drain — Chrome closed, an update, a panic lock — left for the next one. Local only, never synced; erased unread by a destroy or an adoption over this vault | yes (`k_items`) |
 | `vm.drive` | Drive linkage: mode, account address, folder/file ids, and the **sealed** refresh token (§13.2) | the token only (`k_items`) |
 
@@ -2215,11 +2215,18 @@ the extension can know. Settings → Sync carries both, neither preselected and 
   `storage.session`, so the next read rebuilds the vault that is still on disk. It is refused while
   locked, and that is a gate rather than plumbing — knowing some *other* vault's password must not
   be a way to erase this one. The merge base is recorded exactly as an adoption from an empty
-  profile records it, and the erase takes `vm.settings` with everything else, so the backend is
-  written back before the session starts and the Drive record is put back minus its refresh token
-  (that token is sealed under the departed vault's `k_items` and is noise now — §13.2). The one key
-  the erase leaves is `vm.clockSeen`, a reading of this computer's clock and of no vault, which the
-  day's wait on a copy nobody finishes is measured against (§6.3).
+  profile records it, and the Drive record is put back minus its refresh token (that token is sealed
+  under the departed vault's `k_items` and is noise now — §13.2). The erase leaves the three keys
+  that describe this computer and no vault. `vm.clockSeen` is a reading of its clock, which the day's
+  wait on a copy nobody finishes is measured against (§6.3). `vm.onboarding` is the setup guide's
+  progress here. `vm.settings` keeps every per-device field — the toolbar's look, the manager's
+  columns, the local-preview opt-in, the quick menu's tab — and its backend is set to the one the
+  vault was adopted from before the session starts. The adopted vault's record is then laid over it
+  at that start, as at any unlock (§6.7): a preference the adopted vault stamped takes its value,
+  and one it never stamped keeps this computer's, as on a second computer joining from empty, and
+  is not stamped into the vault for it. The erase used to take all three: the toolbar went back to
+  its default look at the next wake, every preference the adopted vault had no opinion on went back
+  to its default, and the confirmation had said nothing would be lost but bookmarks.
 
 Neither is ever something the engine decides on its own, at any confidence.
 
@@ -2384,7 +2391,9 @@ whichever device has an opinion, which is what an untouched preference should do
 
 The record is written only while the vault is unlocked, so the vault is the authority and
 `repo.adopt` carries it across — which is what makes a second computer arrive with its settings
-rather than with the defaults.
+rather than with the defaults. Adopting the synced vault over one this computer holds (§6.5.1) lays
+it over this computer's settings in the same way, never over the defaults: what the adopted vault
+has no opinion on stays this computer's, and out of the record.
 
 **Settings arriving from another computer never lengthen the idle window already running.** A merge
 that brings them across re-arms the auto-lock against them (§7.3), and that is not activity on this
