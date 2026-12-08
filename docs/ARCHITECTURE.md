@@ -4215,7 +4215,10 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
   windowed, does show its preview inline — that is where the word applies.
 - **Hover preview** after 200 ms, suppressed under `prefers-reduced-motion` and on touch/coarse
   pointers. The card is `pointer-events: none`: one that could take a `mouseleave` from the row
-  underneath would flicker itself open and closed.
+  underneath would flicker itself open and closed. **Pinning drops a hover still waiting out its
+  delay** — a click on the eye inside the 200 ms, or `p` in the manager just after the pointer
+  entered another row. Left running, it would open an unpinned card in place of the pinned one when
+  it ran out, and the next `mouseleave` would put that away.
 - **Refresh preview** is **two affordances, in two places, and only one of them can finish the job.**
   Re-capturing needs a script in the page; `chrome.scripting` needs either a host permission or an
   `activeTab` grant; and `activeTab` is only ever granted by a gesture *on that tab*. VaultaMark asks
