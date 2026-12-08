@@ -568,7 +568,9 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
   if (meta === undefined) return { ...absent(itemId), ...text };
 
   const provider = await activeProvider();
-  const loaded = await loadThumb(storeDeps(repo, provider), itemId);
+  // The record's digest, so a picture this cache or Drive holds for an earlier record is not
+  // served as this one (§14.6).
+  const loaded = await loadThumb(storeDeps(repo, provider), itemId, meta.sha256);
   return {
     type: 'THUMB',
     id: itemId,

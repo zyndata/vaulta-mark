@@ -37,6 +37,7 @@ import { toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { LOCAL_KEYS, listIconNames } from '../../../src/storage/local.js';
 import { configureSync, resetSync } from '../../../src/sync/engine.js';
+import { merge } from '../../../src/sync/merge.js';
 import { loadIcon, type IconStoreDeps } from '../../../src/thumbs/favicons.js';
 import { runUploads, type Upload } from '../../../src/thumbs/store.js';
 import {
@@ -46,8 +47,9 @@ import {
   wantsPageIcon,
   type IconOutcome,
 } from '../../../src/background/favicons.js';
-import { capture, refresh } from '../../../src/background/thumbs.js';
+import { capture, get, refresh } from '../../../src/background/thumbs.js';
 import { parseResponse } from '../../../src/shared/messages.js';
+import type { Bookmark, ItemMap, ThumbMeta } from '../../../src/vault/types.js';
 
 const PASSWORD = 'a reasonably long master password';
 const PAGE = 'https://vault-only.example/private/page';
@@ -182,6 +184,8 @@ interface StubbedGlobals {
 }
 
 let bitmapSize = { width: 48, height: 48 };
+/** What the fake encoder fills its output with, so two captures of one page can differ. */
+let encodedFill = 0;
 
 beforeAll(() => {
   const globals = globalThis as StubbedGlobals;
@@ -195,7 +199,7 @@ beforeAll(() => {
       return { drawImage: () => undefined };
     }
     convertToBlob(options: { type: string }): Promise<Blob> {
-      return Promise.resolve(new Blob([new Uint8Array(900)], { type: options.type }));
+      return Promise.resolve(new Blob([new Uint8Array(900).fill(encodedFill)], { type: options.type }));
     }
   };
 });
@@ -209,6 +213,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   bitmapSize = { width: 48, height: 48 };
+  encodedFill = 0;
   uninstallChromeMock();
   mock = installChromeMock();
   cache = new Map();
@@ -640,5 +645,103 @@ describe('the explicit refresh takes the preview and the icon together', () => {
 
     expect(await refresh(repo, id)).toMatchObject({ icon: 'unavailable' });
     expect(mock.injections).toEqual([]);
+  });
+});
+
+/* ------------------------------------------------------------ another computer's cache */
+
+/**
+ * The record and the picture travel separately (§14.6): the record inside the vault, the bytes
+ * through Drive into each computer's cache. A refresh or an address edit on one computer moves the
+ * record, and the others' caches still hold the picture they last looked at.
+ *
+ * One repository plays both computers — they share the vault and its key, which is all a cache
+ * hit needs — and the other computer's cache is put in place by hand, as it was before.
+ */
+describe('a cached picture the record no longer names (§14.6)', () => {
+  function key(id: string): string {
+    return `${LOCAL_KEYS.thumbPrefix}${id}`;
+  }
+
+  async function cached(id: string): Promise<string> {
+    return (await chrome.storage.local.get(key(id)))[key(id)] as string;
+  }
+
+  function thumbOf(items: ItemMap, id: string): ThumbMeta {
+    return (items.get(id) as Bookmark).thumb!;
+  }
+
+  it('shows the refreshed picture on the other computer, not the one it cached before', async () => {
+    const { id } = await addLikeTheProductDoes();
+    const theirs = await cached(id);
+
+    encodedFill = 7;
+    await refresh(repo, id);
+    const refreshed = (await get(repo, id)).image;
+
+    await chrome.storage.local.set({ [key(id)]: theirs });
+    expect(await get(repo, id)).toMatchObject({ state: 'ready', image: refreshed });
+    expect(await cached(id)).not.toBe(theirs);
+  });
+
+  it('shows the new page’s picture after an address edit and a capture there', async () => {
+    const { id } = await addLikeTheProductDoes();
+    const oldPage = await cached(id);
+
+    // Edited here: the record goes and the bytes with it, in the same batch (§14.6).
+    const moved = 'https://vault-only.example/moved';
+    await repo.apply([{ kind: 'update', id, patch: { url: moved, thumb: null, og: null } }]);
+    expect(await get(repo, id)).toMatchObject({ state: 'none' });
+
+    openPage({ url: moved, favIconUrl: FAVICON });
+    encodedFill = 9;
+    await refresh(repo, id);
+    const newPage = (await get(repo, id)).image;
+
+    // The other computer still has the old page's picture cached under the same id.
+    await chrome.storage.local.set({ [key(id)]: oldPage });
+    expect(await get(repo, id)).toMatchObject({ state: 'ready', image: newPage });
+  });
+
+  it('does not settle on Drive’s older picture when the new one never reached it', async () => {
+    const { id } = await addLikeTheProductDoes();
+    vi.spyOn(provider, 'putThumb').mockRejectedValue(new Error('offline'));
+    encodedFill = 7;
+    await refresh(repo, id);
+
+    // The other computer, with nothing cached: Drive answers with the picture before.
+    await chrome.storage.local.remove(key(id));
+    expect(await get(repo, id)).toMatchObject({ state: 'remote', image: null });
+    expect(await chrome.storage.local.get(key(id))).toEqual({});
+  });
+
+  it('two computers refreshing at once: the one whose picture lost answers `remote`', async () => {
+    const { id } = await addLikeTheProductDoes();
+    const base = repo.items();
+
+    const sides: { sealed: string; uploaded: Uint8Array; items: ItemMap }[] = [];
+    for (const fill of [3, 5]) {
+      encodedFill = fill;
+      await refresh(repo, id);
+      sides.push({ sealed: await cached(id), uploaded: provider.thumbs.get(id)!, items: repo.items() });
+    }
+
+    // What both computers hold once they have synced: the merge keeps the newer capture (§6.4).
+    const { merged } = merge(base, sides[0]!.items, sides[1]!.items, { now: Date.now() });
+    const kept = thumbOf(merged, id);
+    await repo.apply([{ kind: 'update', id, patch: { thumb: kept } }]);
+    const won = sides.find((side) => thumbOf(side.items, id).sha256 === kept.sha256)!;
+    const lost = sides.find((side) => side !== won)!;
+
+    // Drive keeps whichever upload landed last, and here that is the one the merge did not keep.
+    provider.thumbs.set(id, lost.uploaded);
+
+    await chrome.storage.local.set({ [key(id)]: lost.sealed });
+    expect(await get(repo, id)).toMatchObject({ state: 'remote', image: null });
+    expect(await chrome.storage.local.get(key(id))).toEqual({});
+
+    await chrome.storage.local.set({ [key(id)]: won.sealed });
+    expect(await get(repo, id)).toMatchObject({ state: 'ready' });
+    expect(await cached(id)).toBe(won.sealed);
   });
 });

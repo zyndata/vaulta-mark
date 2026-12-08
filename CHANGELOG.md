@@ -220,6 +220,12 @@ below.
   kept showing the eye of a preview the toolbar menu had just removed, and your other computers
   heard of the change only with the next unrelated one. Such a refresh now updates open pages and
   syncs, as any other edit does.
+- **Your other computers show a refreshed preview, not the one they saw before.** After a preview
+  was refreshed, or a bookmark's address changed and its new page captured, every other computer
+  that had already shown the old preview kept showing it, for as long as it stayed in that
+  computer's storage. A preview is now shown only while it is the picture the bookmark records;
+  otherwise the new one is fetched from Google Drive, and while Drive does not have it yet the
+  preview is shown as stored in Drive.
 - **"Clear this site's history" works for addresses with a port**, such as a NAS at
   `192.168.1.10:5000` or a development server. The port made the site's name one that no history
   entry could match, so those visits stayed in history.

@@ -15,7 +15,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
-import type { Bytes } from '../../../src/crypto/codec.js';
+import { toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
+import { sha256 } from '../../../src/crypto/hash.js';
 import {
   LOCAL_KEYS,
   listThumbIds,
@@ -49,6 +50,11 @@ function webp(bytes: number): Bytes {
   out.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
   for (let i = 12; i < bytes; i++) out[i] = i % 251;
   return out;
+}
+
+/** What a `thumb` record carries for these bytes: base64url SHA-256 of the plaintext (§3.2). */
+async function digest(plain: Bytes): Promise<string> {
+  return toBase64Url(await sha256(plain));
 }
 
 const MAGIC: readonly (readonly [string, readonly number[]])[] = [
@@ -152,6 +158,17 @@ describe('the Chrome tier', () => {
     expect(await readThumb('item-a')).toBeNull();
   });
 
+  it('drops a cached picture the record does not name, and answers `remote`', async () => {
+    // Pictures kept on this computer only: the record came from another one, whose picture this
+    // computer cannot have. Its own older one is a picture of what the page used to show.
+    await saveThumb(deps(chromeTier()), 'item-a', webp(800));
+
+    const loaded = await loadThumb(deps(chromeTier()), 'item-a', await digest(webp(1_000)));
+
+    expect(loaded).toEqual({ state: 'remote', bytes: null });
+    expect(await readThumb('item-a')).toBeNull();
+  });
+
   it('reports a missing picture as `remote` rather than pretending it is gone', async () => {
     // Authored on a Drive machine, viewed here: the item has `thumb` metadata, this device has no
     // bytes and no way to get them. The row degrades to favicon and title (§14.5).
@@ -215,6 +232,54 @@ describe('the Drive tier', () => {
       deleteThumb: () => Promise.reject(new Error('offline')),
     };
     await dropThumbs(deps(stubborn), ['item-a']);
+    expect(await readThumb('item-a')).toBeNull();
+  });
+
+  /*
+   * The record and the bytes travel separately, and a refresh or an address edit elsewhere moves the
+   * record while this computer's cache still holds the old picture (§14.6). The record's digest is
+   * what tells them apart.
+   */
+  it('replaces a cached picture the record no longer names with the one Drive has', async () => {
+    const drive = fakeDrive();
+    const older = webp(900);
+    const newer = webp(1_100);
+    await saveThumb(deps(drive), 'item-a', older);
+    const cachedOlder = await readThumb('item-a');
+    await saveThumb(deps(drive), 'item-a', newer);
+    // This computer's cache still holds what it saw before the refresh on the other one.
+    await chrome.storage.local.set({
+      [`${LOCAL_KEYS.thumbPrefix}item-a`]: toBase64Url(cachedOlder!),
+    });
+
+    const loaded = await loadThumb(deps(drive), 'item-a', await digest(newer));
+
+    expect(loaded).toEqual({ state: 'ready', bytes: newer });
+    expect(await readThumb('item-a')).toEqual(drive.thumbs.get('item-a'));
+  });
+
+  it('serves a cached picture the record names without asking the provider', async () => {
+    const drive = fakeDrive();
+    const plain = webp(900);
+    await saveThumb(deps(drive), 'item-a', plain);
+
+    expect(await loadThumb(deps(drive), 'item-a', await digest(plain))).toEqual({
+      state: 'ready',
+      bytes: plain,
+    });
+    expect(drive.reads).toEqual([]);
+  });
+
+  it('answers `remote`, and caches nothing, when Drive has not caught up with the record', async () => {
+    // The push comes after the record (§14.1) and a failed one is swallowed, so Drive may still hold
+    // the picture before. Caching it would settle on the wrong one; `remote` asks again next view.
+    const drive = fakeDrive();
+    await saveThumb(deps(drive), 'item-a', webp(900));
+    await chrome.storage.local.remove(`${LOCAL_KEYS.thumbPrefix}item-a`);
+
+    const loaded = await loadThumb(deps(drive), 'item-a', await digest(webp(1_100)));
+
+    expect(loaded).toEqual({ state: 'remote', bytes: null });
     expect(await readThumb('item-a')).toBeNull();
   });
 

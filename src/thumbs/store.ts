@@ -17,7 +17,8 @@
  * an item whose bytes are gone renders as favicon-and-title like any other (§14.5).
  */
 
-import type { Bytes } from '../crypto/codec.js';
+import { toBase64Url, type Bytes } from '../crypto/codec.js';
+import { sha256 } from '../crypto/hash.js';
 import {
   deleteThumbs,
   listThumbIds,
@@ -81,7 +82,8 @@ export async function runUploads(uploads: readonly Upload[]): Promise<void> {
  * The push happens **after** the local write and its failure is not fatal: a device that captured a
  * picture and could not reach Drive still has the picture. Nothing re-pushes it later, though — on
  * another device the item keeps its `thumb` record and {@link loadThumb} answers `none` (Drive has
- * no such file; `remote` is for a Drive that cannot be reached) until it is re-captured. Given
+ * no such file) or, after a refresh, `remote` (Drive has the picture before, which the record does
+ * not name) until it is re-captured. Given
  * `defer`, the push is handed
  * to the caller rather than awaited here, and `pushed` answers `false` because it has not happened.
  */
@@ -126,8 +128,9 @@ export type ThumbState =
   | 'ready'
   /**
    * The item claims a thumbnail, this device does not hold it, and the backend that does cannot be
-   * reached from here. The row shows favicon and title with a quiet "preview stored in Drive" note
-   * rather than a spinner that never resolves (§14.5).
+   * reached from here — or holds only an earlier picture than the one the record names (§14.6).
+   * The row shows favicon and title with a quiet "preview stored in Drive" note rather than a
+   * spinner that never resolves (§14.5).
    */
   | 'remote'
   /** There is no thumbnail, here or anywhere. */
@@ -144,17 +147,29 @@ export interface LoadedThumb {
  * Local cache first, and on a miss the provider — which is a network request and therefore happens
  * only for a picture somebody asked to look at. **Nothing here runs while a list is merely being
  * rendered** (INV-4): the caller is a click on an eye icon or a hover that survived its delay.
+ *
+ * `expected` is the record's `sha256`, and **only bytes that match it are the picture** (§14.6).
+ * The record and the bytes travel separately, so after a refresh or an address edit on another
+ * computer this cache still holds the picture before; and Drive can lag the record, because the
+ * push comes after it and a failed one is swallowed. Cached bytes that do not match are dropped and
+ * fetched again; fetched bytes that do not match are not cached, and answer `remote` so that the
+ * next view asks again.
  */
-export async function loadThumb(deps: ThumbStoreDeps, itemId: string): Promise<LoadedThumb> {
+export async function loadThumb(
+  deps: ThumbStoreDeps,
+  itemId: string,
+  expected?: string,
+): Promise<LoadedThumb> {
   const cached = await readThumb(itemId);
   if (cached !== null) {
     const bytes = await openQuietly(deps, itemId, cached);
-    if (bytes !== null) {
+    if (bytes !== null && (await names(expected, bytes))) {
       await touchThumb(deps, itemId);
       return { state: 'ready', bytes };
     }
-    // Sealed bytes that will not open are bytes from another vault, or a damaged value. Either way
-    // this device does not have the picture; drop the value so the miss path can replace it.
+    // Sealed bytes that will not open are bytes from another vault, or a damaged value; bytes that
+    // open and do not match are an older picture of this item. Either way this device does not have
+    // the picture; drop the value so the miss path can replace it.
     await deleteThumbs([itemId]);
   }
 
@@ -174,6 +189,7 @@ export async function loadThumb(deps: ThumbStoreDeps, itemId: string): Promise<L
 
   const bytes = await openQuietly(deps, itemId, fetched);
   if (bytes === null) return { state: 'none', bytes: null };
+  if (!(await names(expected, bytes))) return { state: 'remote', bytes: null };
 
   await writeThumb(itemId, fetched);
   await touchThumb(deps, itemId);
@@ -233,6 +249,11 @@ export async function evictThumbs(cap: number = THUMB_CACHE_BYTES): Promise<read
   // where one would do is a hundred chances for the worker to be torn down halfway.
   await deleteThumbs(evicted);
   return evicted;
+}
+
+/** Whether `bytes` are the picture a record's digest names. No digest asks nothing. */
+async function names(expected: string | undefined, bytes: Bytes): Promise<boolean> {
+  return expected === undefined || toBase64Url(await sha256(bytes)) === expected;
 }
 
 /** Unseal, answering `null` rather than throwing — see {@link loadThumb} for why. */
