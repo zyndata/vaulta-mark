@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  MAX_URL_LENGTH,
   NoActiveTabError,
   activeTab,
   addActiveTab,
@@ -104,6 +105,72 @@ describe('vaultableUrl', () => {
   });
 });
 
+/**
+ * How long an address may be (ARCHITECTURE §3.5).
+ *
+ * A URL cannot be shortened the way a title can — any part of it may be the part that matters — so
+ * an over-long one is refused rather than cut. The length that counts is the one that would be
+ * stored, which is after normalization: `URL` percent-encodes, so a short string can make a long
+ * address, and the tracking strip can bring a long one back under.
+ */
+describe('vaultableUrl and the length of an address', () => {
+  /** An address of exactly `length` characters once stored. */
+  function addressOf(length: number): string {
+    const head = 'https://example.com/';
+    return head + 'a'.repeat(length - head.length);
+  }
+
+  function reasonFor(run: () => unknown): string | null {
+    try {
+      run();
+      return null;
+    } catch (error) {
+      expect(error).toBeInstanceOf(UnsupportedUrlError);
+      return (error as UnsupportedUrlError).reason;
+    }
+  }
+
+  it('is held to a limit of 2,048 characters', () => {
+    expect(MAX_URL_LENGTH).toBe(2_048);
+  });
+
+  const TABLE: readonly (readonly [string, string, string | null])[] = [
+    ['an address at the limit', addressOf(2_048), null],
+    ['one character over it', addressOf(2_049), 'too-long'],
+    ['an address a page made 150,000 characters long', addressOf(150_000), 'too-long'],
+    ['whitespace around an address at the limit, which is trimmed first', `  ${addressOf(2_048)}\n`, null],
+    // 700 characters typed, 4,220 stored: every `é` is two percent-encoded bytes.
+    ['a short string that percent-encoding makes long', `https://example.com/${'é'.repeat(700)}`, 'too-long'],
+    ['a long query', `https://example.com/search?q=${'a'.repeat(2_100)}`, 'too-long'],
+    ['a long fragment', `https://example.com/#${'a'.repeat(2_100)}`, 'too-long'],
+    // The scheme is the first thing refused: a 5 KB `javascript:` URL is not "too long".
+    ['an over-long address with a refused scheme', `javascript:${'a'.repeat(3_000)}`, 'unsupported-scheme'],
+  ];
+
+  for (const [what, url, reason] of TABLE) {
+    it(`${reason === null ? 'accepts' : 'refuses'} ${what}`, () => {
+      expect(reasonFor(() => vaultableUrl(url))).toBe(reason);
+    });
+  }
+
+  it('measures after the tracking strip, which may bring an address back under', () => {
+    const url = `${addressOf(2_000)}?utm_source=${'n'.repeat(100)}`;
+    expect(reasonFor(() => vaultableUrl(url))).toBe('too-long');
+    expect(vaultableUrl(url, { stripTrackingParams: true })).toBe(addressOf(2_000));
+  });
+
+  it('lets an edit keep, or shorten, an address that was already longer', () => {
+    // Saved before the limit, restored from a backup, or synced from a computer without it: the
+    // bookmark has to stay editable, and its address may only get shorter.
+    const stored = addressOf(3_000);
+    expect(vaultableUrl(stored, { replacing: stored })).toBe(stored);
+    expect(vaultableUrl(addressOf(2_500), { replacing: stored })).toBe(addressOf(2_500));
+    expect(reasonFor(() => vaultableUrl(addressOf(3_001), { replacing: stored }))).toBe('too-long');
+    // A stored address under the limit grants nothing: the limit is the floor of what is allowed.
+    expect(reasonFor(() => vaultableUrl(addressOf(2_049), { replacing: addressOf(100) }))).toBe('too-long');
+  });
+});
+
 describe('withoutTrackingParams', () => {
   it('touches nothing that is not a campaign parameter', () => {
     const url = 'https://example.com/search?q=utm_source&page=2';
@@ -181,6 +248,14 @@ describe('addUrl', () => {
     const repo = await unlockedVault();
     await expect(addUrl(repo, { url: 'chrome://settings' })).rejects.toThrow(UnsupportedUrlError);
     expect(repo.getAll()).toHaveLength(0);
+  });
+
+  it('refuses an address a page made too long, without touching the vault', async () => {
+    const repo = await unlockedVault();
+    const url = `https://example.com/x?q=${'a'.repeat(150_000)}`;
+    await expect(addUrl(repo, { url, title: 'Link' })).rejects.toMatchObject({ reason: 'too-long' });
+    expect(repo.getAll()).toHaveLength(0);
+    expect(repo.dirtyBuckets().size).toBe(0);
   });
 });
 

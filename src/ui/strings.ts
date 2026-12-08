@@ -30,6 +30,7 @@ export const ERROR_KEYS: Record<ErrorCode, string> = {
   URL_INTERNAL_PAGE: 'errorUrlInternalPage',
   URL_LOCAL_FILE: 'errorUrlLocalFile',
   URL_UNSUPPORTED_SCHEME: 'errorUrlUnsupportedScheme',
+  URL_TOO_LONG: 'errorUrlTooLong',
   SYNC_FAILED: 'errorSyncFailed',
   BOOKMARKS_PERMISSION: 'errorBookmarksPermission',
   HISTORY_PERMISSION: 'errorHistoryPermission',

@@ -84,6 +84,14 @@ below.
   renamed. The selected text is now cleaned of invisible characters and line breaks, and when it is
   longer than 300 characters it is not used: the bookmark is named after the site instead, as for a
   page without a title. Titles you type, and titles in an import, are never shortened.
+- **Addresses longer than 2,048 characters are not saved.** A page decides how long the address of
+  a link on it is, and one long enough could fill Chrome sync with a single bookmark, so that sync
+  failed on that computer until the bookmark was found and edited. Saving such an address now says
+  it is too long and suggests saving the site's shorter link, if it has one; the same goes for
+  typing one into a bookmark's address, and an import from Chrome's bookmarks counts it with the
+  addresses it skipped. A bookmark you already have with a longer address keeps it, can still be
+  edited, and its address can be shortened but not lengthened. Restoring a backup brings its
+  addresses back as they were.
 
 ### Fixed
 

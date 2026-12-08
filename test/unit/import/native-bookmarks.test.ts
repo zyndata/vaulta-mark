@@ -235,6 +235,17 @@ describe('importNative', () => {
     expect(urlsIn(repo)).not.toContain('javascript:alert(1)');
   }, 30_000);
 
+  it('skips an address longer than the add pipeline takes, and counts it with the others', async () => {
+    // Chrome stores a bookmark of any length; the vault is held to the same limit here as at every
+    // other door, and what it leaves behind is counted rather than dropped in silence.
+    const long = `https://example.com/report?${'filter=a&'.repeat(300)}`;
+    mock.bookmarkRoots[0]!.children![1]!.children!.push({ id: '21', title: 'Report', url: long });
+    const repo = await repository();
+    const result = await importNative(repo, await readNativeTree(), ['20', '21']);
+    expect(result).toMatchObject({ bookmarks: 1, skipped: 1 });
+    expect(urlsIn(repo)).toEqual(['https://elsewhere.test/']);
+  }, 30_000);
+
   it('skips a page the vault already holds', async () => {
     const repo = await repository();
     const tree = await readNativeTree();

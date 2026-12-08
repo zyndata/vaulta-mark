@@ -723,6 +723,10 @@
     "message": "VaultaMark saves web addresses; this one is not a page it could open again.",
     "description": "Error shown when adding a URL whose scheme is not http(s) or ftp."
   },
+  "errorUrlTooLong": {
+    "message": "This address is too long for VaultaMark to save. If the site offers a shorter link to the same page, save that one instead.",
+    "description": "Error shown when adding, or editing a bookmark to, an address longer than 2,048 characters. The limit keeps one bookmark from filling Chrome sync; the address cannot be shortened automatically."
+  },
   "errorUnreachable": {
     "message": "The background service is not responding. Try reopening this window.",
     "description": "Error shown when the service worker did not answer at all."

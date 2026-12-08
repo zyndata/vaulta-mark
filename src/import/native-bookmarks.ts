@@ -286,8 +286,9 @@ export async function importNative(
             : { stripTrackingParams: options.stripTrackingParams }),
         });
       } catch {
-        // A scheme the vault will not store. Counted and reported, never silently dropped: the
-        // number is how a user finds out that four of their bookmarks did not come across.
+        // A scheme the vault will not store, or an address longer than it takes (§3.5). Counted
+        // and reported, never silently dropped: the number is how a user finds out that four of
+        // their bookmarks did not come across.
         skipped += 1;
         continue;
       }

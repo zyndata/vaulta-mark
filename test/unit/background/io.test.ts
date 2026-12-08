@@ -234,6 +234,32 @@ describe('importing', () => {
     expect(seen).toContainEqual({ type: 'VAULT_CHANGED' });
   }, 60_000);
 
+  it('restores an address longer than the add limit exactly as it was saved', async () => {
+    // A backup is a vault, not a page: what it holds was saved, perhaps before the limit existed, and
+    // a restore that dropped or refused it would not be one (ARCHITECTURE §11.1).
+    await unlock();
+    const url = `https://grafana.example.com/d/abc?${'var-host=a&'.repeat(300)}from=now-1h`;
+    const file = await backup('long-address', [
+      {
+        id: 'long-address',
+        type: 'bookmark',
+        parentId: ROOT_ID,
+        title: 'Dashboard',
+        url,
+        createdAt: 1,
+        updatedAt: 1,
+        order: 'a1',
+        rev: 1,
+      },
+    ]);
+
+    const result = await mock.sendMessage({ type: 'IMPORT_VAULT', file, password: PASSWORD, mode: 'merge' });
+    expect(result).toMatchObject({ type: 'IMPORT_RESULT', added: 1 });
+    await expect(mock.sendMessage({ type: 'GET_ITEM', id: 'long-address' })).resolves.toMatchObject({
+      item: { url },
+    });
+  }, 60_000);
+
   it('offers an undo after a replace, and spends it', async () => {
     await unlock();
     const file = await backup('empty', []);

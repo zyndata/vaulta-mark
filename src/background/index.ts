@@ -118,6 +118,7 @@ const URL_ERROR_CODES = {
   'internal-page': 'URL_INTERNAL_PAGE',
   'local-file': 'URL_LOCAL_FILE',
   'unsupported-scheme': 'URL_UNSUPPORTED_SCHEME',
+  'too-long': 'URL_TOO_LONG',
 } as const satisfies Record<UnsupportedUrlError['reason'], ErrorCode>;
 
 /** Route one validated request. Never throws: every failure becomes an `ERROR` response. */

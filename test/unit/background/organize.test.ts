@@ -376,6 +376,46 @@ describe('editing an item', () => {
     expect((await detail(id))!['url']).toBe('https://example.com/a');
   });
 
+  it('refuses to make an address longer than the limit, and says that is why', async () => {
+    const id = await addBookmark('https://example.com/a', 'A');
+    const url = `https://example.com/${'a'.repeat(2_100)}`;
+    expect(await send({ type: 'UPDATE_ITEM', id, patch: { url } })).toEqual({
+      type: 'ERROR',
+      code: 'URL_TOO_LONG',
+    });
+    expect((await detail(id))!['url']).toBe('https://example.com/a');
+  });
+
+  it('keeps an address saved before the limit through every save of the detail pane', async () => {
+    // No door lets such an address in any more, so it is written the way 1.2.3 stored it — and the
+    // way a restored backup or another computer's sync still brings it.
+    const stored = `https://grafana.example.com/d/abc?${'var-host=a&'.repeat(300)}from=now-1h`;
+    const session = await import('../../../src/background/session.js');
+    const repo = await session.currentRepository();
+    const [item] = await repo!.apply([
+      { kind: 'add', input: { type: 'bookmark', url: stored, title: 'Dashboard' } },
+    ]);
+    await repo!.flush();
+    const id = item!.id;
+    expect(stored.length).toBeGreaterThan(3_000);
+
+    // The pane sends the address back with every save, changed or not.
+    expect(
+      await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Hosts', url: stored, note: 'kept' } }),
+    ).toMatchObject({ type: 'OK' });
+    expect(await detail(id)).toMatchObject({ title: 'Hosts', url: stored, note: 'kept' });
+
+    // Shorter, though still over the limit, is an improvement and is taken.
+    const shorter = stored.replace('var-host=a&', '');
+    expect(await send({ type: 'UPDATE_ITEM', id, patch: { url: shorter } })).toMatchObject({ type: 'OK' });
+    // Longer than what it had is not.
+    expect(await send({ type: 'UPDATE_ITEM', id, patch: { url: `${shorter}&more=1` } })).toEqual({
+      type: 'ERROR',
+      code: 'URL_TOO_LONG',
+    });
+    expect((await detail(id))!['url']).toBe(shorter);
+  });
+
   it('reports an unknown id instead of silently doing nothing', async () => {
     expect(await send({ type: 'UPDATE_ITEM', id: 'nope', patch: { title: 'x' } })).toEqual({
       type: 'ERROR',

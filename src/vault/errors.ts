@@ -53,7 +53,11 @@ export class VaultLockedError extends VaultError {
 export class VaultStateError extends VaultError {}
 
 /** Why a URL cannot be vaulted. Each reason gets its own sentence in the UI. */
-export type UnsupportedUrlReason = 'internal-page' | 'local-file' | 'unsupported-scheme';
+export type UnsupportedUrlReason =
+  | 'internal-page'
+  | 'local-file'
+  | 'unsupported-scheme'
+  | 'too-long';
 
 /**
  * A URL VaultaMark refuses to store.
@@ -63,6 +67,10 @@ export type UnsupportedUrlReason = 'internal-page' | 'local-file' | 'unsupported
  * else — `javascript:`, `data:`, `blob:` — is a scheme whose "bookmark" is a payload rather than a
  * destination. Refusing at the point of adding is deliberate: a vault entry that cannot be opened
  * is worse than a refusal the user sees while the tab is still in front of them.
+ *
+ * `too-long` is the odd one out — the address would open — and is refused for what it would cost:
+ * past the limit, one bookmark is a large share of `chrome.storage.sync`, and a page decides how
+ * long a link is (ARCHITECTURE §3.5).
  */
 export class UnsupportedUrlError extends VaultError {
   constructor(

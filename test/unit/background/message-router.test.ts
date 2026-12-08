@@ -305,6 +305,7 @@ describe('errors on the wire', () => {
     expect(worker.toErrorCode(new vault.UnsupportedUrlError('unsupported-scheme'))).toBe(
       'URL_UNSUPPORTED_SCHEME',
     );
+    expect(worker.toErrorCode(new vault.UnsupportedUrlError('too-long'))).toBe('URL_TOO_LONG');
     expect(worker.toErrorCode(new add.NoActiveTabError())).toBe('NO_ACTIVE_TAB');
     const sync = await import('../../../src/sync/provider.js');
     expect(worker.toErrorCode(new sync.RemoteUnfinished('in flight'))).toBe('SYNC_FAILED');

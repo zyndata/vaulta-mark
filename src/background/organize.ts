@@ -264,12 +264,16 @@ export async function createFolder(title: string, parentId?: string): Promise<st
 export async function editItem(id: string, patch: ItemEdit): Promise<void> {
   const repo = await requireVault();
   const settings = await session.settings();
+  const before = repo.getItem(id);
   const url =
     patch.url === undefined
       ? undefined
-      : vaultableUrl(patch.url, { stripTrackingParams: settings.stripTrackingParams });
+      : vaultableUrl(patch.url, {
+          stripTrackingParams: settings.stripTrackingParams,
+          // An address already longer than the limit may stay, or get shorter (§3.5).
+          ...(before !== undefined && isBookmark(before) ? { replacing: before.url } : {}),
+        });
 
-  const before = repo.getItem(id);
   const staleThumb =
     url !== undefined &&
     before !== undefined &&
@@ -351,7 +355,8 @@ export async function deleteTag(tag: string): Promise<number> {
  *
  * A URL the add pipeline would refuse today (an import from somewhere else, a scheme since removed
  * from the allowlist) is skipped rather than rewritten: this is a tidy-up, and it has no business
- * being the thing that discovers a bookmark is unopenable.
+ * being the thing that discovers a bookmark is unopenable. Its length is the exception — the strip
+ * only ever shortens, so an address saved before the limit is cleaned like any other (§3.5).
  */
 function trackedCandidates(items: ItemMap): { readonly id: string; readonly url: string }[] {
   const candidates: { id: string; url: string }[] = [];
@@ -359,7 +364,7 @@ function trackedCandidates(items: ItemMap): { readonly id: string; readonly url:
     if (isDeleted(item) || !isBookmark(item)) continue;
     let cleaned: string;
     try {
-      cleaned = vaultableUrl(item.url, { stripTrackingParams: true });
+      cleaned = vaultableUrl(item.url, { stripTrackingParams: true, replacing: item.url });
     } catch {
       continue;
     }

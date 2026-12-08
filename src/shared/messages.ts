@@ -1438,6 +1438,8 @@ export type ErrorCode =
   | 'URL_LOCAL_FILE'
   /** Any other scheme we refuse to store: `javascript:`, `data:`, `blob:`, and the long tail. */
   | 'URL_UNSUPPORTED_SCHEME'
+  /** An address longer than `MAX_URL_LENGTH` once stored. Refused, never cut. */
+  | 'URL_TOO_LONG'
   /** A sync operation failed. What went wrong is in the sync status, not in this code. */
   | 'SYNC_FAILED'
   /** Reading the browser's bookmarks needs the optional `bookmarks` permission, and it is not on. */
