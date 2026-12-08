@@ -15,6 +15,7 @@ import {
   activeTab,
   addActiveTab,
   addUrl,
+  allowedUrl,
   findDuplicate,
   summarize,
   titleFor,
@@ -168,6 +169,25 @@ describe('vaultableUrl and the length of an address', () => {
     expect(reasonFor(() => vaultableUrl(addressOf(3_001), { replacing: stored }))).toBe('too-long');
     // A stored address under the limit grants nothing: the limit is the floor of what is allowed.
     expect(reasonFor(() => vaultableUrl(addressOf(2_049), { replacing: addressOf(100) }))).toBe('too-long');
+  });
+
+  it('is not measured by allowedUrl, which refuses the same schemes', () => {
+    // What "is this page saved?" asks with: it stores nothing, so it has nothing to measure.
+    expect(allowedUrl(addressOf(3_000))).toBe(addressOf(3_000));
+    expect(reasonFor(() => allowedUrl(`javascript:${'a'.repeat(3_000)}`))).toBe('unsupported-scheme');
+    expect(reasonFor(() => allowedUrl('chrome://settings'))).toBe('internal-page');
+  });
+
+  it('lets an add find a page that is already saved, at any length, before refusing it', async () => {
+    const repo = await unlockedVault();
+    const [item] = await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: addressOf(3_000), title: 'Long' } },
+    ]);
+    await expect(addUrl(repo, { url: addressOf(3_000) })).resolves.toMatchObject({
+      status: 'duplicate',
+      item: { id: item!.id },
+    });
+    await expect(addUrl(repo, { url: addressOf(3_001) })).rejects.toMatchObject({ reason: 'too-long' });
   });
 });
 

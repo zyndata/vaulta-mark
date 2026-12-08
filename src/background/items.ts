@@ -33,9 +33,9 @@ import { runUploads, type Upload } from '../thumbs/store.js';
 import {
   activeTab,
   addUrl as addUrlTo,
+  allowedUrl,
   findDuplicate,
   summarize,
-  vaultableUrl,
   type AddResult,
 } from './add.js';
 import {
@@ -171,7 +171,7 @@ export async function lookupActiveTab(): Promise<ItemSummary | null> {
   await session.touch();
   let url: string;
   try {
-    url = vaultableUrl((await activeTab()).url, await addOptions());
+    url = allowedUrl((await activeTab()).url, await addOptions());
   } catch {
     return null;
   }

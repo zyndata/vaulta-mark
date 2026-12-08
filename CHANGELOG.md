@@ -90,7 +90,8 @@ below.
   it is too long and suggests saving the site's shorter link, if it has one; the same goes for
   typing one into a bookmark's address, and an import from Chrome's bookmarks counts it with the
   addresses it skipped. A bookmark you already have with a longer address keeps it, can still be
-  edited, and its address can be shortened but not lengthened. Restoring a backup brings its
+  edited, and its address can be shortened but not lengthened; on its page, the toolbar menu still
+  knows it is saved and still offers to refresh its preview. Restoring a backup brings its
   addresses back as they were.
 
 ### Fixed

@@ -822,6 +822,55 @@ describe('recognising the page in front of the popup', () => {
     expect(mock.injections).toEqual([]);
   });
 
+  /*
+   * A bookmark whose address is longer than the add limit — saved before there was one, restored,
+   * or synced — is still a saved page. The limit is on what goes *in* (§3.5); asking whether a page
+   * is there already stores nothing, and the popup is the only place its preview can be refreshed.
+   */
+  describe('a page saved with an address longer than the add limit', () => {
+    const LONG = `https://grafana.example.com/d/abc?${'var-host=a&'.repeat(300)}from=now-1h`;
+
+    async function seedLong(): Promise<string> {
+      const session = await import('../../../src/background/session.js');
+      const repo = await session.currentRepository();
+      const [item] = await repo!.apply([
+        { kind: 'add', input: { type: 'bookmark', url: LONG, title: 'Dashboard' } },
+      ]);
+      await repo!.flush();
+      openPage(LONG);
+      return item!.id;
+    }
+
+    it('is recognised in front of the popup', async () => {
+      const id = await seedLong();
+      expect(LONG.length).toBeGreaterThan(2_048);
+      expect(await send({ type: 'LOOKUP_ACTIVE_TAB' })).toMatchObject({ type: 'ACTIVE_TAB', item: { id } });
+    });
+
+    it('is answered as already saved by every add, rather than as too long', async () => {
+      const id = await seedLong();
+      expect(await send({ type: 'ADD_ACTIVE_TAB' })).toMatchObject({
+        type: 'ADDED',
+        status: 'duplicate',
+        item: { id },
+      });
+      expect(await send({ type: 'ADD_URL', url: `${LONG}#top` })).toMatchObject({
+        type: 'ADDED',
+        status: 'duplicate',
+        item: { id },
+      });
+      expect(Object.keys(await rows())).toHaveLength(1);
+    });
+
+    it('still refuses a long address that is not saved', async () => {
+      await seedLong();
+      openPage(`${LONG}&to=now`);
+      expect(await send({ type: 'LOOKUP_ACTIVE_TAB' })).toMatchObject({ type: 'ACTIVE_TAB', item: null });
+      expect(await send({ type: 'ADD_ACTIVE_TAB' })).toEqual({ type: 'ERROR', code: 'URL_TOO_LONG' });
+      expect(Object.keys(await rows())).toHaveLength(1);
+    });
+  });
+
   it('refuses the lookup while the vault is locked', async () => {
     await send({ type: 'ADD_ACTIVE_TAB' });
     await send({ type: 'LOCK' });
