@@ -258,3 +258,38 @@ describe('applyImport, with the vault in use', () => {
     expect(repo.getAll().map((item) => item.title)).toEqual(['Added meanwhile']);
   }, 30_000);
 });
+
+describe('a backup brings its addresses back as they were', () => {
+  /*
+   * The other half of the one rule on an address's length (ARCHITECTURE §3.5): what a vault already
+   * held is carried as it is. A bookmark saved before the limit existed, or synced from a computer
+   * without it, is in a backup at whatever length it had, and a restore that dropped it would lose
+   * it with nowhere to say so. An import from Chrome's bookmarks is the half that is held to it.
+   */
+  const LONG = `https://grafana.example.com/d/abc?${'var-host=h:9100&'.repeat(200)}from=now-1h`;
+  let repo: VaultRepository;
+
+  beforeEach(async () => {
+    installChromeMock();
+    repo = new VaultRepository({ coalesceMs: 0 });
+    await repo.create(PASSWORD);
+  }, 30_000);
+
+  afterEach(async () => {
+    await repo.lock({ flush: false });
+    uninstallChromeMock();
+  });
+
+  it.each(['merge', 'replace'] as const)('in a %s import, past the limit', async (mode) => {
+    expect(LONG.length).toBeGreaterThan(2_048);
+    const file = await exportVault([bookmark('long', { url: LONG })], PASSWORD, {
+      version: '1.0.0',
+      now: () => T0,
+    });
+    const items = await openVmv(parseVmv(serializeVmv(file)), PASSWORD);
+    await applyImport(repo, items, mode, { now: () => T0 });
+
+    const urls = repo.getAll().map((item) => (item.type === 'bookmark' ? item.url : null));
+    expect(urls).toContain(LONG);
+  }, 30_000);
+});
