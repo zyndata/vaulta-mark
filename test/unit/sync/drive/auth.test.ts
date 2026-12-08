@@ -332,6 +332,34 @@ describe('after a lock overtook the work', () => {
   });
 });
 
+/**
+ * A consent window can stay open past a lock, and the lock empties `storage.session` (§5.5). The
+ * caller's check says so; asked when the token arrives, not when it was asked for.
+ */
+describe('an access token a lock overtook', () => {
+  /** The check a caller takes before asking, which the consent window closes behind it. */
+  function lockedWhileConsenting(): () => boolean {
+    let open = true;
+    chromeMock.identity.whileConsenting = () => {
+      open = false;
+    };
+    return () => open;
+  }
+
+  it('is used and not kept, from Chrome', async () => {
+    const subject = auth({ sessionWrites: lockedWhileConsenting() });
+    expect(await subject.token({ interactive: true })).toBe('chrome-identity-token');
+    expect(chromeMock.storage.session.snapshot()).toEqual({});
+  });
+
+  it('is used and not kept, from the PKCE flow', async () => {
+    chromeMock.identity.token = null;
+    const subject = auth({ sessionWrites: lockedWhileConsenting() });
+    expect(await subject.token({ interactive: true })).toBe('web-access-token');
+    expect(chromeMock.storage.session.snapshot()).toEqual({});
+  });
+});
+
 describe('revoking', () => {
   it('hands the grant back and forgets the token', async () => {
     const subject = auth();

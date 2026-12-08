@@ -217,7 +217,7 @@ export class DriveAuth {
     }
     // Chrome does not say how long its token is good for. An hour is Google's standard lifetime,
     // and being wrong costs one 401 and one retry, which is a path that has to work anyway.
-    if (this.#sessionWrites()) await writeAccessToken({ token, expiresAt: this.#now() + 3_600_000 });
+    await this.#keep(token, 3_600);
     return token;
   }
 
@@ -355,16 +355,17 @@ export class DriveAuth {
    * of writing it plainly to `storage.local` is exactly the outcome §13.2 rules out.
    */
   async #store(response: TokenResponse, cipher: VaultCipher | null): Promise<string> {
-    if (this.#sessionWrites()) {
-      await writeAccessToken({
-        token: response.access_token,
-        expiresAt: this.#now() + response.expires_in * 1_000,
-      });
-    }
+    await this.#keep(response.access_token, response.expires_in);
     if (response.refresh_token !== undefined && cipher !== null) {
       await patchDriveRecord({ refreshToken: await sealRefreshToken(cipher, response.refresh_token) });
     }
     return response.access_token;
+  }
+
+  /** Cache an access token for `seconds` — unless a lock has emptied the session area since. */
+  async #keep(token: string, seconds: number): Promise<void> {
+    const expiresAt = this.#now() + seconds * 1_000;
+    if (this.#sessionWrites()) await writeAccessToken({ token, expiresAt });
   }
 }
 

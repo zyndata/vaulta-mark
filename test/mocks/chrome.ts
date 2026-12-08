@@ -457,6 +457,12 @@ export interface MockIdentity {
   readonly calls: { interactive: boolean; scopes: string[] }[];
   /** The redirect the flow lands on, or `null` for a window the user closed. */
   webAuthFlow: (url: string) => string | null;
+  /**
+   * What happens while a consent window is open, awaited before it answers: by `launchWebAuthFlow`,
+   * and by an interactive `getAuthToken` on a signed-in profile. Google's window can stay up for
+   * minutes, and a test locks the vault in here.
+   */
+  whileConsenting: () => void | Promise<void>;
 }
 
 /** One node of the mocked bookmark tree. Mirrors `chrome.bookmarks.BookmarkTreeNode`. */
@@ -677,6 +683,7 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
     authFlowUrls: [],
     // The default is a profile that approves: the redirect Chrome would land on, carrying a code.
     webAuthFlow: () => `https://${EXTENSION_ID}.chromiumapp.org/?code=web-auth-code`,
+    whileConsenting: () => undefined,
     calls: identityCalls,
   };
   let idleDetectionInterval: number | undefined;
@@ -1026,30 +1033,30 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
     get: () =>
       grantedPermissions.has('identity')
         ? {
-            getAuthToken: (details: { interactive?: boolean; scopes?: string[] }) => {
+            getAuthToken: async (details: { interactive?: boolean; scopes?: string[] }) => {
               identityCalls.push({
                 interactive: details.interactive === true,
                 scopes: [...(details.scopes ?? [])],
               });
-              if (identity.token === null) {
-                return Promise.reject(new Error('The user is not signed in.'));
-              }
+              const token = identity.token;
+              if (token === null) throw new Error('The user is not signed in.');
               if (details.interactive !== true && identity.needsInteraction) {
-                return Promise.reject(new Error('User interaction required.'));
+                throw new Error('User interaction required.');
               }
-              return Promise.resolve({ token: identity.token, grantedScopes: details.scopes ?? [] });
+              if (details.interactive === true) await identity.whileConsenting();
+              return { token, grantedScopes: details.scopes ?? [] };
             },
             removeCachedAuthToken: (details: { token: string }) => {
               identity.removedTokens.push(details.token);
               return Promise.resolve();
             },
             getRedirectURL: () => `https://${EXTENSION_ID}.chromiumapp.org/`,
-            launchWebAuthFlow: (details: { url: string; interactive?: boolean }) => {
+            launchWebAuthFlow: async (details: { url: string; interactive?: boolean }) => {
               identity.authFlowUrls.push(details.url);
+              await identity.whileConsenting();
               const redirect = identity.webAuthFlow(details.url);
-              return redirect === null
-                ? Promise.reject(new Error('The user did not approve access.'))
-                : Promise.resolve(redirect);
+              if (redirect === null) throw new Error('The user did not approve access.');
+              return redirect;
             },
           }
         : undefined,

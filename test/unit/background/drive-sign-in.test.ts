@@ -212,3 +212,100 @@ describe('signing in to Google again', () => {
     expect(mock.identity.authFlowUrls).toHaveLength(0);
   });
 });
+
+/**
+ * Google's window can stay open for minutes: an account picker, a password, a second factor. An idle
+ * timeout of a minute runs out in that time, and nothing touches the session from inside Google's
+ * window, so the vault can lock before the answer comes back.
+ */
+describe('a lock while Google’s window is open', () => {
+  /** The next consent window locks the vault before it answers — or locks and unlocks it. */
+  function lockWhileConsenting(unlockAgain = false): void {
+    mock.identity.whileConsenting = async () => {
+      mock.identity.whileConsenting = () => undefined;
+      await send({ type: 'LOCK' });
+      if (unlockAgain) await send({ type: 'UNLOCK', password: PASSWORD });
+    };
+  }
+
+  async function signedOut(): Promise<void> {
+    await connect();
+    await patchDriveRecord({ refreshToken: null });
+    await tokenExpires();
+    expect(await syncError()).toBe('AUTH_REQUIRED');
+  }
+
+  it('says the vault locked rather than signed in, and keeps nothing in the session area', async () => {
+    await signedOut();
+    lockWhileConsenting();
+
+    expect(await send({ type: 'REAUTHORIZE_DRIVE' })).toEqual({
+      type: 'ERROR',
+      code: 'VAULT_LOCKED',
+    });
+    // INV-7: the lock emptied it, and the access token Google sent is not put back into it.
+    expect(mock.storage.session.snapshot()).toEqual({});
+    // There was no key to seal the refresh token with, so it was dropped (§13.2).
+    expect((await readDriveRecord()).refreshToken).toBeNull();
+
+    // Unlocked, sync still needs the sign-in, so the button is still there — and works this time.
+    expect(await send({ type: 'UNLOCK', password: PASSWORD })).toMatchObject({ type: 'OK' });
+    expect(await syncError()).toBe('AUTH_REQUIRED');
+    expect(await send({ type: 'REAUTHORIZE_DRIVE' })).toEqual({ type: 'DRIVE_SIGN_IN', ok: true });
+    expect((await readDriveRecord()).refreshToken).not.toBeNull();
+    await tokenExpires();
+    expect(await syncError()).toBeNull();
+  });
+
+  it('says the same on a profile signed into Chrome, where Chrome keeps the grant', async () => {
+    mock.identity.token = 'chrome-identity-token';
+    await connect();
+    mock.identity.needsInteraction = true;
+    await tokenExpires();
+    expect(await syncError()).toBe('AUTH_REQUIRED');
+    lockWhileConsenting();
+
+    expect(await send({ type: 'REAUTHORIZE_DRIVE' })).toEqual({
+      type: 'ERROR',
+      code: 'VAULT_LOCKED',
+    });
+    expect(mock.storage.session.snapshot()).toEqual({});
+
+    // The consent was Chrome's to keep: unlocked, a sync gets its token without asking again.
+    mock.identity.needsInteraction = false;
+    await send({ type: 'UNLOCK', password: PASSWORD });
+    expect(await syncError()).toBeNull();
+  });
+
+  it('signs in all the same when the vault was unlocked again before Google answered', async () => {
+    await signedOut();
+    lockWhileConsenting(true);
+
+    expect(await send({ type: 'REAUTHORIZE_DRIVE' })).toEqual({ type: 'DRIVE_SIGN_IN', ok: true });
+    // Sealed under the key of the vault that is open now, which is the one it came back for.
+    expect((await readDriveRecord()).refreshToken).not.toBeNull();
+    await tokenExpires();
+    expect(await syncError()).toBeNull();
+  });
+
+  it('does not say it signed in when no refresh token was sealed', async () => {
+    // What a lock that lands between the exchange and the check leaves, and what a code exchange
+    // answering with no refresh token leaves: a sign-in that ends with the hour.
+    await signedOut();
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await drive.fetch(input, init);
+      const body = typeof init?.body === 'string' ? init.body : '';
+      if (!body.includes('grant_type=authorization_code')) return response;
+      const answer = (await response.json()) as Record<string, unknown>;
+      delete answer['refresh_token'];
+      return new Response(JSON.stringify(answer), { status: 200 });
+    });
+
+    expect(await send({ type: 'REAUTHORIZE_DRIVE' })).toEqual({
+      type: 'DRIVE_SIGN_IN',
+      ok: false,
+      reason: 'auth',
+    });
+    vi.stubGlobal('fetch', drive.fetch);
+  });
+});

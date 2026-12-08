@@ -132,10 +132,13 @@ export async function connectDrive(replaceExisting = false): Promise<MigrationRe
  * page's to ask for, in the click, as it is for the connect.
  *
  * Unlocked, because a refresh token that arrives while locked is dropped and the dead end would
- * come back with the next browser start; and only while Drive is in force, so a page left open
- * across a disconnect cannot take back a grant that was just handed back.
+ * come back with the next browser start — at the press, and again once Google has answered, since
+ * its window can stay up past an idle timeout; and only while Drive is in force, so a page left
+ * open across a disconnect cannot take back a grant that was just handed back.
  */
 export async function reauthorizeDrive(): Promise<DriveSignInResponse> {
+  // Before the first `await`: the access token Google sends back may arrive after a lock (§5.5).
+  const sessionWrites = session.sessionWriteGuard();
   await requireVault();
   await session.touch();
   if ((await readSettings()).providerId !== 'drive' || !(await hasDrivePermissions())) {
@@ -146,10 +149,17 @@ export async function reauthorizeDrive(): Promise<DriveSignInResponse> {
   // run, no refresh token would be sealed, and the same dead end would be back on the hour.
   await clearAccessToken();
   try {
-    await new DriveAuth({ cipher: () => cipher() }).token({ interactive: true });
+    await new DriveAuth({ cipher: () => cipher(), sessionWrites }).token({ interactive: true });
   } catch (error) {
     const reason = error instanceof Offline ? 'offline' : 'auth';
     return { type: 'DRIVE_SIGN_IN', ok: false, reason };
+  }
+  // Answering "signed in" over a refresh token that was dropped would put the dead end back behind
+  // a success message. A lock and an unlock while the window was open sealed it under the open key.
+  await requireVault();
+  const record = await readDriveRecord();
+  if (record.mode === 'web' && record.refreshToken === null) {
+    return { type: 'DRIVE_SIGN_IN', ok: false, reason: 'auth' };
   }
   // Its status reaches every open page as `SYNC_CHANGED`, the error this cleared included.
   await syncNow();

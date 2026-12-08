@@ -179,7 +179,8 @@ below.
   offered no way to do it: the only way out was to switch back to Chrome sync and connect Drive
   again, and a vault too big for Chrome sync could not switch back at all. Settings → Sync now shows
   **Sign in to Google again** in the Google Drive part while sync needs it; your vault stays on
-  Drive.
+  Drive. Keep the vault unlocked until Google's window closes: if it locks before then, the sign-in
+  does not count, and once you unlock, the button is still there to try again.
 - **Switching back to Chrome sync when it holds a different vault says so.** The refusal said the
   different vault was in your Drive folder, and offered the two choices meant for that case. But on
   the way back the other vault is in Chrome sync, and both choices acted on Drive, where the copy is
