@@ -230,6 +230,15 @@ below.
   preview opened from Drive — a hover, or the manager's details — at the moment it was refreshed on
   the same computer could put the picture before back over the new one, which this computer then
   went on showing. A preview opened during a refresh now leaves the stored pictures as they are.
+- **"Delete this page from history" deletes that page and no other.** For a bookmark whose address
+  ends without a `?…` part, such as a forum's front page or a site's home page, the warning that the
+  page is still in history and the button beside it counted every visit to an address behind it
+  that had one — each topic of the forum, each search on the site — and the button deleted them
+  all. The other way round, a page named by its `?…` part, such as `product.php?id=5`, was never
+  found in history after a visit from a link with tracking parameters on it. Both sides are now
+  compared without their tracking parameters, and otherwise exactly. A visit whose address carried
+  some other addition, such as `?ref=…`, now counts as a different page there; removing the site's
+  history in Settings → Privacy still reaches it.
 - **"Clear this site's history" works for addresses with a port**, such as a NAS at
   `192.168.1.10:5000` or a development server. The port made the site's name one that no history
   entry could match, so those visits stayed in history.

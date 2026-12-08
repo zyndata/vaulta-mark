@@ -277,6 +277,29 @@ describe('which bookmarks are still in history', () => {
     expect((await presence())['ids']).toEqual([]);
   });
 
+  it('counts a visit to a page named by its query, when the visit carried tracking parameters too', async () => {
+    // Saved with the default settings, so the vault holds `?id=5` and history holds the address as
+    // it was opened. Comparing the queries as they stand calls this page unvisited for ever.
+    const visited = 'https://shop.example.com/product.php?id=5&utm_source=newsletter';
+    await send({ type: 'ADD_URL', url: visited, title: 'Product' });
+    mock.historyEntries.push({ url: visited });
+    const ids = await idsByUrl();
+
+    expect(ids.has('https://shop.example.com/product.php?id=5')).toBe(true);
+    expect((await presence())['ids']).toEqual([ids.get('https://shop.example.com/product.php?id=5')]);
+  });
+
+  it('does not call a page visited because other pages behind the same address are', async () => {
+    // The bookmark is the forum's front page, never opened in this profile. Its topics are.
+    await send({ type: 'ADD_URL', url: 'https://forum.example.org/index.php', title: 'Forum' });
+    mock.historyEntries.push(
+      { url: 'https://forum.example.org/index.php?topic=101' },
+      { url: 'https://forum.example.org/index.php?topic=202&action=post' },
+    );
+
+    expect((await presence())['ids']).toEqual([]);
+  });
+
   it('answers granted: false rather than throwing when the permission is absent', async () => {
     seedHistory();
     mock.grantedPermissions.delete('history');
@@ -327,6 +350,39 @@ describe('forgetting one bookmark', () => {
     expect(mock.historyEntries.map((entry) => entry.url)).toEqual([
       'https://example.com/recipes-archive',
     ]);
+  });
+
+  it('takes a visit whose query carried tracking parameters beside the one that names the page', async () => {
+    const visited = 'https://shop.example.com/product.php?id=5&utm_source=newsletter';
+    await send({ type: 'ADD_URL', url: visited, title: 'Product' });
+    mock.historyEntries.push({ url: visited }, { url: 'https://shop.example.com/product.php?id=6' });
+
+    const answer = await send({
+      type: 'FORGET_ITEM_HISTORY',
+      id: await idOf('https://shop.example.com/product.php?id=5'),
+    });
+    expect(answer).toEqual({ type: 'COUNT', count: 1 });
+    expect(mock.deletedHistory).toEqual([visited]);
+  });
+
+  it('leaves the other pages behind a bookmark with no query alone', async () => {
+    // The confirmation says "other pages on the same site are not touched". A forum's topics, a
+    // site's searches and a profile page are other pages, whatever script serves them.
+    await send({ type: 'ADD_URL', url: 'https://forum.example.org/index.php', title: 'Forum' });
+    mock.historyEntries.push(
+      { url: 'https://forum.example.org/index.php?topic=101' },
+      { url: 'https://forum.example.org/index.php?topic=202&action=post' },
+      { url: 'https://forum.example.org/index.php?action=profile;u=7' },
+      { url: 'https://forum.example.org/other.php' },
+    );
+
+    const answer = await send({
+      type: 'FORGET_ITEM_HISTORY',
+      id: await idOf('https://forum.example.org/index.php'),
+    });
+    expect(answer).toEqual({ type: 'COUNT', count: 0 });
+    expect(mock.deletedHistory).toEqual([]);
+    expect(mock.historyEntries).toHaveLength(4);
   });
 
   it('searches only the domain of the bookmark it was asked about', async () => {

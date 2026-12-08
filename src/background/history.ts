@@ -36,6 +36,7 @@ import type {
   HistoryPresenceResponse,
 } from '../shared/messages.js';
 import type { VaultRepository } from '../storage/repo.js';
+import { isTrackingParam } from '../vault/model.js';
 import { isBookmark, type VaultSettings } from '../vault/types.js';
 import { clearHistoryQueue, readHistoryQueue } from './incognito.js';
 import { requireVault } from './items.js';
@@ -121,7 +122,7 @@ export async function runCleanup(only?: readonly string[]): Promise<CountRespons
  *
  * One scan for the whole vault rather than one query per bookmark: `chrome.history.search` is an
  * IPC round trip, and a query per row would be five thousand of them on a large vault to draw an
- * icon. It is the same scan the dry run does, and the matching afterwards is two set lookups per
+ * icon. It is the same scan the dry run does, and the matching afterwards is one set lookup per
  * bookmark (`history/match.ts`).
  *
  * Ungranted is a state rather than an error, like {@link previewCleanup}: the manager simply draws
@@ -137,7 +138,7 @@ export async function historyPresence(): Promise<HistoryPresenceResponse> {
   const bookmarks = repo.getAll().filter(isBookmark);
   const psl = await publicSuffixMatcher();
   const scan = await scanHistory(psl.domainsOf(bookmarks.map((item) => item.url)));
-  const index = pageIndex(scan.urls);
+  const index = pageIndex(scan.urls, isTrackingParam);
   return {
     type: 'HISTORY_PRESENCE',
     granted: true,
@@ -170,7 +171,7 @@ export async function forgetItemHistory(id: string): Promise<CountResponse> {
   if (domain === null) return { type: 'COUNT', count: 0 };
 
   const scan = await scanHistory([domain]);
-  const mine = scan.urls.filter((url) => isSamePage(item.url, url));
+  const mine = scan.urls.filter((url) => isSamePage(item.url, url, isTrackingParam));
   return { type: 'COUNT', count: await deleteHistory(mine) };
 }
 

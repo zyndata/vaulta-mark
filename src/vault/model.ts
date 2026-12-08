@@ -173,6 +173,16 @@ const TRACKING_PARAMS: readonly string[] = [
   '_hsmi',
 ];
 
+/**
+ * Whether a query parameter is one of the above. Case-sensitive, as `searchParams.delete` is.
+ *
+ * For the history match (`history/match.ts`, §12.6), which has to undo exactly this strip on both
+ * sides of a comparison — so it asks this list rather than keeping one of its own.
+ */
+export function isTrackingParam(name: string): boolean {
+  return TRACKING_PARAMS.includes(name);
+}
+
 /** Drop campaign parameters, and the `?` with them when nothing else was in the query. */
 export function withoutTrackingParams(url: URL | string): string {
   const parsed = typeof url === 'string' ? new URL(url) : new URL(url.href);
