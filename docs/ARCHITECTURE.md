@@ -3489,7 +3489,9 @@ the import, and a bookmark the import left behind is in neither place once Chrom
 So `IMPORT_NATIVE` answers with the Chrome ids of everything it skipped that the vault has no copy
 of (`skippedIds`: whatever `vaultableUrl` refused — a bookmarklet, a Chrome page, a local file, an
 address over the limit — and the duplicates below), and the manager page keeps them while it is
-open, across imports and visits to the screen. When the deletion is pressed, any of them still
+open, across imports and visits to the screen. An id a later import is sent and does not name
+again is let go of: that import took it — its address was fixed in Chrome, or the strip brought it
+under the limit — and the vault holds it now. When the deletion is pressed, any of them still
 ticked are unticked first, which unticks every folder that holds one, so `removeTree` is never
 asked for a folder with one inside; the confirmation says in one sentence how many stay in Chrome,
 and when nothing else is left ticked that sentence is all there is, with nothing to confirm.
