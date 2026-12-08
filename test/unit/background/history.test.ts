@@ -524,6 +524,93 @@ describe('on lock', () => {
   });
 });
 
+/*
+ * "Clear this site from my history afterwards" says the site goes the next time the vault locks.
+ * A session can end with no lock at all — Chrome closed, the extension updated — and the session
+ * area goes with it; a panic lock skips the drain on purpose. The queue's sealed copy in
+ * `storage.local` is what keeps the promise across all three, drained after the next unlock (§9).
+ */
+describe('the history queue, when the session ends before a lock drains it', () => {
+  const RECIPES = ['https://example.com/other-page', 'https://example.com/recipes'];
+
+  /** Open the vaulted recipes page in a normal window, with the history box ticked. */
+  async function openTicked(): Promise<void> {
+    const items = (await send({ type: 'LIST_ITEMS' }))['items'] as { id: string; url: string }[];
+    const recipes = items.find((item) => item.url === 'https://example.com/recipes');
+    expect(
+      await send({ type: 'OPEN_ITEM', id: recipes?.id, force: true, clearHistoryAfter: true }),
+    ).toEqual({ type: 'OPENED', status: 'normal' });
+  }
+
+  /** What Chrome closing does to the extension: the session area goes, and the worker with it. */
+  async function chromeRestarts(): Promise<void> {
+    await mock.storage.session.clear();
+    await startWorker();
+  }
+
+  it('keeps the queued site on disk only sealed', async () => {
+    await openTicked();
+    const local = mock.storage.local.snapshot();
+    expect(local['vm.historyQueue']).toEqual(expect.any(String));
+    expect(JSON.stringify(local)).not.toContain('example.com');
+  });
+
+  it('clears the site after the next unlock when Chrome closed first', async () => {
+    seedHistory();
+    await openTicked();
+    await chromeRestarts();
+    expect(mock.deletedHistory).toEqual([]);
+
+    expect(await send({ type: 'UNLOCK', password: PASSWORD })).toEqual({ type: 'OK' });
+    await vi.waitFor(() => {
+      expect([...mock.deletedHistory].sort()).toEqual(RECIPES);
+    });
+    await vi.waitFor(() => {
+      expect(mock.storage.local.snapshot()['vm.historyQueue']).toBeUndefined();
+    });
+  });
+
+  it('clears the site after the next unlock when a panic lock skipped the drain', async () => {
+    seedHistory();
+    await openTicked();
+    await send({ type: 'LOCK', panic: true });
+    expect(mock.deletedHistory).toEqual([]);
+
+    await send({ type: 'UNLOCK', password: PASSWORD });
+    await vi.waitFor(() => {
+      expect([...mock.deletedHistory].sort()).toEqual(RECIPES);
+    });
+  });
+
+  it('drains both copies at an ordinary lock, and leaves neither behind', async () => {
+    seedHistory();
+    await openTicked();
+    await send({ type: 'LOCK' });
+
+    expect([...mock.deletedHistory].sort()).toEqual(RECIPES);
+    expect(mock.storage.local.snapshot()['vm.historyQueue']).toBeUndefined();
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+
+  it('leaves the site for the next lock when the unlock has no history access', async () => {
+    seedHistory();
+    await openTicked();
+    await chromeRestarts();
+    mock.grantedPermissions.delete('history');
+
+    await send({ type: 'UNLOCK', password: PASSWORD });
+    mock.grantedPermissions.add('history');
+    await send({ type: 'LOCK' });
+    expect([...mock.deletedHistory].sort()).toEqual(RECIPES);
+  });
+
+  it('is erased with the vault', async () => {
+    await openTicked();
+    await send({ type: 'DESTROY_VAULT', deleteRemote: false });
+    expect(mock.storage.local.snapshot()['vm.historyQueue']).toBeUndefined();
+  });
+});
+
 describe('quick-close', () => {
   function openTab(url: string): void {
     mock.openTabs.push({ id: 7, url, active: true });

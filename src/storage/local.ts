@@ -58,6 +58,8 @@ export const LOCAL_KEYS = {
   rollback: 'vm.rollback',
   rollbackMeta: 'vm.rollbackMeta',
   onboarding: 'vm.onboarding',
+  /** The history-cleanup queue's sealed copy (§9), for a session that ends before its lock drains it. */
+  historyQueue: 'vm.historyQueue',
   /** The salts of wrappings of the data key this install has replaced (§6.3). */
   pastSalts: 'vm.pastSalts',
   /** The salt of the wrapping the last password change on this install made (§6.3). */
@@ -644,6 +646,22 @@ export async function writeRollback(sealed: Bytes, meta: RollbackMeta): Promise<
 
 export async function clearRollback(): Promise<void> {
   await area().remove([LOCAL_KEYS.rollback, LOCAL_KEYS.rollbackMeta]);
+}
+
+/* ------------------------------------------------------------------ the history queue (§9) */
+
+/**
+ * The hosts "clear this site afterwards" queued, sealed (base64url, `purpose: 'history'`): what keeps
+ * that promise past Chrome closing before the vault locks. Opened by the caller; not a string is none.
+ */
+export async function readHistoryRecord(): Promise<string | null> {
+  const raw = (await area().get(LOCAL_KEYS.historyQueue))[LOCAL_KEYS.historyQueue];
+  return typeof raw === 'string' ? raw : null;
+}
+
+export async function writeHistoryRecord(sealed: string | null): Promise<void> {
+  if (sealed === null) await area().remove(LOCAL_KEYS.historyQueue);
+  else await area().set({ [LOCAL_KEYS.historyQueue]: sealed });
 }
 
 /* ------------------------------------------------------------------ thumbnails (Phase 11) */

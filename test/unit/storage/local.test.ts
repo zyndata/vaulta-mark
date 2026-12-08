@@ -26,6 +26,7 @@ import {
   readBucket,
   readBuckets,
   readHeader,
+  readHistoryRecord,
   readPastSalts,
   readClockSeen,
   readPushStarted,
@@ -38,6 +39,7 @@ import {
   writeBase,
   writeBucketsWithHeader,
   writeHeader,
+  writeHistoryRecord,
   writeClockSeen,
   writePasswordNotice,
   writePushStarted,
@@ -655,6 +657,33 @@ describe('clearVault', () => {
 
   it('is a no-op on a profile with no vault', async () => {
     await expect(clearVault()).resolves.toBeUndefined();
+  });
+
+  // The history queue's sealed copy (§9): a destroy, and an adoption over this vault — whose key
+  // could not open it anyway — both take it.
+  it.each([
+    ['a destroy', {}],
+    ['an adoption', { keepClock: true }],
+  ])('erases the history queue’s sealed copy on %s', async (_name, options) => {
+    await writeHistoryRecord('c2VhbGVk');
+    expect(await readHistoryRecord()).toBe('c2VhbGVk');
+    await clearVault(options);
+    expect(await readHistoryRecord()).toBeNull();
+  });
+});
+
+describe('the history queue’s record', () => {
+  it('reads anything but a string as no record', async () => {
+    await mock.storage.local.set({ 'vm.historyQueue': ['in the clear.example'] });
+    expect(await readHistoryRecord()).toBeNull();
+    await mock.storage.local.set({ 'vm.historyQueue': 42 });
+    expect(await readHistoryRecord()).toBeNull();
+  });
+
+  it('is removed by writing none', async () => {
+    await writeHistoryRecord('c2VhbGVk');
+    await writeHistoryRecord(null);
+    expect(mock.storage.local.snapshot()).toEqual({});
   });
 });
 

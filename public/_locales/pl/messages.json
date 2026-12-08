@@ -575,7 +575,7 @@
     "message": "Wyczyść potem tę witrynę z mojej historii"
   },
   "incognitoFallbackClearHistoryHint": {
-    "message": "Czyszczone przy najbliższym zablokowaniu sejfu, jeśli zezwolisz na dostęp do historii. Lista jest trzymana wyłącznie w pamięci i nigdy nie trafia na dysk."
+    "message": "Czyszczone przy najbliższym zablokowaniu sejfu, jeśli zezwolisz na dostęp do historii, a jeśli Chrome zamknie się wcześniej — po następnym odblokowaniu. Lista zostaje na tym komputerze, zaszyfrowana tak jak Twoje zakładki, i nigdy nie jest synchronizowana."
   },
   "incognitoFallbackButton": {
     "message": "Otwórz w zwykłym oknie"

@@ -18,7 +18,10 @@
  * window we open. Under `"split"` the incognito side would be a second, separately-locked instance.
  */
 
+import { fromBase64Url, toBase64Url } from '../crypto/codec.js';
 import type { OpenStatus } from '../shared/messages.js';
+import { readHistoryRecord, writeHistoryRecord } from '../storage/local.js';
+import type { VaultCipher } from '../storage/repo.js';
 
 /**
  * The last `isAllowedIncognitoAccess()` answer, for this worker's lifetime.
@@ -85,24 +88,29 @@ export async function openVaulted(url: string, options: OpenOptions = {}): Promi
 /* ------------------------------------------------------------------ the history queue */
 
 /**
- * Hosts the user asked to clear from history after a normal-window fallback.
+ * Hosts the user asked to clear from history after a normal-window fallback, kept twice (§9).
  *
- * In `chrome.storage.session`, not `storage.local`, and this is not an implementation detail: the
- * host of a vaulted URL *is* vault content, and INV-6 says vault content never reaches disk in the
- * clear. `storage.session` is memory-backed, restricted to trusted contexts, and emptied by
- * `session.lock()` along with the key — so a queued host lives exactly as long as the unlocked
- * session that produced it, and never longer. The cost is that locking before Phase 9 drains the
- * queue drops it, which is the right way round to be wrong.
+ * The host of a vaulted URL *is* vault content, and INV-6 says vault content never reaches disk in
+ * the clear. So the copy in the clear is in `chrome.storage.session` — memory-backed, restricted to
+ * trusted contexts, emptied by `session.lock()` with the key — and the copy on disk, under the same
+ * key name in `storage.local`, is sealed under the vault's key. That one is the promise outliving
+ * what the session area does not: Chrome closing, or an update, before the vault locks.
  */
 export const HISTORY_QUEUE_KEY = 'vm.historyQueue';
 
 /**
- * Queue a URL's host for the history cleanup Phase 9 performs. Duplicates collapse.
+ * Queue a URL's host for the history cleanup Phase 9 performs, in both copies. Duplicates collapse.
  *
  * `open` is the session's lock check, taken by the caller before the open began (§5.5): the window
- * opens first, and a lock landing meanwhile has emptied this area, so the host is not put back.
+ * opens first, and a lock landing meanwhile has emptied the session area and had its drain, so
+ * nothing is written for it. The sealed copy is best-effort — `storage.local` can be full — and the
+ * session copy then keeps the host until the lock.
  */
-export async function queueHistoryCleanup(url: string, open: () => boolean): Promise<void> {
+export async function queueHistoryCleanup(
+  url: string,
+  cipher: VaultCipher,
+  open: () => boolean,
+): Promise<void> {
   let host: string;
   try {
     // `hostname`, not `host`: the cleanup takes each entry's registrable domain and compares it to
@@ -113,22 +121,48 @@ export async function queueHistoryCleanup(url: string, open: () => boolean): Pro
     return;
   }
   if (host === '') return;
-  const queued = new Set(await readHistoryQueue());
+  const queued = new Set(await readHistoryQueue(cipher));
   if (queued.has(host)) return;
   queued.add(host);
+  const hosts = [...queued];
   if (!open()) return;
-  await chrome.storage.session.set({ [HISTORY_QUEUE_KEY]: [...queued] });
-}
-
-/** The queued hosts. `background/history.ts` drains this; anything malformed reads as empty. */
-export async function readHistoryQueue(): Promise<readonly string[]> {
-  const raw = (await chrome.storage.session.get(HISTORY_QUEUE_KEY))[HISTORY_QUEUE_KEY];
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((entry): entry is string => typeof entry === 'string');
+  await chrome.storage.session.set({ [HISTORY_QUEUE_KEY]: hosts });
+  try {
+    const sealed = toBase64Url(await cipher.seal('history', '', hosts));
+    if (open()) await writeHistoryRecord(sealed);
+  } catch {
+    // Kept in the session copy, which the lock drains; only a session ending first can lose it now.
+  }
 }
 
 /**
- * Forget the queue.
+ * The queued hosts, both copies. `background/history.ts` drains this; anything malformed, or sealed
+ * under any other key or purpose, reads as empty.
+ */
+export async function readHistoryQueue(cipher: VaultCipher): Promise<readonly string[]> {
+  const raw = (await chrome.storage.session.get(HISTORY_QUEUE_KEY))[HISTORY_QUEUE_KEY];
+  return [...new Set([...hostsIn(raw), ...(await readSealedQueue(cipher))])];
+}
+
+/** The sealed copy alone — `sealed` as already read, if it was. Never throws. */
+export async function readSealedQueue(
+  cipher: VaultCipher,
+  sealed?: string | null,
+): Promise<string[]> {
+  try {
+    const stored = sealed === undefined ? await readHistoryRecord() : sealed;
+    return stored === null ? [] : hostsIn(await cipher.open('history', '', fromBase64Url(stored)));
+  } catch {
+    return [];
+  }
+}
+
+function hostsIn(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((entry): entry is string => typeof entry === 'string') : [];
+}
+
+/**
+ * Forget the queue, both copies.
  *
  * Called once the cleanup on lock has had its turn (`background/history.ts`). The lock clears the
  * whole session area a moment later anyway; doing it explicitly here is what makes the drain
@@ -137,6 +171,7 @@ export async function readHistoryQueue(): Promise<readonly string[]> {
  */
 export async function clearHistoryQueue(): Promise<void> {
   await chrome.storage.session.remove(HISTORY_QUEUE_KEY);
+  await writeHistoryRecord(null);
 }
 
 /* ------------------------------------------------------------------ windows */

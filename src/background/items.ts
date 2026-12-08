@@ -312,7 +312,7 @@ export async function open(id: string, options: OpenOptions = {}): Promise<OpenS
   if (status === 'needs-incognito-access') return status;
 
   if (status === 'normal' && options.clearHistoryAfter === true) {
-    await queueHistoryCleanup(item.url, unlocked);
+    await queueHistoryCleanup(item.url, repo.cipher(), unlocked);
   }
 
   await repo.apply([
