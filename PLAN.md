@@ -114,7 +114,7 @@ Every choice made on the user's behalf. Each is overridable — flag it before P
 | # | Decision | Reasoning |
 | --- | --- | --- |
 | D15 | **Bucketed sync layout**: items are sharded into `B` buckets by `SHA-256(itemId) % B` (B starts at 16), each bucket independently compressed+encrypted and written to one or more `chrome.storage.sync` items | A single blob would mean every edit rewrites every chunk (random IV ⇒ all ciphertext changes), burning the 120-writes/minute quota. Bucketing means one edit rewrites one bucket. |
-| D16 | **Documented ceiling: ~600 bookmarks comfortable, ~1,000 hard** on `chrome.storage.sync` | Derived in [ARCHITECTURE §5.3](docs/ARCHITECTURE.md#53-capacity-math). Warn at 70 % of quota, hard-block new adds at 95 % with a "connect Drive" CTA. |
+| D16 | **Documented ceiling: ~600 bookmarks comfortable, ~1,000 hard** on `chrome.storage.sync` | Derived in [ARCHITECTURE §5.3](docs/ARCHITECTURE.md#53-capacity-math). Warn at 70 % of quota with a "connect Drive" CTA, and again at 95 % — a warning, not a block: adds go on, and a push that no longer fits is refused before it writes anything, with the sync status saying Chrome sync is full. |
 | D17 | **`storage.local` is the working copy; `storage.sync` is the transport.** The app reads/writes `storage.local` and a debounced replicator pushes to the active provider | Keeps UI latency off the sync path and gives us a stable local snapshot for merges. |
 | D18 | **3-way merge with a persisted merge base** (`vm.base`, encrypted, in `storage.local`) | True 3-way merge is impossible without a base. Per-item `updatedAt` + per-item `rev` + vault-level monotonic `rev` + `lastSyncedRev` makes resolution deterministic and provider-agnostic. |
 | D19 | **Auto-merge rules**: disjoint field edits merge silently; `tags` merge as a set union with tombstoned removals; **same field diverged on both sides ⇒ conflict UI**, never a silent overwrite | Matches the requirement. Set-union tag merge is a deliberate, documented bias toward not losing data. |
@@ -927,7 +927,8 @@ resolved without data loss. **This is the highest-risk phase — budget accordin
     plus a short post-write verification read; documented as best-effort and backed by the merge
     engine, which is idempotent.)
   - `peek()` reads only `vm.s.meta`
-  - quota: `getBytesInUse`, warn at 70 %, block new adds at 95 % with a "connect Drive" CTA
+  - quota: `getBytesInUse`, warn at 70 % with a "connect Drive" CTA and again at 95 %; nothing is
+    blocked, and a push that no longer fits is refused before it writes anything (D16)
   - `capabilities = { heavyTier: false, maxLightBytes: 102_400 }`
 - `src/sync/merge.ts` — the provider-agnostic 3-way merge engine (rules in §6). Deterministic:
   `merge(base, local, remote)` is a pure function returning `{ merged, conflicts }`.
@@ -956,8 +957,8 @@ resolved without data loss. **This is the highest-risk phase — budget accordin
   simultaneous edits, and a mid-push crash. Assert convergence: both devices reach byte-identical
   bucket sets after a final sync.
 - **Fuzz**: 200 randomized operation interleavings; assert convergence and no data loss.
-- Quota: filling to 95 % triggers the block; exceeding a per-item cap splits into parts correctly;
-  write-rate limiter never exceeds the budget under a burst of 500 rapid edits.
+- Quota: filling to 95 % reaches the second warning; exceeding a per-item cap splits into parts
+  correctly; write-rate limiter never exceeds the budget under a burst of 500 rapid edits.
 - Crash safety: kill the process between "push buckets" and "push meta" → next sync detects the
   inconsistency via bucket tags and recovers without loss.
 

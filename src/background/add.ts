@@ -62,7 +62,7 @@ const INTERNAL_SCHEMES: ReadonlySet<string> = new Set([
  *
  * Chosen from the sync tier, not from the web: a bookmark with an address this long of the least
  * compressible characters a URL can carry still fits in one `storage.sync` part with room to
- * spare, and inside the 5 % §5.3 keeps between its add block and the quota. A page decides how long
+ * spare, and inside the 5 % between §5.3's second warning and the quota. A page decides how long
  * a link is, and Chrome lets it be 2 MB.
  */
 export const MAX_URL_LENGTH = 2_048;

@@ -424,7 +424,7 @@ written case for a runtime dependency. This is not that case.
   address can carry costs about 2.8 KB of `storage.sync` with an ordinary title — a little over a
   third of one 7,600-character part (§5.2) — and 4.1 KB with a 300-character title of random CJK
   beside it: still one part, with nearly half of it to spare, and less than the 5 % (5,120 bytes)
-  that §5.3 keeps between its add block and the quota. Twice the limit, 4,096, measures 4.8 KB with
+  between §5.3's second warning and the quota. Twice the limit, 4,096, measures 4.8 KB with
   the ordinary title and 6.2 KB with the other: four-fifths of a part, and more than that 5 %.
   2,048 is also where the sitemap protocol draws its line for an address, so a page meant to be
   linked to is rarely longer; what is longer is mostly an application keeping its whole state in
@@ -1038,8 +1038,14 @@ wrong in. The published numbers stay where they are:
 and the quoted 600 is deliberate and is not slack for its own sake — the fixture carries no notes, and
 a note is up to 4 KB. A vault where one bookmark in ten has a paragraph attached hits the ceiling
 several hundred bookmarks earlier, and the number a user is given has to be the one that holds for
-their vault rather than for the fixture. **Warn at 70 % of `QUOTA_BYTES`, block new adds at 95 %** with
-a "connect Drive" CTA.
+their vault rather than for the fixture. **Warn at 70 % of `QUOTA_BYTES`, with a "connect Drive" CTA,
+and again at 95 %, where Settings → Sync's bar turns red — a warning, not a block.** Adds, edits and
+deletes go on as before. Only when a push no longer fits does anything stop: the provider measures
+what it would write before writing any of it, refuses with `QuotaExceeded` (`QUOTA_EXCEEDED` on the
+wire), and the sync status says Chrome sync storage is full and to delete some bookmarks or connect
+Drive. Nothing is written, so the synced copy stays whole at its last revision, and the changes stay
+on this computer until a push fits again. The one place 95 % refuses anything is a move from Drive to
+Chrome sync (§6.6), which does not start a vault already past it.
 
 Note also `MAX_ITEMS = 512`: at 7,600 chars/part, 512 parts would be 3.9 MB — the byte quota binds
 first, so item count is never the limiting factor.

@@ -514,7 +514,7 @@ export interface ChromeSyncRoom {
 /**
  * Would this item set fit in `chrome.storage.sync`?
  *
- * Measured against the same 95 % block ratio the quota bar uses, on the items sealed exactly as a
+ * Measured against the same 95 % ratio the quota bar turns red at, on the items sealed exactly as a
  * push seals them. It used to be an estimate — the plaintext, a third of it for compression — and
  * the guess was wrong both ways: notes that compress well were refused when they would have fitted,
  * and notes that do not were let through to a push Chrome's quota refused, which reached the user as

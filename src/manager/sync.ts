@@ -96,7 +96,7 @@ export function relativeTime(at: number, now: number = Date.now()): string {
 
 /* ------------------------------------------------------------------ the quota bar */
 
-/** Warn at 70 %, block new adds at 95 % (ARCHITECTURE §5.3). Mirrored from `storage/quota.ts`. */
+/** Warn at 70 %, and again at 95 % (ARCHITECTURE §5.3). Mirrored from `storage/quota.ts`. */
 const WARN_RATIO = 0.7;
 const BLOCK_RATIO = 0.95;
 

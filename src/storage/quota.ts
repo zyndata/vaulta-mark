@@ -32,7 +32,11 @@ export const SYNC_PART_CHARS = 7_600;
 
 /** Warn here (§5.3). Early enough that "connect Drive" is a decision, not a rescue. */
 export const WARN_RATIO = 0.7;
-/** Block new adds here. Edits and deletes still work — a full vault must not be a stuck vault. */
+/**
+ * Warn again here, in red (§5.3). A warning, not a block: nothing stops an add, and what stops a
+ * push is the quota itself. The name is older than that answer; a move from Drive to Chrome sync is
+ * the one thing it refuses (§6.6).
+ */
 export const BLOCK_RATIO = 0.95;
 
 export type QuotaLevel = 'ok' | 'warn' | 'full';
