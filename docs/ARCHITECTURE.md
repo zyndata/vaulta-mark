@@ -560,6 +560,7 @@ except the DEK unwrap, which throws `WrongPasswordError`.
 | Failure | Thrown by | Error |
 | --- | --- | --- |
 | GCM tag fails on `header.wrappedDek` | `unwrapDek` | `WrongPasswordError` |
+| The same, on a computer whose own password change another computer's replaced (§6.3) | `VaultRepository` | `PasswordChangedElsewhereError`, a `WrongPasswordError` |
 | `wrappedDek` is malformed (bad base64url, IV ≠ 12 B, ct ≠ 48 B) | `unwrapDek` | `CorruptVaultError` |
 | GCM tag fails on any sealed blob | `open`, `gcmDecrypt` | `CorruptVaultError` |
 | AAD does not match the one the blob was sealed with | `open` | `CorruptVaultError` |
@@ -675,6 +676,8 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | `vm.setAside` | what a repair at unlock replaced (§5.4.2): `{ <storage key>: <value as it was stored> }` for `vm.meta`, each bucket whose header entry the repair rebuilt, and each bucket stored in a slot the repaired header still lists as empty — a byte-exact copy, written before the repair. Local only, never synced, read by nothing in this release; kept until a destroy or an adoption over this vault erases it, or a later repair replaces it | the buckets are (`k_items`), the header is what `vm.meta` is |
 | `vm.repairNotice` | `{ missing }`: a repair at unlock (§5.4.2) the person has not been told about yet — written in the same `set` as the repaired header, taken off by the next password unlock that opens a session, which says it. Local only, never synced; kept until then, or until a destroy or an adoption over this vault erases it | no (no content) |
+| `vm.ownWrapping` | the `kdf.salt` of the wrapping of the DEK the last password change on this install made, written before that change's header reaches `vm.meta`. Read by a sync's merge, to tell a password change made here from a wrapping taken from another computer (§6.3). Local only, never synced; erased by a destroy or an adoption over this vault | no (a salt is public) |
+| `vm.passwordNotice` | `{ salt }`: a password change made here that another computer's replaced before it was synced, and the wrapping that replaced it (§6.3) — written by the merge that took it, after the merge is in `vm.meta`, and moved by a later merge that replaces that wrapping with another computer's. Read when a password is checked against `vm.meta`'s wrapping: a wrong one, while `salt` names that wrapping, is answered as a password changed on another computer. Taken off by any password found right; erased by a destroy or an adoption over this vault. Local only, never synced | no (a salt is public) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
@@ -1448,10 +1451,10 @@ So the merge asks what it asks of an item (§6.4), against `vm.baseMeta.kdfSalt`
 holding the base's salt did not change the password, and the other did. A wrapping changed here and
 not there is pushed even when the items agree. Both having changed it is two new passwords nobody has
 reconciled, and the one already in the sync area stands, as a conflicted item's remote side does
-(§6.5). Every later merge of the two reaches the same answer, so they converge. The device whose new
-password was undone is not told — nothing says so yet, and it takes two devices changing the password
-while out of touch with each other to get there. With no salt recorded — a base an older build wrote,
-or no base — there is nothing to measure against, and the higher revision is still the guess.
+(§6.5). Every later merge of the two reaches the same answer, so they converge. The computer whose
+own change lost is told, at the next password typed on it (below). With no salt recorded — a base an
+older build wrote, or no base — there is nothing to measure against, and the higher revision is still
+the guess.
 
 A password change is also pushed like any other local change, on the same debounce. It used to wait
 for the next edit, or another device's push, to carry it, and until then the synced copy and every
@@ -1474,6 +1477,64 @@ copy in the other backend still holding the wrapping from before read as a passw
 since. The move took the old wrapping and pushed it, and the old password opened the vault here and
 in the new backend while the new one was refused, with nothing said. One computer was enough: the
 Drive file a move to Chrome sync leaves behind by default, found again on the way back.
+
+**The computer whose own change was replaced says so, at the next password typed on it.** Two
+changes made out of touch with each other are the only way there: both made while each still had the
+other's last sync as its base, or one made and its vault locked before the push — nothing syncs while
+the vault is locked, so the next unlock there opens with its own new password, and the merge after it
+takes the other's. The backend makes no difference; both feed the same merge.
+
+That computer can tell from its own records, at the merge that replaces its wrapping and at no other
+moment: its wrapping is one it made — `vm.ownWrapping`, the salt of the wrapping the last password
+change on this install made, written before that change's header — and not the base's, so it was
+never synced; and the remote's is not the base's either, nor one this install has held
+(`vm.pastSalts`). The first is not optional. A wrapping off the base is not evidence of a change made
+here: a merge that took another computer's wrapping and then failed to push leaves exactly that,
+with nothing changed here, and a second change elsewhere before the next sync would have it told
+that a password it never set had lost. The last guards against this computer's own wrapping coming
+back to it — a push that landed and whose base was never written, then another change here.
+
+What it keeps is `vm.passwordNotice`, `{ salt }` of the wrapping that replaced its own: written once
+the merge is in `vm.meta` and before the push, because a push that then fails leaves the next merge
+with the two wrappings the same and nothing to see. A later merge that replaces that wrapping with yet
+another computer's moves the notice to it: until a password is proven here, the one the person knows
+is still the one they set, and the one that opens the vault is still another computer's. Local only,
+never synced, and no content — a salt is public, and this one is in `vm.meta` beside it.
+
+It is said when a password checked against this computer's stored wrapping — at an unlock, as the
+current password of a change, for an export under the vault's password — is wrong while the notice
+names the wrapping `vm.meta` holds. That is `PasswordChangedElsewhereError`
+(`PASSWORD_CHANGED_ELSEWHERE`), a `WrongPasswordError` worded as the password having been changed on
+another computer as well, that change being the one kept, and the password set there being the one to
+use. Not at the sync: it runs in the background, mostly with no page open, and nothing is different
+for the person until a password is asked for — the session stays open under the key it was opened
+with, which no password change moves (§4.1). Not at every unlock either: someone who types the other
+computer's password already knows. It is said at every wrong password until one is proven right here,
+which takes the notice off — at an unlock, a change or an export alike. A destroy and an adoption over
+this vault erase it with everything else, and a notice naming a wrapping `vm.meta` no longer holds
+says nothing.
+
+It is never said on the computer whose change was kept — its merge found the remote still holding the
+base's wrapping, and pushed its own — nor on one that changed nothing: its wrapping is the base's, or
+not one it made. And it says nothing where this computer cannot tell:
+
+- **no salt in the base** — one an older build wrote, or none: which side changed is the revision's
+  guess, and so would be whether the change undone was this computer's;
+- **a migration's adoption** (§6.6): the copy found may hold a wrapping this computer once had and
+  `vm.pastSalts` does not list — replaced before the record was kept, or one of more than 32 — so a
+  wrapping "never held here" is not proven another computer's;
+- **two pushes at once on Chrome sync**, which has no compare-and-swap: both read back as written on
+  their own computers, and the one written over later takes the other's as a change made after its
+  own was synced — which, on its records, it is;
+- **a worker that ends between the merge's write and the notice's**: the merge is done, and the next
+  one finds the two wrappings the same.
+
+One case says it and is not quite right. A computer still on 1.2.3, back after missing an earlier
+change, puts the wrapping from before it back by revision count (the bug above). A computer of this
+build with a change of its own not yet synced takes that wrapping, and is told the password was
+changed on another computer when the other computer put an old one back. Only while 1.2.3 computers
+sync the same vault — and the password the sentence sends the person to is still the one that opens
+it.
 
 **A torn remote is waited for — never merged, and never written over on the engine's own
 judgement** (one that stays so for a day can be replaced on request, below). A remote is torn when
@@ -2436,6 +2497,10 @@ the lock arrived, and the last tab of a window is replaced whatever the browser 
    above, which are one file per *item*. The file names are HMACs under a key derived from the
    master password, so they cannot be matched against a list of guessed domains, and the bytes are
    sealed like everything else.
+7. **A wrong password on a computer whose own password change was replaced** (§6.3) is answered with
+   that fact, until a password is found right there: anyone typing at its lock screen learns that a
+   change made there was replaced by one made on another computer. Nothing about what the vault
+   holds, and on no other computer.
 
 ### 8.4 Non-negotiable invariants
 

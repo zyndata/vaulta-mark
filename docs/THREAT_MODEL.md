@@ -93,6 +93,10 @@ Each of these is known, is not fixed, and is not going to be without a change of
    boundary**: the phone opens the address in an ordinary tab and keeps it in that phone's history,
    no API on either mobile platform can change that, and the line under the code says so rather
    than implying otherwise (§17.3).
+9. **A wrong password can say that the password was changed elsewhere.** On the one computer whose
+   own password change another computer's replaced before it was synced, a wrong password is
+   answered with that fact until a right one is typed there (ARCHITECTURE §6.3). Anyone at its lock
+   screen learns it; nothing about what the vault holds, and nothing on any other computer.
 
 ### 4.7 What the toolbar can and cannot change
 
