@@ -2341,6 +2341,14 @@ The record is written only while the vault is unlocked, so the vault is the auth
 `repo.adopt` carries it across — which is what makes a second computer arrive with its settings
 rather than with the defaults.
 
+**Settings arriving from another computer never lengthen the idle window already running.** A merge
+that brings them across re-arms the auto-lock against them (§7.3), and that is not activity on this
+computer: another one changing its sort order says nothing about whether anyone is at this one. So
+the deadline becomes the earlier of the one the session had and a full window from now under the
+arrived timeout. A shorter timeout takes effect at once, a longer one at the next real activity
+here, and a switch to or from *Never* at once, because there is no earlier of the two to take. A
+merge that leaves the deadline where it was writes nothing to the session record.
+
 ---
 
 ## 7. Service-worker lifecycle
