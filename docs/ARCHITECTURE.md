@@ -2249,7 +2249,8 @@ the extension can know. Settings → Sync carries both, neither preselected and 
   locked, and that is a gate rather than plumbing — knowing some *other* vault's password must not
   be a way to erase this one. The merge base is recorded exactly as an adoption from an empty
   profile records it, and the Drive record is put back minus its refresh token (that token is sealed
-  under the departed vault's `k_items` and is noise now — §13.2). The erase leaves the three keys
+  under the departed vault's `k_items` and is noise now; a profile on the PKCE route signs in to
+  Google again from Settings, which seals a new one — §13.2). The erase leaves the three keys
   that describe this computer and no vault. `vm.clockSeen` is a reading of its clock, which the day's
   wait on a copy nobody finishes is measured against (§6.3). `vm.onboarding` is the setup guide's
   progress here. `vm.settings` keeps every per-device field — the toolbar's look, the manager's
@@ -3739,8 +3740,10 @@ file be a **normal, user-visible file** the user can see, back up, and copy.
 ### 13.2 Authentication
 
 Primary: `chrome.identity.getAuthToken({ interactive: true, scopes: [...] })`. No client secret ships
-in the package; the OAuth client is bound to the extension ID. On a `401`, call
-`chrome.identity.removeCachedAuthToken` and retry once interactively.
+in the package; the OAuth client is bound to the extension ID. On a `401`, drop the cached token —
+`chrome.identity.removeCachedAuthToken` as well — and retry once, without a consent screen: a sync
+never opens one. When that retry fails too, the token cannot be had without the person, and sync
+reports `AUTH_REQUIRED` (the way back is below).
 
 Fallback for Chrome profiles not signed into Google: `chrome.identity.launchWebAuthFlow` with PKCE
 (`code_challenge_method=S256`), a Web-application OAuth client, and the redirect URI
@@ -3761,6 +3764,22 @@ place — is `Offline`, like no network at all; any other refusal is `Unexpected
 with no access token in it is still a refusal. The rule used to be "anything but a token back means
 the grant is gone", so one bad minute at Google's end dropped a good token for good, and a profile
 on this route needed a new consent screen to sync again.
+
+**The way back from `AUTH_REQUIRED` is a button, not a reconnect.** A token that cannot be had
+without the person — access withdrawn on the account page, a refresh token Google refused, the
+optional `identity` permission taken back, or a vault adopted on the PKCE route (§6.5.1), whose
+refresh token was sealed under the departed vault's key — leaves sync reporting `AUTH_REQUIRED`, and
+for as long as it does, Settings → Sync shows **Sign in to Google again** in the Drive section. The
+press asks for the optional permissions first, in the click, because Chrome grants them only to a
+page during a gesture and they may have been taken back along with Google's grant. Then
+`REAUTHORIZE_DRIVE`: with the vault unlocked and Drive the provider in force, the worker drops the
+cached access token, asks for one interactively — `getAuthToken`, or on the PKCE route a refresh
+and, failing that, the consent screen — and syncs. The cached token goes first because `token()`
+hands back one that is still good without asking anybody, and an hour after an adoption that is
+exactly what is cached: the consent would never run, no refresh token would be sealed, and the dead
+end would come back on the hour. Nothing moves: the vault stays on Drive, and a refresh token that
+arrives is sealed under this vault's `k_items`. Disconnecting and connecting again was the only way
+out before, and a vault too large for Chrome sync cannot disconnect at all (§6.6).
 
 This fallback is the only reason `https://oauth2.googleapis.com/` is on
 `build/url-allowlist.json` (INV-3): the authorization-code exchange and the refresh both POST to the
