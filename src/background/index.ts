@@ -304,6 +304,8 @@ export async function handleRequest(request: Request): Promise<Response> {
         return await syncing.connectDrive(request.replaceExisting ?? false);
       case 'DISCONNECT_DRIVE':
         return await syncing.disconnectDrive(request.deleteRemote ?? false);
+      case 'REAUTHORIZE_DRIVE':
+        return await syncing.reauthorizeDrive();
 
       /* ---- import and export (Phase 8) ---- */
       case 'EXPORT_VAULT':

@@ -85,6 +85,13 @@ describe('parseRequest', () => {
     }
   });
 
+  it('takes REAUTHORIZE_DRIVE bare, whatever else came with it', () => {
+    expect(parseRequest({ type: 'REAUTHORIZE_DRIVE' })).toEqual({ type: 'REAUTHORIZE_DRIVE' });
+    expect(parseRequest({ type: 'REAUTHORIZE_DRIVE', replaceExisting: true })).toEqual({
+      type: 'REAUTHORIZE_DRIVE',
+    });
+  });
+
   it('treats CONNECT_DRIVE.replaceExisting as optional but typed', () => {
     expect(parseRequest({ type: 'CONNECT_DRIVE' })).toEqual({ type: 'CONNECT_DRIVE' });
     expect(parseRequest({ type: 'CONNECT_DRIVE', replaceExisting: true })).toEqual({
@@ -573,6 +580,7 @@ describe('parseResponse / parseBroadcast', () => {
       DRIVE_STATE: true,
       DIAGNOSTICS: true,
       MIGRATION: true,
+      DRIVE_SIGN_IN: true,
       ONBOARDING: true,
       HISTORY_PREVIEW: true,
       HISTORY_PRESENCE: true,

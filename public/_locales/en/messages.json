@@ -3444,6 +3444,18 @@
       }
     }
   },
+  "syncDriveSignIn": {
+    "message": "Sign in to Google again",
+    "description": "Button in the Drive part of the sync settings, shown while sync needs a sign-in (syncErrorAuthRequired). Asks Google for access again; the vault stays on Drive."
+  },
+  "syncDriveSignInFailed": {
+    "message": "Google did not grant access, so sync still needs you to sign in.",
+    "description": "Shown when signing in to Google again was refused, or its window was closed. Nothing else changed: the vault stays on Drive."
+  },
+  "syncDriveSignedIn": {
+    "message": "Signed in to Google again.",
+    "description": "Announced after signing in to Google again worked. The sync status beside it says what the sync that followed found."
+  },
   "syncDriveOpenFile": {
     "message": "Open the vault file in Drive",
     "description": "Opens the file Drive holds, in a new tab."

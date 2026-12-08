@@ -306,6 +306,11 @@ function sync(
 ): HTMLElement[] {
   const line = h('p', { class: 'vm-small vm-muted' });
   const problem = h('div', { class: 'vm-sync-problem' });
+  /**
+   * *Sign in to Google again*, for as long as sync says it needs that (§13.2). The Drive section
+   * places it and this fills it, because what decides it is the status followed here.
+   */
+  const signIn = h('div', { class: 'vm-sync-problem' });
   let drawn: string | null = null;
   /**
    * The line that says when, and the part that says what is wrong and what can be done about it,
@@ -337,6 +342,10 @@ function sync(
           )
         : []),
       ...(next.waitedOut ? waitedOutChoice(deps) : []),
+    );
+    render(
+      signIn,
+      ...(next.providerId === 'drive' && next.error === 'AUTH_REQUIRED' ? signInAgain(deps) : []),
     );
   };
   draw(status);
@@ -400,7 +409,7 @@ function sync(
     // maximum is a bar that means nothing.
     ...(status.quotaBytes === 0 ? [] : [syncQuotaBar(status)]),
     now,
-    ...(drive === null ? [] : driveSection(drive, deps)),
+    ...(drive === null ? [] : driveSection(drive, deps, signIn)),
   ];
 }
 
@@ -684,7 +693,11 @@ async function askAdoptRemote(from: 'chrome' | 'drive'): Promise<boolean> {
  * person weighing up whether to grant it needs to know — so it is on screen next to the button, not
  * in a privacy policy.
  */
-function driveSection(drive: DriveStateResponse, deps: SettingsDeps): HTMLElement[] {
+function driveSection(
+  drive: DriveStateResponse,
+  deps: SettingsDeps,
+  signIn: HTMLElement,
+): HTMLElement[] {
   const status = h('p', { class: 'vm-small', role: 'status' });
   /**
    * Where the two answers go when a connection is refused because Drive holds another vault.
@@ -782,6 +795,7 @@ function driveSection(drive: DriveStateResponse, deps: SettingsDeps): HTMLElemen
       ...(drive.email === null
         ? []
         : [h('p', { class: 'vm-small vm-muted' }, msg('syncDriveAccount', [drive.email]))]),
+      signIn,
       h('p', { class: 'vm-small vm-muted' }, msg('syncDriveScope')),
       ...(drive.fileLink === null ? [] : [openInDrive(drive.fileLink)]),
       disconnect,
@@ -813,6 +827,47 @@ function driveSection(drive: DriveStateResponse, deps: SettingsDeps): HTMLElemen
     status,
     escape,
   ];
+}
+
+/**
+ * *Sign in to Google again* — the way back from `AUTH_REQUIRED` with the vault left on Drive (§13.2).
+ *
+ * Until this existed the connected section offered only *Switch back to Chrome sync*, under a status
+ * that said sync needed a sign-in: nothing after the connect ever asked Google interactively, so
+ * the only way to sign in was to disconnect and connect again — which a vault too big for Chrome
+ * sync is refused.
+ *
+ * The permission is asked for first and in the click, like the connect's: Chrome grants an optional
+ * permission only to a page during a gesture, and it may have been taken back along with Google's
+ * grant. The worker's sync afterwards redraws this slot through `SYNC_CHANGED` — taking the button
+ * away once sync works — so the outcome is said in the page's live region, and a failure in the
+ * line under the button while it is still there.
+ */
+function signInAgain(deps: SettingsDeps): HTMLElement[] {
+  const status = h('p', { class: 'vm-small', role: 'status' });
+  const button = h('button', { type: 'button', class: 'vm-button' }, msg('syncDriveSignIn'));
+  button.addEventListener('click', () => {
+    void (async () => {
+      if (!(await requestDrivePermissions())) {
+        refuse(status, msg('syncDriveSignInFailed'), deps);
+        return;
+      }
+      button.disabled = true;
+      status.classList.remove('vm-danger');
+      status.textContent = msg('syncMigrateAuthorizing');
+      const response = await send({ type: 'REAUTHORIZE_DRIVE' });
+      button.disabled = false;
+      if (response.type === 'ERROR') refuse(status, errorText(response.code), deps);
+      else if (!response.ok) {
+        const why = response.reason === 'offline' ? 'syncErrorOffline' : 'syncDriveSignInFailed';
+        refuse(status, msg(why), deps);
+      } else {
+        status.textContent = '';
+        deps.say(msg('syncDriveSignedIn'));
+      }
+    })();
+  });
+  return [button, status];
 }
 
 /**

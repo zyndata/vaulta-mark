@@ -173,6 +173,13 @@ below.
   place — threw that sign-in away: sync said it needed you to sign in again, and nothing would make
   it work short of disconnecting Drive. Now only Google saying the access is gone does that. Anything
   else is a failed sync, tried again with the same sign-in.
+- **"Sync needs you to sign in again" can be answered.** Once Google Drive was connected, nothing
+  asked Google for access again, so after access was withdrawn from your Google account, refused by
+  Google, or lost by using another computer's vault on this one, sync said it needed a sign-in and
+  offered no way to do it: the only way out was to switch back to Chrome sync and connect Drive
+  again, and a vault too big for Chrome sync could not switch back at all. Settings → Sync now shows
+  **Sign in to Google again** in the Google Drive part while sync needs it; your vault stays on
+  Drive.
 - **Connecting Google Drive on a second computer keeps what the first one did there.** The second
   computer uploaded its own copy over the vault it found in Drive, so bookmarks added or changed on
   the first computer after it moved to Drive disappeared from both. The two are now merged, and a

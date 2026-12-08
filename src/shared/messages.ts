@@ -521,6 +521,17 @@ export interface DisconnectDriveRequest {
   readonly deleteRemote?: boolean;
 }
 
+/**
+ * Sign in to Google again, with the vault staying on Drive (§13.2).
+ *
+ * The way back from `AUTH_REQUIRED`, which nothing else on the Drive path offers: every sync is
+ * non-interactive by design, and the connect is a migration. Like the connect, it is sent after the
+ * page has asked for the optional permissions in the click.
+ */
+export interface ReauthorizeDriveRequest {
+  readonly type: 'REAUTHORIZE_DRIVE';
+}
+
 /* --- import and export (Phase 8) ------------------------------------------- */
 
 /**
@@ -700,6 +711,7 @@ export type Request =
   | GetDiagnosticsRequest
   | ConnectDriveRequest
   | DisconnectDriveRequest
+  | ReauthorizeDriveRequest
   | GetOnboardingRequest
   | SetOnboardingRequest
   | PreviewHistoryCleanupRequest
@@ -1330,6 +1342,19 @@ export interface DiagnosticsResponse {
   readonly diagnostics: Diagnostics;
 }
 
+/**
+ * The outcome of signing in to Google again (§13.2).
+ *
+ * `ok` says Google handed a token over. What the sync after it found reaches every open page as
+ * `SYNC_CHANGED`, as any sync's does, and is not repeated here.
+ */
+export interface DriveSignInResponse {
+  readonly type: 'DRIVE_SIGN_IN';
+  readonly ok: boolean;
+  /** Why not: no network, or no grant — refused, the window closed, or Drive is not in force. */
+  readonly reason?: 'auth' | 'offline';
+}
+
 /** The outcome of a provider migration (§6.6). `ok: false` means nothing was flipped. */
 export interface MigrationResponse {
   readonly type: 'MIGRATION';
@@ -1516,6 +1541,7 @@ export interface ResponseMap {
   readonly GET_DIAGNOSTICS: DiagnosticsResponse;
   readonly CONNECT_DRIVE: MigrationResponse;
   readonly DISCONNECT_DRIVE: MigrationResponse;
+  readonly REAUTHORIZE_DRIVE: DriveSignInResponse;
   readonly GET_ONBOARDING: OnboardingResponse;
   readonly SET_ONBOARDING: OnboardingResponse;
   readonly PREVIEW_HISTORY_CLEANUP: HistoryPreviewResponse;
@@ -1715,6 +1741,7 @@ export function parseRequest(raw: unknown): Request | null {
     case 'ROLLBACK_IMPORT':
     case 'NATIVE_TREE':
     case 'GET_DRIVE_STATE':
+    case 'REAUTHORIZE_DRIVE':
     case 'GET_DIAGNOSTICS':
     case 'GET_ONBOARDING':
     case 'PREVIEW_HISTORY_CLEANUP':
@@ -2148,6 +2175,7 @@ const RESPONSE_TYPES = namesOf<Response['type']>({
   DRIVE_STATE: true,
   DIAGNOSTICS: true,
   MIGRATION: true,
+  DRIVE_SIGN_IN: true,
   DESTROYED: true,
   ERROR: true,
 });

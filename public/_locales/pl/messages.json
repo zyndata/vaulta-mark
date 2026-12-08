@@ -3681,6 +3681,15 @@
       }
     }
   },
+  "syncDriveSignIn": {
+    "message": "Zaloguj się ponownie na konto Google"
+  },
+  "syncDriveSignInFailed": {
+    "message": "Google nie udzielił dostępu, więc synchronizacja nadal wymaga ponownego zalogowania."
+  },
+  "syncDriveSignedIn": {
+    "message": "Zalogowano ponownie na konto Google."
+  },
   "syncDriveOpenFile": {
     "message": "Otwórz plik sejfu na Dysku"
   },

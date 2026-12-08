@@ -19,6 +19,7 @@ import {
   broadcast,
   type ConflictSide,
   type ConflictView,
+  type DriveSignInResponse,
   type DriveStateResponse,
   type MigrationResponse,
   type SyncStatusResponse,
@@ -29,7 +30,12 @@ import type { VaultCipher } from '../storage/repo.js';
 import { ChromeSyncProvider } from '../sync/chrome-provider.js';
 import { DriveAuth, hasDrivePermissions } from '../sync/drive/auth.js';
 import { DriveSyncProvider } from '../sync/drive/provider.js';
-import { clearDriveRecord, readDriveRecord, writeDriveRecord } from '../sync/drive/record.js';
+import {
+  clearAccessToken,
+  clearDriveRecord,
+  readDriveRecord,
+  writeDriveRecord,
+} from '../sync/drive/record.js';
 import {
   canKeepBoth,
   fetchRemote,
@@ -45,7 +51,7 @@ import {
 import { migrateProvider, type MigrationDeps } from '../sync/migration.js';
 import { WriteBudget } from '../sync/rate.js';
 import type { Conflict } from '../sync/merge.js';
-import type { ProviderId } from '../sync/provider.js';
+import { Offline, type ProviderId } from '../sync/provider.js';
 import { ItemNotFoundError, VaultStateError } from '../vault/errors.js';
 import type { Mutation } from '../vault/model.js';
 import { ROOT_ID, isBookmark, isDeleted, noteOf, tagsOf, type ItemMap, type VaultItem } from '../vault/types.js';
@@ -114,6 +120,39 @@ export async function connectDrive(replaceExisting = false): Promise<MigrationRe
     provider: (id) => (id === 'drive' ? provider : chrome()),
     replaceExisting,
   });
+}
+
+/**
+ * Sign in to Google again, and sync, with the vault staying on Drive (§13.2).
+ *
+ * The way back from `AUTH_REQUIRED`. Every sync asks for its token without a person on purpose, so
+ * once Google stops handing one over — access withdrawn on the account page, a refresh token it
+ * refused, a vault adopted on the PKCE route whose refresh token was sealed under the departed
+ * vault's key — this is the one request that may put a consent screen up. The permission is the
+ * page's to ask for, in the click, as it is for the connect.
+ *
+ * Unlocked, because a refresh token that arrives while locked is dropped and the dead end would come
+ * back with the next browser start; and only while Drive is in force, so a page left open across a
+ * disconnect cannot take back a grant that was just handed back.
+ */
+export async function reauthorizeDrive(): Promise<DriveSignInResponse> {
+  await requireVault();
+  await session.touch();
+  if ((await readSettings()).providerId !== 'drive' || !(await hasDrivePermissions())) {
+    return { type: 'DRIVE_SIGN_IN', ok: false, reason: 'auth' };
+  }
+  // The cached access token first. `token()` hands back one that is still good without asking
+  // anybody, and an hour after an adoption that is exactly what is cached: the consent would never
+  // run, no refresh token would be sealed, and the same dead end would be back on the hour.
+  await clearAccessToken();
+  try {
+    await new DriveAuth({ cipher: () => cipher() }).token({ interactive: true });
+  } catch (error) {
+    return { type: 'DRIVE_SIGN_IN', ok: false, reason: error instanceof Offline ? 'offline' : 'auth' };
+  }
+  // Its status reaches every open page as `SYNC_CHANGED`, the error this cleared included.
+  await syncNow();
+  return { type: 'DRIVE_SIGN_IN', ok: true };
 }
 
 /**
@@ -245,7 +284,8 @@ export async function replaceRemoteVault(offer: ReplaceOffer): Promise<SyncStatu
  * true of the adopted vault; `clearVault()` takes them because they live under `vm.`, and losing
  * them would leave the provider to find its own folder again by name. The token cannot come with
  * them: it is sealed under the *old* vault's `k_items` (§13.2) and is so much noise now. A profile
- * on the PKCE route therefore signs in once more, which the status line already knows how to say.
+ * on the PKCE route therefore signs in once more: the status line says so once the access token
+ * cached for the hour runs out, and {@link reauthorizeDrive} is the button that does it.
  */
 export async function adoptRemoteVault(
   password: string,

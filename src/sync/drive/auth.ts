@@ -95,7 +95,7 @@ export interface DriveAuthOptions {
 }
 
 export interface TokenOptions {
-  /** Allow a consent screen. False everywhere except the connect button (§13.2). */
+  /** Allow a consent screen. False everywhere but the connect and sign-in-again buttons (§13.2). */
   readonly interactive?: boolean;
 }
 

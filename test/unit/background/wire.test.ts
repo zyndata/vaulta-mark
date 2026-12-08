@@ -268,6 +268,8 @@ const ROWS: { readonly [K in RequestType]: Row<K> } = {
   // the outcome of a connect is always that answer, and the screen reads its `reason`.
   CONNECT_DRIVE: { request: () => ({ type: 'CONNECT_DRIVE' }), answer: 'MIGRATION' },
   DISCONNECT_DRIVE: { request: () => ({ type: 'DISCONNECT_DRIVE' }), answer: 'MIGRATION' },
+  // Refused, Drive not being the provider here — and refused as the answer the screen reads.
+  REAUTHORIZE_DRIVE: { request: () => ({ type: 'REAUTHORIZE_DRIVE' }), answer: 'DRIVE_SIGN_IN' },
   GET_ONBOARDING: { request: () => ({ type: 'GET_ONBOARDING' }), answer: 'ONBOARDING' },
   SET_ONBOARDING: {
     request: () => ({ type: 'SET_ONBOARDING', patch: { step: 1 } }),
