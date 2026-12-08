@@ -794,7 +794,13 @@ folders, a drag carrying both is offered none (only a folder to drop into), and 
 bookmark stays where it is, as it does on the first row. A position is named by a row of the moved
 block's own kind — *before* the next one (`MOVE_ITEMS`'s `beforeId`) wherever there is one, *after*
 the last one only at the end of its kind — never by the row drawn above it, which for the first
-bookmark is the last folder and names wherever that folder's key happens to be. The folder **tree**
+bookmark is the last folder and names wherever that folder's key happens to be. A move that leaves
+the folder drawn as it was — a drop back onto the rows' own place, or into the folder they already
+end — is not made at all. Comparing keys cannot tell: the key minted for the same place is often not
+the one the item has, because a deleted neighbour leaves a gap and a subfolder's key can sit among
+the bookmarks' where no listing shows it. So the worker compares the folder as `manual` draws it,
+folders first, before and after; when nothing moved it writes nothing, no revision and no sync, and
+`MOVE_ITEMS` answers 0, to which the manager says nothing. The folder **tree**
 offers no position at all. It is drawn A–Z at every level whatever the list is sorted by, so a line
 between two of its folders would be a place it can never show: a folder dropped on a folder there
 goes *into* it, over the whole row, and the keyboard's way to the same move is the toolbar's *Move
