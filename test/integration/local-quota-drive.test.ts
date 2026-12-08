@@ -12,12 +12,14 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { Bytes } from '../../src/crypto/codec.js';
+import { toBase64Url, type Bytes } from '../../src/crypto/codec.js';
 import { LOCAL_KEYS, iconKey, thumbKey } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import { saveBase } from '../../src/sync/base.js';
+import type { Mutation } from '../../src/vault/model.js';
 import { saveIcon } from '../../src/thumbs/favicons.js';
 import { saveThumb } from '../../src/thumbs/store.js';
+import { seededRandom } from '../helpers/items.js';
 import { fakeDrive } from '../helpers/provider.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../mocks/chrome.js';
 
@@ -100,6 +102,87 @@ beforeEach(() => {
 
 afterEach(() => {
   uninstallChromeMock();
+});
+
+/**
+ * Bookmarks that compress about as real ones do: 900 hosts and a vocabulary of 4,000 made-up words,
+ * titles of three to seven of them, three paths in ten ending in an opaque id, up to two tags, no
+ * notes, and the repository's own random ids — about 240 bytes a bookmark, buckets and merge base
+ * together.
+ */
+function varied(count: number, random: () => number): Mutation[] {
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
+  const words = Array.from({ length: 4_000 }, () =>
+    Array.from({ length: 4 + Math.floor(random() * 7) }, () =>
+      letters.charAt(Math.floor(random() * 26)),
+    ).join(''),
+  );
+  const word = (): string => words[Math.floor(random() * words.length)] ?? '';
+  return Array.from({ length: count }, () => {
+    const host = `${words[Math.floor(random() * 900)] ?? ''}.example`;
+    const tail =
+      random() < 0.3
+        ? toBase64Url(Uint8Array.from({ length: 9 }, () => Math.floor(random() * 256)))
+        : `${word()}-${word()}`;
+    return {
+      kind: 'add' as const,
+      input: {
+        type: 'bookmark' as const,
+        url: `https://${host}/${word()}/${tail}`,
+        title: Array.from({ length: 3 + Math.floor(random() * 5) }, word).join(' '),
+        tags: Array.from({ length: Math.floor(random() * 3) }, word),
+      },
+    };
+  });
+}
+
+describe('a Drive vault growing beside full caches', () => {
+  it('saves every change up to 6,000 bookmarks, where 4,500 used to be refused', async () => {
+    const repo = worker();
+    await repo.create(PASSWORD);
+    await mock.storage.local.set({ [LOCAL_KEYS.settings]: { providerId: 'drive' } });
+    const drive = fakeDrive();
+    let clock = NOW - 10_000_000;
+    const deps = (): {
+      cipher: ReturnType<VaultRepository['thumbCipher']>;
+      provider: typeof drive;
+      now: () => number;
+    } => {
+      clock += 1_000;
+      const at = clock;
+      return { cipher: repo.thumbCipher(), provider: drive, now: () => at };
+    };
+    // Both caches to their caps, through the paths a view and an add fill them by.
+    for (let n = 0; n < 700; n++) {
+      await saveIcon(
+        { ...deps(), cipher: repo.iconCipher() },
+        `host${n}.example`,
+        picture(n, 1_200),
+      );
+    }
+    for (let n = 0; n < 220; n++) await saveThumb(deps(), `seed-${n}`, picture(5_000 + n, 30_000));
+    expect(await mock.storage.local.getBytesInUse(null)).toBeGreaterThan(8.9 * 1024 * 1024);
+
+    const random = seededRandom(21);
+    for (let from = 0; from < 6_000; from += 500) {
+      await repo.apply(varied(500, random));
+      await repo.flush();
+      await saveBase(repo.cipher(), repo.items(), {
+        lastSyncedRev: repo.header().vaultRev,
+        providerId: 'drive',
+        syncedAt: NOW,
+        remoteHash: 'remote',
+      });
+      // A bookmark added with a picture, as an add on Drive captures one.
+      await saveThumb(deps(), `added-${from}`, picture(from, 30_000));
+    }
+    await repo.lock();
+
+    const opened = worker();
+    await opened.unlock(PASSWORD);
+    expect(opened.getAll()).toHaveLength(6_000);
+    await opened.lock({ flush: false });
+  }, 120_000);
 });
 
 describe('a save with no room left by the caches', () => {
