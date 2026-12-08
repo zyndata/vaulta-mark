@@ -126,6 +126,14 @@ describe('the budget', () => {
     expect(stored).toEqual([]);
   });
 
+  // A lock began after the push that is spending did (§5.5): its `clear()` took the log with the
+  // rest of the session area, and the writes go ahead without being written back into it.
+  it('allows the writes but records nothing once the session says a lock has begun', async () => {
+    const locked = new WriteBudget({ now: () => clock, store, sessionWrites: () => false });
+    await locked.spend(3);
+    expect(stored).toEqual([]);
+  });
+
   it('survives a spend log written as something other than numbers', async () => {
     stored = [1, 'nonsense' as unknown as number, 2];
     await expect(budget().spent()).resolves.toBeDefined();

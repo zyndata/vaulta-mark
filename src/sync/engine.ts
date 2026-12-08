@@ -65,6 +65,7 @@ import {
   type RemoteStamp,
   type SyncProvider,
 } from './provider.js';
+import { WriteBudget } from './rate.js';
 
 /** Where the state machine is. Reported to the UI; never persisted. */
 export type SyncPhase =
@@ -155,9 +156,11 @@ export interface EngineDeps {
   readonly onSettingsChanged?: () => void | Promise<void>;
   readonly onStatus?: (status: SyncStatus) => void | Promise<void>;
   /**
-   * A lock check for a write to `storage.session` that awaits before it writes: taken before the
-   * first `await`, asked in the write's own tick, `false` once a lock has begun since (§5.5). The
-   * session owns the answer, and `src/sync/**` cannot import it.
+   * A lock check for a write to `storage.session` that awaits before it writes — the probe's
+   * timestamp, and the Drive token and write budget of each provider built for a piece of work:
+   * taken when that work begins, before its first `await`, asked in the write's own tick, `false`
+   * once a lock has begun since (§5.5). The session owns the answer, and `src/sync/**` cannot import
+   * it.
    */
   readonly sessionWrites?: () => () => boolean;
 }
@@ -200,7 +203,7 @@ export function configureSync(next: EngineDeps): void {
   deps = next;
 }
 
-/** Test seam: drop the injected dependencies, the cached provider, and any pending debounce. */
+/** Test seam: drop the injected dependencies and any pending debounce. */
 export function resetSync(): void {
   if (debounce !== null) clearTimeout(debounce);
   if (probeTimer !== null) clearTimeout(probeTimer);
@@ -215,8 +218,6 @@ export function resetSync(): void {
   lastIncomplete = false;
   retryAfterMs = null;
   judged = null;
-  chromeProvider = null;
-  driveProvider = null;
 }
 
 /**
@@ -274,7 +275,7 @@ export function scheduleProbe(delayMs: number = LOCAL_CHANGE_DEBOUNCE_MS, force 
  */
 export async function probe(force = false): Promise<void> {
   try {
-    const open = deps?.sessionWrites?.() ?? (() => true);
+    const open = sessionWrites();
     // Every start of the worker and every wake from idle comes through here, the vault locked or
     // not, and each is a reading of the clock for the day's wait (§6.3). `storage.local` only.
     await noteClock();
@@ -356,7 +357,8 @@ export async function holdSync<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function status(): Promise<SyncStatus> {
+/** `open`: the lock check of the work asking, when that is a run (§5.5) — the usage is a request. */
+export async function status(open = sessionWrites()): Promise<SyncStatus> {
   const settings = await readSettings();
   const meta = await readBaseMeta();
   const repo = await deps?.repository();
@@ -364,7 +366,7 @@ export async function status(): Promise<SyncStatus> {
   const usage =
     repo === null || repo === undefined
       ? { usedBytes: 0, quotaBytes: 0 }
-      : await usageOf(providerFor(settings.providerId));
+      : await usageOf(providerFor(settings.providerId, open));
   const waiting = lastError === 'REMOTE_UNFINISHED' || lastError === 'CORRUPT_REMOTE';
   return {
     phase: repo === null || repo === undefined ? 'locked' : conflicts > 0 ? 'conflict' : phase,
@@ -518,11 +520,12 @@ export type ReplaceOffer = 'mismatch' | 'waited-out';
  * having been replaced.
  */
 export async function replaceRemote(offer: ReplaceOffer): Promise<SyncStatus> {
+  const open = sessionWrites();
   return await holdSync(async () => {
     const judgedNow = await attempt(false);
     if (judgedNow.phase === 'locked') return asLocked(judgedNow);
     const settings = await readSettings();
-    const provider = providerFor(settings.providerId);
+    const provider = providerFor(settings.providerId, open);
     try {
       let remove: () => Promise<void>;
       if (offer === 'mismatch' && judgedNow.error === 'VAULT_MISMATCH') {
@@ -542,11 +545,11 @@ export async function replaceRemote(offer: ReplaceOffer): Promise<SyncStatus> {
       } else {
         return judgedNow;
       }
-      if ((await deps?.repository()) == null) return asLocked(await status());
+      if ((await deps?.repository()) == null) return asLocked(await status(open));
       await remove();
     } catch (error) {
       fail(error);
-      const current = await status();
+      const current = await status(open);
       await deps?.onStatus?.(current);
       return current;
     }
@@ -618,16 +621,17 @@ async function usageOf(provider: SyncProvider): Promise<{ usedBytes: number; quo
  */
 async function attempt(force: boolean): Promise<SyncStatus> {
   try {
+    const open = sessionWrites();
     // Before the lock check: a sync that finds the vault locked is a reading of the clock too.
     await noteClock();
     const repo = await deps?.repository();
     if (repo === null || repo === undefined) {
       phase = 'locked';
-      return await status();
+      return await status(open);
     }
 
     const settings = await readSettings();
-    const provider = providerFor(settings.providerId);
+    const provider = providerFor(settings.providerId, open);
     lastError = null;
     lastIncomplete = false;
     retryAfterMs = null;
@@ -644,7 +648,7 @@ async function attempt(force: boolean): Promise<SyncStatus> {
       await noteWaiting(provider, settings.providerId, error);
     }
 
-    const current = await status();
+    const current = await status(open);
     await deps?.onStatus?.(current);
     return current;
   } catch (error) {
@@ -1185,8 +1189,9 @@ async function noteReplaced(
  */
 export async function hasRemoteVault(): Promise<boolean> {
   try {
+    const open = sessionWrites();
     const settings = await readSettings();
-    return (await providerFor(settings.providerId).peek()) !== null;
+    return (await providerFor(settings.providerId, open).peek()) !== null;
   } catch {
     return false;
   }
@@ -1201,7 +1206,8 @@ export async function hasRemoteVault(): Promise<boolean> {
  * the caller decides what that means, and for a picture it means "not right now".
  */
 export async function currentProvider(): Promise<SyncProvider> {
-  const provider = providerFor((await readSettings()).providerId);
+  const open = sessionWrites();
+  const provider = providerFor((await readSettings()).providerId, open);
   await provider.init();
   return provider;
 }
@@ -1216,7 +1222,8 @@ export async function currentProvider(): Promise<SyncProvider> {
 export async function fetchRemote(
   from?: ProviderId,
 ): Promise<{ vault: EncryptedVault; stamp: RemoteStamp } | null> {
-  const provider = providerFor(from ?? (await readSettings()).providerId);
+  const open = sessionWrites();
+  const provider = providerFor(from ?? (await readSettings()).providerId, open);
   await provider.init();
   const stamp = await provider.peek();
   if (stamp === null) return null;
@@ -1292,25 +1299,26 @@ export function toSyncErrorCode(error: unknown): SyncErrorCode {
   return 'UNKNOWN';
 }
 
-let chromeProvider: SyncProvider | null = null;
-let driveProvider: SyncProvider | null = null;
-
 /**
- * The live provider for a settings value.
+ * The live provider for a settings value, built for one piece of work.
  *
- * Cached per worker because both are cheap to hold and neither keeps state that matters across a
- * teardown — the Drive one's file ids live in `storage.local` and its token in `storage.session`,
- * precisely so that a worker Chrome killed mid-sync rebuilds them rather than re-authorizing.
+ * Built each time rather than cached, because each carries `open`, the session's lock check as that
+ * work began (§5.5): a token or a write budget kept in `storage.session` must not be put back by a
+ * run a lock overtook, and a provider cached across that lock could not tell. Cheap, and holding
+ * nothing that matters across a teardown — the Drive one's file ids live in `storage.local` and its
+ * token in `storage.session`, so a worker Chrome killed mid-sync rebuilds them anyway.
  */
-function providerFor(id: ProviderId): SyncProvider {
+function providerFor(id: ProviderId, open: () => boolean): SyncProvider {
   const custom = deps?.provider;
   if (custom !== undefined) return custom(id);
-  if (id === 'drive') {
-    driveProvider ??= new DriveSyncProvider({ cipher: () => vaultCipher() });
-    return driveProvider;
-  }
-  chromeProvider ??= new ChromeSyncProvider();
-  return chromeProvider;
+  return id === 'drive'
+    ? new DriveSyncProvider({ cipher: () => vaultCipher(), sessionWrites: open })
+    : new ChromeSyncProvider({ budget: new WriteBudget({ sessionWrites: open }) });
+}
+
+/** The session's lock check for a piece of work starting now. Take it before the first `await`. */
+function sessionWrites(): () => boolean {
+  return deps?.sessionWrites?.() ?? (() => true);
 }
 
 /**

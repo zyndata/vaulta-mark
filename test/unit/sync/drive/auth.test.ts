@@ -33,13 +33,16 @@ let chromeMock: ChromeMock;
 let drive: DriveMock;
 let now = 1_800_000_000_000;
 
-function auth(options: { cipher?: () => Promise<VaultCipher | null> } = {}): DriveAuth {
+function auth(
+  options: { cipher?: () => Promise<VaultCipher | null>; sessionWrites?: () => boolean } = {},
+): DriveAuth {
   return new DriveAuth({
     clientId: CLIENT_ID,
     fetch: drive.fetch,
     now: () => now,
     cipher: options.cipher ?? (() => Promise.resolve(cipher)),
     randomBytes: (count) => new Uint8Array(count).fill(7),
+    ...(options.sessionWrites === undefined ? {} : { sessionWrites: options.sessionWrites }),
   });
 }
 
@@ -185,6 +188,28 @@ describe('the PKCE fallback', () => {
   it('reports a redirect that carries an error instead of a code', async () => {
     chromeMock.identity.webAuthFlow = () => 'https://x.chromiumapp.org/?error=access_denied';
     await expect(auth().token({ interactive: true })).rejects.toBeInstanceOf(AuthRequired);
+  });
+});
+
+/*
+ * A lock that began after the work asking for a token did (§5.5). The lock emptied
+ * `storage.session`; the token is still good for the request that asked for it, and is not cached.
+ */
+describe('after a lock overtook the work', () => {
+  it('hands Chrome’s token over without caching it', async () => {
+    expect(await auth({ sessionWrites: () => false }).token()).toBe('chrome-identity-token');
+    expect(chromeMock.storage.session.snapshot()).toEqual({});
+  });
+
+  it('hands a refreshed token over without caching it, and still keeps the refresh token', async () => {
+    chromeMock.identity.token = null;
+    await auth().token({ interactive: true });
+    await chrome.storage.session.clear();
+
+    expect(await auth({ sessionWrites: () => false }).token()).toBe('web-access-token');
+    expect(chromeMock.storage.session.snapshot()).toEqual({});
+    // `storage.local`, sealed, and not the session area: the grant outlives the lock either way.
+    expect((await readDriveRecord()).refreshToken).not.toBeNull();
   });
 });
 

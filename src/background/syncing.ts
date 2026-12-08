@@ -42,6 +42,7 @@ import {
   type ReplaceOffer,
 } from '../sync/engine.js';
 import { migrateProvider, type MigrationDeps } from '../sync/migration.js';
+import { WriteBudget } from '../sync/rate.js';
 import type { Conflict } from '../sync/merge.js';
 import type { ProviderId } from '../sync/provider.js';
 import { ItemNotFoundError, VaultStateError } from '../vault/errors.js';
@@ -96,11 +97,11 @@ export async function driveState(): Promise<DriveStateResponse> {
  * it did not.
  */
 export async function connectDrive(replaceExisting = false): Promise<MigrationResponse> {
+  const { drive: provider, chrome } = providers();
   await session.touch();
   if (!(await hasDrivePermissions())) {
     return { type: 'MIGRATION', ok: false, providerId: (await readSettings()).providerId, reason: 'auth' };
   }
-  const provider = new DriveSyncProvider({ cipher: () => cipher() });
   try {
     // Interactive, once, here: this is the click. Everything afterwards is non-interactive, which is
     // what keeps a background sync from putting a consent window in front of someone.
@@ -109,7 +110,7 @@ export async function connectDrive(replaceExisting = false): Promise<MigrationRe
     return { type: 'MIGRATION', ok: false, providerId: (await readSettings()).providerId, reason: 'auth' };
   }
   return await migrate('drive', {
-    provider: (id) => (id === 'drive' ? provider : chromeProvider()),
+    provider: (id) => (id === 'drive' ? provider : chrome()),
     replaceExisting,
   });
 }
@@ -121,10 +122,10 @@ export async function connectDrive(replaceExisting = false): Promise<MigrationRe
  * the device syncing through Drive exactly as it was, and a device with no token would not be.
  */
 export async function disconnectDrive(deleteRemote: boolean): Promise<MigrationResponse> {
+  const { drive: provider, chrome } = providers();
   await session.touch();
-  const provider = new DriveSyncProvider({ cipher: () => cipher() });
   const result = await migrate('chrome', {
-    provider: (id) => (id === 'drive' ? provider : chromeProvider()),
+    provider: (id) => (id === 'drive' ? provider : chrome()),
     // The Drive copy stays unless asked for: it is a file in the user's own Drive, and §6.6 says so.
     clearSource: false,
   });
@@ -164,10 +165,10 @@ export async function disconnectDrive(deleteRemote: boolean): Promise<MigrationR
  * the screen can say which of the two things happened rather than claiming both.
  */
 async function removeRemoteVault(): Promise<boolean> {
+  const { drive: provider, chrome } = providers();
   const { providerId } = await readSettings();
   try {
     if (providerId === 'drive') {
-      const provider = new DriveSyncProvider({ cipher: () => cipher() });
       await provider.init();
       await provider.deleteRemote();
       await provider.disconnect();
@@ -177,7 +178,7 @@ async function removeRemoteVault(): Promise<boolean> {
     // `storage.sync` has no "stop using it but leave the copy behind": the keys *are* the copy, and
     // the Chrome provider's `disconnect()` is documented as deliberately destructive for exactly
     // this reason (§6.6).
-    await chromeProvider().disconnect();
+    await chrome().disconnect();
     return true;
   } catch {
     return false;
@@ -319,8 +320,17 @@ async function migrate(
   };
 }
 
-function chromeProvider(): ChromeSyncProvider {
-  return new ChromeSyncProvider();
+/**
+ * The two providers for one piece of work, with the session's lock check as it began (§5.5): a lock
+ * landing in a migration or a removal must not find a Drive token or the write budget put back into
+ * the area it emptied. Taken before the work's first `await`.
+ */
+function providers(): { readonly drive: DriveSyncProvider; readonly chrome: () => ChromeSyncProvider } {
+  const sessionWrites = session.sessionWriteGuard();
+  return {
+    drive: new DriveSyncProvider({ cipher: () => cipher(), sessionWrites }),
+    chrome: () => new ChromeSyncProvider({ budget: new WriteBudget({ sessionWrites }) }),
+  };
 }
 
 /** The unlocked vault's cipher, or `null`. Never throws — the Drive path runs while locked too. */

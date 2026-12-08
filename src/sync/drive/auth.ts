@@ -80,6 +80,11 @@ export interface DriveAuthOptions {
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
   readonly randomBytes?: (count: number) => Bytes;
+  /**
+   * The session's lock check, taken when the work this token is for began (§5.5). `false` once a
+   * lock has begun since: a token fetched then is used, and not cached in the area the lock emptied.
+   */
+  readonly sessionWrites?: () => boolean;
 }
 
 export interface TokenOptions {
@@ -93,6 +98,7 @@ export class DriveAuth {
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
   readonly #randomBytes: (count: number) => Bytes;
+  readonly #sessionWrites: () => boolean;
 
   constructor(options: DriveAuthOptions = {}) {
     this.#clientId = options.clientId ?? manifestClientId();
@@ -101,6 +107,7 @@ export class DriveAuth {
     this.#now = options.now ?? (() => Date.now());
     this.#randomBytes =
       options.randomBytes ?? ((count) => crypto.getRandomValues(new Uint8Array(count)));
+    this.#sessionWrites = options.sessionWrites ?? (() => true);
   }
 
   /** Whether this build was given an OAuth client at all. False in a source build with no `.env`. */
@@ -203,7 +210,7 @@ export class DriveAuth {
     }
     // Chrome does not say how long its token is good for. An hour is Google's standard lifetime,
     // and being wrong costs one 401 and one retry, which is a path that has to work anyway.
-    await writeAccessToken({ token, expiresAt: this.#now() + 3_600_000 });
+    if (this.#sessionWrites()) await writeAccessToken({ token, expiresAt: this.#now() + 3_600_000 });
     return token;
   }
 
@@ -323,10 +330,12 @@ export class DriveAuth {
    * of writing it plainly to `storage.local` is exactly the outcome §13.2 rules out.
    */
   async #store(response: TokenResponse, cipher: VaultCipher | null): Promise<string> {
-    await writeAccessToken({
-      token: response.access_token,
-      expiresAt: this.#now() + response.expires_in * 1_000,
-    });
+    if (this.#sessionWrites()) {
+      await writeAccessToken({
+        token: response.access_token,
+        expiresAt: this.#now() + response.expires_in * 1_000,
+      });
+    }
     if (response.refresh_token !== undefined && cipher !== null) {
       await patchDriveRecord({ refreshToken: await sealRefreshToken(cipher, response.refresh_token) });
     }

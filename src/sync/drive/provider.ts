@@ -80,6 +80,8 @@ export interface DriveSyncProviderOptions {
   readonly api?: DriveApi;
   /** The unlocked vault's cipher, for the sealed refresh token. `null` while locked. */
   readonly cipher?: () => Promise<VaultCipher | null>;
+  /** The session's lock check as this provider's work began, for the token cache (§5.5). */
+  readonly sessionWrites?: () => boolean;
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -103,6 +105,7 @@ export class DriveSyncProvider implements SyncProvider {
       options.auth ??
       new DriveAuth({
         ...(options.cipher === undefined ? {} : { cipher: options.cipher }),
+        ...(options.sessionWrites === undefined ? {} : { sessionWrites: options.sessionWrites }),
         ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
         ...(options.now === undefined ? {} : { now: options.now }),
       });
