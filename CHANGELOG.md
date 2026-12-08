@@ -112,8 +112,8 @@ below.
   shortcut show the toolbar's red `!`, as for any address they cannot save. A bookmark you already
   have with a longer address keeps it, can still be edited, and its address can be shortened but
   not lengthened; on its page, the toolbar menu still knows it is saved and still offers to refresh
-  its preview. Restoring a backup brings its addresses back as they were, and an import from
-  Chrome's bookmarks still copies a long one: those are your own bookmarks, not a page's choice.
+  its preview. Restoring a backup brings its addresses back as they were. An import from Chrome's
+  bookmarks skips a longer one and counts it with the others it skipped.
 
 ### Fixed
 

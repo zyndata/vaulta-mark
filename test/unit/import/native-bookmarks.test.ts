@@ -236,20 +236,49 @@ describe('importNative', () => {
   }, 30_000);
 
   /*
-   * The add limit is on what a page chooses (§3.5). A Chrome bookmark is the user's own record, like
-   * a backup's, and the step after this one offers to delete the originals from Chrome — so one the
-   * import left behind for its length would be lost with nothing to say which.
+   * What a bookmark Chrome holds can be, and what the import makes of it. Chrome keeps an address
+   * of any length, and a Chrome bookmark is new to the vault, so it goes through the add gate whole:
+   * the scheme allowlist and the 2,048-character limit on the address as it would be stored (§3.5).
+   * `null` is skipped and counted; anything else is the address the vault keeps.
    */
-  it('takes an address longer than the add limit, as a restore does', async () => {
-    const long = `https://grafana.example.com/d/abc?${'var-host=h:9100&'.repeat(200)}from=now-1h`;
-    expect(long.length).toBeGreaterThan(2_048);
-    mock.bookmarkRoots[0]!.children![1]!.children!.push({ id: '21', title: 'Dashboard', url: long });
-    const repo = await repository();
-    const result = await importNative(repo, await readNativeTree(), ['20', '21'], {
-      stripTrackingParams: true,
+  const HOSTILE: readonly (readonly [string, string, string | null])[] = [
+    ['exactly at the limit', `https://example.com/${'a'.repeat(2_028)}`, `https://example.com/${'a'.repeat(2_028)}`],
+    ['one past the limit', `https://example.com/${'a'.repeat(2_029)}`, null],
+    [
+      'a dashboard with every filter in its query',
+      `https://grafana.example.com/d/abc?${'var-host=h:9100&'.repeat(200)}from=now-1h`,
+      null,
+    ],
+    ['short as typed, long once percent-encoded', `https://example.com/${'é'.repeat(700)}`, null],
+    [
+      'long only for a tracking parameter the strip removes',
+      `https://example.com/p?x=1&utm_source=${'a'.repeat(3_000)}`,
+      'https://example.com/p?x=1',
+    ],
+    ['a bookmarklet', 'javascript:alert(1)', null],
+    ['a long bookmarklet', `javascript:${'void(0);'.repeat(1_000)}`, null],
+    ['a Chrome page', 'chrome://settings/', null],
+    ['a local file', 'file:///C:/Users/me/notes.html', null],
+    ['a data: payload', 'data:text/html,<script>alert(1)</script>', null],
+    ['not an address at all', 'not a url', null],
+  ];
+
+  it('holds every bookmark to the add gate, the length limit included', async () => {
+    const folder = mock.bookmarkRoots[0]!.children![1]!;
+    HOSTILE.forEach(([title, url], index) => {
+      folder.children!.push({ id: `h${String(index)}`, title, url });
     });
-    expect(result).toMatchObject({ bookmarks: 2, skipped: 0 });
-    expect(urlsIn(repo).sort()).toEqual([long, 'https://elsewhere.test/'].sort());
+    const repo = await repository();
+    const result = await importNative(
+      repo,
+      await readNativeTree(),
+      HOSTILE.map((_row, index) => `h${String(index)}`),
+      { stripTrackingParams: true },
+    );
+
+    const kept = HOSTILE.flatMap(([, , stored]) => (stored === null ? [] : [stored]));
+    expect(result).toMatchObject({ bookmarks: kept.length, skipped: HOSTILE.length - kept.length });
+    expect(urlsIn(repo).sort()).toEqual([...kept].sort());
   }, 30_000);
 
   it('takes one under the limit exactly as Chrome holds it, with the strip on', async () => {

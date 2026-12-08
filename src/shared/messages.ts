@@ -1299,7 +1299,10 @@ export interface NativeImportResponse {
   readonly bookmarks: number;
   readonly folders: number;
   readonly duplicates: number;
-  /** Bookmarks whose URL the vault will not store — `javascript:`, `file:`, a Chrome page. */
+  /**
+   * Bookmarks whose URL the vault will not store — `javascript:`, `file:`, a Chrome page, or one
+   * longer than the limit (ARCHITECTURE §3.5).
+   */
   readonly skipped: number;
 }
 

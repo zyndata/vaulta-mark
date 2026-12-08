@@ -17,12 +17,12 @@
  * Everything read here is hostile in the ordinary sense: a bookmark title can be anything, a URL can
  * be a `javascript:` payload someone saved in 2013, and the tree can be deeper than any tree a
  * person built by hand. Titles are taken as text and never as markup; URLs go through the same
- * scheme allowlist as every other way into the vault (`background/add.ts`), so an import cannot put
- * something in the vault that could not be opened again. The add limit on an address's length is
- * not applied: that is for what a page chooses, and these are the user's own bookmarks (§11.1).
+ * gate as every other way into the vault (`background/add.ts`) — the scheme allowlist and the limit
+ * on an address's length alike — so an import cannot put something in the vault that the add
+ * button would have refused (§3.5).
  */
 
-import { allowedUrl } from '../background/add.js';
+import { vaultableUrl } from '../background/add.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { duplicateKeyOf, type AddItemInput, type Mutation } from '../vault/model.js';
 import { ROOT_ID, isDeleted, isFolder, type ItemMap } from '../vault/types.js';
@@ -52,7 +52,10 @@ export interface NativeImportResult {
   readonly folders: number;
   /** Selected bookmarks the vault already held, matched by `duplicateKeyOf`. */
   readonly duplicates: number;
-  /** Selected bookmarks whose URL the vault will not store — `javascript:`, `file:`, `chrome:`. */
+  /**
+   * Selected bookmarks whose URL the vault will not store — `javascript:`, `file:`, `chrome:`, or
+   * an address longer than the limit (§3.5).
+   */
   readonly skipped: number;
 }
 
@@ -281,16 +284,15 @@ export async function importNative(
 
       let url: string;
       try {
-        // The scheme allowlist, and not the add limit on length: a Chrome bookmark is the user's
-        // own record, and one left behind here is one the next step offers to delete (§11.1).
-        url = allowedUrl(node.url, {
+        url = vaultableUrl(node.url, {
           ...(options.stripTrackingParams === undefined
             ? {}
             : { stripTrackingParams: options.stripTrackingParams }),
         });
       } catch {
-        // A scheme the vault will not store. Counted and reported, never silently dropped: the
-        // number is how a user finds out that four of their bookmarks did not come across.
+        // A scheme the vault will not store, or an address longer than it takes (§3.5). Counted
+        // and reported, never silently dropped: the number is how a user finds out that four of
+        // their bookmarks did not come across.
         skipped += 1;
         continue;
       }
