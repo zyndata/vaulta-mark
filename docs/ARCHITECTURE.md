@@ -2983,6 +2983,15 @@ No timer, no startup sweep, no fetch for rows nobody is looking at, and nothing 
 thousand imported bookmarks get their icons the first time somebody looks at them, one host at a
 time, rather than as a burst of uploads nobody asked for.
 
+**A miss is remembered for as long as the vault is open in this worker, and no longer.** A host found
+to have nothing stored is noted in the worker's memory (`background/icon-cache.ts`), so rendering a
+list again does not ask the store again for every row on it. The note is a host, which is part of a
+URL and readable as it is (INV-6). So a lock forgets every note, as it forgets every key: a host of
+the vault must not outlive the lock in memory (INV-7), and the worker dying was the only thing that
+used to forget them — rarely, with a manager open. A destroy and an adoption over the vault forget
+them too, because under another vault a note is simply wrong: it hid that vault's stored icons until
+the worker next died.
+
 An upgrade never overwrites. A stored icon is replaced only by moment 3, because "Chrome's cache
 changed" is not evidence that the site's icon did — that cache is evicted, re-populated and resized
 by a browser with its own reasons.
