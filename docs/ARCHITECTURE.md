@@ -1354,11 +1354,19 @@ and a write the budget did not record is one the lock's `clear()` had forgotten 
 other. `src/sync/**` cannot see the session, so the check is handed to the engine with its other
 dependencies, and the engine and the router hand it to each provider they build for a piece of work.
 
-The exception is why the check asks "has a lock begun since this work started?" and not "is the
-vault unlocked?": on a profile with no vault yet, finding the synced one to adopt (§6.5.1) asks
-Drive, and caches a token, while nothing is unlocked at all. That token opens only ciphertext
-(`drive.file`, §13.1), and no lock was made for that work to be overtaken by. It is also why
-nothing sweeps this area after a lock: a sweep would take that token too.
+**Taken while a lock is under way, the check stays shut after that lock**, as one taken before it
+does. Not everything that began unlocked takes it at its first step: an add holds the vault from
+there, but builds the provider for its icon (§10.1) and for its preview (§14.1) only when it comes
+to each, after the bookmark is in — and a lock that cleans history (§12.2) reads that same
+repository before closing it, so the add goes on under the lock, takes its check then, and seals
+what it is to push. Its uploads reach Drive after the lock's `clear()`; a check that read "a lock
+under way" as shut only until that lock ended would let each of them put a token back.
+
+The exception is why the check asks "has a lock begun since this work started, or was one under
+way?" and not "is the vault unlocked?": on a profile with no vault yet, finding the synced one to
+adopt (§6.5.1) asks Drive, and caches a token, while nothing is unlocked at all. That token opens
+only ciphertext (`drive.file`, §13.1), and no lock was made for that work to be overtaken by. It is
+also why nothing sweeps this area after a lock: a sweep would take that token too.
 
 An unlock writes the record too, and takes longest of anything to get there: it derives a key,
 repairs a vault the old flush tore (§5.4.2), reads the settings the session opens with — and a lock,
