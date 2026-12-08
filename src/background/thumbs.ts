@@ -683,8 +683,9 @@ async function sourceTab(from: SourceTab): Promise<chrome.tabs.Tab | null> {
  * Same page, by the key duplicate detection uses, with tracking parameters off both sides.
  *
  * One side is a live tab and the other is usually a **stored** URL, and the add stored it after
- * `withoutTrackingParams` (on by default) re-serialised the query — `?utm_source=…` gone, `%20`
- * now `+`, `?a` now `?a=`. A plain `href` comparison after dropping the fragment called those two
+ * `withoutTrackingParams` (on by default) — `?utm_source=…` gone, and up to 1.2.3 the rest of the
+ * query re-serialised with it, `%20` now `+`, `?a` now `?a=`, which is how those bookmarks are
+ * still stored. A plain `href` comparison after dropping the fragment called those two
  * different pages, so *Refresh preview* — offered because `lookupActiveTab` matched the tab by this
  * very key — captured nothing and returned the old preview without a word. Stripping on both sides
  * keeps it right whichever way the setting was when the bookmark was saved; campaign parameters do

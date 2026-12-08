@@ -254,6 +254,14 @@ below.
   compared without their tracking parameters, and otherwise exactly. A visit whose address carried
   some other addition, such as `?ref=…`, now counts as a different page there; removing the site's
   history in Settings → Privacy still reaches it.
+- **Removing tracking parameters leaves the rest of an address as it was.** With *Remove tracking
+  parameters when saving* on, every page saved had all of its other parameters rewritten too: `:`
+  became `%3A` and `?edit` became `?edit=`, a forum that separates its parameters with `;` got a
+  link that no longer opened the same page, and a search on an older site that uses a regional
+  encoding instead of UTF-8 lost its search words. Only the tracking parameters are removed now, so
+  an address that has none is saved exactly as it was. The offer to clean the addresses you had
+  already saved no longer counts bookmarks that carry no tracking parameter, and the clean-up takes
+  out the tracking parameters and nothing else.
 - **"Clear this site's history" works for addresses with a port**, such as a NAS at
   `192.168.1.10:5000` or a development server. The port made the site's name one that no history
   entry could match, so those visits stayed in history.

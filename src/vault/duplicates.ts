@@ -53,8 +53,8 @@ export interface DuplicateGroup {
 export function duplicateKey(url: string): string {
   try {
     // The strip is skipped outright when there is no query to strip, which is most bookmarks. It
-    // is the expensive half — `URLSearchParams.delete` re-serializes the URL on every call, and
-    // there are twenty-three names to try — and this runs over the whole vault on every `GET_TREE`.
+    // is the expensive half — a second parse and a decode of every parameter name — and this runs
+    // over the whole vault on every `GET_TREE`.
     return duplicateKeyOf(url.includes('?') ? withoutTrackingParams(url) : url);
   } catch {
     return duplicateKeyOf(url);

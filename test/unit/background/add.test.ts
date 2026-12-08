@@ -176,6 +176,52 @@ describe('withoutTrackingParams', () => {
     const url = 'https://example.com/search?q=utm_source&page=2';
     expect(withoutTrackingParams(url)).toBe(url);
   });
+
+  /**
+   * The parameters on the list go, and every other character of the query stays as it was written
+   * (§3.5). Re-encoding the rest, as `URLSearchParams` does on any delete, made an address longer —
+   * `:` is `%3A` to it — and could change what a server reads: a forum that splits on `;` lost
+   * `u=7` to `u%3D7`. Addresses come from pages, so the table is of what a page can write.
+   */
+  const TABLE: readonly (readonly [string, string, string])[] = [
+    [
+      'characters form-encoding escapes',
+      'https://g.example.com/d?var-host=a.b:9100&path=/x/y,z&utm_source=m',
+      'https://g.example.com/d?var-host=a.b:9100&path=/x/y,z',
+    ],
+    ['a parameter with no value', 'https://example.com/w?edit&utm_source=m', 'https://example.com/w?edit'],
+    [
+      "a forum's semicolons",
+      'https://forum.example.org/index.php?action=profile;u=7&fbclid=x',
+      'https://forum.example.org/index.php?action=profile;u=7',
+    ],
+    ['a space as %20 and as +', 'https://example.com/s?q=a%20b+c&gclid=1', 'https://example.com/s?q=a%20b+c'],
+    ['an escape that is not one', 'https://example.com/s?q=100%&utm_medium=x', 'https://example.com/s?q=100%'],
+    ['bytes in a legacy encoding', 'https://example.com/szukaj.php?q=%B1&utm_source=x', 'https://example.com/szukaj.php?q=%B1'],
+    ['an empty pair', 'https://example.com/a?id=7&&utm_source=x', 'https://example.com/a?id=7&'],
+    ['a query that starts with a second "?"', 'https://example.com/a??id=7&utm_source=x', 'https://example.com/a??id=7'],
+    ['nothing to remove', 'https://g.example.com/d?from=now-1h:x&to=now', 'https://g.example.com/d?from=now-1h:x&to=now'],
+    ['a name it escapes, which is still the name', 'https://example.com/a?utm%5Fsource=x&id=7', 'https://example.com/a?id=7'],
+    ['a tracking name with no value', 'https://example.com/a?utm_source&id=7', 'https://example.com/a?id=7'],
+    ['one given twice', 'https://example.com/a?utm_source=a&id=1&utm_source=b', 'https://example.com/a?id=1'],
+    ['a tracking name in capitals, which is not on the list', 'https://example.com/a?UTM_SOURCE=x', 'https://example.com/a?UTM_SOURCE=x'],
+    ['an = in the value of one', 'https://example.com/a?id=7&utm_content=a=b', 'https://example.com/a?id=7'],
+    ['the last one, and the "?" with it', 'https://example.com/a?utm_source=x#top', 'https://example.com/a#top'],
+    ['a bare "?"', 'https://example.com/a?', 'https://example.com/a'],
+    ['no query at all', 'https://example.com/a#x?utm_source=y', 'https://example.com/a#x?utm_source=y'],
+  ];
+
+  for (const [what, input, expected] of TABLE) {
+    it(`handles ${what}`, () => {
+      expect(withoutTrackingParams(input)).toBe(expected);
+    });
+  }
+
+  it('never makes an address longer', () => {
+    for (const [, input] of TABLE) {
+      expect(withoutTrackingParams(input).length).toBeLessThanOrEqual(new URL(input).href.length);
+    }
+  });
 });
 
 describe('titleFor', () => {

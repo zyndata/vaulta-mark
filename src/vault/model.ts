@@ -183,12 +183,30 @@ export function isTrackingParam(name: string): boolean {
   return TRACKING_PARAMS.includes(name);
 }
 
-/** Drop campaign parameters, and the `?` with them when nothing else was in the query. */
+/**
+ * Drop campaign parameters, and the `?` with them when nothing else was in the query.
+ *
+ * The rest of the query is kept character for character (§3.5). Not through `searchParams`, whose
+ * every `delete` re-serializes the whole query form-encoded: that made an address longer than it
+ * was (`:` → `%3A`), turned a legacy encoding's bytes into U+FFFD, and broke a forum's `;`. A pair
+ * goes by its name decoded as `URLSearchParams` decodes it; a name that does not decode is no name
+ * on the list.
+ */
 export function withoutTrackingParams(url: URL | string): string {
-  const parsed = typeof url === 'string' ? new URL(url) : new URL(url.href);
-  for (const name of TRACKING_PARAMS) parsed.searchParams.delete(name);
-  // `searchParams` leaves a bare "?" behind once it has deleted the last parameter.
-  if ([...parsed.searchParams].length === 0) parsed.search = '';
+  const parsed = new URL(url);
+  const kept = parsed.search
+    .slice(1)
+    .split('&')
+    .filter((pair) => {
+      const name = pair.split('=', 1)[0] ?? '';
+      try {
+        return !isTrackingParam(decodeURIComponent(name.replaceAll('+', ' ')));
+      } catch {
+        return true;
+      }
+    });
+  // With its own "?", which the setter takes off — so a query that starts with one keeps it.
+  parsed.search = kept.some((pair) => pair !== '') ? `?${kept.join('&')}` : '';
   return parsed.href;
 }
 

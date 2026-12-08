@@ -461,20 +461,35 @@ describe('refreshing a preview', () => {
   });
 
   it('recognises the page it saved without its tracking parameters', async () => {
-    // Saved from `?utm_source=…&q=a%20b`, stored as `?q=a+b` — tracking parameters stripped (on by
-    // default) and the query re-serialised. The popup offers the refresh because `lookupActiveTab`
-    // matches by the duplicate key; the refresh itself compared raw `href`s and quietly did nothing.
+    // Saved from `?utm_source=…&q=a%20b`, stored as `?q=a%20b` — tracking parameters stripped (on
+    // by default). The popup offers the refresh because `lookupActiveTab` matches by the duplicate
+    // key; the refresh itself compared raw `href`s and quietly did nothing.
     const tracked = `${PAGE}?utm_source=newsletter&q=a%20b`;
     openPage(tracked);
     mock.captureResult = captured({ image: undefined, imageUrl: undefined, reason: 'no-image' });
     await send({ type: 'ADD_ACTIVE_TAB' });
     const row = await onlyRow();
-    expect(row['url']).toBe(`${PAGE}?q=a+b`);
+    expect(row['url']).toBe(`${PAGE}?q=a%20b`);
 
     mock.captureResult = captured();
     expect(await send({ type: 'REFRESH_THUMB', id: row['id'] as string })).toMatchObject({
       state: 'ready',
     });
+  });
+
+  it('recognises a page whose query the strip of 1.2.3 re-serialised', async () => {
+    // Up to 1.2.3 the strip form-encoded the rest of the query as well, so a bookmark saved then
+    // from `?utm_source=…&q=a%20b` is stored as `?q=a+b`, and stays that way.
+    const session = await import('../../../src/background/session.js');
+    const repo = await session.currentRepository();
+    const [item] = await repo!.apply([
+      { kind: 'add', input: { type: 'bookmark', url: `${PAGE}?q=a+b`, title: 'One' } },
+    ]);
+    await repo!.flush();
+    openPage(`${PAGE}?utm_source=newsletter&q=a%20b`);
+
+    mock.captureResult = captured();
+    expect(await send({ type: 'REFRESH_THUMB', id: item!.id })).toMatchObject({ state: 'ready' });
   });
 
   /*

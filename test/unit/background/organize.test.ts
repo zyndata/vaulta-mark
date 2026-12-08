@@ -416,6 +416,81 @@ describe('editing an item', () => {
     expect((await detail(id))!['url']).toBe(shorter);
   });
 
+  /**
+   * The tracking strip removes its parameters and nothing else (§3.5). It used to re-serialize the
+   * whole query on the way, form-encoding every `:` and `/` in it, so an address it had nothing to
+   * remove from came out *longer* — and an edit that passed the stored address back was measured on
+   * that, not on what was stored.
+   */
+  describe('an address the strip used to re-encode', () => {
+    /** A dashboard whose query is full of characters form-encoding escapes. */
+    function dashboard(repeat: number): string {
+      return `https://grafana.example.com/d/abc?${'var-host=h:9100&'.repeat(repeat)}from=now-1h`;
+    }
+
+    async function seed(url: string): Promise<string> {
+      const session = await import('../../../src/background/session.js');
+      const repo = await session.currentRepository();
+      const [item] = await repo!.apply([{ kind: 'add', input: { type: 'bookmark', url, title: 'Dash' } }]);
+      await repo!.flush();
+      return item!.id;
+    }
+
+    it('keeps one saved with the strip off through a save of its title once it is on', async () => {
+      await send({ type: 'SET_SETTINGS', settings: { stripTrackingParams: false } });
+      const stored = dashboard(120);
+      const id = await addBookmark(stored, 'Dash');
+      expect((await detail(id))!['url']).toBe(stored);
+      expect(stored.length).toBeLessThan(2_048);
+      await send({ type: 'SET_SETTINGS', settings: { stripTrackingParams: true } });
+
+      expect(await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Hosts', url: stored } })).toMatchObject({
+        type: 'OK',
+      });
+      expect(await detail(id)).toMatchObject({ title: 'Hosts', url: stored });
+    });
+
+    it('keeps one saved before the limit through a save of its title and note', async () => {
+      const stored = dashboard(200);
+      expect(stored.length).toBeGreaterThan(3_000);
+      const id = await seed(stored);
+
+      expect(
+        await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Hosts', url: stored, note: 'kept' } }),
+      ).toMatchObject({ type: 'OK' });
+      expect(await detail(id)).toMatchObject({ title: 'Hosts', url: stored, note: 'kept' });
+    });
+
+    it('takes a page under the limit whose other parameters encoding would have pushed over it', async () => {
+      const page = `${dashboard(120)}&utm_source=mail`;
+      const response = await send({ type: 'ADD_URL', url: page, title: 'Dash' });
+      expect(response).toMatchObject({ type: 'ADDED', status: 'added', item: { url: dashboard(120) } });
+    });
+
+    it('cleans one saved before the limit, leaving the rest of its address as it was', async () => {
+      const stored = dashboard(200);
+      const id = await seed(`${stored}&utm_source=mail`);
+
+      expect(await send({ type: 'COUNT_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 1 });
+      expect(await send({ type: 'STRIP_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 1 });
+      expect((await detail(id))!['url']).toBe(stored);
+    });
+
+    it('does not count, or rewrite, a bookmark that carries no tracking parameter', async () => {
+      // A forum that separates its parameters with `;`: re-encoded, `u=7` became `u%3D7` and the
+      // link no longer named the profile.
+      await send({ type: 'SET_SETTINGS', settings: { stripTrackingParams: false } });
+      const forum = 'https://forum.example.org/index.php?action=profile;u=7';
+      const id = await addBookmark(forum, 'Profile');
+      await addBookmark('https://example.com/w?edit', 'Edit');
+      await send({ type: 'SET_SETTINGS', settings: { stripTrackingParams: true } });
+
+      expect(await send({ type: 'COUNT_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 0 });
+      expect(await send({ type: 'STRIP_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 0 });
+      expect((await detail(id))!['url']).toBe(forum);
+    });
+  });
+
   it('reports an unknown id instead of silently doing nothing', async () => {
     expect(await send({ type: 'UPDATE_ITEM', id: 'nope', patch: { title: 'x' } })).toEqual({
       type: 'ERROR',
