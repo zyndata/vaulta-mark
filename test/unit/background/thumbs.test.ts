@@ -430,7 +430,7 @@ describe('refreshing a preview', () => {
 
     mock.captureResult = captured();
     const refreshed = await send({ type: 'REFRESH_THUMB', id });
-    expect(refreshed).toMatchObject({ type: 'THUMB', state: 'ready' });
+    expect(refreshed).toMatchObject({ type: 'THUMB', state: 'ready', capture: 'stored' });
     expect(await storedPicture()).toBe(true);
   });
 
@@ -444,7 +444,8 @@ describe('refreshing a preview', () => {
     mock.captureResult = captured();
 
     const refreshed = await send({ type: 'REFRESH_THUMB', id });
-    expect(refreshed).toMatchObject({ state: 'none' });
+    // Not the page, so not read — and the answer says that, rather than blaming the page.
+    expect(refreshed).toMatchObject({ state: 'none', capture: 'unread' });
     expect(mock.injections).toEqual([]);
   });
 
@@ -490,6 +491,7 @@ describe('refreshing a preview', () => {
     expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({
       state: 'none',
       image: null,
+      capture: 'none',
     });
     // The bytes go with the record, or the cache keeps a picture nothing can still ask for.
     expect(await chrome.storage.local.get(`${LOCAL_KEYS.thumbPrefix}${id}`)).toEqual({});
@@ -524,8 +526,59 @@ describe('refreshing a preview', () => {
     // A restricted page, or an `activeTab` grant that was not there. Nothing was read, so nothing
     // is known — and a refresh that could not look must not throw away what it could not check.
     mock.injectionFails = true;
-    expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({ state: 'ready' });
+    expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({
+      state: 'ready',
+      capture: 'unread',
+    });
     expect(await storedPicture()).toBe(true);
+  });
+
+  /*
+   * What the capture came to travels with the answer, because the popup's one sentence for every
+   * outcome that was not a new picture — "This page offered no preview picture." — was false for
+   * most of them: a page whose picture could not be fetched *had* offered one (§14.5).
+   *
+   * Everything in this table came out of somebody's page, so it is a hostile-input table as much as
+   * a vocabulary one: a hook that lies about its own fields must still get an honest answer.
+   */
+  it.each([
+    ['a fetch the page could not make', { image: undefined, contentType: undefined, reason: 'blocked' }, 'blocked'],
+    ['a picture past 5 MB, abandoned in the page', { image: undefined, contentType: undefined, reason: 'too-large' }, 'refused'],
+    ['an SVG', { contentType: 'image/svg+xml' }, 'refused'],
+    ['a picture on a private address', { imageUrl: 'https://169.254.169.254/latest/meta-data' }, 'refused'],
+    ['a picture over plain http', { imageUrl: 'http://cdn.example.com/card.png' }, 'refused'],
+    ['an HTML page served as the picture', { contentType: 'text/html' }, 'refused'],
+    ['no bytes and no reason at all', { image: undefined, contentType: undefined }, 'refused'],
+    ['a reason this build has never heard of', { image: undefined, reason: 'gremlins' }, 'refused'],
+    ['bytes with no address they came from', { imageUrl: undefined }, 'none'],
+  ] as const)('answers what became of %s', async (_label, overrides, capture) => {
+    mock.captureResult = captured({ image: undefined, imageUrl: undefined, reason: 'no-image' });
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+
+    mock.captureResult = captured(overrides);
+    expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({ capture });
+  });
+
+  it('answers `refused` for a picture that will not fit the byte cap', async () => {
+    mock.captureResult = captured({ image: undefined, imageUrl: undefined, reason: 'no-image' });
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+
+    encodedBytes = 500_000;
+    mock.captureResult = captured();
+    expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({ capture: 'refused' });
+  });
+
+  it('says the tier keeps no pictures when the opt-in was turned off after the popup drew', async () => {
+    mock.captureResult = captured();
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+    await send({ type: 'SET_SETTINGS', settings: { localThumbnails: false } });
+    mock.injections.length = 0;
+
+    expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({ capture: 'off' });
+    expect(mock.injections).toEqual([]);
   });
 
   /*

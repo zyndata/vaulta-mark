@@ -25,7 +25,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 import { toBase64Url } from '../../../src/crypto/codec.js';
-import type { StateResponse } from '../../../src/shared/messages.js';
+import type { StateResponse, ThumbResponse } from '../../../src/shared/messages.js';
 import { h } from '../../../src/ui/dom.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -206,6 +206,71 @@ describe('the refresh, by tier', () => {
       expect(notice(screen).textContent).toContain('thumbRefreshed');
     });
     expect(mock.injections).not.toEqual([]);
+  });
+});
+
+/*
+ * One sentence per half, and each has to be true for what actually happened (§14.5). The picture's
+ * used to be "This page offered no preview picture." for everything short of a new picture — after
+ * a failed download, with Drive out of reach, on a page that never let the script in. And the
+ * icon's sentence is only said about a page that was read: "This page offered no icon" about a page
+ * nobody asked is the same false sentence about the other half.
+ */
+describe('what the refresh says', () => {
+  function answer(fields: Partial<ThumbResponse>): ThumbResponse {
+    return {
+      type: 'THUMB',
+      id: 'x',
+      state: 'none',
+      image: null,
+      width: 0,
+      height: 0,
+      ogTitle: null,
+      ogDescription: null,
+      ...fields,
+    };
+  }
+
+  it.each([
+    ['stored', 'stored', 'thumbRefreshed iconRefreshed'],
+    ['stored', 'unavailable', 'thumbRefreshed'],
+    ['none', 'none', 'thumbRefreshFailed iconRefreshFailed'],
+    ['blocked', 'stored', 'thumbRefreshBlocked iconRefreshed'],
+    ['blocked', 'none', 'thumbRefreshBlocked iconRefreshFailed'],
+    ['refused', 'none', 'thumbRefreshRefused iconRefreshFailed'],
+    ['unread', 'none', 'thumbRefreshUnread'],
+    ['unread', undefined, 'thumbRefreshUnread'],
+    ['offline', 'unavailable', 'thumbRefreshOffline'],
+    ['off', 'unavailable', 'thumbRefreshOff'],
+  ] as const)('capture %s, icon %s → %s', async (capture, icon, said) => {
+    const { refreshNotice } = await import('../../../src/popup/vault.js');
+    expect(refreshNotice(answer({ capture, ...(icon === undefined ? {} : { icon }) }))).toBe(said);
+  });
+
+  it('says the picture could not be downloaded when the page’s fetch failed', async () => {
+    await mock.sendMessage({ type: 'SET_SETTINGS', settings: { localThumbnails: true } });
+    mock.captureResult = captured();
+    await mock.sendMessage({ type: 'ADD_ACTIVE_TAB' });
+
+    const screen = await openPopup();
+    mock.captureResult = { ...captured(), image: undefined, reason: 'blocked' };
+    refreshButton(screen)?.click();
+    await vi.waitFor(() => {
+      expect(notice(screen).textContent).toBe('thumbRefreshBlocked');
+    });
+  });
+
+  it('says the page could not be read when the script was refused', async () => {
+    await mock.sendMessage({ type: 'SET_SETTINGS', settings: { localThumbnails: true } });
+    mock.captureResult = captured();
+    await mock.sendMessage({ type: 'ADD_ACTIVE_TAB' });
+
+    const screen = await openPopup();
+    mock.injectionFails = true;
+    refreshButton(screen)?.click();
+    await vi.waitFor(() => {
+      expect(notice(screen).textContent).toBe('thumbRefreshUnread');
+    });
   });
 });
 

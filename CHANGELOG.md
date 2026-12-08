@@ -206,6 +206,11 @@ below.
   visited the site, removed the site's icon from Drive, so every computer lost it. A refresh now
   only replaces an icon with a real one — the page's own, or the one Chrome has — and keeps the
   icon it has when neither offers one.
+- **Refreshing a preview says what actually happened.** *Refresh preview and icon* in the toolbar
+  menu answered "This page offered no preview picture." whenever no new picture came of it — also
+  when the page did offer one and it could not be downloaded or used, when Google Drive could not
+  be reached, and when Chrome did not let VaultaMark read the page at all. It now says which, and
+  says nothing about the icon of a page it could not read.
 - **"Clear this site's history" works for addresses with a port**, such as a NAS at
   `192.168.1.10:5000` or a development server. The port made the site's name one that no history
   entry could match, so those visits stayed in history.

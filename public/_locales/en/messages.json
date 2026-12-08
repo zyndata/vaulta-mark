@@ -499,7 +499,27 @@
   },
   "thumbRefreshFailed": {
     "message": "This page offered no preview picture.",
-    "description": "Popup notice after a re-capture that produced nothing. Not an error."
+    "description": "Popup notice after a re-capture that found the page declares no preview picture, so any stored one was removed. Not an error."
+  },
+  "thumbRefreshBlocked": {
+    "message": "This page’s preview picture could not be downloaded.",
+    "description": "Popup notice after a re-capture: the page declares a preview picture, but fetching it failed (network error, server error, timeout, or the site refused). The previous preview, if any, is kept."
+  },
+  "thumbRefreshRefused": {
+    "message": "This page’s preview picture could not be used.",
+    "description": "Popup notice after a re-capture: the page's preview picture was fetched or found, but VaultaMark does not keep that kind of picture (too large, SVG, not an image, private address) or could not store it. The previous preview, if any, is kept."
+  },
+  "thumbRefreshUnread": {
+    "message": "This page could not be read, so nothing was changed.",
+    "description": "Popup notice after a re-capture that never reached the page: Chrome did not allow the script on it, or the tab no longer shows the bookmark's page."
+  },
+  "thumbRefreshOffline": {
+    "message": "Google Drive could not be reached, so nothing was changed.",
+    "description": "Popup notice after a re-capture on the Google Drive tier when Drive could not be reached; nothing was read from the page."
+  },
+  "thumbRefreshOff": {
+    "message": "Preview pictures are not kept on this computer, so nothing was changed.",
+    "description": "Popup notice after a re-capture on Chrome sync with 'Keep preview pictures on this device only' turned off — reached only if the setting changed after the popup opened."
   },
   "thumbOfferHeading": {
     "message": "Keep preview pictures?",

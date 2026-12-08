@@ -35,7 +35,7 @@ import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../m
 import { chromeTier, fakeDrive, type FakeProvider } from '../../helpers/provider.js';
 import { toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
-import { listIconNames } from '../../../src/storage/local.js';
+import { LOCAL_KEYS, listIconNames } from '../../../src/storage/local.js';
 import { configureSync, resetSync } from '../../../src/sync/engine.js';
 import { loadIcon, type IconStoreDeps } from '../../../src/thumbs/favicons.js';
 import { runUploads, type Upload } from '../../../src/thumbs/store.js';
@@ -354,7 +354,8 @@ describe('a vault that locks while the page is being read', () => {
       return answer(request);
     };
 
-    await expect(capture(repo, id, { defer })).resolves.toMatchObject({ thumb: 'blocked' });
+    // Read, but not kept: "could not be used" is the sentence that stays true (§14.5).
+    await expect(capture(repo, id, { defer })).resolves.toMatchObject({ thumb: 'refused' });
     await runUploads(uploads);
     expect(provider.icons.size).toBe(1);
   });
@@ -594,6 +595,18 @@ describe('the explicit refresh takes the preview and the icon together', () => {
      */
     const id = await addBookmark();
     expect(parseResponse(await refresh(repo, id))).not.toBeNull();
+  });
+
+  it('says Drive could not be reached, and asks the page nothing, when it could not', async () => {
+    // The popup used to answer this with "This page offered no preview picture." — about a page
+    // nobody had asked, because without Drive there is nowhere to keep what it would say (§14.5).
+    await chrome.storage.local.set({ [LOCAL_KEYS.settings]: { providerId: 'drive' } });
+    const id = await addBookmark();
+    vi.spyOn(provider, 'init').mockRejectedValue(new Error('offline'));
+    mock.injections.length = 0;
+
+    expect(await refresh(repo, id)).toMatchObject({ capture: 'offline' });
+    expect(mock.injections).toEqual([]);
   });
 
   it('says the icon is unavailable on the Chrome tier, and injects nothing', async () => {

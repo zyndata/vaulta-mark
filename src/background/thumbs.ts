@@ -21,7 +21,7 @@
 import { fromBase64Url, toBase64Url, type Bytes } from '../crypto/codec.js';
 import { sha256 } from '../crypto/hash.js';
 import type { CaptureRequest, CaptureResult } from '../content/og.js';
-import type { ThumbResponse } from '../shared/messages.js';
+import type { PreviewCapture, ThumbResponse } from '../shared/messages.js';
 import { forgetOnDrive, listOnDrive, listThumbIds, readSettings } from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { currentProvider } from '../sync/engine.js';
@@ -38,12 +38,7 @@ import {
   type ThumbStoreDeps,
   type Upload,
 } from '../thumbs/store.js';
-import {
-  ThumbRejected,
-  validateCandidate,
-  validateIconCandidate,
-  type RejectReason,
-} from '../thumbs/validate.js';
+import { validateCandidate, validateIconCandidate } from '../thumbs/validate.js';
 import { ItemNotFoundError } from '../vault/errors.js';
 import { duplicateKeyOf, withoutTrackingParams } from '../vault/model.js';
 import { isBookmark, isDeleted, type VaultSettings } from '../vault/types.js';
@@ -52,8 +47,11 @@ import { forgetIconMiss } from './icon-cache.js';
 /** The file `build/mv3-plugin.ts` emits for `src/content/og-capture.ts`. */
 export const CAPTURE_FILE = 'og-capture.js';
 
-/** What the picture half of one capture came to. `'off'` means the tier gate refused first. */
-export type CaptureOutcome = 'stored' | 'metadata-only' | 'off' | RejectReason;
+/**
+ * What the picture half of one capture came to — the vocabulary the popup's sentence is chosen
+ * from (§14.5), so it says what *happened* rather than which validator said no.
+ */
+export type CaptureOutcome = PreviewCapture;
 
 /**
  * What the icon half of one capture came to.
@@ -185,7 +183,7 @@ export async function capture(
      * the icon push queued before it down too. What was captured before the throw is kept and its
      * pushes still run; only the rest is skipped.
      */
-    return { thumb: 'blocked', icon: 'none' };
+    return { thumb: 'refused', icon: 'none' };
   } finally {
     // Empty when the caller deferred: those are the caller's to run, after its own work.
     await runUploads(uploads);
@@ -206,11 +204,15 @@ async function captureLocally(
   const wantIcon = options.wantIcon === true && heavy;
   // What the icon half comes to on every path that gives up before the injection.
   const icon: PageIconOutcome = heavy ? 'none' : 'unavailable';
-  if (!capturesThumbs(settings, provider)) return { thumb: 'off', icon };
+  if (!capturesThumbs(settings, provider)) {
+    // Drive is the tier and `init()` failed: the gate closed for want of a place to keep the
+    // picture, not because this computer keeps none, and the popup says which (§14.5).
+    return { thumb: provider === null && settings.providerId === 'drive' ? 'offline' : 'off', icon };
+  }
 
   const tab = options.from === undefined ? await activeTab() : await sourceTab(options.from);
   const tabId = tab?.id ?? null;
-  if (tabId === null) return { thumb: 'blocked', icon };
+  if (tabId === null) return { thumb: 'unread', icon };
 
   const hint = wantIcon ? pageIconUrl(tab) : undefined;
   const result = await inject(tabId, {
@@ -219,7 +221,7 @@ async function captureLocally(
   });
   // Nothing was read, so nothing is known — and `replace` clears only what the page contradicts.
   // An injection that never ran contradicts nothing, and must not take a good preview with it.
-  if (result === null) return { thumb: 'blocked', icon };
+  if (result === null) return { thumb: 'unread', icon };
 
   const replace = options.replace === true;
   await recordOgMeta(repo, itemId, result, replace);
@@ -230,7 +232,12 @@ async function captureLocally(
 
   if (result.image === undefined || result.imageUrl === undefined) {
     if (replace) await clearThumb(repo, itemId, provider);
-    return { thumb: result.reason ?? 'no-image', icon: iconOutcome };
+    // `imageUrl` is what the page declares; `reason` only says why no bytes came of it. Anything
+    // but a failed fetch — a picture past 5 MB, or a reason this build does not know — is a
+    // picture this vault did not keep.
+    const thumb =
+      result.imageUrl === undefined ? 'none' : result.reason === 'blocked' ? 'blocked' : 'refused';
+    return { thumb, icon: iconOutcome };
   }
 
   try {
@@ -264,13 +271,12 @@ async function captureLocally(
     ]);
     await repo.flush();
     return { thumb: 'stored', icon: iconOutcome };
-  } catch (error) {
-    // A refusal is the expected outcome for a large part of the web, and it is the only thing that
-    // reaches here — `processThumb` and the validators throw nothing else. Anything that is not a
-    // `ThumbRejected` is a bug, and it still must not take the add down with it.
+  } catch {
+    // A refusal is the expected outcome for a large part of the web, and it is most of what
+    // reaches here — `processThumb` and the validators throw nothing else. A storage write that
+    // failed lands here too. Either way the picture was not kept, and must not take the add down.
     if (replace) await clearThumb(repo, itemId, provider);
-    const thumb = error instanceof ThumbRejected ? error.reason : 'blocked';
-    return { thumb, icon: iconOutcome };
+    return { thumb: 'refused', icon: iconOutcome };
   }
 }
 
@@ -500,7 +506,9 @@ export async function refresh(repo: VaultRepository, itemId: string): Promise<Th
   }
 
   const tab = await activeTab();
-  if (tab === null || !samePage(tab.url ?? '', item.url)) return await get(repo, itemId);
+  if (tab === null || !samePage(tab.url ?? '', item.url)) {
+    return { ...(await get(repo, itemId)), capture: 'unread' };
+  }
 
   /*
    * **The icon comes back on the same injection**, which is why the popup has one button rather
@@ -512,7 +520,7 @@ export async function refresh(repo: VaultRepository, itemId: string): Promise<Th
    * that this is what it shows now, the same thing `replace` says about the picture.
    */
   const report = await capture(repo, itemId, { replace: true, wantIcon: true, replaceIcon: true });
-  return { ...(await get(repo, itemId)), icon: report.icon };
+  return { ...(await get(repo, itemId)), capture: report.thumb, icon: report.icon };
 }
 
 /**

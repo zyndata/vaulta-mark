@@ -421,6 +421,21 @@
   "thumbRefreshFailed": {
     "message": "Ta strona nie udostępniła obrazka podglądu."
   },
+  "thumbRefreshBlocked": {
+    "message": "Nie udało się pobrać obrazka podglądu tej strony."
+  },
+  "thumbRefreshRefused": {
+    "message": "Nie udało się użyć obrazka podglądu tej strony."
+  },
+  "thumbRefreshUnread": {
+    "message": "Nie udało się odczytać tej strony, więc nic nie zostało zmienione."
+  },
+  "thumbRefreshOffline": {
+    "message": "Nie udało się połączyć z Dyskiem Google, więc nic nie zostało zmienione."
+  },
+  "thumbRefreshOff": {
+    "message": "Obrazki podglądu nie są przechowywane na tym komputerze, więc nic nie zostało zmienione."
+  },
   "thumbOfferHeading": {
     "message": "Zachować obrazki podglądu?"
   },

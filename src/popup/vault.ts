@@ -29,7 +29,9 @@ import {
   type ErrorCode,
   type ItemSummary,
   type ListRow,
+  type PreviewCapture,
   type StateResponse,
+  type ThumbResponse,
 } from '../shared/messages.js';
 import { confirmDialog, dialogText, offerDialog } from '../ui/dialog.js';
 import { append, h, msg, render } from '../ui/dom.js';
@@ -81,6 +83,57 @@ const MAX_CRUMBS = 4;
 /** Whether a click came from the keyboard. Enter and Space on a button click with `detail` 0. */
 function fromKeyboard(event: Event): boolean {
   return event instanceof UIEvent && event.detail === 0;
+}
+
+/**
+ * What *Refresh preview and icon* says it did (§14.5).
+ *
+ * **Two sentences, assembled rather than enumerated.** The two halves fail independently — the
+ * common page has an icon and no `og:image` — so a single key per combination would be six
+ * strings in English and more in languages with more of them, each saying the same two things in
+ * a different order. Each half contributes one finished sentence, and the icon contributes none
+ * at all on a tier that keeps no icons: telling somebody a feature they have not turned on did
+ * not happen is noise, not an answer.
+ *
+ * **The picture's sentence is chosen from what the capture came to**, not from `state`: one that
+ * could not fetch the picture keeps the old one and answers `ready`, and "This page offered no
+ * preview picture." was the answer to everything else — Drive out of reach, a page that never let
+ * the script in, a picture it fetched and refused. And the icon says nothing about a page that was
+ * never read, for the same reason.
+ */
+export function refreshNotice(response: ThumbResponse): string {
+  const preview = previewSentence(response.capture);
+  const read = response.capture !== undefined && READ.has(response.capture);
+  const icon = !read
+    ? ''
+    : response.icon === 'stored'
+      ? msg('iconRefreshed')
+      : response.icon === 'none'
+        ? msg('iconRefreshFailed')
+        : '';
+  return icon === '' ? preview : `${preview} ${icon}`;
+}
+
+/** The outcomes that came of actually reading the page, and so have an icon half to report. */
+const READ: ReadonlySet<PreviewCapture> = new Set(['stored', 'none', 'blocked', 'refused']);
+
+function previewSentence(capture: PreviewCapture | undefined): string {
+  switch (capture) {
+    case 'stored':
+      return msg('thumbRefreshed');
+    case 'none':
+      return msg('thumbRefreshFailed');
+    case 'blocked':
+      return msg('thumbRefreshBlocked');
+    case 'refused':
+      return msg('thumbRefreshRefused');
+    case 'offline':
+      return msg('thumbRefreshOffline');
+    case 'off':
+      return msg('thumbRefreshOff');
+    default:
+      return msg('thumbRefreshUnread');
+  }
 }
 
 export interface VaultScreenDeps {
@@ -792,16 +845,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     showAlreadySaved(response.item);
   }
 
-  /**
-   * Re-capture the preview and the icon for the page in front of us, from one visit to it.
-   *
-   * **Two sentences, assembled rather than enumerated.** The two halves fail independently — the
-   * common page has an icon and no `og:image` — so a single key per combination would be six
-   * strings in English and more in languages with more of them, each saying the same two things in
-   * a different order. Each half contributes one finished sentence, and the icon contributes none
-   * at all on a tier that keeps no icons: telling somebody a feature they have not turned on did
-   * not happen is noise, not an answer.
-   */
+  /** Re-capture the preview and the icon for the page in front of us, from one visit to it. */
   async function refreshPreview(item: ItemSummary): Promise<void> {
     showNotice(msg('thumbRefreshing'));
     const response = await send({ type: 'REFRESH_THUMB', id: item.id });
@@ -809,14 +853,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
       showNotice(deps.errorText(response.code), 'danger');
       return;
     }
-    const preview = msg(response.state === 'ready' ? 'thumbRefreshed' : 'thumbRefreshFailed');
-    const icon =
-      response.icon === 'stored'
-        ? msg('iconRefreshed')
-        : response.icon === 'none'
-          ? msg('iconRefreshFailed')
-          : '';
-    showNotice(icon === '' ? preview : `${preview} ${icon}`);
+    showNotice(refreshNotice(response));
   }
 
   /**

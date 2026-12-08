@@ -876,7 +876,36 @@ export interface ThumbResponse {
    * offered nothing this vault can keep; `'unavailable'` — this tier keeps no icons at all.
    */
   readonly icon?: 'stored' | 'none' | 'unavailable';
+
+  /**
+   * What the picture half of a refresh came to (§14.5). Absent for {@link GetThumbRequest}.
+   *
+   * Carried because {@link state} cannot say it: a refresh that could not fetch the page's picture
+   * keeps the old one and still answers `ready`, and one that never reached the page answers
+   * whatever was there before. See {@link PreviewCapture}.
+   */
+  readonly capture?: PreviewCapture;
 }
+
+/**
+ * What one capture came to, in the words the popup is written against (§14.5):
+ *
+ * - `stored` — the page's picture is the stored one now;
+ * - `none` — the page declares no picture, and any stored one is gone;
+ * - `blocked` — it declares one, and the fetch in the page failed; whatever was stored stays;
+ * - `refused` — it declares one this vault will not keep, or that could not be stored; same;
+ * - `unread` — the page could not be read at all, so nothing was written;
+ * - `offline` — Drive is the provider and could not be reached, so nothing was asked;
+ * - `off` — this tier keeps no pictures (§14.4).
+ */
+export type PreviewCapture =
+  | 'stored'
+  | 'none'
+  | 'blocked'
+  | 'refused'
+  | 'unread'
+  | 'offline'
+  | 'off';
 
 /**
  * One host's stored icon.
