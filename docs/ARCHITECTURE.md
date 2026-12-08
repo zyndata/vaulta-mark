@@ -3699,7 +3699,9 @@ then are `putIcon` / `putThumb` run. Pushing first put a network round trip, wit
 behind it, in front of the injection and in front of the record that makes the preview exist; a
 worker torn down mid-push left the sealed bytes on disk and a bookmark with no preview. A failed push
 is still swallowed, and nothing re-pushes it: on another device the row still offers a preview, and
-opening it answers `none` — Drive has no such file — until the page is re-captured there or here. The explicit refresh keeps the same order, record first.
+opening it answers `none` — Drive has no such file — until the page is re-captured there or here;
+after a *refresh* whose push failed, Drive still has the previous picture, which does not match the
+new record and answers `remote` (§14.6). The explicit refresh keeps the same order, record first.
 
 **Why the content script fetches, not the service worker.** A fetch from the service worker
 originates from the extension and would be a genuine third-party request made by VaultaMark —
@@ -3913,7 +3915,8 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
   for the page's origin. Recorded here rather than quietly dropped, so the idea does not come back
   without the permission question coming back with it.)
 - **Graceful absence**: an item with `thumb` metadata whose bytes are unavailable (authored on a
-  Drive machine, viewed on a Chrome-tier machine, or evicted from the cache) renders favicon + title
+  Drive machine, viewed on a Chrome-tier machine, evicted from the cache, or — on Drive — not yet
+  the picture the record names, §14.6) renders favicon + title
   with a quiet "preview stored in Drive" affordance. No spinner, no layout shift, no error toast. The
   stored `w`/`h` travel with the `remote` answer precisely so the box keeps its shape.
 
@@ -3958,6 +3961,24 @@ about a page, not a decoration of a row: keeping it would leave a card describin
 bookmark no longer opens, and nothing in the manager can dislodge it, because the manager cannot
 inject (§14.5). A save that leaves the normalized URL unchanged (a retitle through the same form)
 clears nothing.
+
+**A cached picture is shown only while it is the picture the record names.** The record and the
+bytes travel separately — the record inside the vault, the bytes through Drive into each computer's
+cache — and nothing kept the two in step: after a refresh or an address edit on one computer, every
+other computer that had looked at the old picture went on showing it from its cache, in the new
+record's box, for as long as the cache kept it. `ThumbMeta.sha256` (§3.2) is the SHA-256 of exactly
+the plaintext the cache holds, so a view compares the two. Cached bytes that do not match are
+dropped and fetched again. Fetched bytes that do not match are **not** cached, and the answer is
+`remote`: Drive can lag the record — the push comes after the record is written (§14.1), and a
+push that failed is swallowed — so the next view asks again rather than settling on the wrong
+picture. When two computers refresh the same item at once, the merge keeps the newer capture's
+record (§6.4) while Drive keeps whichever upload landed last; where the two differ, the computer whose
+picture lost answers `remote` until the page is captured again, where it used to show its own,
+slightly older picture of the same page. On the Chrome tier a cached picture the record does not
+name is dropped the same way, and the answer is `remote`, as for any picture authored elsewhere.
+One hash over at most 40 KB per view, and no new data: every record ever written carries the
+digest. Bytes whose record was cleared on another computer are never shown — there is no record to
+show them against — and stay in the cache until the cap evicts them or the item leaves the vault.
 
 **A third reason a cached picture leaves this computer: a repair with no room** (§5.4.2). A repair at
 unlock that Chrome refuses for room, on the Drive tier, takes once as many cached pictures — and
