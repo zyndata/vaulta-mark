@@ -93,8 +93,10 @@ export interface PreviewCard {
  *
  * `width`/`height` are set as attributes even when there is no image, so the box is the right shape
  * before anything loads and stays the right shape when nothing does — the "no layout shift" half of
- * §14.5's graceful absence. `remote` is a note, not an error: the picture exists, it is in Drive,
- * and this machine is not connected to it.
+ * §14.5's graceful absence. `remote` is a note, not an error: the picture exists and this computer
+ * does not hold it. The note says only that, never where the picture is — on the Chrome tier a
+ * preview kept on one computer only has no Drive copy at all, and on Drive the record can name a
+ * picture Drive does not have yet — so one sentence is true whatever the provider.
  *
  * **The text is not a caption for the image, and is shown without one.** `og:title` and
  * `og:description` are what the page publishes about itself — the same two fields a chat client
@@ -129,12 +131,12 @@ export function previewCard(data: ThumbData): PreviewCard {
   const absent = h(
     'p',
     { class: 'vm-thumb-absent vm-small vm-muted' },
-    msg(data.state === 'remote' ? 'thumbInDrive' : 'thumbNone'),
+    msg(data.state === 'remote' ? 'thumbNotHere' : 'thumbNone'),
   );
   if (text === null) return { element: absent, release: () => undefined };
 
-  // Text but no picture. The note still appears when the picture is *elsewhere* — "it is in Drive"
-  // is information — but not when there never was one, where it would contradict the card above it.
+  // Text but no picture. The note still appears when the picture is *elsewhere* — "it is not on this
+  // computer" is information — but not when there never was one, where it would contradict the card.
   return {
     element: h(
       'figure',

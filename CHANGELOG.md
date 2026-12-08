@@ -306,7 +306,12 @@ below.
   that had already shown the old preview kept showing it, for as long as it stayed in that
   computer's storage. A preview is now shown only while it is the picture the bookmark records;
   otherwise the new one is fetched from Google Drive, and while Drive does not have it yet the
-  preview is shown as stored in Drive.
+  preview says the picture is not on this computer.
+- **A preview that is not on this computer no longer says it is in Google Drive.** With Chrome
+  sync, a preview picture kept on one computer only showed "Preview stored in Drive." on your other
+  computers, and on that one once its storage had let the picture go, though it was in Drive
+  nowhere. It now says "The preview picture is not on this computer.", which is also what it says
+  with Google Drive when the picture has not reached Drive yet.
 - **A preview refreshed while it was being opened keeps the new picture.** With Google Drive, a
   preview opened from Drive — a hover, or the manager's details — at the moment it was refreshed on
   the same computer could put the picture before back over the new one, which this computer then

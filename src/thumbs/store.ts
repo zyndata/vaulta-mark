@@ -135,8 +135,9 @@ export type ThumbState =
   /**
    * The item claims a thumbnail, this device does not hold it, and the backend that does cannot be
    * reached from here — or holds only an earlier picture than the one the record names (§14.6).
-   * The row shows favicon and title with a quiet "preview stored in Drive" note rather than a
-   * spinner that never resolves (§14.5).
+   * The row shows favicon and title with a quiet "not on this computer" note rather than a spinner
+   * that never resolves (§14.5) — not "in Drive": a Chrome-tier preview kept on one computer only
+   * reaches this state too, and has no Drive copy.
    */
   | 'remote'
   /** There is no thumbnail, here or anywhere. */

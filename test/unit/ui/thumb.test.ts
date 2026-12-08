@@ -9,6 +9,8 @@
  * away from. Both are asserted directly.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -105,7 +107,7 @@ describe('previewCard', () => {
     expect(revoked).toHaveLength(1);
   });
 
-  it('says the picture is in Drive rather than showing a broken image', () => {
+  it('says the picture is not on this computer rather than showing a broken image', () => {
     const card = previewCard({ state: 'remote', image: null, width: 320, height: 168, ...NO_TEXT });
     expect(card.element.tagName).toBe('P');
     expect(card.element.className).toContain('vm-thumb-absent');
@@ -113,6 +115,32 @@ describe('previewCard', () => {
     // Nothing to release, and calling it anyway is harmless.
     card.release();
   });
+
+  it.each(['en', 'pl'])(
+    'never says the picture is in Drive, which the Chrome tier does not have (%s)',
+    (locale) => {
+      /*
+       * `remote` is reached by a preview kept on this computer only on the Chrome tier — seen on
+       * another computer, or here after eviction — and on Drive by a picture Drive does not hold
+       * yet. Only "not on this computer" is true on all of them (§14.5), so the sentence is read
+       * from the shipped file rather than from the mock, which answers with the key.
+       */
+      const messages = JSON.parse(
+        readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+      ) as Record<string, { message: string } | undefined>;
+      vi.spyOn(chrome.i18n, 'getMessage').mockImplementation(
+        (key: string) => messages[key]?.message ?? '',
+      );
+
+      const said = previewCard({ state: 'remote', image: null, width: 320, height: 168, ...NO_TEXT })
+        .element.textContent;
+      const none = previewCard({ state: 'none', image: null, width: 0, height: 0, ...NO_TEXT })
+        .element.textContent;
+      expect(said).not.toBe('');
+      expect(said).not.toBe(none);
+      expect(said).not.toMatch(/drive|dysk/iu);
+    },
+  );
 
   it('says there is no preview when there is none', () => {
     const card = previewCard({ state: 'none', image: null, width: 0, height: 0, ...NO_TEXT });
@@ -172,8 +200,8 @@ describe('previewCard, with the page’s own words', () => {
     expect(card.element.querySelector('.vm-thumb-absent')).toBeNull();
   });
 
-  it('keeps the "it is in Drive" note beside the words, because that is information', () => {
-    // Unlike `none`, `remote` means the picture exists and this machine cannot reach it — worth
+  it('keeps the "not on this computer" note beside the words, because that is information', () => {
+    // Unlike `none`, `remote` means the picture exists and this computer does not hold it — worth
     // saying even when there is text to read.
     const card = previewCard({
       state: 'remote',

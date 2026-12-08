@@ -465,9 +465,9 @@
     "message": "No preview available.",
     "description": "Shown where a preview would be when the page never offered one."
   },
-  "thumbInDrive": {
-    "message": "Preview stored in Drive.",
-    "description": "Shown when an item has a preview whose bytes this device cannot reach."
+  "thumbNotHere": {
+    "message": "The preview picture is not on this computer.",
+    "description": "Shown when an item has a preview picture whose bytes this computer does not hold: kept on another computer only, evicted from this one, or not yet on Google Drive. Says where the picture is not, never where it is (ARCHITECTURE §14.5)."
   },
   "thumbRefresh": {
     "message": "Refresh preview and icon",

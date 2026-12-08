@@ -394,8 +394,8 @@
   "thumbNone": {
     "message": "Brak podglądu."
   },
-  "thumbInDrive": {
-    "message": "Podgląd przechowywany na Dysku."
+  "thumbNotHere": {
+    "message": "Obrazu podglądu nie ma na tym komputerze."
   },
   "thumbRefresh": {
     "message": "Odśwież podgląd i ikonę"
