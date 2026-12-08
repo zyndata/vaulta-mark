@@ -1222,6 +1222,36 @@ describe('destroying the vault', () => {
     expect(await send({ type: 'CREATE_VAULT', password: PASSWORD })).toEqual({ type: 'OK' });
   }, 30_000);
 
+  /*
+   * The panic shortcut does not wait for a save already under way: it drops the key and leaves the
+   * save to land. Landing in the middle of a destroy, it took the repository the erase would have
+   * waited on, so the erase found no vault open and ran at once — and the save came back after it,
+   * leaving the stuck profile above, or, at an unlock, a repair of part of the vault destroyed.
+   */
+  it('lets a save under way land before erasing when the panic shortcut locks in the middle', async () => {
+    await addBookmark('https://example.com/a', 'A secret bookmark');
+    await send({ type: 'SYNC_NOW' });
+
+    const save = holdNext(mock.storage.local, 'set', (items) =>
+      Object.keys(items as Record<string, unknown>).some((key) => key.startsWith('vm.buckets.')),
+    );
+    const adding = send({ type: 'ADD_URL', url: 'https://example.com/b', title: 'Added just then' });
+    await save.reached;
+    const remote = holdRemoteRemoval();
+    const destroyed = send({ type: 'DESTROY_VAULT' });
+    await remote.reached;
+    expect(await send({ type: 'LOCK', panic: true })).toEqual({ type: 'OK' });
+    remote.release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    save.release();
+
+    await adding;
+    expect(await destroyed).toEqual({ type: 'DESTROYED', remoteRemoved: true });
+    expect(localVaultKeys()).toEqual([]);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false });
+    expect(await send({ type: 'CREATE_VAULT', password: PASSWORD })).toEqual({ type: 'OK' });
+  }, 30_000);
+
   it('lets a sync already under way finish first, so neither its push nor its records survive', async () => {
     await addBookmark('https://example.com/a', 'A secret bookmark');
 

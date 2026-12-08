@@ -151,6 +151,17 @@ let locking = 0;
 const locksUnderWay = new Set<Promise<void>>();
 
 /**
+ * Saves a lock closed a repository on without waiting for: the panic lock drops the key and leaves a
+ * save already being sealed to land (§5.1). An erase — a destroy, an adoption over the vault — finds
+ * no repository open by then, and waits for these instead before it removes anything.
+ */
+const savesUnderWay = new Set<Promise<void>>();
+
+async function savesLanded(): Promise<void> {
+  while (savesUnderWay.size > 0) await Promise.allSettled([...savesUnderWay]);
+}
+
+/**
  * Every repository a lock has taken out of module scope. A lock closes what it takes, after its
  * history hook has read it; anyone else holding the same repository must leave it to that lock.
  * Weak, so it keeps nothing reachable a lock has closed (INV-7).
@@ -349,9 +360,11 @@ export async function adoptRemoteVault(
       repository = null;
       await chrome.storage.session.remove(SESSION_KEY);
       while (locksUnderWay.size > 0) await Promise.allSettled([...locksUnderWay]);
-      // Rebuilt from the old record while the key was derived, and maybe being written through.
+      // Rebuilt from the old record while the key was derived, and maybe being written through —
+      // closed here, or by a panic lock that did not wait for the save.
       await stale?.lock({ flush: false });
       await stale?.settled();
+      await savesLanded();
       // Which hosts have no stored icon is a fact about the vault going (§10.1).
       resetIconMisses();
     });
@@ -525,7 +538,12 @@ async function lockNow(options: LockOptions): Promise<void> {
   }
 
   if (!flush) await chrome.storage.session.clear();
-  if (current !== null) await current.lock({ flush });
+  if (current !== null) {
+    await current.lock({ flush });
+    const saving = current.settled();
+    savesUnderWay.add(saving);
+    void saving.then(() => savesUnderWay.delete(saving));
+  }
   // INV-7 is "empty", not "our key is gone": `clear()` rather than `remove(SESSION_KEY)`, so a key
   // written by a later phase cannot survive a lock by being forgotten here.
   await chrome.storage.session.clear();
@@ -857,7 +875,9 @@ export async function destroyVault<T>(beforeErase: () => Promise<T>): Promise<T>
     locking += 1;
     try {
       repository = null;
-      // `null` when a lock has closed it: nothing left to drop keys from, only bytes on disk.
+      // `null` when a lock has closed it: nothing left to drop keys from, only bytes on disk — and
+      // maybe a save the panic lock left running on it, which lands first.
+      await savesLanded();
       await (repo === null ? clearVault() : repo.destroy());
       await chrome.storage.session.clear();
     } finally {

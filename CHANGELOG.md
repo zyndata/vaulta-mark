@@ -59,7 +59,8 @@ below.
   back after the destroy: on this computer, a damaged vault that would neither unlock nor let a new
   one be created; in Chrome sync, the copy the destroy had just removed, so this computer offered to
   bring back the vault it had just destroyed. The destroy now lets both finish first, then removes
-  what they wrote.
+  what they wrote — also when the panic shortcut is pressed while it runs, which locks without
+  waiting for the save.
 - **Locking forgets which of your sites have no stored icon.** VaultaMark keeps in memory the sites
   it found no stored icon for, so that drawing a list again does not look them up again. The list
   lasted until Chrome next stopped VaultaMark in the background, which an open VaultaMark page puts
@@ -331,7 +332,8 @@ below.
   of the vault being replaced back over the synced one, or put that vault's key back in place of the
   synced vault's: the vault on this computer then would not open, or VaultaMark reported errors
   until it was locked. The vault being replaced is now closed before anything is erased, and a sync
-  still under way finishes first.
+  or a save still under way finishes first — a save too when the panic shortcut was pressed
+  meanwhile, which locks without waiting for it.
 - **Destroying the vault stops the focus check.** With "Lock when this window loses focus" on,
   destroying the vault left that check running, waking VaultaMark every 30 seconds on a computer
   with no vault left, until a new vault was created. It now stops with the destroy, and a computer

@@ -27,7 +27,7 @@ import { VaultRepository } from '../../src/storage/repo.js';
 import { ChromeSyncProvider } from '../../src/sync/chrome-provider.js';
 import { configureSync, resetSync, syncNow } from '../../src/sync/engine.js';
 import { WriteBudget, type BudgetStore } from '../../src/sync/rate.js';
-import { VaultStateError } from '../../src/vault/errors.js';
+import { VaultLockedError, VaultStateError } from '../../src/vault/errors.js';
 import { stampSettings } from '../../src/vault/settings-sync.js';
 import { DEFAULT_SETTINGS, type VaultSettings } from '../../src/vault/types.js';
 import { createChromeMock, uninstallChromeMock, type ChromeMock } from '../mocks/chrome.js';
@@ -651,6 +651,59 @@ describe('joining the synced vault instead of the one that is here', () => {
       expect(second.storage.local.snapshot()[LOCAL_KEYS.meta]).toMatchObject({ kdf: { salt: theirs } });
       const reopened = new VaultRepository();
       await reopened.unlock(PASSWORD);
+      expect(reopened.getAll().map((item) => item.id).sort()).toEqual(['a', 'b', 'f']);
+    }, 60_000);
+
+    // The panic shortcut drops the key without waiting for a save under way, and nulls the cache the
+    // erase looked in: the save landed after the adopted vault, which then refused its password while
+    // the replaced vault's opened, repaired, on this computer.
+    it('lets a save the replaced vault began land before the erase when the panic shortcut closed it', async () => {
+      await seedFirstProfile();
+      const session = await collide();
+      use(second);
+      const pulled = await providerFor().pullLight();
+      const theirs = pulled!.header.kdf.salt;
+
+      const adopting = session.adoptRemoteVault(pulled!, PASSWORD, 'chrome');
+      const outcome = adopting.then(
+        () => null,
+        (error: unknown) => error,
+      );
+      running.push(outcome);
+      const rebuilt = (await session.currentRepository())!;
+      const ours = rebuilt.header().kdf.salt;
+      await rebuilt.apply([
+        { kind: 'add', input: { type: 'bookmark', id: 'late', url: 'https://example.com/late', title: 'Late' } },
+      ]);
+      const save = holdNext('set', (items) => {
+        const meta = (items as Record<string, { kdf?: { salt?: string } } | undefined>)[LOCAL_KEYS.meta];
+        return meta?.kdf?.salt === ours;
+      });
+      const saving = rebuilt.flush();
+      running.push(saving);
+      await save.reached;
+      await session.lock({ reason: 'panic' });
+
+      // Let go only once the adoption has proven the password and had every chance to erase.
+      const session$ = second.storage.session as unknown as Record<string, (arg: unknown) => Promise<void>>;
+      const remove = session$['remove']!;
+      const proven = new Promise<void>((resolve) => {
+        session$['remove'] = (keys) => {
+          session$['remove'] = remove;
+          resolve();
+          return remove(keys);
+        };
+      });
+      await proven;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      save.release();
+      // The lock came before the proof, so it wins, as over an unlock: no session on the adopted vault.
+      expect(await outcome).toBeInstanceOf(VaultLockedError);
+      await saving;
+
+      expect(second.storage.local.snapshot()[LOCAL_KEYS.meta]).toMatchObject({ kdf: { salt: theirs } });
+      const reopened = new VaultRepository();
+      await expect(reopened.unlock(PASSWORD)).resolves.toBeNull();
       expect(reopened.getAll().map((item) => item.id).sort()).toEqual(['a', 'b', 'f']);
     }, 60_000);
 
