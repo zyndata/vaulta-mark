@@ -509,6 +509,24 @@ describe('listeners registered during initial evaluation', () => {
     });
   }, 30_000);
 
+  it('flags a link whose address is too long with the same badge, which is all it can say', async () => {
+    // The sentence about saving the site's shorter link has a page to appear on from the popup, the
+    // manager and the detail pane. From the context menu the badge is the only channel (§3.5).
+    await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+    mock.triggerMenuClick({
+      menuItemId: 'vm.add-link',
+      linkUrl: `https://example.com/linked?q=${'a'.repeat(2_100)}`,
+    });
+
+    await vi.waitFor(() => {
+      expect(mock.badgeText()).toBe('!');
+    });
+    const listed = (await mock.sendMessage({ type: 'LIST_ITEMS', query: 'linked' })) as {
+      total: number;
+    };
+    expect(listed.total).toBe(0);
+  }, 30_000);
+
   it('locks on blur only once the setting is on', async () => {
     // A window for the session to belong to. Chrome always has one; the mock does not until asked.
     const home = await chrome.windows.create({ url: 'https://example.com/', focused: true });
