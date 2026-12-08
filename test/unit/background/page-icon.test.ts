@@ -597,6 +597,30 @@ describe('the explicit refresh takes the preview and the icon together', () => {
     expect(parseResponse(await refresh(repo, id))).not.toBeNull();
   });
 
+  it('keeps the preview on Drive when the page’s picture could not be fetched', async () => {
+    /*
+     * A 503, a 429, a timeout: the page still declares its picture, so nothing says it is gone. The
+     * refresh used to clear the record, delete the bytes here and delete the file on Drive — for
+     * every computer, at once (§14.5).
+     */
+    const { id } = await addLikeTheProductDoes();
+    expect(provider.thumbs.has(id)).toBe(true);
+    const record = (repo.getItem(id) as { readonly thumb?: unknown }).thumb;
+
+    mock.captureResult = () => ({
+      ogTitle: 'A private page',
+      imageUrl: 'https://cdn.vault-only.example/card.png',
+      src: 'og',
+      reason: 'blocked',
+    });
+    const response = await refresh(repo, id);
+
+    expect(response).toMatchObject({ state: 'ready', capture: 'blocked' });
+    expect((repo.getItem(id) as { readonly thumb?: unknown }).thumb).toEqual(record);
+    expect(provider.thumbs.has(id)).toBe(true);
+    expect(provider.deletedThumbs).toEqual([]);
+  });
+
   it('says Drive could not be reached, and asks the page nothing, when it could not', async () => {
     // The popup used to answer this with "This page offered no preview picture." — about a page
     // nobody had asked, because without Drive there is nowhere to keep what it would say (§14.5).

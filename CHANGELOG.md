@@ -211,6 +211,11 @@ below.
   when the page did offer one and it could not be downloaded or used, when Google Drive could not
   be reached, and when Chrome did not let VaultaMark read the page at all. It now says which, and
   says nothing about the icon of a page it could not read.
+- **A preview refresh that cannot fetch the picture keeps the one you had.** When the page's
+  preview picture could not be downloaded — a slow or busy server, a network error — or was one
+  VaultaMark does not keep, *Refresh preview and icon* deleted the stored preview, on this computer
+  and, with Google Drive, on every other. The old preview now stays; only a page that no longer has
+  a preview picture at all loses it.
 - **"Clear this site's history" works for addresses with a port**, such as a NAS at
   `192.168.1.10:5000` or a development server. The port made the site's name one that no history
   entry could match, so those visits stayed in history.

@@ -92,12 +92,13 @@ export function offersThumbnails(settings: VaultSettings, provider: SyncProvider
 
 export interface CaptureOptions {
   /**
-   * Treat what the page offers now as the whole truth, and clear what it no longer offers.
+   * Treat what the page declares now as the whole truth, and clear what it no longer declares.
    *
    * Off for an add, where there is nothing to clear. On for a re-capture, where there is: a page
    * that has lost its `og:image`, or a bookmark pointed at a different address, would otherwise
    * keep the previous page's picture and words — a preview that describes something the bookmark
-   * no longer opens, which is worse than no preview at all.
+   * no longer opens, which is worse than no preview at all. A picture the page still declares and
+   * this capture could not fetch or keep is not that, and is not cleared.
    */
   readonly replace?: boolean;
 
@@ -230,14 +231,16 @@ async function captureLocally(
   // throwing, and an icon that arrived on the same trip must not be lost to a refused preview.
   const iconOutcome = await keepPageIcon(repo, provider, itemId, result, options, defer);
 
-  if (result.image === undefined || result.imageUrl === undefined) {
+  // `imageUrl` is what the page declares, and only its absence says the picture is gone. One it
+  // declares and this capture could not fetch or keep says nothing about the stored one (§14.5).
+  if (result.imageUrl === undefined) {
     if (replace) await clearThumb(repo, itemId, provider);
-    // `imageUrl` is what the page declares; `reason` only says why no bytes came of it. Anything
-    // but a failed fetch — a picture past 5 MB, or a reason this build does not know — is a
-    // picture this vault did not keep.
-    const thumb =
-      result.imageUrl === undefined ? 'none' : result.reason === 'blocked' ? 'blocked' : 'refused';
-    return { thumb, icon: iconOutcome };
+    return { thumb: 'none', icon: iconOutcome };
+  }
+  if (result.image === undefined) {
+    // `reason` only says why no bytes came of it. Anything but a failed fetch — a picture past
+    // 5 MB, or a reason this build does not know — is a picture this vault did not keep.
+    return { thumb: result.reason === 'blocked' ? 'blocked' : 'refused', icon: iconOutcome };
   }
 
   try {
@@ -274,8 +277,8 @@ async function captureLocally(
   } catch {
     // A refusal is the expected outcome for a large part of the web, and it is most of what
     // reaches here — `processThumb` and the validators throw nothing else. A storage write that
-    // failed lands here too. Either way the picture was not kept, and must not take the add down.
-    if (replace) await clearThumb(repo, itemId, provider);
+    // failed lands here too. Either way the new picture was not kept, the old one stays, and
+    // neither may take the add down.
     return { thumb: 'refused', icon: iconOutcome };
   }
 }

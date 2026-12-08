@@ -560,6 +560,64 @@ describe('refreshing a preview', () => {
     expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({ capture });
   });
 
+  /*
+   * A page that still declares its picture, where this refresh could not get it or keep it, has not
+   * said the picture is gone. It took the record, the bytes and the Drive copy with it, and then
+   * told the user the page offered no picture (§14.5).
+   */
+  it.each([
+    ['the fetch failed in the page', { image: undefined, contentType: undefined, reason: 'blocked' }],
+    ['it grew past 5 MB', { image: undefined, contentType: undefined, reason: 'too-large' }],
+    ['it is an SVG now', { contentType: 'image/svg+xml' }],
+    ['it moved to a private address', { imageUrl: 'https://10.0.0.7/card.png' }],
+    ['it is no longer an image', { contentType: 'text/html' }],
+  ] as const)('keeps the stored picture when %s', async (_label, overrides) => {
+    mock.captureResult = captured();
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+    const key = `${LOCAL_KEYS.thumbPrefix}${id}`;
+    const before = await chrome.storage.local.get(key);
+
+    mock.captureResult = captured(overrides);
+    const answer = await send({ type: 'REFRESH_THUMB', id });
+
+    expect(answer).toMatchObject({ state: 'ready', width: 320, height: 168 });
+    expect(answer['capture']).not.toBe('none');
+    expect(await chrome.storage.local.get(key)).toEqual(before);
+    expect((await onlyRow())['hasPreview']).toBe(true);
+  });
+
+  it('keeps the stored picture when it will not fit the byte cap, too', async () => {
+    mock.captureResult = captured();
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+
+    encodedBytes = 500_000;
+    expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({
+      state: 'ready',
+      capture: 'refused',
+    });
+    expect(await storedPicture()).toBe(true);
+  });
+
+  it('writes down the page’s new words while it keeps a picture it could not replace', async () => {
+    mock.captureResult = captured();
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+
+    mock.captureResult = captured({
+      ogTitle: 'A retitled article',
+      image: undefined,
+      contentType: undefined,
+      reason: 'blocked',
+    });
+    expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({
+      state: 'ready',
+      ogTitle: 'A retitled article',
+      capture: 'blocked',
+    });
+  });
+
   it('answers `refused` for a picture that will not fit the byte cap', async () => {
     mock.captureResult = captured({ image: undefined, imageUrl: undefined, reason: 'no-image' });
     await send({ type: 'ADD_ACTIVE_TAB' });
