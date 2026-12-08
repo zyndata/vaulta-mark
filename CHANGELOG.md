@@ -60,7 +60,9 @@ below.
   one be created; in Chrome sync, the copy the destroy had just removed, so this computer offered to
   bring back the vault it had just destroyed. The destroy now lets both finish first, then removes
   what they wrote — also when the panic shortcut is pressed while it runs, which locks without
-  waiting for the save.
+  waiting for the save. A preview picture or a site icon being stored at that moment, just captured
+  from the page or still arriving from Google Drive, was written back too, encrypted, onto a
+  computer just told it held no vault; it is now dropped.
 - **Locking forgets which of your sites have no stored icon.** VaultaMark keeps in memory the sites
   it found no stored icon for, so that drawing a list again does not look them up again. The list
   lasted until Chrome next stopped VaultaMark in the background, which an open VaultaMark page puts

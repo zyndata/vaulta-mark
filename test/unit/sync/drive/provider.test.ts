@@ -27,6 +27,7 @@ import {
   onDriveEpoch,
   readPushStarted,
   readThumb,
+  vaultEpoch,
   writeThumb,
 } from '../../../../src/storage/local.js';
 import {
@@ -561,9 +562,9 @@ describe('what Drive is on record as holding', () => {
     try {
       await chrome.storage.local.set({ [LOCAL_KEYS.settings]: { providerId: 'drive' } });
       await writeDriveRecord(EMPTY_DRIVE_RECORD);
-      await writeThumb('item-1', thumb);
+      await writeThumb('item-1', thumb, vaultEpoch());
       const onDrive = new Uint8Array(20_000).fill(7);
-      await writeThumb('item-2', onDrive);
+      await writeThumb('item-2', onDrive, vaultEpoch());
       await noteOnDrive('thumb', 'item-2', onDrive, onDriveEpoch());
       const used = await mock.storage.local.getBytesInUse(null);
       await mock.storage.local.set({

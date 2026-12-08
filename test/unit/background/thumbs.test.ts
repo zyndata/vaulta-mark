@@ -235,6 +235,44 @@ describe('capturing', () => {
     expect(value as string).not.toMatch(/^iVBOR/u);
   });
 
+  // A destroy landing while the picture is being stored (ARCHITECTURE §5.1). The capture's cipher
+  // outlives the lock the destroy makes, and what it went on to write came back after the erase.
+  it('leaves nothing of a picture being stored when the vault is destroyed', async () => {
+    mock.captureResult = captured();
+    const area = mock.storage.local as unknown as Record<string, (keys: unknown) => Promise<unknown>>;
+    const get = area['get']!;
+    let arrive: () => void = () => undefined;
+    let release: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The picture's LRU entry is read after the sealed bytes are written, and written after that.
+    area['get'] = async (keys: unknown): Promise<unknown> => {
+      if (keys === LOCAL_KEYS.thumbsLru) {
+        area['get'] = get;
+        arrive();
+        await held;
+      }
+      return await get(keys);
+    };
+
+    const adding = send({ type: 'ADD_ACTIVE_TAB' });
+    await reached;
+    expect(await send({ type: 'DESTROY_VAULT', deleteRemote: false })).toEqual({
+      type: 'DESTROYED',
+      remoteRemoved: null,
+    });
+    release();
+    await adding;
+
+    const left = Object.keys(mock.storage.local.snapshot()).filter((key) => key.startsWith('vm.'));
+    expect(left).toEqual([]);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false });
+  });
+
   it('records the dimensions the processor produced, not the ones the page had', async () => {
     mock.captureResult = captured();
     await send({ type: 'ADD_ACTIVE_TAB' });

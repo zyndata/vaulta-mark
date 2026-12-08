@@ -82,6 +82,7 @@ import {
   readHeader,
   readWrappingRecords,
   rememberPastSalt,
+  vaultEpoch,
   writeBucketsWithHeader,
   writeHeader,
   writePasswordNotice,
@@ -132,6 +133,11 @@ export interface VaultCipher {
 export interface ThumbCipher {
   seal(itemId: string, bytes: Bytes): Promise<Bytes>;
   open(itemId: string, sealed: Bytes): Promise<Bytes>;
+  /**
+   * The erases of the vault it was lent after (`vaultEpoch`). Its key outlives the lock a destroy
+   * makes, so what it sealed is written only if the vault has not been erased since (§5.1).
+   */
+  readonly epoch: number;
 }
 
 /**
@@ -151,6 +157,8 @@ export interface IconCipher {
   name(host: string): Promise<string>;
   seal(name: string, bytes: Bytes): Promise<Bytes>;
   open(name: string, sealed: Bytes): Promise<Bytes>;
+  /** As {@link ThumbCipher.epoch}. */
+  readonly epoch: number;
 }
 
 /** Bytes of the HMAC an icon's name keeps. 128 bits: a name, not a tag anyone forges. */
@@ -998,6 +1006,7 @@ export class VaultRepository {
     return {
       seal: (itemId, bytes) => sealBytes(key, 'thumb', itemId, bytes),
       open: (itemId, sealed) => openBytes(key, 'thumb', itemId, sealed),
+      epoch: vaultEpoch(),
     };
   }
 
@@ -1011,6 +1020,7 @@ export class VaultRepository {
         toBase64Url((await hmacSha256(iconKey, utf8(host))).subarray(0, ICON_NAME_BYTES)),
       seal: (name, bytes) => sealBytes(thumbsKey, 'icon', name, bytes),
       open: (name, sealed) => openBytes(thumbsKey, 'icon', name, sealed),
+      epoch: vaultEpoch(),
     };
   }
 

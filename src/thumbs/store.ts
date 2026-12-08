@@ -94,7 +94,7 @@ export async function saveThumb(
   defer?: DeferUpload,
 ): Promise<{ readonly pushed: boolean; readonly sealedBytes: number }> {
   const sealed = await deps.cipher.seal(itemId, bytes);
-  await writeThumb(itemId, sealed);
+  await writeThumb(itemId, sealed, deps.cipher.epoch);
   await touchThumb(deps, itemId);
   await evictThumbs();
   // The *sealed* length, because that is what `ThumbMeta.bytes` is for: a quota estimate that costs
@@ -231,7 +231,7 @@ export async function loadThumb(
   if (!(await names(expected, bytes))) return { state: 'remote', bytes: null };
 
   if (settled(stamp)) {
-    await writeThumb(itemId, fetched);
+    await writeThumb(itemId, fetched, deps.cipher.epoch);
     await touchThumb(deps, itemId);
     await evictThumbs();
   }
@@ -263,7 +263,7 @@ export async function dropThumbs(deps: ThumbStoreDeps, itemIds: readonly string[
 export async function touchThumb(deps: ThumbStoreDeps, itemId: string): Promise<void> {
   const lru = await readThumbsLru();
   lru[itemId] = (deps.now ?? Date.now)();
-  await writeThumbsLru(lru);
+  await writeThumbsLru(lru, deps.cipher.epoch);
 }
 
 /**

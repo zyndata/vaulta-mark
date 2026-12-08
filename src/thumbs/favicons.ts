@@ -188,7 +188,7 @@ export async function saveIcon(
 ): Promise<{ readonly name: string; readonly pushed: boolean }> {
   const name = await deps.cipher.name(host);
   const sealed = await deps.cipher.seal(name, frameIcon(source, bytes));
-  await writeIcon(name, sealed);
+  await writeIcon(name, sealed, deps.cipher.epoch);
   await touchIcon(deps, name);
   await evictIcons();
 
@@ -254,7 +254,7 @@ export async function loadIcon(deps: IconStoreDeps, host: string): Promise<Store
   const bytes = await openQuietly(deps, name, fetched);
   if (bytes === null) return null;
 
-  await writeIcon(name, fetched);
+  await writeIcon(name, fetched, deps.cipher.epoch);
   await touchIcon(deps, name);
   await evictIcons();
   return unframeIcon(bytes);
@@ -327,7 +327,7 @@ export async function sweepIcons(
 export async function touchIcon(deps: IconStoreDeps, name: string): Promise<void> {
   const lru = await readIconsLru();
   lru[name] = (deps.now ?? Date.now)();
-  await writeIconsLru(lru);
+  await writeIconsLru(lru, deps.cipher.epoch);
 }
 
 /** Bring the icon cache back under its cap, least-recently-shown first. */

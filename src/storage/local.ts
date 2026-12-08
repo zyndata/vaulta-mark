@@ -666,6 +666,19 @@ export async function writeHistoryRecord(sealed: string | null): Promise<void> {
 
 /* ------------------------------------------------------------------ thumbnails (Phase 11) */
 
+/**
+ * Moved on by every erase of the vault, before it lists what to remove (§5.1). A heavy-tier cipher
+ * carries the value it was lent under, and its key outlives the lock a destroy makes: a picture, an
+ * icon or an LRU entry is written only while the two agree, checked in the tick the write is issued.
+ * One issued before the erase lands first and is removed with the rest.
+ */
+let erasures = 0;
+
+/** Which erase of the vault this profile is past, for a cipher being lent. */
+export function vaultEpoch(): number {
+  return erasures;
+}
+
 export function thumbKey(itemId: string): string {
   return `${LOCAL_KEYS.thumbPrefix}${itemId}`;
 }
@@ -681,20 +694,22 @@ export async function readThumb(itemId: string): Promise<Bytes | null> {
   return fromBase64Url(raw);
 }
 
-export async function writeThumb(itemId: string, sealed: Bytes): Promise<void> {
-  await area().set({ [thumbKey(itemId)]: toBase64Url(sealed) });
+/** `epoch` is the sealing cipher's ({@link vaultEpoch}): nothing is written for an erased vault. */
+export async function writeThumb(itemId: string, sealed: Bytes, epoch: number): Promise<void> {
+  if (epoch === erasures) await area().set({ [thumbKey(itemId)]: toBase64Url(sealed) });
 }
 
 /** Forget thumbnails by item id, and drop them from the LRU in the same breath. */
 export async function deleteThumbs(itemIds: readonly string[]): Promise<void> {
   if (itemIds.length === 0) return;
+  const epoch = erasures;
   await area().remove(itemIds.map(thumbKey));
   const lru = await readThumbsLru();
   let touched = false;
   for (const id of itemIds) {
     if (Reflect.deleteProperty(lru, id)) touched = true;
   }
-  if (touched) await writeThumbsLru(lru);
+  if (touched) await writeThumbsLru(lru, epoch);
 }
 
 /** Every item id this device holds thumbnail bytes for. */
@@ -746,8 +761,8 @@ export function oldestViewedFirst(
   return [...names].sort((a, b) => (lru[a] ?? 0) - (lru[b] ?? 0));
 }
 
-export async function writeThumbsLru(lru: Record<string, number>): Promise<void> {
-  await area().set({ [LOCAL_KEYS.thumbsLru]: lru });
+export async function writeThumbsLru(lru: Record<string, number>, epoch: number): Promise<void> {
+  if (epoch === erasures) await area().set({ [LOCAL_KEYS.thumbsLru]: lru });
 }
 
 /* ------------------------------------------------------------------ favicons (Phase 17) */
@@ -769,20 +784,22 @@ export async function readIcon(name: string): Promise<Bytes | null> {
   return fromBase64Url(raw);
 }
 
-export async function writeIcon(name: string, sealed: Bytes): Promise<void> {
-  await area().set({ [iconKey(name)]: toBase64Url(sealed) });
+/** As {@link writeThumb}: nothing is written for an erased vault. */
+export async function writeIcon(name: string, sealed: Bytes, epoch: number): Promise<void> {
+  if (epoch === erasures) await area().set({ [iconKey(name)]: toBase64Url(sealed) });
 }
 
 /** Forget favicons by keyed name, and drop them from the LRU in the same breath. */
 export async function deleteIcons(names: readonly string[]): Promise<void> {
   if (names.length === 0) return;
+  const epoch = erasures;
   await area().remove(names.map(iconKey));
   const lru = await readIconsLru();
   let touched = false;
   for (const name of names) {
     if (Reflect.deleteProperty(lru, name)) touched = true;
   }
-  if (touched) await writeIconsLru(lru);
+  if (touched) await writeIconsLru(lru, epoch);
 }
 
 /** Every keyed name this device holds favicon bytes for. */
@@ -808,8 +825,8 @@ export async function readIconsLru(): Promise<Record<string, number>> {
   return parseLru((await area().get(LOCAL_KEYS.iconsLru))[LOCAL_KEYS.iconsLru]);
 }
 
-export async function writeIconsLru(lru: Record<string, number>): Promise<void> {
-  await area().set({ [LOCAL_KEYS.iconsLru]: lru });
+export async function writeIconsLru(lru: Record<string, number>, epoch: number): Promise<void> {
+  if (epoch === erasures) await area().set({ [LOCAL_KEYS.iconsLru]: lru });
 }
 
 /* ------------------------------------------------------------------ what Drive holds (§5.1) */
@@ -1269,7 +1286,8 @@ export async function listVaultKeys(): Promise<string[]> {
  * settings, which the adopted vault's record is laid over (§6.7).
  *
  * It forgets the Drive connection with everything else, so it takes its turn with the notes of what
- * Drive holds: one in flight lands before it, and is erased with the rest, or not at all.
+ * Drive holds: one in flight lands before it, and is erased with the rest, or not at all. A picture
+ * or an icon still on its way is the same, by {@link vaultEpoch}.
  */
 export async function clearVault(options: { readonly keepDevice?: boolean } = {}): Promise<void> {
   const kept: readonly string[] =
@@ -1278,6 +1296,8 @@ export async function clearVault(options: { readonly keepDevice?: boolean } = {}
       : [];
   await onDriveTurn(async () => {
     onDriveEpochValue += 1;
+    // In the tick the listing is issued: a heavy-tier write that passed its check is listed.
+    erasures += 1;
     const keys = (await listVaultKeys()).filter((key) => !kept.includes(key));
     if (keys.length > 0) await area().remove(keys);
   });

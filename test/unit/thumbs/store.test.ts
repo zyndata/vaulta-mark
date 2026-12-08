@@ -19,6 +19,7 @@ import { toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import { sha256 } from '../../../src/crypto/hash.js';
 import {
   LOCAL_KEYS,
+  clearVault,
   listThumbIds,
   readThumb,
   readThumbsLru,
@@ -423,5 +424,78 @@ describe('the LRU cap', () => {
     expect(await readThumb('a')).toBeNull();
     expect(drive.thumbs.has('a')).toBe(true);
     expect(drive.deletedThumbs).toEqual([]);
+  });
+});
+
+/*
+ * A picture sealed for a vault that is erased before it is written (ARCHITECTURE §5.1). The cipher
+ * is lent with its key, which outlives the lock a destroy makes, so a capture still sealing or a
+ * Drive download still arriving while the erase ran wrote the sealed picture and its LRU entry back
+ * onto a profile just told it held no vault.
+ */
+describe('an erase of the vault', () => {
+  /** A promise and the function that settles it. */
+  function gate(): { readonly passed: Promise<void>; readonly open: () => void } {
+    let open: () => void = () => undefined;
+    const passed = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { passed, open };
+  }
+
+  /** What is left of the vault after `run`, which erases it; the shared one is put back after. */
+  async function leftAfter(run: () => Promise<void>): Promise<string[]> {
+    const vault = await chrome.storage.local.get(null);
+    try {
+      await run();
+      return Object.keys(await chrome.storage.local.get(null)).filter((key) => key.startsWith('vm.'));
+    } finally {
+      await chrome.storage.local.set(vault);
+    }
+  }
+
+  it('does not write a picture sealed before the erase, nor its LRU entry', async () => {
+    const lent = repo.thumbCipher();
+    const sealing = gate();
+    const cipher = {
+      ...lent,
+      seal: async (itemId: string, bytes: Bytes): Promise<Bytes> => {
+        const sealed = await lent.seal(itemId, bytes);
+        await sealing.passed;
+        return sealed;
+      },
+    };
+
+    const left = await leftAfter(async () => {
+      const saving = saveThumb({ cipher, provider: null }, 'item-a', webp(2_000));
+      await clearVault();
+      sealing.open();
+      await saving;
+    });
+
+    expect(left).toEqual([]);
+  });
+
+  it('does not keep a picture whose download from Drive arrived after the erase', async () => {
+    const drive = fakeDrive();
+    await saveThumb(deps(drive), 'item-a', webp(2_000));
+    await chrome.storage.local.remove([`${LOCAL_KEYS.thumbPrefix}item-a`, LOCAL_KEYS.thumbsLru]);
+    const arriving = gate();
+    const slow: SyncProvider = {
+      ...drive,
+      getThumb: async (itemId) => {
+        await arriving.passed;
+        return await drive.getThumb(itemId);
+      },
+    };
+
+    const left = await leftAfter(async () => {
+      const loading = loadThumb(deps(slow), 'item-a');
+      await clearVault();
+      arriving.open();
+      await loading;
+    });
+
+    expect(left).toEqual([]);
   });
 });

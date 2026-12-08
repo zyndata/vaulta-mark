@@ -24,6 +24,7 @@ import { toBase64Url, utf8, type Bytes } from '../../../src/crypto/codec.js';
 import { sha256 } from '../../../src/crypto/hash.js';
 import {
   LOCAL_KEYS,
+  clearVault,
   deleteIcons,
   iconBytesInUse,
   listIconNames,
@@ -399,5 +400,75 @@ describe('the provenance frame', () => {
     const drive = fakeDrive();
     await saveIcon(deps(drive), 'github.com', BYTES);
     expect((await loadIcon(deps(drive), 'github.com'))?.source).toBe('chrome');
+  });
+});
+
+/*
+ * An icon sealed for a vault that is erased before it is written (ARCHITECTURE §5.1): a list's icons
+ * still arriving from Drive, or a capture still sealing one, when the vault was destroyed wrote them
+ * and their LRU entries back onto a profile just told it held no vault.
+ */
+describe('an erase of the vault', () => {
+  /** What is left of the vault after `run`, which erases it; the shared one is put back after. */
+  async function leftAfter(run: () => Promise<void>): Promise<string[]> {
+    const vault = await chrome.storage.local.get(null);
+    try {
+      await run();
+      return Object.keys(await chrome.storage.local.get(null)).filter((key) => key.startsWith('vm.'));
+    } finally {
+      await chrome.storage.local.set(vault);
+    }
+  }
+
+  it('does not write an icon sealed before the erase, nor its LRU entry', async () => {
+    const lent = repo.iconCipher();
+    let open: () => void = () => undefined;
+    const sealing = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const cipher = {
+      ...lent,
+      seal: async (name: string, bytes: Bytes): Promise<Bytes> => {
+        const sealed = await lent.seal(name, bytes);
+        await sealing;
+        return sealed;
+      },
+    };
+
+    const left = await leftAfter(async () => {
+      const saving = saveIcon({ cipher, provider: null }, 'github.com', png());
+      await clearVault();
+      open();
+      await saving;
+    });
+
+    expect(left).toEqual([]);
+  });
+
+  it('does not keep an icon whose download from Drive arrived after the erase', async () => {
+    const drive = fakeDrive();
+    await saveIcon(deps(drive), 'github.com', png());
+    await deleteIcons(await listIconNames());
+    await chrome.storage.local.remove(LOCAL_KEYS.iconsLru);
+    let open: () => void = () => undefined;
+    const arriving = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const slow: SyncProvider = {
+      ...drive,
+      getIcon: async (name) => {
+        await arriving;
+        return await drive.getIcon(name);
+      },
+    };
+
+    const left = await leftAfter(async () => {
+      const loading = loadIcon(deps(slow), 'github.com');
+      await clearVault();
+      open();
+      await loading;
+    });
+
+    expect(left).toEqual([]);
   });
 });
