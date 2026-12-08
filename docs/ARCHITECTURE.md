@@ -1266,8 +1266,8 @@ of this: the digest is of ciphertext, and the ids and names are the ones already
 
 **What comes back, and what may not.** An entry removed comes back as any evicted one does: opening
 a preview fetches the picture from Drive again, which writes the bytes and their LRU entry back, and
-with Drive out of reach the card says the picture is stored in Drive (§14.5) — the graceful absence
-any evicted picture gets. An icon comes back the same way when its row is drawn (§10.1). An entry of
+with Drive out of reach the card says the picture is not on this computer (§14.5) — the graceful
+absence any evicted picture gets. An icon comes back the same way when its row is drawn (§10.1). An entry of
 the second group that Drive never received — a push that failed — has nothing to come back from: the
 card answers as it does on a computer the picture never reached (§14.1), and the row keeps what
 `_favicon/` or its letter gives it, until *Refresh preview and icon* captures them again from the
@@ -4179,7 +4179,8 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
     a great deal of it says what it is about. `thumbs.get()` therefore does not return early on a
     missing `thumb` record, and the "there is no preview" line is suppressed when there are words to
     read — it would be contradicting the card it sits in. It is *kept* for `remote`, where "the
-    picture is in Drive" is information rather than an absence.
+    picture is not on this computer" is information rather than an absence: there is a picture,
+    and this is not where it is.
   - **This is the one place a page's own words reach the document**, and a page is hostile by
     assumption. They are text nodes built by `h`, never markup; the lengths were already capped at
     capture, and the CSS clamp (one line, then three) is about the shape of a floating card rather
@@ -4295,10 +4296,19 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
   for the page's origin. Recorded here rather than quietly dropped, so the idea does not come back
   without the permission question coming back with it.)
 - **Graceful absence**: an item with `thumb` metadata whose bytes are unavailable (authored on a
-  Drive machine, viewed on a Chrome-tier machine, evicted from the cache, or — on Drive — not yet
-  the picture the record names, §14.6) renders favicon + title
-  with a quiet "preview stored in Drive" affordance. No spinner, no layout shift, no error toast. The
-  stored `w`/`h` travel with the `remote` answer precisely so the box keeps its shape.
+  Drive machine, viewed on a Chrome-tier machine, captured on a Chrome-tier machine with local-only
+  previews and viewed on any other, evicted from the cache, or — on Drive — not yet the picture the
+  record names, §14.6) renders favicon + title with a quiet "The preview picture is not on this
+  computer." note. No spinner, no layout shift, no error toast. The stored `w`/`h` travel with the
+  `remote` answer precisely so the box keeps its shape.
+
+  **The note says where the picture is not, never where it is.** It said "Preview stored in Drive"
+  until 2026-12, and that was false on most of the paths above: a local-only preview's record syncs
+  through Chrome while its bytes never leave the computer that captured it (§14.4), so neither another
+  computer nor this one after eviction has a Drive to point at; and on Drive the record can name a
+  picture Drive does not hold yet, or never will after a push that failed (§14.1). Telling those
+  apart would take a provenance field in `ThumbMeta` — a vault format change for one sentence — so
+  the page shows the one sentence that is true on all of them, whatever the provider.
 
 ### 14.6 Cache management
 
@@ -4400,7 +4410,7 @@ removes the local copy only, and like the cap it never touches Drive or the item
 tier it takes nothing: eviction there is genuinely lossy, and the repair answers
 `VAULT_REPAIR_FAILED` instead. A picture removed this way comes back as an evicted one does:
 opened, it is fetched from Drive and cached again, with its LRU entry; with Drive out of reach the
-card says it is stored in Drive. One Drive never received — a push that failed (§14.1) — is lost
+card says the picture is not on this computer (§14.5). One Drive never received — a push that failed (§14.1) — is lost
 from this computer, as it is when the cap evicts it, and *Refresh preview* captures it again from
 the page.
 

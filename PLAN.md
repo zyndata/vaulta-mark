@@ -1312,9 +1312,11 @@ browsing, and gracefully absent everywhere they are unavailable.
     opens the page and says to use the toolbar button there. The originally specified version —
     manager opens an incognito window, injects, closes — is not implementable without adding a broad
     optional host permission, which D26 does not contain and INV-9 would not let in quietly.
-- **Graceful absence:** a device with no Drive connection shows favicon + title for items whose
-  `thumb` metadata exists but whose bytes are unavailable, with a quiet "preview stored in Drive"
-  affordance. No layout shift, no spinner that never resolves, no error toast.
+- **Graceful absence:** a device that cannot reach the bytes shows favicon + title for items whose
+  `thumb` metadata exists but whose bytes are unavailable, with a quiet note that the preview
+  picture is not on this computer. No layout shift, no spinner that never resolves, no error toast.
+  (Originally "preview stored in Drive", which a local-only preview on the Chrome tier made false —
+  ARCHITECTURE §14.5.)
 - Schema: `thumb` metadata already exists in v2 (Phase 3), so no schema bump — verify and record that.
 
 **Out of scope:** screenshots of any kind, browse-time fetching of any kind, background re-capture.
