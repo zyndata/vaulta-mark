@@ -47,6 +47,7 @@ import {
   type Mutation,
 } from '../vault/model.js';
 import { duplicateCount, duplicateGroups } from '../vault/duplicates.js';
+import { InvalidMutationError } from '../vault/errors.js';
 import { isEmptyQuery, parseQuery } from '../vault/search.js';
 import { DEFAULT_SORT, sortItems, type SortKey } from '../vault/sort.js';
 import {
@@ -300,14 +301,26 @@ export async function editItem(id: string, patch: ItemEdit): Promise<void> {
  * after `afterId`, because `moveItem` inserts *immediately* after its anchor — so a shared anchor
  * would reverse the selection, and a five-bookmark drag would arrive upside down. Chaining keeps
  * the order they were displayed in, which is the order the person could see when they picked them up.
+ *
+ * `beforeId` becomes the `afterId` it means — whatever precedes it in key order, `null` when nothing
+ * does — counted without the items being moved, which are about to stop being there.
  */
 export async function moveItems(
   ids: readonly string[],
   parentId: string,
-  afterId?: string | null,
+  at: { readonly afterId?: string | null; readonly beforeId?: string } = {},
 ): Promise<number> {
   const repo = await requireVault();
-  let anchor = afterId;
+  let anchor = at.afterId;
+  if (at.beforeId !== undefined) {
+    const moving = new Set(ids);
+    const siblings = listChildren(repo.items(), parentId).filter((item) => !moving.has(item.id));
+    const index = siblings.findIndex((item) => item.id === at.beforeId);
+    if (index < 0) {
+      throw new InvalidMutationError(`Item ${at.beforeId} is not a live child of ${parentId}.`);
+    }
+    anchor = siblings[index - 1]?.id ?? null;
+  }
   const mutations: Mutation[] = ids.map((id) => {
     const mutation: Mutation =
       anchor === undefined ? { kind: 'move', id, parentId } : { kind: 'move', id, parentId, afterId: anchor };

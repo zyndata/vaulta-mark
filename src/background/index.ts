@@ -235,14 +235,9 @@ export async function handleRequest(request: Request): Promise<Response> {
       case 'MOVE_ITEMS':
         return {
           type: 'COUNT',
-          // Spread rather than passed straight through: `afterId` absent and `afterId: null` are
-          // "append" and "put it first", and `exactOptionalPropertyTypes` is what keeps the two
-          // from collapsing into one on the way past.
-          count: await organize.moveItems(
-            request.ids,
-            request.parentId,
-            ...(request.afterId === undefined ? [] : ([request.afterId] as const)),
-          ),
+          // The request is the position: `afterId` absent and `afterId: null` are "append" and
+          // "put it first", and handing the parsed object over keeps the two from collapsing.
+          count: await organize.moveItems(request.ids, request.parentId, request),
         };
       case 'DELETE_FOLDER':
         await organize.deleteFolder(request.id, request.mode);

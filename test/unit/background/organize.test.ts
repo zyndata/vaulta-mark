@@ -677,6 +677,63 @@ describe('bulk operations', () => {
         await send({ type: 'MOVE_ITEMS', ids: [ids[0]!], parentId: work, afterId: ids[1]! }),
       ).toMatchObject({ code: 'INVALID_MUTATION' });
     });
+
+    /*
+     * `beforeId`: the position the manager could not name until it existed.
+     *
+     * A folder listing is drawn subfolders first whatever the order keys say, and a folder made after
+     * the bookmarks has the last key of all. So the row drawn above the first bookmark is that
+     * folder, and "after it" is the *end* of the key order: the bookmark nudged to the top of the
+     * bookmarks went to the bottom instead, or stayed where it was. "Before the first bookmark" is
+     * the position the person could see.
+     */
+    it('puts a bookmark in the first bookmark slot under a folder made after the bookmarks', async () => {
+      const ids = await seedThree();
+      await addFolder('Archive');
+      const order = async (): Promise<string[]> => await titles({ sort: 'manual' });
+      expect(await order()).toEqual(['Archive', 'One', 'Two', 'Three']);
+
+      expect(
+        await send({ type: 'MOVE_ITEMS', ids: [ids[2]!], parentId: 'root', beforeId: ids[0]! }),
+      ).toEqual({ type: 'COUNT', count: 1 });
+      expect(await order()).toEqual(['Archive', 'Three', 'One', 'Two']);
+
+      // A block keeps the way round it was picked up, exactly as it does after an `afterId`.
+      await send({ type: 'MOVE_ITEMS', ids: [ids[1]!, ids[0]!], parentId: 'root', beforeId: ids[2]! });
+      expect(await order()).toEqual(['Archive', 'Two', 'One', 'Three']);
+    });
+
+    it('counts "before" without the items that are moving, which are about to stop being there', async () => {
+      // One's predecessor is nothing and Three's is Two; with both of them moving, the place in
+      // front of Two is the very top, and it is the only reading that keeps the block in one piece.
+      const ids = await seedThree();
+      await send({ type: 'MOVE_ITEMS', ids: [ids[0]!, ids[2]!], parentId: 'root', beforeId: ids[1]! });
+      expect(await titles({ sort: 'manual' })).toEqual(['One', 'Three', 'Two']);
+    });
+
+    it('refuses a malformed "before", one sent with an "after", and one that is not a sibling', async () => {
+      const ids = await seedThree();
+      const work = await addFolder('Work');
+      await expectRejected({ type: 'MOVE_ITEMS', ids, parentId: 'root', beforeId: '' });
+      await expectRejected({ type: 'MOVE_ITEMS', ids, parentId: 'root', beforeId: null });
+      await expectRejected({ type: 'MOVE_ITEMS', ids, parentId: 'root', beforeId: 7 });
+      // Two positions in one request is one too many, and neither is obviously the one meant.
+      await expectRejected({
+        type: 'MOVE_ITEMS',
+        ids: [ids[2]!],
+        parentId: 'root',
+        afterId: null,
+        beforeId: ids[0]!,
+      });
+      expect(
+        await send({ type: 'MOVE_ITEMS', ids: [ids[0]!], parentId: work, beforeId: ids[1]! }),
+      ).toMatchObject({ code: 'INVALID_MUTATION' });
+      // An item cannot be put in front of itself: the place it names leaves with it.
+      expect(
+        await send({ type: 'MOVE_ITEMS', ids: [ids[0]!], parentId: 'root', beforeId: ids[0]! }),
+      ).toMatchObject({ code: 'INVALID_MUTATION' });
+      expect(await titles({ sort: 'manual' })).toEqual(['Work', 'One', 'Two', 'Three']);
+    });
   });
 
   it('moves nothing at all when one item in the batch is impossible', async () => {

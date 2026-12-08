@@ -58,6 +58,7 @@ import {
   canReorder,
   cursorRow,
   initialState,
+  placeAt,
   refreshAll,
   refreshDetail,
   refreshHistoryPresence,
@@ -257,7 +258,7 @@ export function mountManager(
     onDropInFolder: (folderId) => {
       void dropInFolder(folderId);
     },
-    reorderable: () => canReorder(state),
+    reorderable: (row) => canReorder(state) && row.type === draggingType,
     onDropAt: (index, placement) => {
       void dropAt(index, placement);
     },
@@ -1035,13 +1036,27 @@ export function mountManager(
    */
   let dragging: readonly string[] = [];
 
+  /**
+   * What the drag in flight carries: folders only, bookmarks only, or `null` for both.
+   *
+   * A position in the list is offered only beside a row of the same kind, because a folder listing
+   * draws its subfolders first whatever the order and a place across that line is one nothing
+   * could land in (ARCHITECTURE §5.1). A drag carrying both kinds is offered no position at all —
+   * only folders to drop into. Decided at the start of the drag rather than on every `dragover`.
+   */
+  let draggingType: ListRow['type'] | null = null;
+
   function beginDrag(index: number): readonly string[] {
-    const row = rowsOf(state)[index];
+    const rows = rowsOf(state);
+    const row = rows[index];
     if (row === undefined) return [];
     // Dragging a row that was not selected selects it first: a gesture whose scope is invisible
     // until it lands is one people have to undo to find out what it did.
     if (!state.selection.has(row.id)) selectAt(index, { toggle: false, range: false });
     dragging = [...state.selection];
+    draggingType = rows.every((other) => !state.selection.has(other.id) || other.type === row.type)
+      ? row.type
+      : null;
     return dragging;
   }
 
@@ -1055,6 +1070,7 @@ export function mountManager(
    */
   function beginFolderDrag(folderId: string): readonly string[] {
     dragging = [folderId];
+    draggingType = 'folder';
     return dragging;
   }
 
@@ -1093,12 +1109,9 @@ export function mountManager(
   /**
    * A drop between two rows: same folder or a different one, but to a *position*.
    *
-   * The anchor is the row the drop landed on, and `before` has to become "after the row above it",
-   * because the model positions by predecessor. Dropping above the first row therefore anchors on
-   * `null`, which `moveItem` reads as "put it first" — a distinct answer from omitting it, which
-   * appends.
-   *
-   * Rows that are themselves being dragged are skipped when looking upwards. Without that, dragging
+   * Only offered beside a row of the dragged items' own kind (`reorderable`), so the row the drop
+   * landed on says which side of the folders-first line it is, and `placeAt` names the position by
+   * a row of that kind. Rows that are themselves being dragged are skipped: without that, dragging
    * a block of three onto its own second row would anchor on a row that is about to move, and the
    * batch would land in an order nobody asked for.
    */
@@ -1106,15 +1119,14 @@ export function mountManager(
     const ids = dragging;
     dragging = [];
     const parentId = reorderParent(state);
-    if (ids.length === 0 || parentId === null) return;
-
     const rows = rowsOf(state);
-    const moving = new Set(ids);
-    let at = placement === 'after' ? index : index - 1;
-    while (at >= 0 && moving.has(rows[at]?.id ?? '')) at--;
-    const afterId = at < 0 ? null : (rows[at]?.id ?? null);
+    const row = rows[index];
+    if (ids.length === 0 || parentId === null || row === undefined) return;
 
-    const response = await send({ type: 'MOVE_ITEMS', ids, parentId, afterId });
+    const place = placeAt(rows, placement === 'after' ? index + 1 : index, row.type, new Set(ids));
+    if (place === null) return;
+
+    const response = await send({ type: 'MOVE_ITEMS', ids, parentId, ...place });
     if (response.type === 'ERROR') {
       warn(response.code);
       return;
@@ -1216,15 +1228,19 @@ export function mountManager(
     // The row the block would step over, which is also the one that has to be stepped *past*.
     const edge = step === -1 ? (chosen[0]?.index ?? 0) : (chosen.at(-1)?.index ?? 0);
     const target = edge + step;
-    if (target < 0 || target >= rows.length) return;
+    const over = rows[target];
+    // The end of the list, or the line between the folders and the bookmarks: a folder listing
+    // draws its subfolders first whatever the order, so a step across it would move nothing anyone
+    // could see. It stops there as it stops at the top.
+    if (over === undefined || over.type !== rows[edge]?.type) return;
 
-    // Going up: land after whatever precedes the row we are stepping over (`null` at the top).
-    // Going down: land after the row we are stepping over. Both are "the predecessor", counted
-    // from where the block ends up rather than from where it started.
-    const afterId = step === -1 ? (rows[target - 1]?.id ?? null) : (rows[target]?.id ?? null);
+    // Going up: land in front of the row being stepped over. Going down: land behind it — said as
+    // "before the next one of its kind" where there is one, for the reason `placeAt` gives.
     const ids = chosen.map(({ row }) => row.id);
+    const place = placeAt(rows, step === -1 ? target : target + 1, over.type, new Set(ids));
+    if (place === null) return;
 
-    const response = await send({ type: 'MOVE_ITEMS', ids, parentId, afterId });
+    const response = await send({ type: 'MOVE_ITEMS', ids, parentId, ...place });
     if (response.type === 'ERROR') {
       warn(response.code);
       return;

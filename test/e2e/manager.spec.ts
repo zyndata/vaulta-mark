@@ -544,6 +544,68 @@ test('reorders bookmarks by dragging between rows, and by the keyboard', async (
   await page.close();
 });
 
+/**
+ * Reordering in a folder whose subfolder was made after its bookmarks.
+ *
+ * The listing draws the subfolder first whatever its order key says, and that key is the last of
+ * all — so the row drawn above the first bookmark is a folder whose key sits *below* every bookmark.
+ * The manager named every position "after the row above", which made the first bookmark slot "after
+ * the folder": a bookmark nudged or dropped there went to the bottom instead, or stayed put while
+ * the status line said it had moved.
+ */
+test('a bookmark reaches the top of the bookmarks under a subfolder made after them', async () => {
+  const page = await openPage('manager.html');
+  const ask = async (message: Record<string, unknown>): Promise<Record<string, unknown>> =>
+    await page.evaluate<Record<string, unknown>, Record<string, unknown>>(
+      async (m) => await chrome.runtime.sendMessage(m),
+      message,
+    );
+
+  // Seeded through the worker, in an order the test knows: three bookmarks appended into the
+  // folder, then the subfolder, whose key is therefore the last.
+  const parent = (await ask({ type: 'CREATE_FOLDER', title: 'Kinds apart' }))['id'] as string;
+  const ids: string[] = [];
+  for (const title of ['Delta', 'Echo', 'Foxtrot']) {
+    const url = `https://kinds-e2e.invalid/${title.toLowerCase()}`;
+    ids.push(((await ask({ type: 'ADD_URL', url, title }))['item'] as { id: string }).id);
+  }
+  await ask({ type: 'MOVE_ITEMS', ids, parentId: parent });
+  await ask({ type: 'CREATE_FOLDER', title: 'Subfolder', parentId: parent });
+  await page.reload();
+
+  await page.getByRole('treeitem', { name: /Kinds apart/ }).click();
+  await page.getByLabel('Sort by').selectOption('manual');
+  const expectOrder = async (...titles: string[]): Promise<void> => {
+    await expect
+      .poll(async () => await page.locator('.vm-row .vm-row-title').allInnerTexts())
+      .toEqual(titles);
+  };
+  await expectOrder('Subfolder', 'Delta', 'Echo', 'Foxtrot');
+
+  // One place up from the second bookmark is the first bookmark slot, not the bottom.
+  await row(page, 'Echo').click();
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page.getByText('Moved.')).toBeVisible();
+  await expectOrder('Subfolder', 'Echo', 'Delta', 'Foxtrot');
+
+  // And no further: the folder above it is on the other side of a line a bookmark cannot cross.
+  await page.keyboard.press('Alt+ArrowUp');
+  await expectOrder('Subfolder', 'Echo', 'Delta', 'Foxtrot');
+
+  // The pointer reaches the same slot: dropped on the first bookmark's top edge.
+  await dragBeside(page, row(page, 'Foxtrot'), row(page, 'Echo'), 'top');
+  await expectOrder('Subfolder', 'Foxtrot', 'Echo', 'Delta');
+
+  // The folder's own top edge is no place for a bookmark, so the whole row means "into".
+  await dragBeside(page, row(page, 'Delta'), row(page, 'Subfolder'), 'top');
+  await expectOrder('Subfolder', 'Foxtrot', 'Echo');
+
+  // Back to the order the tests after this one have been reading.
+  await page.getByLabel('Sort by').selectOption('title');
+  await expect(page.locator('#vm-status .vm-notice--danger')).toHaveCount(0);
+  await page.close();
+});
+
 test('clicking a row hands the list the focus, so the arrows and Delete work on it', async () => {
   // The bug this pins: the row's `mousedown` used to `preventDefault()`, which stopped the listbox
   // taking focus — the arrow keys scrolled the list without moving the cursor, and Delete, which is

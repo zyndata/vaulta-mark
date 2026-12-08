@@ -54,13 +54,15 @@ export interface ListDeps {
   readonly acceptsDrop: (folderId: string) => boolean;
   readonly onDropInFolder: (folderId: string) => void;
   /**
-   * Whether a *position* is something this view can show (Phase 12).
+   * Whether a *position* beside this row is something this view can show (Phase 12).
    *
    * False under every derived sort order and in every cross-folder view — a search, a tag filter,
    * "Untagged" — where a drop between two rows would rearrange nothing anybody could see. The rows
-   * then offer folders and nothing else, exactly as they did before reordering existed.
+   * then offer folders and nothing else, exactly as they did before reordering existed. False too
+   * beside a row of the other kind than the drag's: a folder listing draws its subfolders first
+   * whatever the order, so a bookmark has no place among them, nor a folder among the bookmarks.
    */
-  readonly reorderable: () => boolean;
+  readonly reorderable: (row: ListRow) => boolean;
   /** Put the drag in flight immediately before or after the row at `index`. */
   readonly onDropAt: (index: number, placement: 'before' | 'after') => void;
   /** The eye was clicked: pin this row's preview, or put it away (§14.5). */
@@ -230,14 +232,15 @@ export class BookmarkList {
 
     /*
      * One zone per row, asked afresh on every `dragover` what it can accept — a folder in a
-     * manually ordered listing answers all three placements, a bookmark in the same listing answers
-     * two, and a folder under "newest first" answers only `into`.
+     * manually ordered listing answers all three placements to a drag of folders, a bookmark in the
+     * same listing answers two to a drag of bookmarks, and a folder under "newest first" answers
+     * only `into`.
      */
     reorderZone(element, {
       placements: (): readonly DropPlacement[] => {
         const into: DropPlacement[] =
           row.type === 'folder' && this.#deps.acceptsDrop(row.id) ? ['into'] : [];
-        return this.#deps.reorderable() ? ['before', 'after', ...into] : into;
+        return this.#deps.reorderable(row) ? ['before', 'after', ...into] : into;
       },
       onDrop: (placement) => {
         if (placement === 'into') this.#deps.onDropInFolder(row.id);

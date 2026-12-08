@@ -260,6 +260,17 @@ describe('parseRequest', () => {
     expect(parseRequest({ type: 'TAG_ITEMS', ids: ['a'], remove: [7] })).toBeNull();
   });
 
+  it('keeps the three positions on MOVE_ITEMS apart, and takes one at a time', () => {
+    const base = { type: 'MOVE_ITEMS', ids: ['a'], parentId: 'root' } as const;
+    expect(parseRequest({ ...base, beforeId: 'b' })).toEqual({ ...base, beforeId: 'b' });
+    expect(parseRequest({ ...base, afterId: null })).toEqual({ ...base, afterId: null });
+    for (const bad of ['', null, 7, ['b']]) {
+      expect(parseRequest({ ...base, beforeId: bad }), JSON.stringify(bad)).toBeNull();
+    }
+    expect(parseRequest({ ...base, afterId: null, beforeId: 'b' })).toBeNull();
+    expect(parseRequest({ ...base, afterId: 'c', beforeId: 'b' })).toBeNull();
+  });
+
   it('requires a parent on MOVE_ITEMS and a mode on DELETE_FOLDER', () => {
     expect(parseRequest({ type: 'MOVE_ITEMS', ids: ['a'], parentId: '' })).toBeNull();
     for (const mode of ['recursive', 'reparent'] as const) {

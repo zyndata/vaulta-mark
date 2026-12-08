@@ -281,6 +281,12 @@ below.
   password being accepted and the vault being opened, the vault was closed again and the unlock
   failed saying the vault was locked, although nothing had locked it. That moment is left alone
   now. A lock that really arrives in it still wins, and the vault stays locked.
+- **A bookmark can be moved to the top of the bookmarks in a folder that has subfolders.** In *My
+  own order* a folder lists its subfolders first, and moving a bookmark into the first place below
+  them — with <kbd>Alt</kbd>+<kbd>↑</kbd> or by dragging — sent it to the bottom instead, or left it
+  where it was while saying it had moved. It now lands where it was put. A bookmark is no longer
+  offered a place among the subfolders, nor a folder a place among the bookmarks, since neither
+  could ever be shown there.
 
 ### Changed
 

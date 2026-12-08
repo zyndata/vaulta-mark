@@ -219,6 +219,16 @@ export interface MoveItemsRequest {
   readonly ids: readonly string[];
   readonly parentId: string;
   readonly afterId?: string | null;
+  /**
+   * The sibling the selection lands immediately *before* — the other way of naming a position, so
+   * never sent with `afterId`.
+   *
+   * The manager's list draws a folder's subfolders first whatever their order keys say, so the row
+   * drawn above the first bookmark is a folder whose key can sit anywhere among the bookmarks'.
+   * "After it" was a position nobody could see; "before the first bookmark" is the one they meant
+   * (ARCHITECTURE §5.1). Internal to one install: this request never leaves the browser.
+   */
+  readonly beforeId?: string;
 }
 
 /** Delete a folder. The caller must say what happens to what is inside it; there is no default. */
@@ -1824,7 +1834,15 @@ export function parseRequest(raw: unknown): Request | null {
       const ids = parseIdList(raw['ids']);
       const parentId = raw['parentId'];
       const afterId = raw['afterId'];
+      const beforeId = raw['beforeId'];
       if (ids === null || !isNonEmptyString(parentId)) return null;
+      // One position at a time: an "after" and a "before" together could disagree, and neither is
+      // obviously the one meant.
+      if (beforeId !== undefined) {
+        return afterId === undefined && isNonEmptyString(beforeId)
+          ? { type, ids, parentId, beforeId }
+          : null;
+      }
       // Three distinct answers, and the parser has to keep them apart: absent means "append",
       // `null` means "first", and a string means "after that one". Collapsing absent into `null`
       // would silently turn every drop onto a folder into a drop at the top of it.

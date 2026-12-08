@@ -107,6 +107,31 @@ export function reorderParent(state: ManagerState): string | null {
   return canReorder(state) && state.scope.kind === 'folder' ? state.scope.folderId : null;
 }
 
+/**
+ * Where a block of `type` rows lands when it is put at `gap`, between rows `gap - 1` and `gap` —
+ * said the way `MOVE_ITEMS` takes it, or `null` when nothing of its kind is left but the block.
+ *
+ * A folder listing draws its subfolders first whatever their order keys say, and the two kinds
+ * share one key order, so the row drawn above the first bookmark is a folder whose key can be
+ * anywhere among the bookmarks'. Naming a position by the row above made the first bookmark slot
+ * "after the last folder" — a place nobody could see. So a position is named by a row of the
+ * block's **own kind**: before the next one, or, at the end of its kind, after the last one
+ * (ARCHITECTURE §5.1). Rows that are moving are skipped: a position named by a row that is about
+ * to move is no position.
+ */
+export function placeAt(
+  rows: readonly ListRow[],
+  gap: number,
+  type: ListRow['type'],
+  moving: ReadonlySet<string>,
+): { readonly beforeId: string } | { readonly afterId: string } | null {
+  const fits = (row: ListRow): boolean => row.type === type && !moving.has(row.id);
+  const next = rows.slice(gap).find(fits);
+  if (next !== undefined) return { beforeId: next.id };
+  const previous = rows.slice(0, gap).findLast(fits);
+  return previous === undefined ? null : { afterId: previous.id };
+}
+
 /** The one selected row, or `undefined` when zero or many are selected. */
 export function soleSelection(state: ManagerState): ListRow | undefined {
   if (state.selection.size !== 1) return undefined;
