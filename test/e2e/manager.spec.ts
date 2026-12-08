@@ -615,6 +615,86 @@ test('a bookmark reaches the top of the bookmarks under a subfolder made after t
   await page.close();
 });
 
+/**
+ * A move that moved nothing says nothing.
+ *
+ * Dropping a bookmark into the folder it is already last in, or back onto its own place, leaves the
+ * vault as it was and the worker answers a count of 0. The status line used to read that out as
+ * "Moved 0 items." — a confirmation of nothing, in the same place and voice as a real one.
+ *
+ * Asserting that something is *not* said needs to know when the manager has finished answering, so
+ * `chrome.runtime.sendMessage` is wrapped before the page's own script runs: it counts the requests
+ * still in flight and keeps every `MOVE_ITEMS` count. With none in flight the manager has run its
+ * reload and decided what to say — both follow the last answer in the same task.
+ */
+test('says nothing when a drop moved nothing', async () => {
+  const seed = await openPage('manager.html');
+  const parent = (await ask(seed, { type: 'CREATE_FOLDER', title: 'Already there' }))['id'] as string;
+  const ids: string[] = [];
+  for (const title of ['Golf', 'Hotel']) {
+    const url = `https://still-e2e.invalid/${title.toLowerCase()}`;
+    ids.push(((await ask(seed, { type: 'ADD_URL', url, title }))['item'] as { id: string }).id);
+  }
+  // Appended one after the other, so Hotel's place is exactly the one an append computes again.
+  await ask(seed, { type: 'MOVE_ITEMS', ids, parentId: parent });
+  await seed.close();
+
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const runtime = chrome.runtime as unknown as { sendMessage: (m: unknown) => Promise<unknown> };
+    const original = runtime.sendMessage.bind(runtime);
+    const spy = globalThis as unknown as { __vmMoves: unknown[]; __vmInFlight: number };
+    spy.__vmMoves = [];
+    spy.__vmInFlight = 0;
+    runtime.sendMessage = async (message: unknown) => {
+      spy.__vmInFlight++;
+      try {
+        const reply = await original(message);
+        if ((message as { type?: unknown }).type === 'MOVE_ITEMS') {
+          spy.__vmMoves.push((reply as { count?: unknown }).count);
+        }
+        return reply;
+      } finally {
+        spy.__vmInFlight--;
+      }
+    };
+  });
+  await page.goto(`chrome-extension://${extensionId}/manager.html`);
+  /** The `MOVE_ITEMS` counts so far, once the manager has nothing left in flight. */
+  const settledMoves = async (): Promise<unknown[] | null> =>
+    await page.evaluate(() => {
+      const spy = globalThis as unknown as { __vmMoves: unknown[]; __vmInFlight: number };
+      return spy.__vmInFlight === 0 ? spy.__vmMoves : null;
+    });
+  const status = page.locator('#vm-status');
+
+  await page.getByRole('treeitem', { name: /Already there/ }).click();
+  await page.getByLabel('Sort by').selectOption('manual');
+  await expectRowOrder(page, 'Golf', 'Hotel');
+
+  // Into the folder it is already last in.
+  await dragOnto(page, row(page, 'Hotel'), page.getByRole('treeitem', { name: /Already there/ }));
+  await expect.poll(settledMoves).toEqual([0]);
+  await expect(status).not.toContainText('Moved');
+
+  // Onto its own place in the list.
+  await dragBeside(page, row(page, 'Hotel'), row(page, 'Hotel'), 'bottom');
+  await expect.poll(settledMoves).toEqual([0, 0]);
+  await expect(status).not.toContainText('Moved');
+  await expectRowOrder(page, 'Golf', 'Hotel');
+
+  // A move that does move something is still confirmed, by what the worker counted.
+  await row(page, 'Golf').click();
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect.poll(settledMoves).toEqual([0, 0, 1]);
+  await expect(status).toContainText('Moved.');
+  await expectRowOrder(page, 'Hotel', 'Golf');
+
+  await page.getByLabel('Sort by').selectOption('title');
+  await expect(page.locator('#vm-status .vm-notice--danger')).toHaveCount(0);
+  await page.close();
+});
+
 test('clicking a row hands the list the focus, so the arrows and Delete work on it', async () => {
   // The bug this pins: the row's `mousedown` used to `preventDefault()`, which stopped the listbox
   // taking focus — the arrow keys scrolled the list without moving the cursor, and Delete, which is

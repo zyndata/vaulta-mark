@@ -1097,7 +1097,9 @@ export function mountManager(
       return;
     }
     await reloadAll();
-    say(plural('moved', response.count, [String(response.count)]));
+    // A count of 0 is a drop into the folder the items were already last in: nothing to confirm,
+    // and "Moved 0 items." in the status line reads as a confirmation all the same.
+    if (response.count > 0) say(plural('moved', response.count, [String(response.count)]));
   }
 
   /**
@@ -1127,7 +1129,8 @@ export function mountManager(
     }
     await reloadAll();
     reselect(ids);
-    say(plural('reorderMoved', response.count, [String(response.count)]));
+    // Nothing to confirm when nothing moved — a drop back onto its own place (see `dropInFolder`).
+    if (response.count > 0) say(plural('reorderMoved', response.count, [String(response.count)]));
   }
 
   /**
@@ -1176,7 +1179,9 @@ export function mountManager(
     }
     await reloadAll();
     reselect(ids);
-    say(plural('reorderMoved', ids.length, [String(ids.length)]));
+    // What the worker counted, not what was selected: a row already where the step puts it did
+    // not move, and a step that moved nothing says nothing (see `dropInFolder`).
+    if (response.count > 0) say(plural('reorderMoved', response.count, [String(response.count)]));
   }
 
   /**
