@@ -2504,14 +2504,22 @@ session rehydrate. An attacker who suppresses alarms still cannot use an expired
 
 | Alarm | When | What it does |
 | --- | --- | --- |
-| `vm.autolock` | armed at `unlockedUntil`, floored at 30 s, cleared on lock and for a "never" session | re-checks `unlockedUntil`: locks if it has passed, **re-arms if it has not** |
+| `vm.autolock` | armed at `unlockedUntil`, floored at 30 s, cleared on lock, on destroy and for a "never" session | re-checks `unlockedUntil`: locks if it has passed, **re-arms if it has not** |
 | `vm.housekeeping` | every 12 h, armed once per worker start if not already armed | purges tombstones past the 90-day TTL (D20), only while unlocked; notes the clock for the day's wait (§6.3), locked or not |
+| `vm.focuswatch` | every 30 s, armed while the vault is unlocked and *lock when this window loses focus* is on; cleared on lock, on destroy, when the setting goes off, and by a firing that finds it off | samples the focus (§7.1) |
 
 `vm.autolock` re-arms rather than locking on an early fire, because Chrome clamping a short delay is
 routine and locking a still-valid session would be a bug the user experiences as random logouts.
 `vm.housekeeping` is checked before it is created: `chrome.alarms.create` with an existing name resets
 the schedule, so recreating it on every worker start would produce a periodic alarm that never fires
 on a profile the user touches often.
+
+`vm.focuswatch` is cleared by a destroy as by a lock: a destroy ends the session too, and erases the
+settings with the vault, so the watch had nothing left to watch and woke the worker every thirty
+seconds until a vault was created again. It did so until 1.2.3, and a firing that finds the setting
+off clears it, which is what puts such a profile right. A firing that finds the vault locked does not:
+an unlock writes its session before it arms the watch, and clearing it in between would leave that
+session with no watch at all.
 
 ### 7.4 The panic lock closes our pages
 
