@@ -2780,8 +2780,8 @@ what D27/§14 forbids for thumbnails. The same rule here, for the same reason:
    window, whose host the regular profile has therefore never seen. The worker is `spanning` (D29)
    so it sees that tab, and opening the popup is itself the gesture that grants `activeTab` on it —
    no new permission, and user-invoked, which is what every moment here has to be. It is the only
-   moment that **replaces** — see *What a refresh may destroy* below, which is not the rule it was
-   before Phase 19.
+   moment that **replaces** a stored icon, and only ever with a real one — see *What a refresh may
+   destroy* below, which has changed twice.
 
 No timer, no startup sweep, no fetch for rows nobody is looking at, and nothing on import — a
 thousand imported bookmarks get their icons the first time somebody looks at them, one host at a
@@ -2927,7 +2927,7 @@ without a second read. It is in the plaintext rather than in the AAD because the
 *before* the blob opens, and a provenance field there would mean trying both values and seeing which
 one authenticates.
 
-#### What a refresh may destroy — and this changed in Phase 19
+#### What a refresh may destroy: nothing
 
 Before Phase 19, *Refresh icon* re-read `_favicon/` and wrote down the answer including an absence:
 Chrome returning the globe **dropped** the stored icon, deliberately — "this is what the icon is
@@ -2935,13 +2935,28 @@ now, including that it is nothing".
 
 With page-sourced icons in the store that rule destroys data. A vault-only site is precisely one the
 regular profile has never visited, so `_favicon/` will answer with the globe **for ever**, and a
-refresh would delete a perfectly good icon every time it ran. So:
+refresh would delete a perfectly good icon every time it ran. Phase 19 therefore spared
+page-sourced icons and went on clearing `chrome`-sourced ones, and that half was wrong for the same
+reason. An icon `_favicon/` supplied came from the Chrome **of the computer that captured it**. On
+any other computer — the one this whole section exists for — that Chrome has never seen the host
+either, so `_favicon/` answers with the globe there too, and the manager's button, which can only
+ever reach `_favicon/` (its own tab is never the bookmark's page), deleted the host's icon from
+Drive for every computer at once. Nor is the globe good evidence on the computer that captured it:
+that cache is evicted, re-populated and resized by a browser with its own reasons, which is why an
+upgrade never overwrites. A globe is *no information*, not evidence of an absence — §14.5's rule
+for previews — and so:
 
 1. A refresh **tries the page first** when the active tab is on that bookmark's URL — the same
    `samePage` check §14.5's preview refresh already makes. A page-sourced hit is stored and returned.
 2. Otherwise it reads `_favicon/`. A real answer is stored as before.
-3. **A Chrome miss never overwrites a page-sourced icon.** It still clears a `chrome`-sourced one,
-   which is the original behaviour and the one it was written for.
+3. **Neither answers: what is stored stays**, whatever its source, on every computer, and the answer
+   carries it — as a row's own question does. Only a page capture or a real `_favicon/` icon
+   replaces a stored icon; nothing a refresh learns ever clears one.
+
+The cost is a site that really did drop its icon, which keeps the old one until the page or Chrome
+offers a new one, and loses it with its last bookmark (*Where they are kept, and how they leave*,
+below). For a decoration that is the right way round. The source byte is still written and read —
+the store keeps it — but no rule reads it any more.
 
 #### One button, because it was always one request
 

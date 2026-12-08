@@ -368,10 +368,10 @@ Two profiles, Drive connected on both (§5.4), `dist/` loaded unpacked in each:
 7. **Refresh.** Select a bookmark → *Refresh preview and icon*. From the manager that re-reads
    Chrome's cache and then opens the page in incognito to finish the preview half; the icon half is
    silent about its outcome, so judge it by the row. When Chrome's cache has an icon it is stored.
-   When it does not, the stored copy is **removed** — a refresh writes down what is there now —
-   **unless the icon came from the page itself**, which since Phase 19 it may have (§5.5.2 below,
-   ARCHITECTURE §10.1). Those survive, because for a vault-only site Chrome's answer is empty
-   permanently and deleting on it would destroy the icon every single time.
+   When it does not, the stored copy **stays**, wherever it came from (ARCHITECTURE §10.1): Chrome's
+   globe is no information. Run this on profile B too, for a site B has never visited — the row must
+   keep its icon, and `stored icons` must not go down on either profile. Until that rule changed, a
+   refresh there deleted the host's icon from Drive for both.
 8. **Check nothing leaks.** `chrome://extensions` → service worker → Application → Storage: every
    `vm.icons.*` key is 22 characters of base64url that says nothing about a domain, and every value
    is base64 that does not begin `iVBOR`. `vm.iconsLru` holds the same names and no host.
