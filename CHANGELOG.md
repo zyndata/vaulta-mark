@@ -314,6 +314,12 @@ below.
   been deleted or a subfolder made among the bookmarks, when it was also saved and synced as a
   change. It now says nothing and saves nothing, and a move with the keyboard counts what actually
   moved rather than what was selected.
+- **"Use the synced vault on this computer" keeps this computer's own settings.** It put the
+  toolbar button's look and name, the manager's column widths, the toolbar menu's tab, "Keep preview
+  pictures on this device only" and the setup guide's progress back to how they start, along with
+  every preference the synced vault had no value of its own for, such as the idle timeout. They now
+  stay as they were, and the synced vault's own preferences are laid over them, as when another
+  computer joins it.
 - **Destroying the vault stops the focus check.** With "Lock when this window loses focus" on,
   destroying the vault left that check running, waking VaultaMark every 30 seconds on a computer
   with no vault left, until a new vault was created. It now stops with the destroy, and a computer

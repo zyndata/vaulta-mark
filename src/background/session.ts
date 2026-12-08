@@ -311,9 +311,10 @@ async function adoptSyncedVault(repo: VaultRepository, password: string): Promis
  *
  * The old repository is stood down first, and **flushed** rather than dropped: its pending edits are
  * about to be erased if this succeeds, but if the password is wrong nothing is erased at all and
- * losing the last thing someone typed to a failed attempt would be a bug. After the erase, the
- * profile's own `vm.settings` is gone with it, so the backend is written back before the session
- * starts — it describes this device, and no vault can carry it.
+ * losing the last thing someone typed to a failed attempt would be a bug. The erase leaves this
+ * computer's own settings (§6.5.1), and their backend is set to the one adopted from before the
+ * session starts — it describes this device, and no vault can carry it. The session start lays the
+ * adopted vault's record over the rest.
  *
  * On failure `repository` is left null with the *old* DEK still in `storage.session`, which is what
  * makes a wrong password free: the next `currentRepository()` rebuilds the vault that is still here.
@@ -405,9 +406,10 @@ async function startSession(repo: VaultRepository, generation: number): Promise<
  * Take on the preferences the vault carries (PLAN §9 Phase 10).
  *
  * Run on every unlock, which is also what makes a freshly adopted vault arrive with its theme, its
- * idle timeout and the rest already set — the DoD item this exists for. The two per-device fields
- * are untouched by construction: `applySyncedSettings` only overwrites what travelled, and column
- * widths and the provider id never do.
+ * idle timeout and the rest already set — the DoD item this exists for. The per-device fields are
+ * untouched by construction: `applySyncedSettings` only overwrites what travelled, and column
+ * widths, the toolbar or the provider id never do — on an adoption over a vault too, whose erase
+ * leaves `vm.settings` for this to be laid over (§6.5.1).
  *
  * The record is only ever *written* while unlocked, so the vault is the authority here and the
  * local file cannot be holding something newer.

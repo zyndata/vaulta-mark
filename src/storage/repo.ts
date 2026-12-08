@@ -345,8 +345,8 @@ export class VaultRepository {
    * surplus buckets on disk as unreadable sealed content nothing would ever collect. It also takes
    * `vm.base`, `vm.conflicts` and the rollback with it, all of which describe the vault that is
    * going. Everything the *connection* needs — the Drive file ids — is the caller's to put back,
-   * because this layer does not know a provider exists. The one key it leaves is `vm.clockSeen`,
-   * which describes this computer's clock and no vault (§6.3).
+   * because this layer does not know a provider exists. The keys it leaves describe this computer
+   * and no vault (§6.5.1): `vm.clockSeen` (§6.3), the setup guide's progress, and the settings.
    */
   async adoptOver(vault: EncryptedVault, password: string): Promise<void> {
     this.#throwDeferred();
@@ -384,7 +384,7 @@ export class VaultRepository {
       this.#cancelTimer();
       this.#dirtyBuckets.clear();
       this.#headerDirty = false;
-      await clearVault({ keepClock: true });
+      await clearVault({ keepDevice: true });
     }
 
     this.#header = { ...vault.header, deviceId: crypto.randomUUID() };

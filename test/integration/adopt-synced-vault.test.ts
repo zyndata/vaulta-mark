@@ -16,7 +16,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { UnsupportedSchemaError, WrongPasswordError } from '../../src/crypto/errors.js';
-import { LOCAL_KEYS, readSettings, writeSettings } from '../../src/storage/local.js';
+import {
+  LOCAL_KEYS,
+  readOnboarding,
+  readSettings,
+  writeOnboarding,
+  writeSettings,
+} from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import { ChromeSyncProvider } from '../../src/sync/chrome-provider.js';
 import { configureSync, resetSync, syncNow } from '../../src/sync/engine.js';
@@ -450,6 +456,42 @@ describe('joining the synced vault instead of the one that is here', () => {
     await session.adoptRemoteVault(pulled!, PASSWORD, 'chrome');
 
     expect(second.storage.local.snapshot()[LOCAL_KEYS.clockSeen]).toBe(noted);
+  }, 60_000);
+
+  // The erase took them with the vault (§6.5.1): the toolbar went back to its default look at the
+  // next wake, and every preference the synced vault had no opinion on went back to its default.
+  it('keeps this computer’s own settings and setup progress, with the synced vault’s laid over them', async () => {
+    const origin = await seedFirstProfile();
+    await preferOnFirst({ theme: 'dark' }, origin);
+    const session = await collide();
+
+    use(second);
+    const own: VaultSettings = {
+      ...(await readSettings()),
+      theme: 'light',
+      idleTimeoutMinutes: 1,
+      sortBy: 'title',
+      localThumbnails: true,
+      thumbnailsOffered: true,
+      toolbarIcon: 'folder',
+      toolbarTitle: 'Notes',
+      sidebarWidth: 420,
+      detailWidth: 300,
+      popupView: 'folders',
+    };
+    await writeSettings(own);
+    const progress = { completedAt: 1_750_000_000_000, step: 4, incognitoSkipped: true };
+    await writeOnboarding(progress);
+
+    const pulled = await providerFor().pullLight();
+    await session.adoptRemoteVault(pulled!, PASSWORD, 'chrome');
+
+    // The one preference the synced vault was given; everything else as this computer had it.
+    expect(await readSettings()).toEqual({ ...own, theme: 'dark' });
+    expect(await readOnboarding()).toEqual(progress);
+    // Laid over, not stamped: the vault's record still says only what its own computer chose.
+    const repo = (await session.currentRepository())!;
+    expect(Object.keys(repo.syncedSettings())).toEqual(['theme']);
   }, 60_000);
 
   it('leaves the vault that is here open and intact when the password is wrong', async () => {

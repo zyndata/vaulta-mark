@@ -27,6 +27,7 @@ import {
   readBuckets,
   readHeader,
   readHistoryRecord,
+  readOnboarding,
   readPastSalts,
   readClockSeen,
   readPushStarted,
@@ -40,6 +41,7 @@ import {
   writeBucketsWithHeader,
   writeHeader,
   writeHistoryRecord,
+  writeOnboarding,
   writeClockSeen,
   writePasswordNotice,
   writePushStarted,
@@ -275,7 +277,7 @@ describe('the wrapping made here, and the notice of one replaced', () => {
     await writePasswordNotice(null);
     expect((await readWrappingRecords()).notice).toBeNull();
     await writePasswordNotice('theirs');
-    await clearVault({ keepClock: true });
+    await clearVault({ keepDevice: true });
     expect(await readWrappingRecords()).toEqual({ own: null, notice: null, past: [] });
   });
 
@@ -365,7 +367,7 @@ describe("a repair's notice", () => {
 
   it('goes with everything else when the vault does', async () => {
     await writeRepairedHeader(HEADER, { missing: false });
-    await clearVault({ keepClock: true });
+    await clearVault({ keepDevice: true });
     expect(await takeRepairNotice()).toBeNull();
   });
 });
@@ -531,17 +533,28 @@ describe('the clock a sync noted', () => {
     expect(await readClockSeen()).toBeNull();
   });
 
-  // An adoption over this vault erases the vault, not this computer's clock (§6.3, §6.5.1).
-  it('alone stays through the erase an adoption runs', async () => {
+  // An adoption over this vault erases the vault, not this computer's clock (§6.3, §6.5.1) — nor its
+  // settings or the setup guide's progress, the other two records of this computer and no vault.
+  it('stays through the erase an adoption runs, with the settings and the setup progress', async () => {
     await writeBucketsWithHeader(new Map([[0, new Uint8Array([1])]]), HEADER);
     await writeWaitingOn({ providerId: 'chrome', stamp: 's', since: 1, seen: 1 });
     await writeClockSeen(1_800_000_000_000);
+    await writeSettings({ ...DEFAULT_SETTINGS, toolbarIcon: 'folder', idleTimeoutMinutes: 1 });
+    await writeOnboarding({ completedAt: 1, step: 4, incognitoSkipped: true });
     await mock.storage.local.set({ 'unrelated.key': 'kept' });
 
-    await clearVault({ keepClock: true });
-    expect(await listVaultKeys()).toEqual([LOCAL_KEYS.clockSeen]);
+    await clearVault({ keepDevice: true });
+    expect((await listVaultKeys()).sort()).toEqual(
+      [LOCAL_KEYS.clockSeen, LOCAL_KEYS.onboarding, LOCAL_KEYS.settings].sort(),
+    );
     expect(await readClockSeen()).toBe(1_800_000_000_000);
+    expect(await readSettings()).toMatchObject({ toolbarIcon: 'folder', idleTimeoutMinutes: 1 });
+    expect(await readOnboarding()).toEqual({ completedAt: 1, step: 4, incognitoSkipped: true });
     expect(mock.storage.local.snapshot()['unrelated.key']).toBe('kept');
+
+    // A destroy takes them too: afterwards there is nothing left.
+    await clearVault();
+    expect(await listVaultKeys()).toEqual([]);
   });
 });
 
@@ -663,7 +676,7 @@ describe('clearVault', () => {
   // could not open it anyway — both take it.
   it.each([
     ['a destroy', {}],
-    ['an adoption', { keepClock: true }],
+    ['an adoption', { keepDevice: true }],
   ])('erases the history queue’s sealed copy on %s', async (_name, options) => {
     await writeHistoryRecord('c2VhbGVk');
     expect(await readHistoryRecord()).toBe('c2VhbGVk');

@@ -386,6 +386,26 @@ describe('adopting a mismatched synced vault', () => {
     expect((await itemsOf()).map((item) => item.title)).toEqual(['One']);
   }, 60_000);
 
+  // The toolbar's look is this computer's, and so are its columns (§6.5.1). Erased with the vault,
+  // the next wake put the default icon and tooltip back on a computer someone had disguised it on.
+  it('keeps this computer’s toolbar disguise and its columns, through the next wake', async () => {
+    await strandAForeignVault();
+    await send({
+      type: 'SET_SETTINGS',
+      settings: { toolbarIcon: 'folder', toolbarTitle: 'Notes', sidebarWidth: 300 },
+    });
+
+    await send({ type: 'ADOPT_REMOTE_VAULT', password: PASSWORD, from: 'chrome' });
+    expect(await send({ type: 'GET_SETTINGS' })).toMatchObject({
+      settings: { toolbarIcon: 'folder', toolbarTitle: 'Notes', sidebarWidth: 300 },
+    });
+
+    await startWorker();
+    await vi.waitFor(() => {
+      expect(mock.actionTitle()).toBe('Notes');
+    });
+  }, 60_000);
+
   it('records the base, so joining does not push the vault straight back', async () => {
     await strandAForeignVault();
     await send({ type: 'ADOPT_REMOTE_VAULT', password: PASSWORD, from: 'chrome' });

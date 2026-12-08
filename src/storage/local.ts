@@ -1263,18 +1263,22 @@ export async function listVaultKeys(): Promise<string[]> {
  * would leave sealed vault content on disk after the user asked for it to be gone, which is the one
  * outcome `destroy()` exists to prevent.
  *
- * `keepClock` leaves `vm.clockSeen`, for an adoption over this vault (§6.3, §6.5.1): the note is a
- * reading of this computer's clock, not of the vault going, and erased with it, a clock set back
- * when the synced vault was taken started the next wait at the backdated time.
+ * `keepDevice` leaves the records of this computer rather than of the vault going, for an adoption
+ * over this vault (§6.5.1): `vm.clockSeen` — erased, a clock set back when the synced vault was
+ * taken started the next wait at the backdated time (§6.3) — the setup guide's progress, and the
+ * settings, which the adopted vault's record is laid over (§6.7).
  *
  * It forgets the Drive connection with everything else, so it takes its turn with the notes of what
  * Drive holds: one in flight lands before it, and is erased with the rest, or not at all.
  */
-export async function clearVault(options: { readonly keepClock?: boolean } = {}): Promise<void> {
-  const kept = options.keepClock === true ? LOCAL_KEYS.clockSeen : null;
+export async function clearVault(options: { readonly keepDevice?: boolean } = {}): Promise<void> {
+  const kept: readonly string[] =
+    options.keepDevice === true
+      ? [LOCAL_KEYS.clockSeen, LOCAL_KEYS.onboarding, LOCAL_KEYS.settings]
+      : [];
   await onDriveTurn(async () => {
     onDriveEpochValue += 1;
-    const keys = (await listVaultKeys()).filter((key) => key !== kept);
+    const keys = (await listVaultKeys()).filter((key) => !kept.includes(key));
     if (keys.length > 0) await area().remove(keys);
   });
 }
