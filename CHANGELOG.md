@@ -216,6 +216,10 @@ below.
   VaultaMark does not keep, *Refresh preview and icon* deleted the stored preview, on this computer
   and, with Google Drive, on every other. The old preview now stays; only a page that no longer has
   a preview picture at all loses it.
+- **A refresh that removes a preview, or changes only its words, shows up at once.** The manager
+  kept showing the eye of a preview the toolbar menu had just removed, and your other computers
+  heard of the change only with the next unrelated one. Such a refresh now updates open pages and
+  syncs, as any other edit does.
 - **"Clear this site's history" works for addresses with a port**, such as a NAS at
   `192.168.1.10:5000` or a development server. The port made the site's name one that no history
   entry could match, so those visits stayed in history.

@@ -22,6 +22,7 @@ import { LOCAL_KEYS } from '../../../src/storage/local.js';
 import { CAPTURE_FILE, capturesThumbs } from '../../../src/background/thumbs.js';
 import { ChromeSyncProvider } from '../../../src/sync/chrome-provider.js';
 import { DriveSyncProvider } from '../../../src/sync/drive/provider.js';
+import { LOCAL_CHANGE_DEBOUNCE_MS } from '../../../src/sync/engine.js';
 import { DEFAULT_SETTINGS, capturesPreviews } from '../../../src/vault/types.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -679,6 +680,93 @@ describe('refreshing a preview', () => {
       code: 'ITEM_NOT_FOUND',
     });
     expect(mock.injections).toEqual([]);
+  });
+});
+
+/*
+ * A refresh that wrote something is an edit like any other: open pages are told, and a sync is
+ * scheduled. Only a new picture used to count, so a refresh that cleared the picture or changed
+ * only the words left an open manager showing an eye for a card that was gone, and reached the
+ * other devices only with the next unrelated sync (§14.5).
+ */
+describe('what a refresh tells the rest of the extension', () => {
+  beforeEach(async () => {
+    await send({ type: 'SET_SETTINGS', settings: { localThumbnails: true } });
+  });
+
+  /** The vault's revision, and the one the last sync pushed. Equal once a sync has caught up. */
+  async function revisions(): Promise<{ vault: number; synced: number | null }> {
+    const stored = await chrome.storage.local.get([LOCAL_KEYS.meta, LOCAL_KEYS.baseMeta]);
+    const meta = stored[LOCAL_KEYS.meta] as { vaultRev: number };
+    const base = stored[LOCAL_KEYS.baseMeta] as { lastSyncedRev: number } | undefined;
+    return { vault: meta.vaultRev, synced: base?.lastSyncedRev ?? null };
+  }
+
+  async function caughtUp(): Promise<number> {
+    let rev = -1;
+    await vi.waitFor(async () => {
+      const now = await revisions();
+      expect(now.synced).toBe(now.vault);
+      rev = now.vault;
+    });
+    return rev;
+  }
+
+  function words(ogTitle: string): Record<string, unknown> {
+    return captured({ ogTitle, image: undefined, imageUrl: undefined, reason: 'no-image' });
+  }
+
+  /** Add the page and let the sync the add asked for finish, on a clock the test holds. */
+  async function addAndSettle(first: Record<string, unknown>): Promise<string> {
+    mock.captureResult = first;
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    await vi.advanceTimersByTimeAsync(LOCAL_CHANGE_DEBOUNCE_MS);
+    await caughtUp();
+    return (await onlyRow())['id'] as string;
+  }
+
+  function vaultChanges(observed: readonly unknown[]): number {
+    return observed.filter((m) => (m as { type?: string }).type === 'VAULT_CHANGED').length;
+  }
+
+  it.each([
+    ['clears the picture', captured(), words('An article')],
+    ['changes only the words', words('Before'), words('After')],
+  ])('tells open pages, and syncs, when it %s', async (_label, first, second) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const id = await addAndSettle(first);
+      const observed = mock.observeMessages();
+
+      mock.captureResult = second;
+      const answer = await send({ type: 'REFRESH_THUMB', id });
+
+      // The worker's own bookkeeping stays in the worker.
+      expect(answer).not.toHaveProperty('wrote');
+      expect(vaultChanges(observed)).toBe(1);
+      const written = (await revisions()).vault;
+      await vi.advanceTimersByTimeAsync(LOCAL_CHANGE_DEBOUNCE_MS);
+      expect(await caughtUp()).toBe(written);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tells nobody, and costs no revision, when the page says what it said before', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const id = await addAndSettle(words('The same'));
+      const before = await revisions();
+      const observed = mock.observeMessages();
+
+      mock.captureResult = words('The same');
+      await send({ type: 'REFRESH_THUMB', id });
+
+      expect(vaultChanges(observed)).toBe(0);
+      expect(await revisions()).toEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

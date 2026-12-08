@@ -343,25 +343,24 @@ export async function thumb(id: string): Promise<ThumbResponse> {
 /**
  * Re-capture the preview **and the icon** from the page in the active tab (§14.5, §10.1).
  *
- * Broadcasts on the way out, because a capture that succeeded changed something an open manager is
- * showing — the row that gains an eye icon is usually in a manager window, not in the popup that
- * asked. A stored icon counts: it is keyed by host, so one refresh can change every row on that
- * site, and the list has no cheaper way to hear about it.
+ * Broadcasts on the way out when the refresh wrote anything, because that changed something an
+ * open manager is showing — the row that gains or loses an eye is usually in a manager window, not
+ * in the popup that asked — and schedules a sync, as any other edit does. A picture cleared, or only
+ * the card's words, count as much as a new picture; until they did, the eye outlived the card and
+ * other devices heard of it at the next unrelated sync. A picture *kept*, because the page's could
+ * not be fetched, wrote nothing and is neither.
  *
- * The icon is not vault content and costs no revision, so it is broadcast without a sync being
- * scheduled — the bytes went to Drive under their own key (§10.1), not into the light tier.
+ * A stored icon is broadcast too: it is keyed by host, so one refresh can change every row on that
+ * site, and the list has no cheaper way to hear about it. It is not vault content and costs no
+ * revision, so it schedules no sync — the bytes went to Drive under their own key (§10.1).
  */
 export async function refreshThumb(id: string): Promise<ThumbResponse> {
   const repo = await requireVault();
-  const result = await thumbs.refresh(repo, id);
+  const { wrote, ...answer } = await thumbs.refresh(repo, id);
   await session.touch();
-  if (result.state === 'ready') {
-    await broadcast({ type: 'VAULT_CHANGED' });
-    scheduleSync();
-  } else if (result.icon === 'stored') {
-    await broadcast({ type: 'VAULT_CHANGED' });
-  }
-  return result;
+  if (wrote || answer.icon === 'stored') await broadcast({ type: 'VAULT_CHANGED' });
+  if (wrote) scheduleSync();
+  return answer;
 }
 
 /* ------------------------------------------------------------------ icons */
