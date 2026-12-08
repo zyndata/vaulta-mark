@@ -958,6 +958,81 @@ async function digestOf(bytes: Bytes): Promise<string> {
   return toBase64Url(await sha256(bytes));
 }
 
+/* ------------------------------------------------------------------ the caches' room (§5.1) */
+
+const CACHES: Readonly<Record<CachedKind, { readonly prefix: string; readonly lru: string }>> = {
+  thumb: { prefix: LOCAL_KEYS.thumbPrefix, lru: LOCAL_KEYS.thumbsLru },
+  icon: { prefix: LOCAL_KEYS.iconPrefix, lru: LOCAL_KEYS.iconsLru },
+};
+
+/** What the two caches leave free beyond half again of everything else stored (§5.1). */
+export const CACHE_HEADROOM = 256 * 1024;
+
+/**
+ * Bring the picture and icon caches within their caps and the room the vault leaves them (§5.1,
+ * §14.6), and answer what went. The room is `QUOTA_BYTES` less half again of everything else stored
+ * and {@link CACHE_HEADROOM}: the two caches together keep no more, and what they leave is the
+ * vault's to grow into until a cache write measures again. The icons are held to the smaller of
+ * their cap and the room, then the pictures to the smaller of theirs and what the room leaves beside
+ * the icons — pictures give way first. A cache `caps` does not name is held to the room alone, and
+ * with no quota to read each to its cap alone. Each gives up its entries by
+ * {@link oldestViewedFirst}, locally only, in one `remove`.
+ */
+export async function fitCaches(
+  caps: Partial<Readonly<Record<CachedKind, number>>>,
+): Promise<Readonly<Record<CachedKind, readonly string[]>>> {
+  const keys = Object.keys(await area().get(null));
+  const [thumbs, icons] = (['thumb', 'icon'] as const).map((kind) => {
+    const { prefix } = CACHES[kind];
+    return keys.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+  }) as [string[], string[]];
+  const held = {
+    thumb: await cachedBytes('thumb', thumbs),
+    icon: await cachedBytes('icon', icons),
+  };
+  let room = Infinity;
+  const quota: unknown = area().QUOTA_BYTES;
+  const used: unknown = await area().getBytesInUse(null);
+  if (isCount(quota) && quota > 0 && isCount(used)) {
+    room = quota - 1.5 * (used - held.thumb - held.icon) - CACHE_HEADROOM;
+  }
+  const icon = await fitCache('icon', icons, held.icon, Math.min(caps.icon ?? Infinity, room));
+  const thumb = await fitCache(
+    'thumb',
+    thumbs,
+    held.thumb,
+    Math.min(caps.thumb ?? Infinity, room - icon.left),
+  );
+  return { thumb: thumb.evicted, icon: icon.evicted };
+}
+
+async function cachedBytes(kind: CachedKind, names: readonly string[]): Promise<number> {
+  return names.length === 0
+    ? 0
+    : area().getBytesInUse(names.map((name) => `${CACHES[kind].prefix}${name}`));
+}
+
+/** One cache brought under `cap`, least recently viewed first; `used` is what it holds now. */
+async function fitCache(
+  kind: CachedKind,
+  names: readonly string[],
+  used: number,
+  cap: number,
+): Promise<{ readonly evicted: string[]; readonly left: number }> {
+  if (used <= cap) return { evicted: [], left: used };
+  const { prefix, lru } = CACHES[kind];
+  const evicted: string[] = [];
+  for (const name of oldestViewedFirst(names, parseLru((await area().get(lru))[lru]))) {
+    if (used <= cap) break;
+    used -= await area().getBytesInUse(`${prefix}${name}`);
+    evicted.push(name);
+  }
+  // One `remove` for the batch: this runs on the write path, and a hundred storage operations where
+  // one would do is a hundred chances for the worker to be torn down halfway.
+  await (kind === 'thumb' ? deleteThumbs : deleteIcons)(evicted);
+  return { evicted, left: used };
+}
+
 /* ---------------------------------------------------------- room for a repair or a save (§5.4.2) */
 
 /**
@@ -995,11 +1070,6 @@ interface CacheEntry {
   readonly name: string;
   readonly key: string;
 }
-
-const CACHES: Readonly<Record<CachedKind, { readonly prefix: string; readonly lru: string }>> = {
-  thumb: { prefix: LOCAL_KEYS.thumbPrefix, lru: LOCAL_KEYS.thumbsLru },
-  icon: { prefix: LOCAL_KEYS.iconPrefix, lru: LOCAL_KEYS.iconsLru },
-};
 
 /**
  * Make room for a repair at unlock Chrome refused for it (§5.4.2), from the picture and icon caches

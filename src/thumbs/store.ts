@@ -21,11 +21,9 @@ import { toBase64Url, type Bytes } from '../crypto/codec.js';
 import { sha256 } from '../crypto/hash.js';
 import {
   deleteThumbs,
-  listThumbIds,
-  oldestViewedFirst,
+  fitCaches,
   readThumb,
   readThumbsLru,
-  thumbBytesInUse,
   writeThumb,
   writeThumbsLru,
 } from '../storage/local.js';
@@ -33,12 +31,13 @@ import type { ThumbCipher } from '../storage/repo.js';
 import type { SyncProvider } from '../sync/provider.js';
 
 /**
- * How much of `storage.local` the picture cache may take (§14.6).
+ * The most of `storage.local` the picture cache may take (§14.6).
  *
- * 8 MB of the 10 MB an extension gets without `unlimitedStorage`, which leaves 2 MB for the vault
- * itself — comfortably more than the ~100 KB a large light-tier vault occupies. We do not request
- * `unlimitedStorage`: it is a permission whose warning string is about disk usage, asked for in
- * order to cache decorations.
+ * 8 MB of the 10 MB an extension gets without `unlimitedStorage`, and a ceiling rather than an
+ * allowance: the vault is stored there twice, and with the icons' 1 MB beside it this left room for a
+ * few thousand bookmarks. So the two caches also keep within the room the vault leaves them, which
+ * shrinks as it grows (§5.1). We do not request `unlimitedStorage`: it is a permission whose warning
+ * string is about disk usage, asked for in order to cache decorations.
  */
 export const THUMB_CACHE_BYTES = 8 * 1024 * 1024;
 
@@ -267,29 +266,15 @@ export async function touchThumb(deps: ThumbStoreDeps, itemId: string): Promise<
 }
 
 /**
- * Bring the cache back under the cap, oldest view first.
+ * Bring the cache back under the cap and the room the vault leaves it (§5.1), oldest view first —
+ * the icons too, should the room have shrunk below what they hold.
  *
  * A thumbnail with no LRU entry sorts as never-viewed and goes first: the only way to have bytes and
  * no entry is a write that was interrupted between the two, and a picture nobody has looked at is
  * the cheapest thing to lose. Returns what was evicted, for the tests and for nothing else.
  */
 export async function evictThumbs(cap: number = THUMB_CACHE_BYTES): Promise<readonly string[]> {
-  const ids = await listThumbIds();
-  let used = await thumbBytesInUse(ids);
-  if (used <= cap) return [];
-
-  const oldestFirst = oldestViewedFirst(ids, await readThumbsLru());
-
-  const evicted: string[] = [];
-  for (const id of oldestFirst) {
-    if (used <= cap) break;
-    used -= await thumbBytesInUse([id]);
-    evicted.push(id);
-  }
-  // One `remove` for the batch: eviction runs on the write path, and a hundred storage operations
-  // where one would do is a hundred chances for the worker to be torn down halfway.
-  await deleteThumbs(evicted);
-  return evicted;
+  return (await fitCaches({ thumb: cap })).thumb;
 }
 
 /** Whether `bytes` are the picture a record's digest names. No digest asks nothing. */

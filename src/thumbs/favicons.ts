@@ -22,11 +22,10 @@ import type { Bytes } from '../crypto/codec.js';
 import { equalBytes } from '../crypto/hash.js';
 import {
   deleteIcons,
+  fitCaches,
   forgetOnDrive,
-  iconBytesInUse,
   listIconNames,
   listOnDrive,
-  oldestViewedFirst,
   readIcon,
   readIconsLru,
   writeIcon,
@@ -37,7 +36,8 @@ import type { SyncProvider } from '../sync/provider.js';
 import { hasHeavyTier, type DeferUpload } from './store.js';
 
 /**
- * How much of `storage.local` the icon cache may take (§5.1).
+ * The most of `storage.local` the icon cache may take (§5.1) — less, when the room the vault leaves
+ * the two caches is smaller.
  *
  * 1 MB beside the thumbnail cache's 8, and its own cache rather than a share of one: an evicted
  * picture costs one round trip for one item, while an evicted icon costs one for every row on that
@@ -330,23 +330,14 @@ export async function touchIcon(deps: IconStoreDeps, name: string): Promise<void
   await writeIconsLru(lru, deps.cipher.epoch);
 }
 
-/** Bring the icon cache back under its cap, least-recently-shown first. */
+/**
+ * Bring the icon cache back under its cap and the room the vault leaves it (§5.1),
+ * least-recently-shown first — and the pictures under what the room leaves beside the icons, since
+ * pictures give way first. Local only: Drive is the system of record, which is what makes the cap
+ * safe to enforce.
+ */
 export async function evictIcons(cap: number = ICON_CACHE_BYTES): Promise<readonly string[]> {
-  const names = await listIconNames();
-  let used = await iconBytesInUse(names);
-  if (used <= cap) return [];
-
-  const oldestFirst = oldestViewedFirst(names, await readIconsLru());
-
-  const evicted: string[] = [];
-  for (const name of oldestFirst) {
-    if (used <= cap) break;
-    used -= await iconBytesInUse([name]);
-    evicted.push(name);
-  }
-  // Local only: Drive is the system of record, which is what makes the cap safe to enforce.
-  await deleteIcons(evicted);
-  return evicted;
+  return (await fitCaches({ icon: cap })).icon;
 }
 
 async function openQuietly(

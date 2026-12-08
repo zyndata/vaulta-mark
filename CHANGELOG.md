@@ -244,9 +244,10 @@ below.
   sync nothing is removed, and the unlock says the repair could not be saved.
 - **A large vault on Google Drive keeps saving when Chrome's storage for VaultaMark is full.**
   Preview pictures and site icons kept on this computer could take 9 of its 10 MB, and past a few
-  thousand bookmarks every change failed to save and was lost when the vault locked. A change that
-  finds no room now removes as many of those pictures and icons as it needs, and is saved. Those in
-  your Drive come back when next shown. On Chrome sync nothing is removed.
+  thousand bookmarks every change failed to save and was lost when the vault locked. They now keep
+  less as the vault grows, and a change that still finds no room removes as many of them as it
+  needs, and is saved. Those in your Drive come back when next shown. On Chrome sync nothing is
+  removed to save a change.
 - **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is
   already in your vault", with *Refresh preview and icon* beside it, was meant to appear as soon as
   the menu opened, and only ever showed up after *Add this page*. Deleting that page from the list
