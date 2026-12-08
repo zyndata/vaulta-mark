@@ -333,7 +333,9 @@ describe('the sweep', () => {
     await repo.flush();
     expect(await sweepOrphans(repo)).toEqual([]);
 
-    await repo.purge(0);
+    // -1, not 0: a purge takes tombstones strictly older than the TTL, and one deleted in the same
+    // millisecond is not, which made this test fail about one run in five.
+    await repo.purge(-1);
     expect(await sweepOrphans(repo)).toEqual([name]);
     expect(await listIconNames()).toEqual([]);
   });
