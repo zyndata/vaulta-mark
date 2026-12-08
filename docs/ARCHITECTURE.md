@@ -677,7 +677,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.setAside` | what a repair at unlock replaced (§5.4.2): `{ <storage key>: <value as it was stored> }` for `vm.meta`, each bucket whose header entry the repair rebuilt, and each bucket stored in a slot the repaired header still lists as empty — a byte-exact copy, written before the repair. Local only, never synced, read by nothing in this release; kept until a destroy or an adoption over this vault erases it, or a later repair replaces it | the buckets are (`k_items`), the header is what `vm.meta` is |
 | `vm.repairNotice` | `{ missing }`: a repair at unlock (§5.4.2) the person has not been told about yet — written in the same `set` as the repaired header, taken off by the next password unlock that opens a session, which says it. Local only, never synced; kept until then, or until a destroy or an adoption over this vault erases it | no (no content) |
 | `vm.ownWrapping` | the `kdf.salt` of the wrapping of the DEK the last password change on this install made, written before that change's header reaches `vm.meta`. Read by a sync's merge, to tell a password change made here from a wrapping taken from another computer (§6.3). Local only, never synced; erased by a destroy or an adoption over this vault | no (a salt is public) |
-| `vm.passwordNotice` | `{ salt }`: a password change made here that another computer's replaced before it was synced, and the wrapping that replaced it (§6.3) — written by the merge that took it, after the merge is in `vm.meta`, and moved by a later merge that replaces that wrapping with another computer's. Read when a password is checked against `vm.meta`'s wrapping: a wrong one, while `salt` names that wrapping, is answered as a password changed on another computer. Taken off by any password found right; erased by a destroy or an adoption over this vault. Local only, never synced | no (a salt is public) |
+| `vm.passwordNotice` | `{ salt }`: a password change made here that another computer's replaced before it was synced, and the wrapping that replaced it (§6.3) — written by the merge that took it, after the merge is in `vm.meta`, and moved by a later merge that replaces that wrapping with another computer's. Read when a password is checked against `vm.meta`'s wrapping: a wrong one, while `salt` names that wrapping, is answered as a password changed on another computer. Taken off by a password found right for the wrapping it names — an unlock with no such notice writes nothing; erased by a destroy or an adoption over this vault. Local only, never synced | no (a salt is public) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
@@ -1510,9 +1510,9 @@ use. Not at the sync: it runs in the background, mostly with no page open, and n
 for the person until a password is asked for — the session stays open under the key it was opened
 with, which no password change moves (§4.1). Not at every unlock either: someone who types the other
 computer's password already knows. It is said at every wrong password until one is proven right here,
-which takes the notice off — at an unlock, a change or an export alike. A destroy and an adoption over
-this vault erase it with everything else, and a notice naming a wrapping `vm.meta` no longer holds
-says nothing.
+which takes the notice off — at an unlock, a change or an export alike; an unlock with no notice to
+take writes nothing. A destroy and an adoption over this vault erase it with everything else, and a
+notice naming a wrapping `vm.meta` no longer holds says nothing, and is left.
 
 It is never said on the computer whose change was kept — its merge found the remote still holding the
 base's wrapping, and pushed its own — nor on one that changed nothing: its wrapping is the base's, or
