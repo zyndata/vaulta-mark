@@ -676,7 +676,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles | no (no vault content) |
 | `vm.setAside` | what a repair at unlock replaced (§5.4.2): `{ <storage key>: <value as it was stored> }` for `vm.meta`, each bucket whose header entry the repair rebuilt, and each bucket stored in a slot the repaired header still lists as empty — a byte-exact copy, written before the repair. Local only, never synced, read by nothing in this release; kept until a destroy or an adoption over this vault erases it, or a later repair replaces it | the buckets are (`k_items`), the header is what `vm.meta` is |
 | `vm.repairNotice` | `{ missing }`: a repair at unlock (§5.4.2) the person has not been told about yet — written in the same `set` as the repaired header, taken off by the next password unlock that opens a session, which says it. Local only, never synced; kept until then, or until a destroy or an adoption over this vault erases it | no (no content) |
-| `vm.ownWrapping` | the `kdf.salt` of the wrapping of the DEK the last password change on this install made, written before that change's header reaches `vm.meta`. Read by a sync's merge, to tell a password change made here from a wrapping taken from another computer (§6.3). Local only, never synced; erased by a destroy or an adoption over this vault | no (a salt is public) |
+| `vm.ownWrapping` | the `kdf.salt` of the wrapping of the DEK the last password change on this install made, while no push has begun to carry it: written before that change's header reaches `vm.meta`, and taken off before the first byte of a push carrying it, ahead of `vm.pushStarted`. Read by a sync's merge, to tell a password change made here and never offered to the sync area from a wrapping taken from another computer (§6.3). Local only, never synced; erased by a destroy or an adoption over this vault | no (a salt is public) |
 | `vm.passwordNotice` | `{ salt }`: a password change made here that another computer's replaced before it was synced, and the wrapping that replaced it (§6.3) — written by the merge that took it, after the merge is in `vm.meta`, and moved by a later merge that replaces that wrapping with another computer's. Read when a password is checked against `vm.meta`'s wrapping: a wrong one, while `salt` names that wrapping, is answered as a password changed on another computer. Taken off by a password found right for the wrapping it names — an unlock with no such notice writes nothing; erased by a destroy or an adoption over this vault. Local only, never synced | no (a salt is public) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
@@ -1485,13 +1485,18 @@ the vault is locked, so the next unlock there opens with its own new password, a
 takes the other's. The backend makes no difference; both feed the same merge.
 
 That computer can tell from its own records, at the merge that replaces its wrapping and at no other
-moment: its wrapping is one it made — `vm.ownWrapping`, the salt of the wrapping the last password
-change on this install made, written before that change's header — and not the base's, so it was
-never synced; and the remote's is not the base's either, nor one this install has held
-(`vm.pastSalts`). The first is not optional. A wrapping off the base is not evidence of a change made
-here: a merge that took another computer's wrapping and then failed to push leaves exactly that,
-with nothing changed here, and a second change elsewhere before the next sync would have it told
-that a password it never set had lost. The last guards against this computer's own wrapping coming
+moment: its wrapping is one it made and no push has carried — `vm.ownWrapping`, the salt of the
+wrapping the last password change on this install made, written before that change's header and
+taken off before the first byte of a push carrying it — and not the base's, so it was never synced;
+and the remote's is not the base's either, nor one this install has held (`vm.pastSalts`). The first
+is not optional. A wrapping off the base is not evidence of a change made here: a merge that took
+another computer's wrapping and then failed to push leaves exactly that, with nothing changed here,
+and a second change elsewhere before the next sync would have it told that a password it never set
+had lost. Nor is a change made here off the base evidence that it never left: a push that landed
+and whose answer was lost — Drive applied the upload and the connection dropped — or whose base was
+never written leaves the base on the wrapping from before it, and another computer may have taken
+the change and changed the password from it since. Its record goes when that push begins, so its
+merge then finds no change of its own. The last guards against this computer's own wrapping coming
 back to it — a push that landed and whose base was never written, then another change here.
 
 What it keeps is `vm.passwordNotice`, `{ salt }` of the wrapping that replaced its own: written once
@@ -1515,7 +1520,8 @@ take writes nothing. A destroy and an adoption over this vault erase it with eve
 notice naming a wrapping `vm.meta` no longer holds says nothing, and is left.
 
 It is never said on the computer whose change was kept — its merge found the remote still holding the
-base's wrapping, and pushed its own — nor on one that changed nothing: its wrapping is the base's, or
+base's wrapping, and pushed its own; or the push carrying it landed unseen, and its record of the
+change went before that push began — nor on one that changed nothing: its wrapping is the base's, or
 not one it made. And it says nothing where this computer cannot tell:
 
 - **no salt in the base** — one an older build wrote, or none: which side changed is the revision's
@@ -1527,7 +1533,12 @@ not one it made. And it says nothing where this computer cannot tell:
   their own computers, and the one written over later takes the other's as a change made after its
   own was synced — which, on its records, it is;
 - **a worker that ends between the merge's write and the notice's**: the merge is done, and the next
-  one finds the two wrappings the same.
+  one finds the two wrappings the same;
+- **a change a push has begun to carry**: from that push's first byte the change may be in the sync
+  area whatever answer comes back, so a push cut short on its way out, or refused by Drive's
+  `If-Match` once its upload was sent, leaves it silent if the change then loses after all. One
+  refused before it wrote anything — the stamp it was to push over had moved, the quota, the write
+  budget — keeps the record.
 
 One case says it and is not quite right. A computer still on 1.2.3, back after missing an earlier
 change, puts the wrapping from before it back by revision count (the bug above). A computer of this
