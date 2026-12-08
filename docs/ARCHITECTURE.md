@@ -677,7 +677,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.setAside` | what a repair at unlock replaced (§5.4.2): `{ <storage key>: <value as it was stored> }` for `vm.meta`, each bucket whose header entry the repair rebuilt, and each bucket stored in a slot the repaired header still lists as empty — a byte-exact copy, written before the repair. Local only, never synced, read by nothing in this release; kept until a destroy or an adoption over this vault erases it, or a later repair replaces it | the buckets are (`k_items`), the header is what `vm.meta` is |
 | `vm.repairNotice` | `{ missing }`: a repair at unlock (§5.4.2) the person has not been told about yet — written in the same `set` as the repaired header, taken off by the next password unlock that opens a session, which says it. Local only, never synced; kept until then, or until a destroy or an adoption over this vault erases it | no (no content) |
 | `vm.ownWrapping` | the `kdf.salt` of the wrapping of the DEK the last password change on this install made, while no push has begun to carry it: written before that change's header reaches `vm.meta`, and taken off before the first byte of a push carrying it, ahead of `vm.pushStarted`. Read by a sync's merge, to tell a password change made here and never offered to the sync area from a wrapping taken from another computer (§6.3). Local only, never synced; erased by a destroy or an adoption over this vault | no (a salt is public) |
-| `vm.passwordNotice` | `{ salt }`: a password change made here that another computer's replaced before it was synced, and the wrapping that replaced it (§6.3) — written by the merge that took it, after the merge is in `vm.meta`, and moved by a later merge that replaces that wrapping with another computer's. Read when a password is checked against `vm.meta`'s wrapping: a wrong one, while `salt` names that wrapping, is answered as a password changed on another computer. Taken off by a password found right for the wrapping it names — an unlock with no such notice writes nothing; erased by a destroy or an adoption over this vault. Local only, never synced | no (a salt is public) |
+| `vm.passwordNotice` | `{ salt }`: a password change made here that another computer's replaced before it was synced, and the wrapping that replaced it (§6.3) — written by the merge that took it, after the merge is in `vm.meta`, and moved by a later sync's merge that replaces that wrapping with another computer's — never by a migration's adoption. Read when a password is checked against `vm.meta`'s wrapping: a wrong one, while `salt` names that wrapping, is answered as a password changed on another computer. Taken off by a password found right for the wrapping it names — an unlock with no such notice writes nothing; erased by a destroy or an adoption over this vault. Local only, never synced | no (a salt is public) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
@@ -1501,10 +1501,11 @@ back to it — a push that landed and whose base was never written, then another
 
 What it keeps is `vm.passwordNotice`, `{ salt }` of the wrapping that replaced its own: written once
 the merge is in `vm.meta` and before the push, because a push that then fails leaves the next merge
-with the two wrappings the same and nothing to see. A later merge that replaces that wrapping with yet
-another computer's moves the notice to it: until a password is proven here, the one the person knows
-is still the one they set, and the one that opens the vault is still another computer's. Local only,
-never synced, and no content — a salt is public, and this one is in `vm.meta` beside it.
+with the two wrappings the same and nothing to see. A later sync's merge that replaces that wrapping
+with yet another computer's moves the notice to it: until a password is proven here, the one the
+person knows is still the one they set, and the one that opens the vault is still another computer's.
+A migration's adoption does not (below). Local only, never synced, and no content — a salt is
+public, and this one is in `vm.meta` beside it.
 
 It is said when a password checked against this computer's stored wrapping — at an unlock, as the
 current password of a change, for an export under the vault's password — is wrong while the notice
@@ -1528,7 +1529,10 @@ not one it made. And it says nothing where this computer cannot tell:
   guess, and so would be whether the change undone was this computer's;
 - **a migration's adoption** (§6.6): the copy found may hold a wrapping this computer once had and
   `vm.pastSalts` does not list — replaced before the record was kept, or one of more than 32 — so a
-  wrapping "never held here" is not proven another computer's;
+  wrapping "never held here" is not proven another computer's. That holds for a notice already
+  held, too: it is left naming the wrapping it named, and says nothing while `vm.meta` holds
+  another. Moved onto a copy left behind before the record was kept, it would send the person to
+  the password of the computer whose change beat theirs, which opens the vault no more than theirs;
 - **two pushes at once on Chrome sync**, which has no compare-and-swap: both read back as written on
   their own computers, and the one written over later takes the other's as a change made after its
   own was synced — which, on its records, it is;
