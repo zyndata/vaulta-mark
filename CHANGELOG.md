@@ -60,6 +60,14 @@ below.
   again everywhere, the synced copy included. Moving the vault between Chrome sync and Google Drive
   could do the same with the copy left behind. The change is now kept, and it goes to your other
   computers right away instead of waiting for the next edit.
+- **A computer whose password change lost to another one's says so.** When the master password is
+  changed on two computers before either has synced, the change that reaches the synced copy first
+  is the one kept everywhere. The other computer's own new password then stopped working with
+  nothing but "That password is not right." Now, whenever a wrong password is typed on that
+  computer — to unlock, to change the password, or to export — it says that the password was also
+  changed on another computer, that the change made there was kept, and to use the password set
+  there, until a right password is typed. Your other computers never say it, and nothing about it
+  is synced.
 - **Locking is not undone by anything that happens while the lock is still running.** A lock
   clears the key last, after cleaning vaulted sites from history and saving pending changes —
   which can take seconds. Anything that arrived in that time, such as an open manager asking for

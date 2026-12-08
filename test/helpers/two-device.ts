@@ -52,6 +52,7 @@ import {
 } from '../../src/sync/engine.js';
 import { migrateProvider, type MigrationResult } from '../../src/sync/migration.js';
 import { CorruptRemote, Offline, type ProviderId, type SyncProvider } from '../../src/sync/provider.js';
+import { PasswordChangedElsewhereError } from '../../src/vault/errors.js';
 import { stampSettings } from '../../src/vault/settings-sync.js';
 import { DEFAULT_SETTINGS, ROOT_ID, type VaultHeader, type VaultSettings } from '../../src/vault/types.js';
 import {
@@ -376,6 +377,25 @@ async function opensWith(device: Device, password: string): Promise<boolean> {
     return true;
   } catch (error) {
     if (error instanceof WrongPasswordError) return false;
+    throw error;
+  }
+}
+
+/**
+ * What the next lock screen on this device answers a password with: it opens the vault, it is
+ * wrong, or it is wrong and the password was changed on another computer (§6.3). A password that
+ * opens takes that notice off, as it does at a real unlock.
+ */
+async function answers(device: Device, password: string): Promise<'opens' | 'wrong' | 'elsewhere'> {
+  useDevice(device);
+  const fresh = new VaultRepository();
+  try {
+    await fresh.unlock(password);
+    await fresh.lock({ flush: false });
+    return 'opens';
+  } catch (error) {
+    if (error instanceof PasswordChangedElsewhereError) return 'elsewhere';
+    if (error instanceof WrongPasswordError) return 'wrong';
     throw error;
   }
 }
@@ -2496,6 +2516,190 @@ describe('a password change replaced by another computer’s, seen from the reco
     expect((await sync(bob)).error).toBeNull();
     expect(await storedSalt(bob)).toBe(second);
   }, 30_000);
+});
+
+/**
+ * The computer whose own password change another computer's replaced is told so, at the next wrong
+ * password typed there, and no other computer ever is (§6.3).
+ */
+describe('the computer whose password change lost is told, and no other (§6.3)', () => {
+  const ALICE_PASSWORD = 'a new and equally long master password';
+  const BOB_PASSWORD = 'a third, different master password';
+
+  it.each([false, true])('says so on the loser until a password opens it (Bob edited: %s)', async (edited) => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    await changePassword(bob, PASSWORD, BOB_PASSWORD);
+    if (edited) await add(bob, 'b', 'Beta');
+    await settle([alice, bob]);
+
+    // His own new password and the old one alike, and as often as either is typed.
+    for (const typed of [BOB_PASSWORD, PASSWORD, BOB_PASSWORD]) {
+      expect(await answers(bob, typed), typed).toBe('elsewhere');
+    }
+    // Alice's change was the one kept: a wrong password there is only wrong.
+    for (const typed of [BOB_PASSWORD, PASSWORD]) {
+      expect(await answers(alice, typed), typed).toBe('wrong');
+    }
+    expect(await answers(alice, ALICE_PASSWORD)).toBe('opens');
+
+    // The password set on Alice opens Bob's vault, and once it has, he knows.
+    expect(await answers(bob, ALICE_PASSWORD)).toBe('opens');
+    expect(await answers(bob, BOB_PASSWORD)).toBe('wrong');
+    await settle([alice, bob]);
+    expect(await answers(bob, BOB_PASSWORD)).toBe('wrong');
+    expect(await answers(alice, BOB_PASSWORD)).toBe('wrong');
+  }, 60_000);
+
+  it('says so after a change that was locked before it was pushed', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await changePassword(bob, PASSWORD, BOB_PASSWORD);
+    useDevice(bob);
+    await bob.repo.lock();
+    await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+
+    // His own password still opens what he stored, and the sync after the unlock takes Alice's.
+    bob = await unlockWith(bob, BOB_PASSWORD);
+    expect((await sync(bob)).error).toBeNull();
+    expect(await answers(bob, BOB_PASSWORD)).toBe('elsewhere');
+    expect(await answers(alice, BOB_PASSWORD)).toBe('wrong');
+  }, 60_000);
+
+  it('says so when he had changed it twice', async () => {
+    const BETWEEN = 'an intermediate password of Bob’s own';
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+    await changePassword(bob, PASSWORD, BETWEEN);
+    await changePassword(bob, BETWEEN, BOB_PASSWORD);
+    expect((await sync(bob)).error).toBeNull();
+
+    for (const typed of [BOB_PASSWORD, BETWEEN, PASSWORD]) {
+      expect(await answers(bob, typed), typed).toBe('elsewhere');
+    }
+    expect(await answers(bob, ALICE_PASSWORD)).toBe('opens');
+  }, 60_000);
+
+  it('says nothing on a computer that changed nothing while it was locked', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    useDevice(bob);
+    await bob.repo.lock();
+    await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+    bob = await unlockWith(bob, PASSWORD);
+    expect((await sync(bob)).error).toBeNull();
+
+    expect(await answers(bob, PASSWORD)).toBe('wrong');
+    expect(await answers(bob, ALICE_PASSWORD)).toBe('opens');
+  }, 60_000);
+
+  // The counterexample above: Bob's wrapping is off his base and the remote's too, and he never
+  // changed the password. Only a wrapping he made himself is a change of his own.
+  it('says nothing after a merge whose push failed, whatever came after it', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+    await add(bob, 'b', 'Beta');
+    backend.dropNextPush();
+    expect((await sync(bob)).error).not.toBeNull();
+    await changePassword(alice, ALICE_PASSWORD, BOB_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+    expect((await sync(bob)).error).toBeNull();
+
+    for (const typed of [PASSWORD, ALICE_PASSWORD]) {
+      expect(await answers(bob, typed), typed).toBe('wrong');
+    }
+    expect(await answers(bob, BOB_PASSWORD)).toBe('opens');
+  }, 60_000);
+
+  // Bob's push lands and his worker ends before the base is written; then he changes the password
+  // again. His merge takes the wrapping it finds (§6.3), which is off his base, not the one he
+  // holds — and his own, from before. Nothing was changed on another computer.
+  it('says nothing when the wrapping that replaced his is one he made before', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    const first = await changePassword(bob, PASSWORD, ALICE_PASSWORD);
+    const area = bob.mock.storage.local;
+    const set = area.set;
+    area.set = (items) => {
+      if (!('vm.baseMeta' in items)) return set(items);
+      area.set = set;
+      return Promise.reject(new Error('The worker ended before the base was written.'));
+    };
+    expect((await sync(bob)).error).not.toBeNull();
+    expect(await remoteSalt(bob)).toBe(first);
+    await changePassword(bob, ALICE_PASSWORD, BOB_PASSWORD);
+    expect((await sync(bob)).error).toBeNull();
+
+    expect(await storedSalt(bob)).toBe(first);
+    for (const typed of [BOB_PASSWORD, PASSWORD]) {
+      expect(await answers(bob, typed), typed).toBe('wrong');
+    }
+  }, 60_000);
+
+  // A third computer changes the password Alice set, after Bob's change lost to it. Bob has not
+  // typed a password since: what he knows is still his own, and the one that opens his vault is
+  // still another computer's — now Carol's. Alice changed nothing since hers was synced.
+  it('moves to a later computer’s change, and says nothing on the computers that made either', async () => {
+    const CAROL_PASSWORD = 'the password a third computer set';
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    const carol = await makeDevice('carol');
+    expect((await sync(carol)).error).toBeNull();
+
+    await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    await changePassword(bob, PASSWORD, BOB_PASSWORD);
+    await settle([alice, bob, carol]);
+    await changePassword(carol, ALICE_PASSWORD, CAROL_PASSWORD);
+    await settle([carol, alice, bob]);
+
+    for (const typed of [BOB_PASSWORD, ALICE_PASSWORD]) {
+      expect(await answers(bob, typed), typed).toBe('elsewhere');
+    }
+    expect(await answers(alice, ALICE_PASSWORD)).toBe('wrong');
+    expect(await answers(carol, ALICE_PASSWORD)).toBe('wrong');
+    for (const device of [alice, bob, carol]) {
+      expect(await answers(device, CAROL_PASSWORD), device.name).toBe('opens');
+    }
+    expect(await answers(bob, BOB_PASSWORD)).toBe('wrong');
+  }, 60_000);
+
+  // A move's adoption cannot prove the copy's wrapping is another computer's (§6.3): it may be one
+  // this computer held before the record of its wrappings was kept. It says nothing.
+  it('says nothing when the change is replaced by a move into the backend', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    const aliceSalt = await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+    await changePassword(bob, PASSWORD, BOB_PASSWORD);
+
+    const target = backend.provider().id;
+    const from = target === 'chrome' ? 'drive' : 'chrome';
+    useDevice(bob);
+    await writeSettings({ ...(await readSettings()), providerId: from });
+    resetSync();
+    const moved = await migrateProvider(target, {
+      repository: () => Promise.resolve(bob.repo),
+      provider: () => backend.provider(),
+      now: () => clock.now(),
+    });
+    expect(moved).toEqual({ ok: true, providerId: target });
+    expect(await storedSalt(bob)).toBe(aliceSalt);
+    expect(await answers(bob, BOB_PASSWORD)).toBe('wrong');
+  }, 60_000);
 });
 
 /* ---------------------------------------------------------------- a vault the old flush tore */

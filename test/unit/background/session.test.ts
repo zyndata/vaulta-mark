@@ -1071,6 +1071,44 @@ describe('changePassword', () => {
   }, 30_000);
 });
 
+/**
+ * ARCHITECTURE §6.3: the merge that took another computer's wrapping over a password change made
+ * here leaves `vm.passwordNotice`, and the worker that ran it is long gone by the next unlock.
+ */
+describe('a password change made here that another computer’s replaced', () => {
+  async function refusal(password: string): Promise<unknown> {
+    try {
+      await session.unlock(password);
+    } catch (error) {
+      return error;
+    }
+    throw new Error('expected the unlock to be refused');
+  }
+
+  it('is said at the next unlock after a worker restart, until the right password opens it', async () => {
+    const salt = (seeded[LOCAL_KEYS.meta] as VaultHeader).kdf.salt;
+    await mock.storage.local.set({ [LOCAL_KEYS.passwordNotice]: { salt } });
+    await restartWorker();
+
+    expect(await refusal('not the password')).toBeInstanceOf(
+      vaultErrors.PasswordChangedElsewhereError,
+    );
+    expect(storedDek()).toBeUndefined();
+    await restartWorker();
+    expect(await refusal('not the password')).toBeInstanceOf(
+      vaultErrors.PasswordChangedElsewhereError,
+    );
+
+    await session.unlock(PASSWORD);
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.passwordNotice]).toBeUndefined();
+    await session.lock({ reason: 'manual' });
+    await restartWorker();
+    const error = await refusal('not the password');
+    expect(error).toBeInstanceOf(cryptoErrors.WrongPasswordError);
+    expect(error).not.toBeInstanceOf(vaultErrors.PasswordChangedElsewhereError);
+  }, 60_000);
+});
+
 describe('housekeep', () => {
   /*
    * The alarm fires every twelve hours whether the vault is open or not, and that makes it the one

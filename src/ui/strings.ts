@@ -16,6 +16,7 @@ import { msg } from './dom.js';
 
 export const ERROR_KEYS: Record<ErrorCode, string> = {
   WRONG_PASSWORD: 'errorWrongPassword',
+  PASSWORD_CHANGED_ELSEWHERE: 'errorPasswordChangedElsewhere',
   PASSWORD_TOO_SHORT: 'errorPasswordTooShort',
   CORRUPT_VAULT: 'errorCorruptVault',
   VAULT_DAMAGED: 'errorVaultDamaged',

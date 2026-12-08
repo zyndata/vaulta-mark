@@ -31,6 +31,7 @@ import {
   readPushStarted,
   readSettings,
   readWaitingOn,
+  readWrappingRecords,
   refusedForRoom,
   rememberPastSalt,
   takeRepairNotice,
@@ -38,6 +39,7 @@ import {
   writeBucketsWithHeader,
   writeHeader,
   writeClockSeen,
+  writePasswordNotice,
   writePushStarted,
   writeRepairedHeader,
   writeSettings,
@@ -242,6 +244,57 @@ describe('replaced wrappings', () => {
     await rememberPastSalt('one');
     await clearVault();
     expect(await readPastSalts()).toEqual([]);
+  });
+});
+
+/* ARCHITECTURE §6.3: a password change made here, and one that another computer's replaced. */
+describe('the wrapping made here, and the notice of one replaced', () => {
+  it('notes the wrapping a change made in the same write as the one it replaced', async () => {
+    const writes: string[][] = [];
+    const set = mock.storage.local.set;
+    mock.storage.local.set = (items) => {
+      writes.push(Object.keys(items).sort());
+      return set(items);
+    };
+    try {
+      await rememberPastSalt('old', 'new');
+      await rememberPastSalt('merged');
+    } finally {
+      mock.storage.local.set = set;
+    }
+    expect(writes).toEqual([[LOCAL_KEYS.ownWrapping, LOCAL_KEYS.pastSalts], [LOCAL_KEYS.pastSalts]]);
+    expect(await readWrappingRecords()).toEqual({ own: 'new', notice: null, past: ['old', 'merged'] });
+  });
+
+  it('keeps a notice until it is taken off, and the vault going takes both', async () => {
+    await rememberPastSalt('old', 'new');
+    await writePasswordNotice('theirs');
+    expect((await readWrappingRecords()).notice).toBe('theirs');
+    await writePasswordNotice(null);
+    expect((await readWrappingRecords()).notice).toBeNull();
+    await writePasswordNotice('theirs');
+    await clearVault({ keepClock: true });
+    expect(await readWrappingRecords()).toEqual({ own: null, notice: null, past: [] });
+  });
+
+  // A damaged record is no record: what that costs is a sentence, never a password.
+  it.each([
+    ['a notice that is not an object', 'theirs'],
+    ['a notice of null', null],
+    ['a notice with no salt', {}],
+    ['a notice whose salt is not text', { salt: 7 }],
+  ])('reads %s as no notice', async (_what, raw) => {
+    await mock.storage.local.set({ [LOCAL_KEYS.passwordNotice]: raw, [LOCAL_KEYS.ownWrapping]: 7 });
+    expect(await readWrappingRecords()).toEqual({ own: null, notice: null, past: [] });
+  });
+
+  it('never throws, even when storage does', async () => {
+    mock.storage.local.get = () => Promise.reject(new Error('storage is gone'));
+    mock.storage.local.set = () => Promise.reject(new Error('storage is gone'));
+    mock.storage.local.remove = () => Promise.reject(new Error('storage is gone'));
+    await expect(readWrappingRecords()).resolves.toEqual({ own: null, notice: null, past: [] });
+    await expect(writePasswordNotice('theirs')).resolves.toBeUndefined();
+    await expect(writePasswordNotice(null)).resolves.toBeUndefined();
   });
 });
 

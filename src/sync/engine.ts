@@ -33,7 +33,9 @@ import {
   readPushStarted,
   readSettings,
   readWaitingOn,
+  readWrappingRecords,
   writeClockSeen,
+  writePasswordNotice,
   writeSettings,
   writeWaitingOn,
   type WaitingOn,
@@ -792,6 +794,8 @@ async function reconcile(
   }
 
   const base = await loadBase(cipher);
+  // The header the merge starts from: nothing is awaited between this and its own read of it.
+  const local = repo.header();
   const settled = await mergeRemote(
     repo,
     provider,
@@ -801,6 +805,7 @@ async function reconcile(
     remote,
     pending,
     seen,
+    () => noteReplaced(baseSalt, local, pulled.header),
   );
   await saveBase(cipher, settled.outbound, {
     lastSyncedRev: settled.vaultRev,
@@ -1139,6 +1144,31 @@ export function wrapSide(
   if (local.kdf.salt === remote.kdf.salt) return 'remote';
   if (baseSalt === null) return remote.vaultRev > local.vaultRev ? 'remote' : 'local';
   return remote.kdf.salt === baseSalt ? 'local' : 'remote';
+}
+
+/**
+ * Keep the notice that a password change of this computer's own was just replaced by another
+ * computer's, for the next wrong password here to say so (§6.3). Run by a sync's merge once it is
+ * in `vm.meta` and before the push, which may fail; never by a migration's adoption, whose base
+ * cannot prove the copy's wrapping another computer's.
+ *
+ * Its own change is a wrapping it made (`vm.ownWrapping`) and never synced — not the base's. Off
+ * the base alone is not enough: a merge that took another computer's wrapping and then failed to
+ * push leaves that too, with nothing changed here. The wrapping that replaced it must be none this
+ * computer has held, or it is this computer's own coming back. A notice already naming the wrapping
+ * replaced moves to the new one: nobody here has typed a password since. Never throws.
+ */
+async function noteReplaced(
+  baseSalt: string | null,
+  local: VaultHeader,
+  remote: VaultHeader,
+): Promise<void> {
+  const mine = local.kdf.salt;
+  const theirs = remote.kdf.salt;
+  if (mine === theirs || wrapSide(baseSalt, local, remote) !== 'remote') return;
+  const { own, notice, past } = await readWrappingRecords();
+  const lost = baseSalt !== null && mine !== baseSalt && mine === own;
+  if ((lost || notice === mine) && !past.includes(theirs)) await writePasswordNotice(theirs);
 }
 
 /* ------------------------------------------------------------------ adopting a synced vault */

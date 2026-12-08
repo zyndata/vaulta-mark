@@ -29,6 +29,7 @@ import type { OnboardingRecord } from '../vault/types.js';
 import {
   InvalidMutationError,
   ItemNotFoundError,
+  PasswordChangedElsewhereError,
   UnsupportedUrlError,
   VaultDamagedError,
   VaultLockedError,
@@ -70,6 +71,8 @@ import {
  * crosses the boundary as a code and is reassembled into a localized message by the UI.
  */
 export function toErrorCode(error: unknown): ErrorCode {
+  // Before its parent class, as below: the form says why the password is refused (§6.3).
+  if (error instanceof PasswordChangedElsewhereError) return 'PASSWORD_CHANGED_ELSEWHERE';
   if (error instanceof WrongPasswordError) return 'WRONG_PASSWORD';
   if (error instanceof WeakPasswordError) return 'PASSWORD_TOO_SHORT';
   if (error instanceof UnsupportedSchemaError) return 'UNSUPPORTED_SCHEMA';

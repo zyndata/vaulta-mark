@@ -249,6 +249,16 @@ describe('errors on the wire', () => {
     });
   }, 30_000);
 
+  // ARCHITECTURE §6.3: what a merge leaves on the computer whose own password change lost.
+  it('reports a wrong password as changed on another computer where this one’s change lost', async () => {
+    const salt = (mock.storage.local.snapshot()['vm.meta'] as { kdf: { salt: string } }).kdf.salt;
+    await mock.storage.local.set({ 'vm.passwordNotice': { salt } });
+    await expect(mock.sendMessage({ type: 'UNLOCK', password: 'wrong' })).resolves.toEqual({
+      type: 'ERROR',
+      code: 'PASSWORD_CHANGED_ELSEWHERE',
+    });
+  }, 30_000);
+
   it('reports creating a vault where one already exists', async () => {
     await expect(
       mock.sendMessage({ type: 'CREATE_VAULT', password: PASSWORD }),
@@ -277,6 +287,9 @@ describe('errors on the wire', () => {
     const add = await import('../../../src/background/add.js');
 
     expect(worker.toErrorCode(new crypto.WrongPasswordError())).toBe('WRONG_PASSWORD');
+    expect(worker.toErrorCode(new vault.PasswordChangedElsewhereError())).toBe(
+      'PASSWORD_CHANGED_ELSEWHERE',
+    );
     expect(worker.toErrorCode(new crypto.CorruptVaultError())).toBe('CORRUPT_VAULT');
     expect(worker.toErrorCode(new crypto.UnsupportedSchemaError(3, 2))).toBe('UNSUPPORTED_SCHEMA');
     expect(worker.toErrorCode(new vault.VaultDamagedError(false))).toBe('VAULT_DAMAGED');

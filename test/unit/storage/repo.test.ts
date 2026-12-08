@@ -9,7 +9,12 @@ import {
 import { bucketOf } from '../../../src/storage/buckets.js';
 import { LOCAL_KEYS, bucketKey, readHeader, readPastSalts } from '../../../src/storage/local.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
-import { VaultLockedError, VaultStateError, WeakPasswordError } from '../../../src/vault/errors.js';
+import {
+  PasswordChangedElsewhereError,
+  VaultLockedError,
+  VaultStateError,
+  WeakPasswordError,
+} from '../../../src/vault/errors.js';
 import {
   DEFAULT_BUCKET_COUNT,
   SCHEMA_VERSION,
@@ -609,6 +614,25 @@ describe('changePassword', () => {
     }
   }, 60_000);
 
+  /**
+   * What a sync's merge asks to tell a change of this computer's own from a wrapping it took from
+   * another (ARCHITECTURE §6.3): a wrapping off the merge base is not enough.
+   */
+  it('records the wrapping it made, and the next one it makes', async () => {
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    try {
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.ownWrapping]).toBeUndefined();
+      await repo.changePassword(PASSWORD, 'a different long passphrase');
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.ownWrapping]).toBe(repo.header().kdf.salt);
+      await repo.changePassword('a different long passphrase', 'a third long passphrase');
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.ownWrapping]).toBe(repo.header().kdf.salt);
+    } finally {
+      await repo.lock({ flush: false });
+    }
+  }, 60_000);
+
   it('keeps the bucket table a write produced while the keys were being derived', async () => {
     /*
      * Two PBKDF2 runs are seconds. A write and its flush in that time re-seal a bucket and record
@@ -673,6 +697,93 @@ describe('changePassword', () => {
     } finally {
       await repo.lock({ flush: false });
     }
+  }, 60_000);
+});
+
+/**
+ * A password change made here that another computer's replaced before it was synced (ARCHITECTURE
+ * §6.3). The merge that took the other wrapping leaves `vm.passwordNotice` naming it; these are the
+ * three places a password is checked against the stored wrapping.
+ */
+describe('a password change of this computer’s that another computer’s replaced', () => {
+  const storedSalt = (): string => (seeded[LOCAL_KEYS.meta] as VaultHeader).kdf.salt;
+
+  async function noticeFor(salt: string): Promise<void> {
+    await mock.storage.local.set({ [LOCAL_KEYS.passwordNotice]: { salt } });
+  }
+
+  async function failure(attempt: Promise<unknown>): Promise<unknown> {
+    try {
+      await attempt;
+    } catch (error) {
+      return error;
+    }
+    throw new Error('expected the password to be refused');
+  }
+
+  it('answers a wrong password at an unlock with it, every time, as a wrong password', async () => {
+    restore(seeded);
+    await noticeFor(storedSalt());
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const error = await failure(repository().unlock('not the password'));
+      expect(error).toBeInstanceOf(PasswordChangedElsewhereError);
+      expect(error).toBeInstanceOf(WrongPasswordError);
+    }
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.passwordNotice]).toEqual({ salt: storedSalt() });
+  }, 60_000);
+
+  it('answers a wrong current password for a change, and for an export, with it', async () => {
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    await noticeFor(storedSalt());
+    try {
+      await expect(repo.verifyPassword('not the password')).rejects.toThrow(
+        PasswordChangedElsewhereError,
+      );
+      await expect(
+        repo.changePassword('not the password', 'a different long passphrase'),
+      ).rejects.toThrow(PasswordChangedElsewhereError);
+      expect((await readHeader())!.kdf.salt).toBe(storedSalt());
+    } finally {
+      await repo.lock({ flush: false });
+    }
+  }, 60_000);
+
+  it('is only a wrong password when the notice names a wrapping the vault no longer holds', async () => {
+    restore(seeded);
+    await noticeFor('a-salt-this-vault-no-longer-holds');
+    const error = await failure(repository().unlock('not the password'));
+    expect(error).toBeInstanceOf(WrongPasswordError);
+    expect(error).not.toBeInstanceOf(PasswordChangedElsewhereError);
+  }, 60_000);
+
+  it('is taken off by a password found right — at an unlock, or for a change or an export', async () => {
+    restore(seeded);
+    await noticeFor(storedSalt());
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.passwordNotice]).toBeUndefined();
+    try {
+      await noticeFor(storedSalt());
+      await repo.verifyPassword(PASSWORD);
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.passwordNotice]).toBeUndefined();
+    } finally {
+      await repo.lock({ flush: false });
+    }
+    const error = await failure(repository().unlock('not the password'));
+    expect(error).not.toBeInstanceOf(PasswordChangedElsewhereError);
+  }, 60_000);
+
+  it('is erased with the vault', async () => {
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    await repo.changePassword(PASSWORD, 'a different long passphrase');
+    await noticeFor(repo.header().kdf.salt);
+    await repo.destroy();
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.passwordNotice]).toBeUndefined();
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.ownWrapping]).toBeUndefined();
   }, 60_000);
 });
 

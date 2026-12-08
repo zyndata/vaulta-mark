@@ -1378,6 +1378,11 @@ export interface ErrorResponse {
 export type ErrorCode =
   /** The master password is wrong. A normal, expected user event. */
   | 'WRONG_PASSWORD'
+  /**
+   * The same, on a computer whose own password change another computer's replaced before it was
+   * synced (ARCHITECTURE §6.3): the password to use is the one set there.
+   */
+  | 'PASSWORD_CHANGED_ELSEWHERE'
   /** Below `MIN_PASSWORD_LENGTH`, refused at vault creation and at password change. */
   | 'PASSWORD_TOO_SHORT'
   /** Authenticated data did not authenticate. A restore-from-backup situation. */

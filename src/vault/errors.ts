@@ -12,7 +12,7 @@
  * Every message here is a *developer* string. User-facing text lives in `_locales` (Phase 12).
  */
 
-import { CorruptVaultError } from '../crypto/errors.js';
+import { CorruptVaultError, WrongPasswordError } from '../crypto/errors.js';
 
 /** Base class for everything this layer throws, so a caller can catch the whole family. */
 export class VaultError extends Error {
@@ -109,3 +109,13 @@ export class VaultDamagedError extends CorruptVaultError {
     );
   }
 }
+
+/**
+ * A wrong password, on a computer whose own password change another computer's replaced before it
+ * was synced (ARCHITECTURE §6.3).
+ *
+ * A `WrongPasswordError`, so everything that catches that still does; separate, so the form can say
+ * why the password this computer last set is refused: it was changed on another computer too, and
+ * that change is the one kept.
+ */
+export class PasswordChangedElsewhereError extends WrongPasswordError {}

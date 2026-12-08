@@ -24,13 +24,18 @@
 
 import { fromBase64Url, toBase64Url, utf8, type Bytes } from '../crypto/codec.js';
 import type { AadPurpose } from '../crypto/envelope.js';
-import { CorruptVaultError, UnsupportedSchemaError } from '../crypto/errors.js';
+import { CorruptVaultError, UnsupportedSchemaError, WrongPasswordError } from '../crypto/errors.js';
 import { equalBytes, hmacSha256 } from '../crypto/hash.js';
 import { RECOMMENDED_KDF_PARAMS, deriveKek, generateKdfSalt } from '../crypto/kdf.js';
 import { generateDek, subkey, unwrapDek, wrapDek } from '../crypto/keys.js';
 import { MIN_PASSWORD_LENGTH, passwordLength } from '../crypto/password.js';
 import { Secret, zero } from '../crypto/wipe.js';
-import { VaultLockedError, VaultStateError, WeakPasswordError } from '../vault/errors.js';
+import {
+  PasswordChangedElsewhereError,
+  VaultLockedError,
+  VaultStateError,
+  WeakPasswordError,
+} from '../vault/errors.js';
 import { migrate, needsMigration, type RawPayload } from '../vault/migrate.js';
 import { applyMutations, purgeTombstones, toItemMap, type Mutation } from '../vault/model.js';
 import {
@@ -75,9 +80,11 @@ import {
   clearVault,
   readBuckets,
   readHeader,
+  readWrappingRecords,
   rememberPastSalt,
   writeBucketsWithHeader,
   writeHeader,
+  writePasswordNotice,
 } from './local.js';
 import { partsFor } from './quota.js';
 import { openStored, type Repaired } from './repair.js';
@@ -262,12 +269,34 @@ export class VaultRepository {
   async unlock(password: string): Promise<Repaired | null> {
     this.#throwDeferred();
     const header = await this.#readUnlockableHeader();
+    return await this.#open(header, await this.#unwrap(password, header), true);
+  }
+
+  /**
+   * The password check against this install's own stored wrapping: an unlock, and
+   * {@link verifyPassword}. Never an adoption's, which is checked against a header from elsewhere.
+   *
+   * A wrong password on a computer whose own password change another computer's replaced
+   * (ARCHITECTURE §6.3) is `PasswordChangedElsewhereError`, for as long as the notice the merge left
+   * names the wrapping checked; a right one takes that notice off, since whoever typed it knows.
+   * Nothing is written when there is no such notice, which is every unlock but that one.
+   */
+  async #unwrap(password: string, header: VaultHeader): Promise<Bytes> {
     const kek = await deriveKek(password, fromBase64Url(header.kdf.salt), {
       alg: header.kdf.alg,
       iterations: header.kdf.iterations,
     });
-    const dek = await unwrapDek(kek, header.wrappedDek);
-    return await this.#open(header, dek, true);
+    let dek: Bytes;
+    try {
+      dek = await unwrapDek(kek, header.wrappedDek);
+    } catch (error) {
+      if (error instanceof WrongPasswordError && (await noticeNames(header))) {
+        throw new PasswordChangedElsewhereError(undefined, { cause: error });
+      }
+      throw error;
+    }
+    if (await noticeNames(header)) await writePasswordNotice(null);
+    return dek;
   }
 
   /**
@@ -616,12 +645,7 @@ export class VaultRepository {
    */
   async verifyPassword(password: string): Promise<void> {
     this.#assertUnlocked('verifying the master password');
-    const header = this.header();
-    const kek = await deriveKek(password, fromBase64Url(header.kdf.salt), {
-      alg: header.kdf.alg,
-      iterations: header.kdf.iterations,
-    });
-    zero(await unwrapDek(kek, header.wrappedDek));
+    zero(await this.#unwrap(password, this.header()));
   }
 
   /**
@@ -651,16 +675,18 @@ export class VaultRepository {
     // table, whose tags no longer match what is on disk, and the next unlock would refuse the vault.
     const latest = this.#header;
     if (latest === null) throw new VaultLockedError('changing the password');
+    const made = toBase64Url(salt);
     this.#header = {
       ...latest,
-      kdf: { ...RECOMMENDED_KDF_PARAMS, salt: toBase64Url(salt) },
+      kdf: { ...RECOMMENDED_KDF_PARAMS, salt: made },
       wrappedDek,
       vaultRev: latest.vaultRev + 1,
       updatedAt: this.#now(),
     };
     // The wrapping just replaced is older than this one wherever a copy of it turns up, and a
-    // migration has no other way to know that once this one has been synced (§6.3).
-    await rememberPastSalt(latest.kdf.salt);
+    // migration has no other way to know that once this one has been synced (§6.3). The new one is
+    // this computer's own, which a merge has no other way to tell from one it took elsewhere.
+    await rememberPastSalt(latest.kdf.salt, made);
     this.#headerDirty = true;
     await this.flush();
   }
@@ -1126,6 +1152,14 @@ function assertPasswordLength(password: string): void {
   if (passwordLength(password) < MIN_PASSWORD_LENGTH) {
     throw new WeakPasswordError(MIN_PASSWORD_LENGTH);
   }
+}
+
+/**
+ * Whether the notice of a password change made here and replaced by another computer's (§6.3)
+ * names the wrapping `header` holds. One naming any other says nothing about this one.
+ */
+async function noticeNames(header: VaultHeader): Promise<boolean> {
+  return (await readWrappingRecords()).notice === header.kdf.salt;
 }
 
 /**

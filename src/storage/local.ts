@@ -60,6 +60,10 @@ export const LOCAL_KEYS = {
   onboarding: 'vm.onboarding',
   /** The salts of wrappings of the data key this install has replaced (§6.3). */
   pastSalts: 'vm.pastSalts',
+  /** The salt of the wrapping the last password change on this install made (§6.3). */
+  ownWrapping: 'vm.ownWrapping',
+  /** A password change made here that another computer's replaced, not yet told (§6.3). */
+  passwordNotice: 'vm.passwordNotice',
   /** A push to the sync backend this install began writing and has not seen land (§6.3). */
   pushStarted: 'vm.pushStarted',
   /** A synced copy this install's syncs have found torn or unreadable, and since when (§6.3). */
@@ -338,10 +342,14 @@ const PAST_SALTS_KEPT = 32;
 export async function readPastSalts(): Promise<readonly string[]> {
   try {
     const raw = (await area().get(LOCAL_KEYS.pastSalts))[LOCAL_KEYS.pastSalts];
-    return Array.isArray(raw) ? raw.filter((salt): salt is string => typeof salt === 'string') : [];
+    return saltsOf(raw);
   } catch {
     return [];
   }
+}
+
+function saltsOf(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((salt): salt is string => typeof salt === 'string') : [];
 }
 
 /**
@@ -349,16 +357,73 @@ export async function readPastSalts(): Promise<readonly string[]> {
  * between the two leaves the salt still in use on the record, which is harmless, because a copy
  * holding the same wrapping as this install is never asked which is the newer.
  *
+ * `made` is the replacement, when a password change here made it: `vm.ownWrapping`, in the same
+ * `set`, which is how a merge tells a change of this install's own from a wrapping it took from
+ * another (§6.3). One that does not land names a salt nothing holds.
+ *
  * Never throws either. Failing a password change or a merge because the note beside it could not be
- * written would cost more than the note is worth.
+ * written would cost more than the note is worth — here, a sentence the next wrong password says.
  */
-export async function rememberPastSalt(salt: string): Promise<void> {
+export async function rememberPastSalt(salt: string, made?: string): Promise<void> {
   try {
     const kept = (await readPastSalts()).filter((past) => past !== salt);
     kept.push(salt);
-    await area().set({ [LOCAL_KEYS.pastSalts]: kept.slice(-PAST_SALTS_KEPT) });
+    await area().set({
+      [LOCAL_KEYS.pastSalts]: kept.slice(-PAST_SALTS_KEPT),
+      ...(made === undefined ? {} : { [LOCAL_KEYS.ownWrapping]: made }),
+    });
   } catch {
     /* see readPastSalts: the record is a help to a migration, not something it depends on */
+  }
+}
+
+/* ------------------------------------------------------------------ a password change that lost */
+
+/**
+ * What a merge reads to tell whether the wrapping it is replacing was a password change of this
+ * install's own that never reached the sync area (ARCHITECTURE §6.3), in one `get`: `own` is
+ * `vm.ownWrapping`, the salt of the wrapping the last password change here made; `notice` is the
+ * salt `vm.passwordNotice` names — the wrapping, from another computer, that replaced such a change
+ * and that nobody here has been told of yet; `past` is `vm.pastSalts`.
+ *
+ * Plaintext for the reason `vm.meta` is: a salt is public, and each of these is or was in it. Never
+ * throws, and anything unreadable is no record: what that costs is a sentence, never a password.
+ */
+export async function readWrappingRecords(): Promise<{
+  readonly own: string | null;
+  readonly notice: string | null;
+  readonly past: readonly string[];
+}> {
+  let stored: Record<string, unknown> = {};
+  try {
+    stored = await area().get([
+      LOCAL_KEYS.ownWrapping,
+      LOCAL_KEYS.passwordNotice,
+      LOCAL_KEYS.pastSalts,
+    ]);
+  } catch {
+    /* no record: see above */
+  }
+  const own = stored[LOCAL_KEYS.ownWrapping];
+  const notice = (stored[LOCAL_KEYS.passwordNotice] as { salt?: unknown } | null | undefined)?.salt;
+  return {
+    own: typeof own === 'string' ? own : null,
+    notice: typeof notice === 'string' ? notice : null,
+    past: saltsOf(stored[LOCAL_KEYS.pastSalts]),
+  };
+}
+
+/**
+ * `null` takes the notice off: a password proven right here, by whoever typed it, knows which one
+ * opens the vault. Never throws either way.
+ */
+export async function writePasswordNotice(salt: string | null): Promise<void> {
+  try {
+    if (salt === null) await area().remove(LOCAL_KEYS.passwordNotice);
+    else await area().set({ [LOCAL_KEYS.passwordNotice]: { salt } });
+  } catch {
+    /* a notice that is not written is a sentence not said; one not removed names a wrapping that a
+       later change replaces, or one the person can open with what the sentence tells them */
   }
 }
 
