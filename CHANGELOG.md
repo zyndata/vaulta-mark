@@ -86,13 +86,14 @@ below.
   page without a title. Titles you type, and titles in an import, are never shortened.
 - **Addresses longer than 2,048 characters are not saved.** A page decides how long the address of
   a link on it is, and one long enough could fill Chrome sync with a single bookmark, so that sync
-  failed on that computer until the bookmark was found and edited. Saving such an address now says
-  it is too long and suggests saving the site's shorter link, if it has one; the same goes for
-  typing one into a bookmark's address. A bookmark you already have with a longer address keeps
-  it, can still be edited, and its address can be shortened but not lengthened; on its page, the
-  toolbar menu still knows it is saved and still offers to refresh its preview. Restoring a backup
-  brings its addresses back as they were, and an import from Chrome's bookmarks still copies a
-  long one: those are your own bookmarks, not a page's choice.
+  failed on that computer until the bookmark was found and edited. Such an address is now refused.
+  The toolbar menu, the manager's add form and a bookmark's address box say it is too long and
+  suggest saving the site's shorter link, if it has one; the right-click menu and the keyboard
+  shortcut show the toolbar's red `!`, as for any address they cannot save. A bookmark you already
+  have with a longer address keeps it, can still be edited, and its address can be shortened but
+  not lengthened; on its page, the toolbar menu still knows it is saved and still offers to refresh
+  its preview. Restoring a backup brings its addresses back as they were, and an import from
+  Chrome's bookmarks still copies a long one: those are your own bookmarks, not a page's choice.
 
 ### Fixed
 

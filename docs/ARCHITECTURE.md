@@ -429,7 +429,9 @@ written case for a runtime dependency. This is not that case.
   2,048 is also where the sitemap protocol draws its line for an address, so a page meant to be
   linked to is rarely longer; what is longer is mostly an application keeping its whole state in
   the address — a dashboard with every filter in its query — and the refusal says to save the
-  site's shorter link instead.
+  site's shorter link instead, wherever there is a page to say it on: the popup, the manager's add
+  form, the detail pane. The two context-menu entries and the keyboard shortcut have only the
+  toolbar badge, and show its `!` as for every address they refuse (`addFromGesture`).
 
   It applies at every door `vaultableUrl` guards: the four add gestures and the detail pane's
   address box. Not to an import from Chrome's bookmarks, which takes the scheme allowlist alone
