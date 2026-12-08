@@ -7,8 +7,8 @@
  * connect, and the connected section offers only a disconnect.
  *
  * Driven over the real message router, with a build that has an OAuth client and a mocked Drive
- * behind `fetch`. The profile is not signed into Chrome unless a case says otherwise: the PKCE route
- * is the one that holds a refresh token, and so the one with most ways to lose it.
+ * behind `fetch`. The profile is not signed into Chrome unless a case says otherwise: the PKCE
+ * route is the one that holds a refresh token, and so the one with most ways to lose it.
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,7 +82,7 @@ afterEach(async () => {
 });
 
 describe('signing in to Google again', () => {
-  it('seals a new refresh token after an adoption, though an access token is still cached', async () => {
+  it('seals a new refresh token after an adoption, with an access token still cached', async () => {
     await connect();
     // What adopting another vault leaves on this route: the refresh token was sealed under the
     // departed vault's key and is gone, and the access token it last got is good for the hour.

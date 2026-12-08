@@ -131,9 +131,9 @@ export async function connectDrive(replaceExisting = false): Promise<MigrationRe
  * vault's key — this is the one request that may put a consent screen up. The permission is the
  * page's to ask for, in the click, as it is for the connect.
  *
- * Unlocked, because a refresh token that arrives while locked is dropped and the dead end would come
- * back with the next browser start; and only while Drive is in force, so a page left open across a
- * disconnect cannot take back a grant that was just handed back.
+ * Unlocked, because a refresh token that arrives while locked is dropped and the dead end would
+ * come back with the next browser start; and only while Drive is in force, so a page left open
+ * across a disconnect cannot take back a grant that was just handed back.
  */
 export async function reauthorizeDrive(): Promise<DriveSignInResponse> {
   await requireVault();
@@ -148,7 +148,8 @@ export async function reauthorizeDrive(): Promise<DriveSignInResponse> {
   try {
     await new DriveAuth({ cipher: () => cipher() }).token({ interactive: true });
   } catch (error) {
-    return { type: 'DRIVE_SIGN_IN', ok: false, reason: error instanceof Offline ? 'offline' : 'auth' };
+    const reason = error instanceof Offline ? 'offline' : 'auth';
+    return { type: 'DRIVE_SIGN_IN', ok: false, reason };
   }
   // Its status reaches every open page as `SYNC_CHANGED`, the error this cleared included.
   await syncNow();

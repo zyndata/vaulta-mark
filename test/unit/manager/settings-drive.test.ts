@@ -105,7 +105,7 @@ function signInButton(page: HTMLElement): HTMLButtonElement | undefined {
   return button(page, 'syncDriveSignIn');
 }
 
-/** jsdom's `<dialog>` is inert. Enough of one to open, close and fire `close` (as in dialog.test). */
+/** jsdom's `<dialog>` is inert: enough of one to open, close and fire `close` (see dialog.test). */
 function shimDialog(): void {
   const proto = window.HTMLDialogElement.prototype as unknown as {
     showModal: () => void;
@@ -209,7 +209,7 @@ describe('signing in to Google again', () => {
     expect(reopened).toBe(0);
   });
 
-  it('sends nothing when the permission is refused, and says Google was not given access', async () => {
+  it('sends nothing when the permission is refused, and says Google gave no access', async () => {
     permissionGranted = false;
     const page = await screen(syncStatus({}));
     const pressed = signInButton(page);

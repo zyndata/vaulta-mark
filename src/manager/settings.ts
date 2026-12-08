@@ -835,12 +835,12 @@ function driveSection(
 }
 
 /**
- * *Sign in to Google again* — the way back from `AUTH_REQUIRED` with the vault left on Drive (§13.2).
+ * *Sign in to Google again*: the way back from `AUTH_REQUIRED`, the vault left on Drive (§13.2).
  *
- * Until this existed the connected section offered only *Switch back to Chrome sync*, under a status
- * that said sync needed a sign-in: nothing after the connect ever asked Google interactively, so
- * the only way to sign in was to disconnect and connect again — which a vault too big for Chrome
- * sync is refused.
+ * Until this existed the connected section offered only *Switch back to Chrome sync*, under a
+ * status that said sync needed a sign-in: nothing after the connect ever asked Google
+ * interactively, so the only way to sign in was to disconnect and connect again — which a vault too
+ * big for Chrome sync is refused.
  *
  * The permission is asked for first and in the click, like the connect's: Chrome grants an optional
  * permission only to a page during a gesture, and it may have been taken back along with Google's

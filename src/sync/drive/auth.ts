@@ -324,7 +324,7 @@ export class DriveAuth {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
       });
-      // Boxed, so JSON that is not an object (`null`, a bare string) reads as no token and no refusal.
+      // Boxed, so JSON that is not an object (`null`, a string) reads as no token and no refusal.
       parsed = Object(await response.json()) as typeof parsed;
     } catch (cause) {
       // No network, or a proxy's or a captive portal's page where Google's answer should be.

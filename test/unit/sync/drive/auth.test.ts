@@ -206,7 +206,8 @@ describe('the PKCE fallback', () => {
     function refreshAnswering(answer: Answer): DriveAuth {
       let served = false;
       const fetch: typeof globalThis.fetch = (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         if (!served && url.startsWith('https://oauth2.googleapis.com/')) {
           served = true;
           return Promise.resolve(
@@ -242,7 +243,7 @@ describe('the PKCE fallback', () => {
       ['a 200 with an empty body', 200, '', Offline],
       ['a 400 with another error', 400, named('invalid_request'), UnexpectedResponse],
       ['a 403', 403, named('access_denied'), UnexpectedResponse],
-      ['a 400 whose error is not a string', 400, named({ code: 'invalid_grant' }), UnexpectedResponse],
+      ['a 400 whose error is an object', 400, named({ code: 'invalid_grant' }), UnexpectedResponse],
       ['a 400 that is JSON but not an object', 400, jsonBody('invalid_grant'), UnexpectedResponse],
       ['a 400 that is JSON null', 400, 'null', UnexpectedResponse],
       ['a 404 with invalid_grant', 404, named('invalid_grant'), UnexpectedResponse],
