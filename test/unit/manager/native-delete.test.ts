@@ -20,7 +20,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { deleteNative, readNativeTree } from '../../../src/import/native-bookmarks.js';
+import {
+  deleteNative,
+  expandSelection,
+  flattenTree,
+  readNativeTree,
+} from '../../../src/import/native-bookmarks.js';
 import { onRequest } from '../../../src/shared/messages.js';
 import {
   installChromeMock,
@@ -62,6 +67,8 @@ const TREE: MockBookmarkNode[] = [
 let mock: ChromeMock;
 /** The `ids` of every `DELETE_NATIVE` the screen sent, in order. */
 let sent: string[][];
+/** The `ids` of every `IMPORT_NATIVE` the screen sent, in order. */
+let imported: string[][];
 /** Everything the screen announced, as `say` received it. */
 let said: { text: string; kind: string | undefined }[];
 
@@ -92,7 +99,10 @@ beforeEach(() => {
   shimDialog();
   document.body.replaceChildren();
   sent = [];
+  imported = [];
   said = [];
+  // The page remembers what an import skipped for as long as it is open; each test is a new page.
+  vi.resetModules();
 
   onRequest(async (request) => {
     switch (request.type) {
@@ -101,6 +111,25 @@ beforeEach(() => {
       case 'DELETE_NATIVE':
         sent.push([...request.ids]);
         return { type: 'NATIVE_DELETE', ...(await deleteNative(request.ids)) };
+      case 'IMPORT_NATIVE': {
+        // The worker's answer, as far as this screen reads it: what the selection closed over, and
+        // which of it the add gate refuses — here, the bookmarklets (`native-bookmarks.test.ts`
+        // covers the gate itself).
+        imported.push([...request.ids]);
+        const tree = await readNativeTree();
+        const wanted = expandSelection(tree, request.ids);
+        const skippedIds = flattenTree(tree)
+          .filter((node) => wanted.has(node.id) && node.url?.startsWith('javascript:') === true)
+          .map((node) => node.id);
+        return {
+          type: 'NATIVE_IMPORT',
+          bookmarks: 0,
+          folders: 0,
+          duplicates: 0,
+          skipped: skippedIds.length,
+          skippedIds,
+        };
+      }
       default:
         // Backup and restore paint their own corners of the screen; nothing here needs them.
         return { type: 'ERROR', code: 'UNKNOWN' };
@@ -135,12 +164,39 @@ function tick(root: HTMLElement, id: string): void {
   box.click();
 }
 
-function pressDelete(root: HTMLElement): void {
-  const found = [...root.querySelectorAll('button')].find(
-    (button) => button.textContent === 'ioNativeDeleteButton',
-  );
-  if (found === undefined) throw new Error('no delete button');
+function press(root: HTMLElement, label: string): void {
+  const found = [...root.querySelectorAll('button')].find((button) => button.textContent === label);
+  if (found === undefined) throw new Error(`no ${label} button`);
   found.click();
+}
+
+function pressDelete(root: HTMLElement): void {
+  press(root, 'ioNativeDeleteButton');
+}
+
+/** Copy what is ticked into the vault, and wait for the tree the screen paints afterwards. */
+async function importTicked(root: HTMLElement): Promise<void> {
+  const before = root.querySelector('.vm-native-tree');
+  press(root, 'ioNativeImportButton');
+  await vi.waitFor(() => {
+    const after = root.querySelector('.vm-native-tree');
+    expect(after).not.toBeNull();
+    expect(after).not.toBe(before);
+  });
+  said.length = 0;
+}
+
+function box(root: HTMLElement, id: string): HTMLInputElement {
+  const found = root.querySelector<HTMLInputElement>(`#vm-native-${id}`);
+  if (found === null) throw new Error(`no checkbox for ${id}`);
+  return found;
+}
+
+/** The open confirmation's body, one string per line. */
+function confirmationBody(): string[] {
+  return [...(document.querySelector('dialog')?.querySelectorAll('p') ?? [])].map(
+    (line) => line.textContent,
+  );
 }
 
 /** The open confirmation's heading, once it is up. */
@@ -238,5 +294,85 @@ describe('deleting inside a built-in folder', () => {
 
     expect(sent).toEqual([['11']]);
     expect(mock.removedBookmarks).toEqual(['11']);
+  });
+});
+
+describe('after an import that skipped something', () => {
+  /*
+   * The screen offers the deletion right after the import, and a bookmark the import skipped — a
+   * bookmarklet here; a Chrome page, a local file or an address over the limit alike — went with
+   * whatever was ticked. Deleted from Chrome and never copied, it was then nowhere. The deletion
+   * now unticks it, and the folders holding it, and says how many stay in Chrome.
+   */
+  beforeEach(() => {
+    const work = mock.bookmarkRoots[0]?.children?.[0]?.children?.[1];
+    if (work?.children === undefined) throw new Error('fixture has no "Work" folder');
+    work.children.push({ id: '112', title: 'Script', url: 'javascript:alert(1)' });
+  });
+
+  it('leaves it in Chrome, with the folders that hold it, and says so', async () => {
+    const root = await screen();
+    tick(root, '1');
+    await importTicked(root);
+    expect(imported).toHaveLength(1);
+
+    tick(root, '1');
+    pressDelete(root);
+    // The bar, Work and the bookmarklet stay: three of the six rows ticked are not counted.
+    expect(await confirmation()).toBe('ioNativeDeleteHeading_other(3)');
+    expect(confirmationBody()).toContain('ioNativeDeleteKept_one(1)');
+    expect(box(root, '112').checked).toBe(false);
+    expect(box(root, '11').checked).toBe(false);
+    expect(box(root, '11').indeterminate).toBe(true);
+    expect(box(root, '1').checked).toBe(false);
+    await confirm();
+
+    // Work is not named — `removeTree` would take the bookmarklet with it — its two others are.
+    expect(sent).toEqual([['10', '110', '111']]);
+    expect(mock.removedBookmarks).toEqual(['10', '110', '111']);
+  });
+
+  it('asks nothing when it is all that was ticked', async () => {
+    const root = await screen();
+    tick(root, '112');
+    await importTicked(root);
+
+    tick(root, '112');
+    pressDelete(root);
+
+    expect(document.querySelector('dialog')).toBeNull();
+    expect(said).toEqual([{ text: 'ioNativeDeleteKept_one(1)', kind: 'danger' }]);
+    expect(box(root, '112').checked).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  it('still knows when the screen is opened again', async () => {
+    // Back to the list to check the bookmarks came across, as the confirmation asks, and back.
+    const first = await screen();
+    tick(first, '11');
+    await importTicked(first);
+    first.remove();
+
+    const root = await screen();
+    tick(root, '11');
+    pressDelete(root);
+    expect(await confirmation()).toBe('ioNativeDeleteHeading_other(2)');
+    await confirm();
+
+    expect(sent).toEqual([['110', '111']]);
+  });
+
+  it('deletes what was ticked as before when nothing was skipped', async () => {
+    const root = await screen();
+    tick(root, '10');
+    await importTicked(root);
+
+    tick(root, '10');
+    pressDelete(root);
+    expect(await confirmation()).toBe('ioNativeDeleteHeading_one(1)');
+    expect(confirmationBody().some((line) => line.startsWith('ioNativeDeleteKept'))).toBe(false);
+    await confirm();
+
+    expect(sent).toEqual([['10']]);
   });
 });

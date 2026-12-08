@@ -1304,6 +1304,8 @@ export interface NativeImportResponse {
    * longer than the limit (ARCHITECTURE §3.5).
    */
   readonly skipped: number;
+  /** Their Chrome ids. Deleting the originals leaves these in Chrome (ARCHITECTURE §11.1). */
+  readonly skippedIds: readonly string[];
 }
 
 export interface NativeDeleteResponse {

@@ -323,6 +323,21 @@ describe('native bookmarks', () => {
     expect(mock.removedBookmarks).toEqual([]);
   }, 60_000);
 
+  it('names the Chrome bookmarks it skipped, so deleting the originals can leave them', async () => {
+    await unlock();
+    mock.bookmarkRoots[0]?.children?.[0]?.children?.push(
+      { id: '11', title: 'Bookmarklet', url: 'javascript:void(0)' },
+      { id: '12', title: 'Too long', url: `https://long.test/${'a'.repeat(2_048)}` },
+    );
+    const result = await mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['1'] });
+    expect(result).toMatchObject({
+      type: 'NATIVE_IMPORT',
+      bookmarks: 1,
+      skipped: 2,
+      skippedIds: ['11', '12'],
+    });
+  }, 60_000);
+
   it('deletes only when told to, and only what it was told', async () => {
     await unlock();
     const response = (await mock.sendMessage({ type: 'DELETE_NATIVE', ids: ['10'] })) as {

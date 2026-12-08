@@ -57,6 +57,11 @@ export interface NativeImportResult {
    * an address longer than the limit (§3.5).
    */
   readonly skipped: number;
+  /**
+   * The Chrome ids of those, in tree order. The vault has no copy of them, so the deletion of the
+   * originals that follows must leave them in Chrome (§11.1). A duplicate is not one of them.
+   */
+  readonly skippedIds: readonly string[];
 }
 
 /* ------------------------------------------------------------------ the permission */
@@ -252,7 +257,7 @@ export async function importNative(
   let bookmarks = 0;
   let folders = 0;
   let duplicates = 0;
-  let skipped = 0;
+  const skippedIds: string[] = [];
 
   // Chrome ids are strings; vault ids are UUIDs. This maps one to the other for the nodes that
   // become folders, so a child can name the parent that was created a moment earlier in the batch.
@@ -293,7 +298,7 @@ export async function importNative(
         // A scheme the vault will not store, or an address longer than it takes (§3.5). Counted
         // and reported, never silently dropped: the number is how a user finds out that four of
         // their bookmarks did not come across.
-        skipped += 1;
+        skippedIds.push(node.id);
         continue;
       }
 
@@ -316,7 +321,7 @@ export async function importNative(
     await repo.apply(mutations);
     await repo.flush();
   }
-  return { bookmarks, folders, duplicates, skipped };
+  return { bookmarks, folders, duplicates, skipped: skippedIds.length, skippedIds };
 }
 
 /** How often the progress callback fires while walking the tree. */

@@ -3140,6 +3140,42 @@
       }
     }
   },
+  "ioNativeDeleteKept_one": {
+    "message": "1 zakładka pominięta przy imporcie zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "ioNativeDeleteKept_few": {
+    "message": "$COUNT$ zakładki pominięte przy imporcie zostają w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "ioNativeDeleteKept_many": {
+    "message": "$COUNT$ zakładek pominiętych przy imporcie zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "ioNativeDeleteKept_other": {
+    "message": "$COUNT$ zakładki pominiętej przy imporcie zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
   "cmdQuickClose": {
     "message": "Zamknij tę kartę i wyczyść jej witrynę z historii"
   },

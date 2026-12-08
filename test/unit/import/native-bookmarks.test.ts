@@ -217,7 +217,7 @@ describe('importNative', () => {
     const tree = await readNativeTree();
     const result = await importNative(repo, tree, ['1']);
 
-    expect(result).toEqual({ bookmarks: 2, folders: 2, duplicates: 0, skipped: 1 });
+    expect(result).toEqual({ bookmarks: 2, folders: 2, duplicates: 0, skipped: 1, skippedIds: ['111'] });
 
     const items = [...repo.items().values()];
     const bar = items.find((item) => item.title === 'Bookmarks bar');
@@ -279,6 +279,10 @@ describe('importNative', () => {
     const kept = HOSTILE.flatMap(([, , stored]) => (stored === null ? [] : [stored]));
     expect(result).toMatchObject({ bookmarks: kept.length, skipped: HOSTILE.length - kept.length });
     expect(urlsIn(repo).sort()).toEqual([...kept].sort());
+    // Named, so the deletion of the originals that follows can leave every one of them in Chrome.
+    expect(result.skippedIds).toEqual(
+      HOSTILE.flatMap(([, , stored], index) => (stored === null ? [`h${String(index)}`] : [])),
+    );
   }, 30_000);
 
   it('takes one under the limit exactly as Chrome holds it, with the strip on', async () => {
@@ -315,7 +319,9 @@ describe('importNative', () => {
     // the second run has nothing to write at all. It used to create a second, empty "Bookmarks bar"
     // and a second, empty "Work" beside the first pair — the bookmarks inside them having been
     // recognised as duplicates and filed nowhere.
-    expect(again).toEqual({ bookmarks: 0, folders: 0, duplicates: 2, skipped: 1 });
+    // A duplicate is not named among the skipped: the vault holds that page, so the deletion of the
+    // originals may take Chrome's copy. The bookmarklet is named again.
+    expect(again).toEqual({ bookmarks: 0, folders: 0, duplicates: 2, skipped: 1, skippedIds: ['111'] });
     expect(titlesIn(repo).filter((title) => title === 'Work')).toHaveLength(1);
     expect(titlesIn(repo).filter((title) => title === 'Bookmarks bar')).toHaveLength(1);
     expect(repo.header().vaultRev).toBe(before);
@@ -388,7 +394,7 @@ describe('importNative', () => {
     const repo = await repository();
     const before = repo.header().vaultRev;
     const result = await importNative(repo, await readNativeTree(), []);
-    expect(result).toEqual({ bookmarks: 0, folders: 0, duplicates: 0, skipped: 0 });
+    expect(result).toEqual({ bookmarks: 0, folders: 0, duplicates: 0, skipped: 0, skippedIds: [] });
     expect(repo.header().vaultRev).toBe(before);
   }, 30_000);
 

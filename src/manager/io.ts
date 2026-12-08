@@ -535,6 +535,15 @@ async function paintUndo(deps: Io, slot: HTMLElement): Promise<void> {
 
 /* ------------------------------------------------------------------ 3. this browser's bookmarks */
 
+/**
+ * The Chrome ids of every bookmark an import from this page skipped (ARCHITECTURE §11.1).
+ *
+ * The vault has no copy of them, so deleting the originals must leave them where they are. Kept for
+ * the life of the page rather than of the screen: the confirmation asks the user to check the vault
+ * first, and going back to the list to do that builds this screen again.
+ */
+const notTaken = new Set<string>();
+
 function nativeSection(deps: Io): HTMLElement {
   const slot = h('div', { class: 'vm-io-native' });
   void paintNative(deps, slot);
@@ -710,6 +719,7 @@ async function runNativeImport(
     deps.say(errorText(response.code), 'danger');
     return;
   }
+  for (const id of response.skippedIds) notTaken.add(id);
   deps.onVaultChanged();
   const passedOver = response.duplicates + response.skipped;
   deps.say(
@@ -745,13 +755,23 @@ async function runNativeDelete(
     deps.say(msg('ioNativeNothingSelected'), 'danger');
     return;
   }
+  // A bookmark an import skipped is in Chrome alone, and deleting it would leave it nowhere. Unticked
+  // before anything is counted, and as a click would untick it, so every folder holding it is let go
+  // of too: `removeTree` on one of those would take it all the same.
+  const kept = [...checked].filter((id) => notTaken.has(id));
+  untick(slot, kept);
   // Whole subtrees, named once each: `deleteNative` calls `removeTree`, so asking it for a folder
   // *and* the children that folder took with it is asking it to delete things that are already gone
   // — and it counts every one of those as a failure it could not explain.
   const ids = topmostSelection(nodes, checked);
   if (ids.length === 0) {
-    // Everything ticked was one of Chrome's own folders, and empty: there is nothing that can go.
-    deps.say(msg('ioNativeDeleteOnlyBuiltIn'), 'danger');
+    // Everything ticked was kept back, or one of Chrome's own folders and empty: nothing can go.
+    deps.say(
+      kept.length === 0
+        ? msg('ioNativeDeleteOnlyBuiltIn')
+        : plural('ioNativeDeleteKept', kept.length, [String(kept.length)]),
+      'danger',
+    );
     return;
   }
   // Every ticked row goes except a built-in folder, which stays where it is with its contents gone.
@@ -762,6 +782,9 @@ async function runNativeDelete(
     heading: plural('ioNativeDeleteHeading', count, [String(count)]),
     body: [
       dialogPlural('ioNativeDeleteBody', count, [String(count)]),
+      ...(kept.length === 0
+        ? []
+        : [dialogPlural('ioNativeDeleteKept', kept.length, [String(kept.length)])]),
       dialogText('ioNativeDeleteWhy'),
       dialogText('ioNativeDeleteNoUndo'),
     ],
@@ -782,6 +805,25 @@ async function runNativeDelete(
       : `${removed} ${plural('ioNativeDeleteFailed', response.failed, [String(response.failed)])}`,
   );
   await paintNative(deps, slot);
+}
+
+/**
+ * Untick these rows of the picker the way a click does, so `nativeTree`'s own bookkeeping runs:
+ * the row leaves the selection, and each folder above it is reconciled to what is still ticked.
+ */
+function untick(slot: HTMLElement, ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  const boxes = new Map(
+    [...slot.querySelectorAll<HTMLInputElement>('.vm-native-tree input[type="checkbox"]')].map(
+      (box) => [box.id, box],
+    ),
+  );
+  for (const id of ids) {
+    const box = boxes.get(`vm-native-${id}`);
+    if (box?.checked !== true) continue;
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+  }
 }
 
 /* ------------------------------------------------------------------ delivery */

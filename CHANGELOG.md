@@ -271,6 +271,11 @@ below.
   one of Chrome's own folders, or every bookmark in it, deleted nothing and reported one failure, so
   those addresses kept appearing as suggestions while you typed. Everything inside the folder is
   removed now, the folder itself stays, and the confirmation counts only what will be deleted.
+- **"Delete the originals from Chrome" keeps what the import skipped.** A bookmark the import could
+  not copy — a bookmarklet, a Chrome page, a local file, an address too long to save — was deleted
+  with the rest when you ticked it or its folder, and was then in neither Chrome nor the vault.
+  Pressing the button now unticks such bookmarks, and the folders holding them, and the
+  confirmation says how many stay in Chrome.
 - **A bookmark added while the vault is syncing or importing is kept and synced.** An add that
   landed while sync was installing a merged vault was saved on this device but not sent to the
   others until something else changed; one that landed during an import could disappear
