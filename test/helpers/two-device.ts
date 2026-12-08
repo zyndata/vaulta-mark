@@ -27,7 +27,9 @@ import { applyImport } from '../../src/io/import-encrypted.js';
 import { restoreRollback } from '../../src/io/rollback.js';
 import {
   clearPushStarted,
+  readBaseMeta,
   readHeader,
+  readPastSalts,
   readSettings,
   readWaitingOn,
   writeHeader,
@@ -333,6 +335,35 @@ async function remoteSalt(device: Device): Promise<string | undefined> {
   const provider = backend.provider();
   await provider.init();
   return (await provider.pullLight())?.header.kdf.salt;
+}
+
+/**
+ * What a device's own records say about its wrapping of the key, read before it syncs: the salt its
+ * merge base was written against, the one it holds, the one in the remote, and the ones it has held
+ * and replaced (§6.2, §6.3). Everything a merge can know locally about whose password change is
+ * whose — which is what decides whether a computer can tell that its own change lost.
+ */
+async function wrappingRecords(device: Device): Promise<{
+  readonly base: string | null;
+  readonly local: string;
+  readonly remote: string | undefined;
+  readonly past: readonly string[];
+}> {
+  useDevice(device);
+  return {
+    base: (await readBaseMeta())?.kdfSalt ?? null,
+    local: device.repo.header().kdf.salt,
+    remote: await remoteSalt(device),
+    past: await readPastSalts(),
+  };
+}
+
+/** Unlock a locked device from what it has stored, with `password`, as a fresh worker does. */
+async function unlockWith(device: Device, password: string): Promise<Device> {
+  useDevice(device);
+  const fresh = new VaultRepository();
+  await fresh.unlock(password);
+  return { ...device, repo: fresh };
 }
 
 /** Whether a password opens what this device has stored — the unlock the next lock screen does. */
@@ -2356,6 +2387,114 @@ describe('a master password changed on one device', () => {
 
     await expectEverywhere(salt, NEW_PASSWORD, [PASSWORD, OTHER_PASSWORD]);
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+});
+
+/* ---------------------------------------------------------------- whose password change lost */
+
+/**
+ * When a computer's own password change loses to another's, and what its own records show at the
+ * merge that replaces it (§6.3). Two changes made out of touch with each other: the one that
+ * reached the sync area first stands, and the other computer takes it. These pin down what that
+ * computer can know locally, before anything is built on it.
+ */
+describe('a password change replaced by another computer’s, seen from the records (§6.3)', () => {
+  const ALICE_PASSWORD = 'a new and equally long master password';
+  const BOB_PASSWORD = 'a third, different master password';
+
+  // Bob's records before his merge: his wrapping is not the base's, the remote's is neither, and
+  // he never held the remote's. Alice's say the opposite: the remote still held the base's.
+  it.each([false, true])('both changed out of touch (Bob with an edit too: %s)', async (edited) => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    const aliceSalt = await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    const bobSalt = await changePassword(bob, PASSWORD, BOB_PASSWORD);
+    if (edited) await add(bob, 'b', 'Beta');
+
+    const winner = await wrappingRecords(alice);
+    expect(winner.remote).toBe(winner.base);
+    expect((await sync(alice)).error).toBeNull();
+
+    const loser = await wrappingRecords(bob);
+    expect(loser).toMatchObject({ local: bobSalt, remote: aliceSalt });
+    expect(loser.base).not.toBeNull();
+    expect(loser.local).not.toBe(loser.base);
+    expect(loser.remote).not.toBe(loser.base);
+    expect(loser.past).not.toContain(aliceSalt);
+    expect((await sync(bob)).error).toBeNull();
+
+    expect(await storedSalt(bob)).toBe(aliceSalt);
+    expect(await opensWith(bob, ALICE_PASSWORD)).toBe(true);
+    expect(await opensWith(bob, BOB_PASSWORD)).toBe(false);
+    expect(await opensWith(bob, PASSWORD)).toBe(false);
+  }, 30_000);
+
+  // The change was saved and the vault locked before the push: nothing syncs while it is locked,
+  // and the next unlock — with Bob's own new password, which his stored wrapping still opens with —
+  // is when his merge finds Alice's.
+  it('a change, then a lock before it was pushed', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    const bobSalt = await changePassword(bob, PASSWORD, BOB_PASSWORD);
+    useDevice(bob);
+    await bob.repo.lock();
+    const aliceSalt = await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+
+    bob = await unlockWith(bob, BOB_PASSWORD);
+    const loser = await wrappingRecords(bob);
+    expect(loser).toMatchObject({ local: bobSalt, remote: aliceSalt });
+    expect(loser.local).not.toBe(loser.base);
+    expect(loser.remote).not.toBe(loser.base);
+    expect((await sync(bob)).error).toBeNull();
+    expect(await storedSalt(bob)).toBe(aliceSalt);
+  }, 30_000);
+
+  // Bob changed nothing: his wrapping is the base's, and taking Alice's is how a change travels.
+  it('one changed while the other was locked', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    useDevice(bob);
+    await bob.repo.lock();
+    const aliceSalt = await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+
+    bob = await unlockWith(bob, PASSWORD);
+    const taker = await wrappingRecords(bob);
+    expect(taker.local).toBe(taker.base);
+    expect(taker.remote).toBe(aliceSalt);
+    expect((await sync(bob)).error).toBeNull();
+    expect(await storedSalt(bob)).toBe(aliceSalt);
+  }, 30_000);
+
+  // Why "not the base's" is not evidence of a change made here. Bob's merge takes Alice's wrapping
+  // and its push fails, so his base still names the old one; Alice then changes hers again. Bob's
+  // records now read exactly as a loser's do, and Bob never changed the password.
+  it('a merge whose push failed leaves a wrapping off the base with no change made here', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    const first = await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+    await add(bob, 'b', 'Beta');
+    backend.dropNextPush();
+    expect((await sync(bob)).error).not.toBeNull();
+    expect(await storedSalt(bob)).toBe(first);
+
+    const second = await changePassword(alice, ALICE_PASSWORD, BOB_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+
+    const taker = await wrappingRecords(bob);
+    expect(taker).toMatchObject({ local: first, remote: second });
+    expect(taker.base).not.toBeNull();
+    expect(taker.local).not.toBe(taker.base);
+    expect(taker.remote).not.toBe(taker.base);
+    expect(taker.past).not.toContain(second);
+    expect((await sync(bob)).error).toBeNull();
+    expect(await storedSalt(bob)).toBe(second);
   }, 30_000);
 });
 
