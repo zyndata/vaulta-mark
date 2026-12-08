@@ -880,12 +880,16 @@ manager as well (§7.4), and with it the sentence; the erase it landed in still 
 coalescing timer's, a sync's merge — and a destroy that erased in between had that bucket and the
 header written back after the erase: a profile holding a header and no vault, which neither unlocks
 nor takes a new vault, and which a repair at unlock (§5.4.2) would rebuild part of the destroyed
-vault from. So the erase waits for every write the repository has begun before it removes anything.
-Nothing new begins by then: the repository has dropped its keys, so a flush finds nothing to write
-and an edit is refused. And the destroy has the sync engine to itself (§6.6), from the synced copy's
-removal to the local erase: a sync already running finishes first, and whatever it writes — the
-base, a conflict, the record of a push (§6.3) — lands before the erase and goes with it, as its push
-lands before the synced copy is removed; a sync asked for meanwhile waits, and finds no vault.
+vault from. So the erase waits for every write the repository has begun before it removes anything
+— and for every write of a repository a panic lock took from the destroy meanwhile. That lock is the
+one that does not wait for a save already being sealed: it drops the key and leaves the save to
+land, which is right for a lock and was wrong inside a destroy, whose erase then found no vault open,
+ran at once, and had the save land after it. Nothing new begins by then: the repository has dropped
+its keys, so a flush finds nothing to write and an edit is refused. And the destroy has the sync
+engine to itself (§6.6), from the synced copy's removal to the local erase: a sync already running
+finishes first, and whatever it writes — the base, a conflict, the record of a push (§6.3) — lands
+before the erase and goes with it, as its push lands before the synced copy is removed; a sync asked
+for meanwhile waits, and finds no vault.
 
 `chrome.storage.local` has a ~10 MB quota unless `unlimitedStorage` is requested. We deliberately do
 **not** request it: VaultaMark's permission set produces no install-time warning today, and we intend
@@ -1423,10 +1427,11 @@ everything that read it before — a rebuild under way discards itself, and a to
 change does not write the old key back over the new record. A request from then on reads no
 session, and the adopted vault, once cached, is marked as being opened like an unlock's. Then it
 waits for any lock under way, closes a rebuild of the old vault that was cached, and waits for every
-write the old vault's repositories had begun; only then does the erase run. A lock that landed
-before the password was proven still wins, as it does over an unlock: the adopted vault is on disk,
-and no session is opened on it. One that fails after the proof leaves the profile locked, never the
-old key over an erased vault.
+write the old vault's repositories had begun — one a panic lock closed without waiting for it
+included, as in a destroy (§5.1); only then does the erase run. A lock that landed before the
+password was proven still wins, as it does over an unlock: the adopted vault is on disk, and no
+session is opened on it. One that fails after the proof leaves the profile locked, never the old key
+over an erased vault.
 
 `chrome.storage.session` is memory-backed, cleared when the browser exits, and (with the default
 access level) unreachable from content scripts. We additionally call
