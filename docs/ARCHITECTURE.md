@@ -1319,20 +1319,41 @@ vault, header included, which no tag detects at all; the repair adds nothing to 
   // module variable is what is being defended against: MV3 tears the worker down every ~30 s, so a
   // module-scope timestamp would reset as often as the events it is coalescing arrive.
   "vm.probedAt": 1750000550000,
+  // The writes charged to `storage.sync` in the last hour, for the write-rate governor (§5.2).
+  // Timestamps only, here for the same reason as the probe's.
+  "vm.syncWrites": [1750000540000, 1750000541000],
   // The folder the quick menu last showed (§19). An id, never a title; it lasts exactly as long as
   // the key does, which is the point of keeping it beside the key.
   "vm.popupFolder": "6f1c…"
 }
 ```
 
-Everything in this area is written **only while the vault is unlocked**, and INV-7 is "empty after
-`lock()`", not "our key is gone": `lock()` calls `clear()`. That is also why the probe writes
-nothing when the vault is locked — a timestamp arriving a few seconds after a lock would put a key
-back into an area whose emptiness is the invariant. Nor when a lock lands while it is deciding:
-the probe finds the vault open, then reads its last timestamp, and a lock can clear the area in
-between. So it takes the session's lock check before its first `await` and asks it again in the
-tick of the write, as the session record's own writers do. `src/sync/**` cannot see the session,
-so the check is handed to the engine with its other dependencies.
+Everything in this area is written **while the vault is unlocked** — one exception is below — **and
+never by work a lock overtook**, and INV-7 is "empty after `lock()`", not "our key is gone":
+`lock()` calls `clear()`.
+That is also why the probe writes nothing when the vault is locked — a timestamp arriving a few
+seconds after a lock would put a key back into an area whose emptiness is the invariant. Nor when a
+lock lands while it is deciding: the probe finds the vault open, then reads its last timestamp, and
+a lock can clear the area in between. So it takes the session's lock check before its first `await`
+and asks it again in the tick of the write, as the session record's own writers do.
+
+Every other writer here awaits between starting its work and writing, and takes the same check the
+same way — when its work begins, not when it writes. An open in a normal window (§9) waits for the
+window before it queues the host; a sync, a migration, a thumbnail upload or a destroy that began
+unlocked goes on asking Drive for an access token on every request (§13.2) and charging
+`storage.sync` writes to the budget (§5.2) until it ends, and a lock can clear the area in any of
+those gaps. Taken at each write, the check would see a lock that landed between two requests as the
+past, and the next request would put a token back. A lock that began since makes each of them write
+nothing here, and stops nothing else: the token is still used for the request it was fetched for,
+and a write the budget did not record is one the lock's `clear()` had forgotten along with every
+other. `src/sync/**` cannot see the session, so the check is handed to the engine with its other
+dependencies, and the engine and the router hand it to each provider they build for a piece of work.
+
+The exception is why the check asks "has a lock begun since this work started?" and not "is the
+vault unlocked?": on a profile with no vault yet, finding the synced one to adopt (§6.5.1) asks
+Drive, and caches a token, while nothing is unlocked at all. That token opens only ciphertext
+(`drive.file`, §13.1), and no lock was made for that work to be overtaken by. It is also why
+nothing sweeps this area after a lock: a sweep would take that token too.
 
 An unlock writes the record too, and takes longest of anything to get there: it derives a key,
 repairs a vault the old flush tore (§5.4.2), reads the settings the session opens with — and a lock,
