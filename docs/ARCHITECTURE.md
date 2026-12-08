@@ -439,6 +439,13 @@ written case for a runtime dependency. This is not that case.
   never made longer; the tracking tidy-up above is held to the same rule. A `.vmv` restore and a
   sync merge apply neither this nor the scheme allowlist: they carry a vault's own contents rather
   than a page's say-so, and a restore that dropped what had been saved would not be one (§11.1).
+
+  The limit is on what goes *in*, so a page that is already saved is found whatever its length. An
+  add asks whether the page is there before it measures, and answers `duplicate` for one that is;
+  the popup's `LOOKUP_ACTIVE_TAB` stores nothing and does not measure at all (`allowedUrl`, the
+  allowlist and normalization without the limit). Refusing either would take away the one place a
+  long bookmark's preview can be refreshed (§14.5), and tell the user that a page they have saved
+  is too long to save.
 - **The title *Add link to VaultaMark* saves** is the click's `selectionText`, which is the page's,
   not the link's: Chrome hands over the whole frame selection whenever the right-click lands inside
   one (it is the link's own text only when that is all that happens to be selected), a page can
