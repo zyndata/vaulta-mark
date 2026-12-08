@@ -1152,11 +1152,13 @@ export function wrapSide(
  * in `vm.meta` and before the push, which may fail; never by a migration's adoption, whose base
  * cannot prove the copy's wrapping another computer's.
  *
- * Its own change is a wrapping it made (`vm.ownWrapping`) and never synced — not the base's. Off
- * the base alone is not enough: a merge that took another computer's wrapping and then failed to
- * push leaves that too, with nothing changed here. The wrapping that replaced it must be none this
- * computer has held, or it is this computer's own coming back. A notice already naming the wrapping
- * replaced moves to the new one: nobody here has typed a password since. Never throws.
+ * Its own change is a wrapping it made that no push has begun to carry (`vm.ownWrapping`, which a
+ * push's first byte takes off), and not the base's. Off the base alone is not enough: a merge that
+ * took another computer's wrapping and then failed to push leaves that too, with nothing changed
+ * here — and so does a push of this computer's change that landed unseen, which another computer
+ * may have taken and changed the password from since. The wrapping that replaced it must be none
+ * this computer has held, or it is this computer's own coming back. A notice already naming the
+ * wrapping replaced moves to the new one: nobody here has typed a password since. Never throws.
  */
 async function noteReplaced(
   baseSalt: string | null,

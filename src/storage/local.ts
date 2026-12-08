@@ -475,8 +475,21 @@ function isBucketIndex(value: unknown): value is number {
 /**
  * Written before a push's first byte, and allowed to throw: a push that went out unrecorded and was
  * then cut short is one no computer would ever finish.
+ *
+ * `carries` is the salt of the wrapping the push carries. When it is `vm.ownWrapping`, that record
+ * goes first (§6.3): from here on the change may be in the sync area whatever answer comes back — an
+ * upload Drive applied before the connection dropped, a push that landed and whose base was never
+ * written — and a merge that still took it for a change never synced would tell this computer its
+ * change lost when another computer had taken it and changed the password from it since. Allowed to
+ * throw for the same reason as the record.
  */
-export async function writePushStarted(record: PushStarted): Promise<void> {
+export async function writePushStarted(record: PushStarted, carries?: string): Promise<void> {
+  if (
+    carries !== undefined &&
+    (await area().get(LOCAL_KEYS.ownWrapping))[LOCAL_KEYS.ownWrapping] === carries
+  ) {
+    await area().remove(LOCAL_KEYS.ownWrapping);
+  }
   await area().set({ [LOCAL_KEYS.pushStarted]: record });
 }
 

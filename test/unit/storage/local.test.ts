@@ -288,6 +288,40 @@ describe('the wrapping made here, and the notice of one replaced', () => {
     expect(await readWrappingRecords()).toEqual({ own: null, notice: null, past: [] });
   });
 
+  // From a push's first byte the change it carries may be in the sync area whatever answer comes
+  // back, so it is no longer a change that never left (§6.3). Its record goes before the push's.
+  it('forgets the wrapping made here once a push carrying it begins, and no other', async () => {
+    const started = { providerId: 'drive', over: null, overVersion: null, rev: 2, touched: [] } as const;
+    await rememberPastSalt('old', 'new');
+    await writePushStarted(started);
+    await writePushStarted(started, 'another');
+    expect((await readWrappingRecords()).own).toBe('new');
+
+    const writes: string[] = [];
+    const { set, remove } = mock.storage.local;
+    mock.storage.local.set = (items) => {
+      writes.push(...Object.keys(items));
+      return set(items);
+    };
+    mock.storage.local.remove = (keys) => {
+      writes.push(...[keys].flat().map((key) => `-${key}`));
+      return remove(keys);
+    };
+    await writePushStarted(started, 'new');
+    expect(writes).toEqual([`-${LOCAL_KEYS.ownWrapping}`, LOCAL_KEYS.pushStarted]);
+    expect(await readWrappingRecords()).toEqual({ own: null, notice: null, past: ['old'] });
+  });
+
+  // A push that went out with the record still there could be told later that it lost.
+  it('refuses the push when the wrapping it carries cannot be forgotten', async () => {
+    await rememberPastSalt('old', 'new');
+    mock.storage.local.remove = () => Promise.reject(new Error('storage is gone'));
+    await expect(
+      writePushStarted({ providerId: 'chrome', over: null, overVersion: null, rev: 2, touched: [] }, 'new'),
+    ).rejects.toThrow('storage is gone');
+    expect(await readPushStarted()).toBeNull();
+  });
+
   it('never throws, even when storage does', async () => {
     mock.storage.local.get = () => Promise.reject(new Error('storage is gone'));
     mock.storage.local.set = () => Promise.reject(new Error('storage is gone'));

@@ -187,13 +187,16 @@ export class ChromeSyncProvider implements SyncProvider {
     const writes = (changed.size > 0 ? 1 : 0) + (obsolete.length > 0 ? 1 : 0) + 1;
     await this.#budget.spend(writes);
 
-    await writePushStarted({
-      providerId: this.id,
-      over: currentStamp?.contentHash ?? null,
-      overVersion: null,
-      rev: vault.header.vaultRev,
-      touched: touchedBuckets(changed, obsolete),
-    });
+    await writePushStarted(
+      {
+        providerId: this.id,
+        over: currentStamp?.contentHash ?? null,
+        overVersion: null,
+        rev: vault.header.vaultRev,
+        touched: touchedBuckets(changed, obsolete),
+      },
+      vault.header.kdf.salt,
+    );
     if (changed.size > 0) await area().set(Object.fromEntries(changed));
     if (obsolete.length > 0) await area().remove(obsolete);
     await area().set({ [SYNC_META_KEY]: headerValue });

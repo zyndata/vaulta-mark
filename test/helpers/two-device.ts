@@ -51,7 +51,13 @@ import {
   type SyncStatus,
 } from '../../src/sync/engine.js';
 import { migrateProvider, type MigrationResult } from '../../src/sync/migration.js';
-import { CorruptRemote, Offline, type ProviderId, type SyncProvider } from '../../src/sync/provider.js';
+import {
+  CorruptRemote,
+  Offline,
+  type ProviderId,
+  type RemoteStamp,
+  type SyncProvider,
+} from '../../src/sync/provider.js';
 import { PasswordChangedElsewhereError } from '../../src/vault/errors.js';
 import { stampSettings } from '../../src/vault/settings-sync.js';
 import { DEFAULT_SETTINGS, ROOT_ID, type VaultHeader, type VaultSettings } from '../../src/vault/types.js';
@@ -2526,6 +2532,57 @@ describe('the computer whose password change lost is told, and no other (§6.3)'
   const ALICE_PASSWORD = 'a new and equally long master password';
   const BOB_PASSWORD = 'a third, different master password';
 
+  /** Refuse the next write of the merge base on this device, as a worker ending before it would. */
+  function failNextBaseWrite(device: Device): void {
+    const area = device.mock.storage.local;
+    const set = area.set;
+    area.set = (items) => {
+      if (!('vm.baseMeta' in items)) return set(items);
+      area.set = set;
+      return Promise.reject(new Error('The worker ended before the base was written.'));
+    };
+  }
+
+  /**
+   * Sync `device`, wrapping its first push in `around`: the answer lost after the real push, or
+   * another computer's sync landing before it. The same liberty as {@link syncAround}.
+   */
+  async function syncAroundPush(
+    device: Device,
+    around: (push: () => Promise<RemoteStamp>) => Promise<RemoteStamp>,
+  ): Promise<SyncStatus> {
+    useDevice(device);
+    const inner = backend.provider();
+    let pending = true;
+    const provider: SyncProvider = new Proxy(inner, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target);
+        if (key === 'pushLight' && pending) {
+          return async (...args: Parameters<SyncProvider['pushLight']>) => {
+            pending = false;
+            try {
+              return await around(() => target.pushLight(...args));
+            } finally {
+              useDevice(device);
+              configure(device, provider);
+            }
+          };
+        }
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    configure(device, provider);
+    return await syncNow();
+  }
+
+  /** Sync `device` with its next push landing and the answer to it lost on the way back. */
+  async function syncAnswerLost(device: Device): Promise<SyncStatus> {
+    return await syncAroundPush(device, async (push) => {
+      await push();
+      throw new Offline('The connection dropped before the answer arrived.');
+    });
+  }
+
   it.each([false, true])('says so on the loser until a password opens it (Bob edited: %s)', async (edited) => {
     await add(alice, 'a', 'Alpha');
     await settle([alice, bob]);
@@ -2631,13 +2688,7 @@ describe('the computer whose password change lost is told, and no other (§6.3)'
     await settle([alice, bob]);
 
     const first = await changePassword(bob, PASSWORD, ALICE_PASSWORD);
-    const area = bob.mock.storage.local;
-    const set = area.set;
-    area.set = (items) => {
-      if (!('vm.baseMeta' in items)) return set(items);
-      area.set = set;
-      return Promise.reject(new Error('The worker ended before the base was written.'));
-    };
+    failNextBaseWrite(bob);
     expect((await sync(bob)).error).not.toBeNull();
     expect(await remoteSalt(bob)).toBe(first);
     await changePassword(bob, ALICE_PASSWORD, BOB_PASSWORD);
@@ -2647,6 +2698,73 @@ describe('the computer whose password change lost is told, and no other (§6.3)'
     for (const typed of [BOB_PASSWORD, PASSWORD]) {
       expect(await answers(bob, typed), typed).toBe('wrong');
     }
+  }, 60_000);
+
+  // Bob's push lands and he never learns it did: the answer is lost on the way back, or his worker
+  // ends before the base is written. His base still holds the wrapping from before his change. Alice
+  // takes his change, then changes the password from it before Bob syncs again — his change was the
+  // one kept, and the wrapping his next merge takes is a later change made from it.
+  it.each([
+    ['the answer to his push never arrived', 'answer'],
+    ['his base was never written', 'base'],
+  ] as const)('says nothing on a computer whose change was kept when %s', async (_, lost) => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    const his = await changePassword(bob, PASSWORD, BOB_PASSWORD);
+    if (lost === 'base') failNextBaseWrite(bob);
+    expect((await (lost === 'answer' ? syncAnswerLost(bob) : sync(bob))).error).not.toBeNull();
+    expect(await remoteSalt(bob)).toBe(his);
+    expect((await sync(alice)).error).toBeNull();
+    expect(await storedSalt(alice)).toBe(his);
+    await changePassword(alice, BOB_PASSWORD, ALICE_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+    expect((await sync(bob)).error).toBeNull();
+
+    for (const typed of [BOB_PASSWORD, PASSWORD]) {
+      expect(await answers(bob, typed), typed).toBe('wrong');
+      expect(await answers(alice, typed), typed).toBe('wrong');
+    }
+    expect(await answers(bob, ALICE_PASSWORD)).toBe('opens');
+  }, 60_000);
+
+  // The record of his change goes only when a push carrying it begins to write. One refused before
+  // that — Alice's push landed after his peek, and the stamp he was to push over moved — leaves it,
+  // and his merge sees his change lose.
+  it('says so when the push of his change was refused before it wrote anything', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await changePassword(bob, PASSWORD, BOB_PASSWORD);
+    const aliceSalt = await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    const status = await syncAroundPush(bob, async (push) => {
+      resetSync();
+      expect((await sync(alice)).error).toBeNull();
+      useDevice(bob);
+      return await push();
+    });
+    expect(status.error).toBeNull();
+
+    expect(await storedSalt(bob)).toBe(aliceSalt);
+    expect(await answers(bob, BOB_PASSWORD)).toBe('elsewhere');
+    expect(await answers(alice, BOB_PASSWORD)).toBe('wrong');
+  }, 60_000);
+
+  // From its first byte, a push may have landed whatever answer comes back: one cut short on its
+  // way out cannot be told from one whose answer was lost, and says nothing, though his change lost.
+  it('says nothing when the push of his change was cut short, though it lost', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await changePassword(bob, PASSWORD, BOB_PASSWORD);
+    backend.dropNextPush();
+    expect((await sync(bob)).error).not.toBeNull();
+    const aliceSalt = await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+    expect((await sync(bob)).error).toBeNull();
+
+    expect(await storedSalt(bob)).toBe(aliceSalt);
+    expect(await answers(bob, BOB_PASSWORD)).toBe('wrong');
   }, 60_000);
 
   // A third computer changes the password Alice set, after Bob's change lost to it. Bob has not
