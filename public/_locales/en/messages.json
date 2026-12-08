@@ -642,7 +642,7 @@
     "description": "Error shown when the master password fails to unwrap the data key."
   },
   "errorPasswordChangedElsewhere": {
-    "message": "That password is not right. The master password was also changed on another computer, and that change was kept instead of the one made here — use the password set there.",
+    "message": "That password is not right. The master password was changed on another computer — use the new password.",
     "description": "Error for a wrong master password on a computer whose own password change was replaced by one made on another computer before it reached the sync area (ARCHITECTURE §6.3). Shown when unlocking, for the current password in Settings → change password, and for an export under the vault password, until a right password is typed on this computer."
   },
   "errorPasswordTooShort": {

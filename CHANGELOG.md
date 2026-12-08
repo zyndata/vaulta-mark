@@ -64,9 +64,8 @@ below.
   changed on two computers before either has synced, the change that reaches the synced copy first
   is the one kept everywhere. The other computer's own new password then stopped working with
   nothing but "That password is not right." Now, whenever a wrong password is typed on that
-  computer — to unlock, to change the password, or to export — it says that the password was also
-  changed on another computer, that the change made there was kept, and to use the password set
-  there, until a right password is typed. Your other computers never say it, and nothing about it
+  computer — to unlock, to change the password, or to export — it says that the master password
+  was changed on another computer and to use the new password, until a right password is typed. Your other computers never say it, and nothing about it
   is synced.
 - **Locking is not undone by anything that happens while the lock is still running.** A lock
   clears the key last, after cleaning vaulted sites from history and saving pending changes —

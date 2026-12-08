@@ -569,7 +569,7 @@
     "message": "To hasło jest nieprawidłowe."
   },
   "errorPasswordChangedElsewhere": {
-    "message": "To hasło jest nieprawidłowe. Hasło główne zostało zmienione także na innym komputerze i to tamta zmiana została zachowana, a nie ta wprowadzona tutaj — użyj hasła ustawionego tam."
+    "message": "To hasło jest nieprawidłowe. Hasło główne zostało zmienione na innym komputerze — użyj nowego hasła."
   },
   "errorPasswordTooShort": {
     "message": "Hasło główne musi mieć co najmniej $MINIMUM$ znaków.",
