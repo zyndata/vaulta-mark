@@ -3980,6 +3980,21 @@ One hash over at most 40 KB per view, and no new data: every record ever written
 digest. Bytes whose record was cleared on another computer are never shown — there is no record to
 show them against — and stay in the cache until the cap evicts them or the item leaves the vault.
 
+**A view that overlaps a capture on this computer drops nothing and caches nothing.** A capture
+writes the picture first and its record second (§14.1); a view reads the record first and the cache
+second, and between the two either can run. A view that read the record before a refresh and the
+cache after its write took the new picture for one its record does not name and dropped it — on the
+Chrome tier, the only copy there is — and one fetching from Drive put the picture before over it,
+which was the only copy when the refresh's push had failed. So a capture counts itself as writing
+from before its picture reaches the cache until its record is written, and a view notes where that
+count stood in the same step as it reads the record. If any capture started, finished or was still
+writing since then, the view drops nothing and caches nothing: it answers from what it read —
+`remote` for a cached picture its record does not name, a fetched one its record names without
+keeping it — and the next view decides against the record as it is then. The count is in the
+worker's memory and covers captures of every item: a view and a capture run in the same worker, so a
+worker torn down takes both with it, and a capture writes for milliseconds, so a view that holds
+back for another item's capture only leaves its tidying to the next view.
+
 **A third reason a cached picture leaves this computer: a repair with no room** (§5.4.2). A repair at
 unlock that Chrome refuses for room, on the Drive tier, takes once as many cached pictures — and
 icons, after them — as it needs to, and tries again. It takes them by this section's rule, least
