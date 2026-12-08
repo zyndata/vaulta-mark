@@ -38,7 +38,6 @@ import type { VaultRepository } from '../storage/repo.js';
 import type { SyncProvider } from '../sync/provider.js';
 import {
   classifyIcon,
-  dropIcons,
   hasIcon,
   iconHost,
   loadIcon,
@@ -155,26 +154,26 @@ export async function iconFor(repo: VaultRepository, url: string): Promise<IconR
 }
 
 /**
- * Work out what this host's icon is now, and write that down — including an absence.
+ * Work out what this host's icon is now, and write that down when something real answers.
  *
  * A refresh is the user saying "this is what the icon is now", so it is the path that replaces; the
  * alternative is a button that reports nothing and leaves the old picture on screen, which is how
  * the thumbnail refresh was reported as broken (§14.5).
  *
- * **What it is allowed to destroy changed in Phase 19, and that is the defect this exists to
- * avoid.** Until then a Chrome miss dropped the stored icon, deliberately — "including that it is
- * nothing". With page-sourced icons in the store that rule deletes good data every time it runs: a
- * vault-only site is by definition one the regular profile has never visited, so `_favicon/` will
- * answer with the globe for it for ever. So the order is the page, then Chrome, then *keep what we
- * have if the page put it there*:
+ * **It never clears one.** Until Phase 19 a Chrome miss dropped the stored icon, "including that it
+ * is nothing", and Phase 19 spared only the icons the page had supplied. But `_favicon/` answers
+ * with the globe for every host *this* profile has not visited, and on a second computer that is
+ * every host in the vault — the icon came from the first computer's Chrome. The manager's button
+ * reaches nothing else, so it deleted the host's icon from Drive for every computer. A globe is no
+ * information, not evidence of an absence (§10.1, §14.5), so the order is the page, then Chrome,
+ * then *keep what we have*:
  *
  * 1. The page, when the active tab is on this bookmark — it is the authority on its own icon, and
  *    `_favicon/` is a cache of what some earlier visit saw. The manager's own tab is never the
  *    bookmark's page, so from there this step is a no-op and step 2 is what runs; the popup reaches
  *    the page half through `background/thumbs.ts` instead, on the preview's injection.
  * 2. Chrome, unchanged: a real answer is stored and returned.
- * 3. Neither: a `chrome`-sourced icon is cleared, which is the original behaviour and the case it
- *    was written for. A **`page`-sourced icon is kept**, because nothing here contradicts it.
+ * 3. Neither: whatever is stored stays, and is the answer — as it is for a row's own question.
  */
 export async function refreshIcon(repo: VaultRepository, url: string): Promise<IconResponse> {
   const provider = await activeProvider();
@@ -194,11 +193,8 @@ export async function refreshIcon(repo: VaultRepository, url: string): Promise<I
   }
 
   const stored = await loadIcon(deps, host);
-  if (stored?.source === 'page') return answer(url, stored.bytes);
-
-  await dropIcons(deps, [host]);
-  markIconMissing(host);
-  return answer(url, null);
+  if (stored === null) markIconMissing(host);
+  return answer(url, stored?.bytes ?? null);
 }
 
 /** Store one host's icon and answer with it. The tail every capturing path here shares. */

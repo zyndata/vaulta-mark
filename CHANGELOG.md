@@ -201,6 +201,11 @@ below.
 - **"Refresh preview and icon" works on pages saved with tracking parameters.** A page saved from
   an address carrying `utm_…` parameters is stored without them, and the refresh then decided the
   page in front of it was a different one and quietly changed nothing.
+- **Refreshing an icon on another computer no longer deletes it from every computer.** With Google
+  Drive connected, *Refresh preview and icon* in the manager, on a computer whose Chrome had never
+  visited the site, removed the site's icon from Drive, so every computer lost it. A refresh now
+  only replaces an icon with a real one — the page's own, or the one Chrome has — and keeps the
+  icon it has when neither offers one.
 - **"Clear this site's history" works for addresses with a port**, such as a NAS at
   `192.168.1.10:5000` or a development server. The port made the site's name one that no history
   entry could match, so those visits stayed in history.

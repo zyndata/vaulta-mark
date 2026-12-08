@@ -62,9 +62,8 @@ export const MAX_ICON_BYTES = 64 * 1024;
  *
  * `chrome` is `_favicon/` — the browser's own database, free to read and stored exactly as returned.
  * `page` is Phase 19's: the bytes the page itself served for `tab.favIconUrl`, fetched in page
- * context and put through `processIcon`. The distinction is not bookkeeping — it decides what a
- * refresh is allowed to destroy, because a Chrome miss is permanent for a site the user only ever
- * opens through the vault.
+ * context and put through `processIcon`. It decided what a refresh was allowed to destroy until a
+ * refresh stopped destroying anything (§10.1); it is still written, and read, so a later rule can ask.
  */
 export type IconSource = 'chrome' | 'page';
 
@@ -104,8 +103,7 @@ export function frameIcon(source: IconSource, bytes: Bytes): Bytes {
  *
  * An unframed blob — or one carrying a source byte this build does not know — is `chrome` with the
  * bytes as they are. Both are the same judgement: this is an older or stranger writer's icon, it is
- * a cache of something re-capturable, and treating it as the browser's own is the reading that
- * cannot lose anything a refresh would then delete.
+ * a cache of something re-capturable, and the browser's own is the plainer reading of the two.
  */
 export function unframeIcon(stored: Bytes): { readonly source: IconSource; readonly bytes: Bytes } {
   const framed =

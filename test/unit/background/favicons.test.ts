@@ -257,7 +257,10 @@ describe('refreshing', () => {
     expect(drive.icons.size).toBe(1);
   });
 
-  it('replaces, including replacing an icon with nothing', async () => {
+  it('keeps what is stored when Chrome has only the globe — that is no information', async () => {
+    // Chrome's cache is evicted and re-populated for its own reasons, so a globe here does not
+    // say that the site lost its icon (§10.1). Only a real icon, from the page or from Chrome,
+    // replaces one.
     const drive = fakeDrive();
     useProvider(drive);
     cache.set(PAGE, REAL_ICON);
@@ -267,9 +270,38 @@ describe('refreshing', () => {
     cache.delete(PAGE);
     const answer = await refreshIcon(repo, PAGE);
 
-    expect(answer.image).toBeNull();
-    expect(await listIconNames()).toEqual([]);
-    expect(drive.deletedIcons).toEqual([name]);
+    expect(fromBase64Url(answer.image!)).toEqual(REAL_ICON);
+    expect(await listIconNames()).toEqual([name]);
+    expect(drive.deletedIcons).toEqual([]);
+    expect(drive.icons.has(name!)).toBe(true);
+  });
+
+  it('keeps the icon for every computer when one that never saw the host refreshes it', async () => {
+    /*
+     * The second computer §10.1 exists for. The icon came from the first computer's Chrome; this
+     * one has browsed none of the vault's sites, so its `_favicon/` answers with the globe for the
+     * host, and the manager's button — whose own tab is never the bookmark's page — reaches only
+     * that. Taken as "the site has no icon", it deleted the file on Drive for every computer.
+     */
+    const drive = fakeDrive();
+    useProvider(drive);
+    cache.set(PAGE, REAL_ICON);
+    await captureOnAdd(repo, PAGE);
+    const [name] = await listIconNames();
+
+    // The other computer: no local copy, and a Chrome that knows nothing about the host.
+    await chrome.storage.local.remove(`${LOCAL_KEYS.iconPrefix}${name!}`);
+    cache.delete(PAGE);
+    resetIconState();
+
+    const answer = await refreshIcon(repo, PAGE);
+
+    expect(fromBase64Url(answer.image!)).toEqual(REAL_ICON);
+    expect(drive.deletedIcons).toEqual([]);
+    expect(drive.icons.has(name!)).toBe(true);
+    // And a row drawn afterwards, by a worker that remembers nothing, still finds it.
+    resetIconState();
+    expect(fromBase64Url((await iconFor(repo, PAGE)).image!)).toEqual(REAL_ICON);
   });
 
   it('replaces an icon that changed', async () => {

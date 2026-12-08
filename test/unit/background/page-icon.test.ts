@@ -489,8 +489,9 @@ describe('a refresh may not destroy a page-sourced icon (§10.1)', () => {
     expect(await loadIcon(deps(), 'vault-only.example')).toMatchObject({ source: 'page' });
   });
 
-  it('still clears a chrome-sourced icon Chrome has forgotten', async () => {
-    // Unchanged behaviour, and the case the original rule was written for.
+  it('keeps a chrome-sourced icon Chrome has forgotten, too', async () => {
+    // The rule this replaced cleared it. On any computer but the one that captured it, Chrome has
+    // never seen the host, so the globe is all it can say — and the clear reached Drive (§10.1).
     cache.set(PAGE, CHROME_ICON);
     await addLikeTheProductDoes();
     expect((await loadIcon(deps(), 'vault-only.example'))?.source).toBe('chrome');
@@ -500,8 +501,9 @@ describe('a refresh may not destroy a page-sourced icon (§10.1)', () => {
 
     const response = await refreshIcon(repo, PAGE);
 
-    expect(response.image).toBeNull();
-    expect(await listIconNames()).toEqual([]);
+    expect(response.image).toBe(toBase64Url(CHROME_ICON));
+    expect(await listIconNames()).toHaveLength(1);
+    expect(provider.deletedIcons).toEqual([]);
   });
 
   it('prefers the page when the user is looking at it', async () => {
