@@ -39,7 +39,7 @@ Two things are deliberately **not** assets:
 | **Someone who steals an exported backup** | An independently encrypted file. | `.vmv` carries its own KDF header and its own random export key, wrapped under a KEK derived from whatever password the exporter chose — which need not be the vault's. |
 | **A shoulder-surfer, or someone who walks up while you are away** | Whatever is on screen. | Idle auto-lock, lock-on-blur, and a panic lock on a keyboard shortcut, which also closes every VaultaMark page on screen — without closing the browser's last window. A locked vault has no key anywhere, including in `storage.session`. |
 | **A network observer** | Nothing, unless Drive is on. Then: TLS to `googleapis.com`, and its timing. | Browsing the vault makes **zero** requests — asserted in the browser, not reasoned about. |
-| **A hostile web page you have vaulted** | One chance to feed us bad Open Graph metadata. | Everything the page supplies is validated before use, against a hostile-input table rather than a happy path. |
+| **A hostile web page you have vaulted** | One chance to feed us bad Open Graph metadata — or, through *Add link to VaultaMark*, the address it saves and the selection that becomes its title. | Everything the page supplies is validated before use, against a hostile-input table rather than a happy path. An address is held to 2,048 characters and that title to 300 cleaned ones, so one add cannot fill the sync quota. |
 | **Another extension, or a page, sending us messages** | Whatever our message router accepts. | Every request is parsed and type-narrowed before dispatch; an unrecognised shape is refused rather than coerced. |
 
 ---
@@ -195,6 +195,7 @@ fail if the claim stopped being true.
 | H4 | A URL typed into the detail pane goes through the same gate as one saved from a page | `vaultableUrl` in `organize.editItem` — the edit box is a second door into the vault |
 | H5 | Every wire message is parsed before dispatch; an unknown shape is refused | `parseRequest`/`parseResponse` in `src/shared/messages.ts`; `test/unit/shared/messages.test.ts` |
 | H6 | History deletion filters by registrable domain first, because `chrome.history.search` matches substrings | `src/history/domain.ts` with the full public-suffix list, both sections; `test/unit/background/history.test.ts` asserts the exact `deleteUrl` list against a profile seeded with look-alikes |
+| H7 | A page cannot stall sync through one add: an address longer than 2,048 characters once stored is refused rather than cut, and the selection *Add link to VaultaMark* takes as a title is cleaned of control and format characters and dropped past 300 | `vaultableUrl` in `src/background/add.ts` (ARCHITECTURE §3.5), `linkTitle` in `src/background/contextmenu.ts`; hostile-input tables in `test/unit/background/add.test.ts` and `test/unit/background/contextmenu.test.ts` |
 
 ### 5.6 What leaves the extension
 

@@ -402,6 +402,46 @@ written case for a runtime dependency. This is not that case.
   scheme is unrecoverable, forgetting to allow one is a bug report. Input `URL` cannot parse is
   refused here too — it has no scheme to have checked — which is why this rule is separate from
   `normalizeUrl`, which keeps such input verbatim once it is already stored.
+- **How long an address may be: 2,048 characters**, counted on the address as it would be stored:
+  after normalization, which percent-encodes (700 characters of `é` make a 4,220-character
+  address), and after the tracking strip, which can bring a long one back under. Longer is refused
+  — `UnsupportedUrlError('too-long')`, `URL_TOO_LONG` on the wire — and never cut, because any part
+  of an address may be the part that matters, so there is no shorter version of it to keep. The
+  limit is the sync tier's, not the web's. A page decides the address *Add link to VaultaMark*
+  saves, and nothing on Chrome's side shortens it (Chrome takes 2 MB): one bookmark whose address a
+  page made 150,000 random characters long seals to more than the whole 100 KB of
+  `chrome.storage.sync`, and every push from that computer then fails with `QUOTA_EXCEEDED` until
+  the bookmark is found and edited. Measured on 2026-12-08 with the real codec and provider: a
+  bookmark whose address is 2,048 of the least compressible characters an address can carry costs
+  about 2.8 KB of `storage.sync` with an ordinary title — a little over a third of one 7,600-character
+  part (§5.2) — and 4.1 KB with a 300-character title of random CJK beside it: still one part, with
+  nearly half of it to spare, and less than the 5 % (5,120 bytes) that §5.3 keeps between its add
+  block and the quota. Twice the limit, 4,096, measures 4.8 KB with the ordinary title and 6.2 KB
+  with the other: four-fifths of a part, and more than that 5 %. 2,048 is also the longest address
+  the sitemap protocol accepts, so a page meant to be linked to is rarely longer; what is longer is
+  mostly an application keeping its whole state in the address — a dashboard with every filter in
+  its query — and the refusal says to save the site's shorter link instead.
+
+  It applies at every door `vaultableUrl` guards: the four add gestures, the detail pane's address
+  box, and an import from Chrome's bookmarks, which skips such a bookmark and counts it with the
+  refused schemes (§11.1). An edit is held to the larger of the limit and the address the bookmark
+  already has (`replacing`), so an address saved before the limit existed — or restored, or synced
+  from a computer without it — survives a save of the bookmark's title and may be shortened, but is
+  never made longer; the tracking tidy-up above is held to the same rule. A `.vmv` restore and a
+  sync merge apply neither this nor the scheme allowlist: they carry a vault's own contents rather
+  than a page's say-so, and a restore that dropped what had been saved would not be one (§11.1).
+- **The title *Add link to VaultaMark* saves** is the click's `selectionText`, which is the page's,
+  not the link's: Chrome hands over the whole frame selection whenever the right-click lands inside
+  one (it is the link's own text only on macOS, which selects the link first), a page can select
+  whatever it likes and hide the highlight, and nothing on Chrome's side shortens it. So
+  `background/contextmenu.ts` treats it as page input. Format characters (`\p{Cf}`: zero-width
+  spaces, direction overrides) are removed, every run of whitespace and control characters becomes
+  one space, and the ends are trimmed. What is then empty, or longer than **300** characters — the
+  ceiling an `og:title` has (§14) — is not a link's text and is dropped, so the title falls back to
+  the host, as for any page that gave none. Dropped rather than cut, because the first 300
+  characters of a page's selection make no better a title than the host. The cap is at that door
+  and nowhere else, not in `vault/model.ts`, so an import, a sync or the user's own edit of a title
+  is never silently cut.
 - **Search text:** NFKD-folded, combining marks stripped, lowercased. The search index is built on
   unlock and dropped on lock — it is never persisted, because a search index *is* the vault content
   reorganised, and writing one would break INV-6.
@@ -3148,6 +3188,13 @@ Import modes:
   hidden, so an unused snapshot does not become a second copy of the vault that nobody knows is
   there.
 
+**Either mode takes a file's bookmarks as the file holds them.** The rules §3.5 applies at the doors
+— the scheme allowlist, the 2,048-character limit on an address — are not applied again: a `.vmv` is
+a vault sealed under a password, not a page's say-so, and what it holds was saved through those
+doors or before they existed. A restore that refused a bookmark the add button would refuse today
+would lose it with nowhere to say so. It arrives as it was, and an edit may keep or shorten its
+address but not lengthen it (§3.5). The same is true of a sync merge, for the same reason.
+
 **There is no plaintext export.** A Netscape bookmark-file export was specified here and built in
 Phase 8 behind a typed `EXPORT UNENCRYPTED` gate; it was removed afterwards on the maintainer's call.
 The gate was doing its job, but the feature it gated is the product running backwards — a file that
@@ -3178,9 +3225,10 @@ to send. The confirmation counts what will be removed, which is never one of tho
 
 The permission is requested **from the page**, during the click: `chrome.permissions.request` needs a
 user gesture and refuses to run in a service worker at all. Reading the tree is then the worker's
-job. Imported URLs go through the same allowlist as every other way into the vault
-(`background/add.ts`), so an import cannot store what the add button would refuse; what it skips is
-counted and reported rather than dropped in silence.
+job. Imported URLs go through the same gate as every other way into the vault
+(`background/add.ts`) — the scheme allowlist and the length limit alike (§3.5) — so an import cannot
+store what the add button would refuse; what it skips is counted and reported rather than dropped in
+silence.
 
 An import commits as **one batch** — the `addMany` mutation (§3.4), which lays each parent's new
 children out in a single pass using `ordersBetween`. Adding items one at a time is quadratic twice
