@@ -155,6 +155,17 @@ describe('duplicateKeyOf', () => {
   it('falls back to a folded literal for an unparseable URL', () => {
     expect(duplicateKeyOf(' Weird Thing ')).toBe('weird thing');
   });
+
+  it('keeps the fragment when asked, after the same normalization', () => {
+    expect(duplicateKeyOf('https://app.example/?b=1&a=2#/inbox', true)).toBe(
+      duplicateKeyOf('https://app.example?a=2&b=1#/inbox', true),
+    );
+    expect(duplicateKeyOf('https://app.example/#/inbox', true)).not.toBe(
+      duplicateKeyOf('https://app.example/#/settings', true),
+    );
+    // An empty `#` is no fragment at all.
+    expect(duplicateKeyOf('https://example.com/e#', true)).toBe(duplicateKeyOf('https://example.com/e', true));
+  });
 });
 
 describe('addItem', () => {

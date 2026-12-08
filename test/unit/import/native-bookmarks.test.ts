@@ -307,6 +307,58 @@ describe('importNative', () => {
     expect(again).toMatchObject({ bookmarks: 0, duplicates: 1 });
   }, 30_000);
 
+  /*
+   * A duplicate is matched by `duplicateKeyOf`, which drops the fragment — and for an app that routes
+   * by it the fragment is the page. Such a bookmark is counted as a duplicate, but the vault holds
+   * another address, so it is named with what was skipped and the deletion of the originals leaves
+   * it in Chrome (§11.1). A duplicate whose address the vault holds is not named: taking Chrome's
+   * copy out of the omnibox is what the deletion is for. Each row: what the vault holds before, then
+   * what the ticked Chrome folder holds; `true` where that bookmark must stay in Chrome.
+   */
+  const DUPLICATES: readonly (readonly [string, readonly string[], readonly (readonly [string, boolean])[]])[] = [
+    [
+      'two routes of one app, in one import',
+      [],
+      [['https://app.example/#/inbox', false], ['https://app.example/#/settings', true]],
+    ],
+    [
+      'two mail labels, in one import',
+      [],
+      [['https://mail.example/mail/u/0/#inbox', false], ['https://mail.example/mail/u/0/#label/Receipts', true]],
+    ],
+    ['a route the vault holds another of', ['https://app.example/#/inbox'], [['https://app.example/#/settings', true]]],
+    ['a section of a page the vault holds', ['https://example.com/guide'], [['https://example.com/guide#install', true]]],
+    ['a page the vault holds a section of', ['https://example.com/guide#install'], [['https://example.com/guide', true]]],
+    ['the same route', ['https://app.example/#/inbox'], [['https://app.example/#/inbox', false]]],
+    ['the same address twice, in one import', [], [['https://example.com/a', false], ['https://example.com/a', false]]],
+    ['the same query in another order', ['https://example.com/s?a=1&b=2'], [['https://example.com/s?b=2&a=1', false]]],
+    ['an empty fragment', ['https://example.com/e'], [['https://example.com/e#', false]]],
+    ['a tracking parameter the strip removes', ['https://example.com/t'], [['https://example.com/t?utm_source=news', false]]],
+    ['a route with a tracking parameter', ['https://app.example/#/inbox'], [['https://app.example/?utm_source=x#/settings', true]]],
+  ];
+
+  for (const [name, held, chrome] of DUPLICATES) {
+    it(`leaves Chrome's copy where the vault has no copy of its address: ${name}`, async () => {
+      const repo = await repository();
+      for (const url of held) {
+        await repo.apply([{ kind: 'add', input: { type: 'bookmark', url, title: 'Held' } }]);
+      }
+      mock.bookmarkRoots[0]!.children![1]!.children!.push({
+        id: '30',
+        title: 'App',
+        children: chrome.map(([url], index) => ({ id: `30${String(index)}`, title: 'Route', url })),
+      });
+
+      const result = await importNative(repo, await readNativeTree(), ['30'], { stripTrackingParams: true });
+
+      expect(result.skipped).toBe(0);
+      expect(result.bookmarks + result.duplicates).toBe(chrome.length);
+      expect(result.skippedIds).toEqual(
+        chrome.flatMap(([, stays], index) => (stays ? [`30${String(index)}`] : [])),
+      );
+    }, 30_000);
+  }
+
   it('reuses the folders it already made, so a repeated import adds nothing', async () => {
     const repo = await repository();
     const tree = await readNativeTree();

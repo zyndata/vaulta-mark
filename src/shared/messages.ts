@@ -1304,7 +1304,10 @@ export interface NativeImportResponse {
    * longer than the limit (ARCHITECTURE §3.5).
    */
   readonly skipped: number;
-  /** Their Chrome ids. Deleting the originals leaves these in Chrome (ARCHITECTURE §11.1). */
+  /**
+   * Their Chrome ids, and those of the duplicates whose address the vault does not hold (another
+   * fragment of a page it holds). Deleting the originals leaves these in Chrome (ARCHITECTURE §11.1).
+   */
   readonly skippedIds: readonly string[];
 }
 

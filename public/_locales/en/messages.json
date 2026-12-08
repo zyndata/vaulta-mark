@@ -2917,7 +2917,7 @@
   },
   "ioNativeDeleteKept_one": {
     "message": "1 bookmark the import skipped stays in Chrome.",
-    "description": "Line of the native-deletion confirmation, or said alone when nothing else is left to delete: bookmarks an import skipped (a bookmarklet, a Chrome page, a local file, an address too long to save) are unticked and kept in Chrome, because the vault has no copy of them. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "description": "Line of the native-deletion confirmation, or said alone when nothing else is left to delete: bookmarks an import skipped (a bookmarklet, a Chrome page, a local file, an address too long to save, or a duplicate whose address differs from the saved one after the #) are unticked and kept in Chrome, because the vault has no copy of them. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -2927,7 +2927,7 @@
   },
   "ioNativeDeleteKept_other": {
     "message": "$COUNT$ bookmarks the import skipped stay in Chrome.",
-    "description": "Line of the native-deletion confirmation, or said alone when nothing else is left to delete: bookmarks an import skipped (a bookmarklet, a Chrome page, a local file, an address too long to save) are unticked and kept in Chrome, because the vault has no copy of them. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "description": "Line of the native-deletion confirmation, or said alone when nothing else is left to delete: bookmarks an import skipped (a bookmarklet, a Chrome page, a local file, an address too long to save, or a duplicate whose address differs from the saved one after the #) are unticked and kept in Chrome, because the vault has no copy of them. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "count": {
         "content": "$1",

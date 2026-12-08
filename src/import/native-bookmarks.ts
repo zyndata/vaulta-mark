@@ -58,8 +58,10 @@ export interface NativeImportResult {
    */
   readonly skipped: number;
   /**
-   * The Chrome ids of those, in tree order. The vault has no copy of them, so the deletion of the
-   * originals that follows must leave them in Chrome (§11.1). A duplicate is not one of them.
+   * The Chrome ids of those, and of every duplicate whose address the vault does not hold — the
+   * same page by the key, which drops the fragment, but another route of it — in tree order. The
+   * vault has no copy of them, so the deletion of the originals that follows must leave them in
+   * Chrome (§11.1).
    */
   readonly skippedIds: readonly string[];
 }
@@ -251,12 +253,14 @@ export async function importNative(
   const wanted = expandSelection(nodes, selection);
   const items = repo.items();
   const existing = duplicateKeys(items);
+  const held = duplicateKeys(items, true);
   const foldersByPlace = folderIndex(items);
 
   const inputs: AddItemInput[] = [];
   let bookmarks = 0;
   let folders = 0;
   let duplicates = 0;
+  let skipped = 0;
   const skippedIds: string[] = [];
 
   // Chrome ids are strings; vault ids are UUIDs. This maps one to the other for the nodes that
@@ -298,17 +302,23 @@ export async function importNative(
         // A scheme the vault will not store, or an address longer than it takes (§3.5). Counted
         // and reported, never silently dropped: the number is how a user finds out that four of
         // their bookmarks did not come across.
+        skipped += 1;
         skippedIds.push(node.id);
         continue;
       }
 
       const key = duplicateKeyOf(url);
+      const address = duplicateKeyOf(url, true);
       if (existing.has(key)) {
         duplicates += 1;
+        // The same page by the key, but the vault holds another fragment of it: for an app that
+        // routes by the fragment, another page. Chrome's copy is the only one there is (§11.1).
+        if (!held.has(address)) skippedIds.push(node.id);
         continue;
       }
-      // Added to the set as we go, so a tree containing the same page twice imports it once.
+      // Added to the sets as we go, so a tree containing the same page twice imports it once.
       existing.add(key);
+      held.add(address);
       inputs.push({ type: 'bookmark', url, title: node.title, parentId });
       bookmarks += 1;
     }
@@ -321,17 +331,18 @@ export async function importNative(
     await repo.apply(mutations);
     await repo.flush();
   }
-  return { bookmarks, folders, duplicates, skipped: skippedIds.length, skippedIds };
+  return { bookmarks, folders, duplicates, skipped, skippedIds };
 }
 
 /** How often the progress callback fires while walking the tree. */
 const PROGRESS_EVERY = 100;
 
-function duplicateKeys(items: ItemMap): Set<string> {
+/** Every live bookmark's `duplicateKeyOf`, with its fragment or without. */
+function duplicateKeys(items: ItemMap, withFragment?: boolean): Set<string> {
   const keys = new Set<string>();
   for (const item of items.values()) {
     if (isDeleted(item) || isFolder(item)) continue;
-    keys.add(duplicateKeyOf(item.url));
+    keys.add(duplicateKeyOf(item.url, withFragment));
   }
   return keys;
 }

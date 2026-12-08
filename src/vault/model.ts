@@ -216,15 +216,20 @@ export function withoutTrackingParams(url: URL | string): string {
  *
  * Computed on demand for duplicate detection and **never stored** — a second normalization of the
  * same URL sitting in the ciphertext would be redundant bytes and a second thing to migrate.
+ *
+ * `withFragment` keeps the fragment on the end, for the one question that is about the address
+ * rather than the page: may Chrome's copy of a duplicate be deleted (§11.1)? For an app that routes
+ * by the fragment, the fragment is the page. An empty `#` adds nothing.
  */
-export function duplicateKeyOf(url: string): string {
+export function duplicateKeyOf(url: string, withFragment = false): string {
   try {
     const parsed = new URL(url);
+    const fragment = withFragment ? parsed.hash : '';
     parsed.hash = '';
     parsed.searchParams.sort();
     // A trailing slash on a bare origin and its absence name the same page to every server.
     if (parsed.pathname === '/') parsed.pathname = '';
-    return parsed.href;
+    return parsed.href + fragment;
   } catch {
     return url.trim().toLowerCase();
   }
