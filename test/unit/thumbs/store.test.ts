@@ -287,6 +287,25 @@ describe('the Drive tier', () => {
     expect(await readThumb('item-a')).toBeNull();
   });
 
+  it('answers `none` for a first picture Drive never received, though the record names it', async () => {
+    // Only a refresh leaves Drive an earlier picture to disagree with the record; a first capture
+    // whose push failed leaves Drive nothing, and nothing tells that apart from no picture (§14.1).
+    const drive = fakeDrive();
+    const unreachable: SyncProvider = {
+      ...drive,
+      putThumb: () => Promise.reject(new Error('offline')),
+    };
+    const plain = webp(900);
+    expect((await saveThumb(deps(unreachable), 'item-a', plain)).pushed).toBe(false);
+    // Another computer: the record arrived, the bytes did not.
+    await chrome.storage.local.remove(`${LOCAL_KEYS.thumbPrefix}item-a`);
+
+    const loaded = await loadThumb(deps(drive), 'item-a', await digest(plain));
+
+    expect(loaded).toEqual({ state: 'none', bytes: null });
+    expect(drive.reads).toEqual(['thumb:item-a']);
+  });
+
   it('keeps the picture when the push fails, rather than throwing the capture away', async () => {
     const drive = fakeDrive();
     const unreachable: SyncProvider = {

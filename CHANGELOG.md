@@ -311,7 +311,7 @@ below.
   sync, a preview picture kept on one computer only showed "Preview stored in Drive." on your other
   computers, and on that one once its storage had let the picture go, though it was in Drive
   nowhere. It now says "The preview picture is not on this computer.", which is also what it says
-  with Google Drive when the picture has not reached Drive yet.
+  with Google Drive after a refresh whose new picture has not reached Drive yet.
 - **A preview pinned with a quick click stays open.** Clicking a bookmark's eye within a moment of
   pointing at it opened the preview, swapped it for one that was not pinned, and closed that when
   the pointer moved away. In the manager, <kbd>P</kbd> pressed just after the pointer crossed

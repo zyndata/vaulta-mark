@@ -4308,10 +4308,13 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
   **The note says where the picture is not, never where it is.** It said "Preview stored in Drive"
   until 2026-12, and that was false on most of the paths above: a local-only preview's record syncs
   through Chrome while its bytes never leave the computer that captured it (§14.4), so neither another
-  computer nor this one after eviction has a Drive to point at; and on Drive the record can name a
-  picture Drive does not hold yet, or never will after a push that failed (§14.1). Telling those
-  apart would take a provenance field in `ThumbMeta` — a vault format change for one sentence — so
-  the page shows the one sentence that is true on all of them, whatever the provider.
+  computer nor this one after eviction has a Drive to point at; and on Drive a refreshed record can
+  name a picture Drive does not hold yet, or never will after a push that failed (§14.1), while Drive
+  still holds the one before it. (A *first* picture Drive never received is not among them: Drive
+  holds nothing for the item, so the view answers `none`, §14.1, and the card says there is no
+  preview, or shows only the page's words.) Telling those apart would take a provenance field in
+  `ThumbMeta` — a vault format change for one sentence — so the page shows the one sentence that is
+  true on all of them, whatever the provider.
 
 ### 14.6 Cache management
 

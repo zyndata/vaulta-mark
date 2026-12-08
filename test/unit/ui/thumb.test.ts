@@ -121,9 +121,10 @@ describe('previewCard', () => {
     (locale) => {
       /*
        * `remote` is reached by a preview kept on this computer only on the Chrome tier — seen on
-       * another computer, or here after eviction — and on Drive by a picture Drive does not hold
-       * yet. Only "not on this computer" is true on all of them (§14.5), so the sentence is read
-       * from the shipped file rather than from the mock, which answers with the key.
+       * another computer, or here after eviction — and on Drive by a refreshed picture while Drive
+       * still holds the one before it. Only "not on this computer" is true on all of them (§14.5),
+       * so the sentence is read from the shipped file rather than from the mock, which answers
+       * with the key.
        */
       const messages = JSON.parse(
         readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),

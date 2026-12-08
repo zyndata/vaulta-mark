@@ -140,7 +140,10 @@ export type ThumbState =
    * reaches this state too, and has no Drive copy.
    */
   | 'remote'
-  /** There is no thumbnail, here or anywhere. */
+  /**
+   * None here, and nothing this vault can open on the backend — which is also how a first picture
+   * whose push failed looks from every other computer (§14.1).
+   */
   | 'none';
 
 export interface LoadedThumb {
