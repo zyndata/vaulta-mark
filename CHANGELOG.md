@@ -277,7 +277,8 @@ below.
   Pressing the button now unticks such bookmarks, and the folders holding them, and the
   confirmation says how many stay in Chrome. The same goes for a bookmark counted as a duplicate
   whose address differs from the saved one after the `#`, such as a second mail label or another
-  page of the same web app.
+  page of the same web app. The manager remembers what an import skipped only while it stays open:
+  once it is reloaded or opened again, it deletes what is ticked, so import again before deleting.
 - **A bookmark added while the vault is syncing or importing is kept and synced.** An add that
   landed while sync was installing a merged vault was saved on this device but not sent to the
   others until something else changed; one that landed during an import could disappear
