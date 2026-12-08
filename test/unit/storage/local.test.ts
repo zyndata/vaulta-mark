@@ -39,6 +39,7 @@ import {
   takeRepairNotice,
   writeBase,
   writeBucketsWithHeader,
+  writeConflicts,
   writeHeader,
   writeHistoryRecord,
   writeOnboarding,
@@ -46,6 +47,7 @@ import {
   writePasswordNotice,
   writePushStarted,
   writeRepairedHeader,
+  writeRollback,
   writeSettings,
   writeWaitingOn,
   type RepairWrites,
@@ -1191,6 +1193,119 @@ describe('making room for a repair (§5.4.2)', () => {
 
     await expect(makeRoomForRepair(writes(10_000))).resolves.toBe(4);
     expect(gone(before, stored()).sort()).toEqual(ORDER.slice(0, 4).sort());
+  });
+});
+
+describe('a save refused for room (§5.1)', () => {
+  /** A cached value of `length` base64url characters, from bytes that do not repeat. */
+  function sealed(seed: number, length: number): string {
+    const bytes = new Uint8Array(Math.floor((length * 3) / 4));
+    let state = seed;
+    for (let at = 0; at < bytes.length; at++) {
+      state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+      bytes[at] = state >>> 24;
+    }
+    return toBase64Url(bytes);
+  }
+
+  /** Viewed in this order. The icon was shown before any of them, and still goes after them. */
+  const PICTURES = ['p1', 'p2', 'p3', 'p4'];
+  const SAVED = new Uint8Array(9_000).fill(7);
+
+  async function seed(providerId: 'drive' | 'chrome'): Promise<void> {
+    await writeSettings({ ...DEFAULT_SETTINGS, providerId });
+    await writeBucketsWithHeader(new Map([[0, new Uint8Array([9])]]), HEADER);
+    await mock.storage.local.set({
+      ...Object.fromEntries(PICTURES.map((id, n) => [`vm.thumbs.${id}`, sealed(n + 1, 10_000)])),
+      'vm.icons.held': sealed(9, 1_000),
+      [LOCAL_KEYS.thumbsLru]: { p1: 10, p2: 20, p3: 30, p4: 40 },
+      [LOCAL_KEYS.iconsLru]: { held: 1 },
+      'vm.drive': { mode: 'identity', folderId: 'f' },
+    });
+  }
+
+  /** Leave `storage.local` `room` bytes short of its quota: a vault grown with nothing viewed. */
+  async function fill(room: number): Promise<void> {
+    const used = await mock.storage.local.getBytesInUse(null);
+    const filler = 'other.filler';
+    await mock.storage.local.set({
+      [filler]: 'x'.repeat(mock.storage.local.QUOTA_BYTES - used - filler.length - 2 - room),
+    });
+  }
+
+  function stored(): Record<string, unknown> {
+    return structuredClone(mock.storage.local.snapshot());
+  }
+
+  const META = { lastSyncedRev: 2, providerId: 'drive', syncedAt: 5, remoteHash: 'h' } as const;
+
+  const saves: readonly (readonly [string, () => Promise<void>, string])[] = [
+    [
+      'the buckets and their header',
+      () => writeBucketsWithHeader(new Map([[1, SAVED]]), { ...HEADER, vaultRev: 2 }),
+      bucketKey(1),
+    ],
+    ['the merge base', () => writeBase(SAVED, META), LOCAL_KEYS.base],
+    ['the pending conflicts', () => writeConflicts(SAVED), LOCAL_KEYS.conflicts],
+    [
+      "a replace import's undo",
+      () => writeRollback(SAVED, { createdAt: 1, expiresAt: 2 }),
+      LOCAL_KEYS.rollback,
+    ],
+  ];
+
+  it.each(saves)(
+    'lands on the Drive tier, the pictures viewed longest ago making just the room: %s',
+    async (_name, save, key) => {
+      await seed('drive');
+      await fill(100);
+      const before = stored();
+
+      await expect(save()).resolves.toBeUndefined();
+
+      const after = stored();
+      expect(after[key]).toBe(toBase64Url(SAVED));
+      // 12 KB of base64url and the 16 KB margin, less the 100 bytes left: three 10 KB pictures.
+      const gone = PICTURES.filter((id) => !(`vm.thumbs.${id}` in after));
+      expect(gone).toEqual(['p1', 'p2', 'p3']);
+      expect(after['vm.icons.held']).toBe(before['vm.icons.held']);
+      expect(after[LOCAL_KEYS.thumbsLru]).toEqual({ p4: 40 });
+      expect(after['other.filler']).toBe(before['other.filler']);
+      expect(after['vm.drive']).toEqual(before['vm.drive']);
+    },
+  );
+
+  it.each(saves)(
+    'is refused as before on the Chrome tier, and nothing is removed: %s',
+    async (_name, save) => {
+      await seed('chrome');
+      await fill(100);
+      const before = stored();
+      await expect(save()).rejects.toThrow('quota exceeded');
+      expect(stored()).toEqual(before);
+    },
+  );
+
+  it('removes nothing when both caches whole could not make the room', async () => {
+    await seed('drive');
+    await fill(100);
+    const before = stored();
+    await expect(writeBase(new Uint8Array(60_000), META)).rejects.toThrow('quota exceeded');
+    expect(stored()).toEqual(before);
+  });
+
+  it('removes nothing for a failure that is not about room', async () => {
+    await seed('drive');
+    const before = stored();
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = () => Promise.reject(new Error('IO error: database is locked'));
+    try {
+      await expect(writeConflicts(SAVED)).rejects.toThrow('IO error');
+    } finally {
+      area.set = set;
+    }
+    expect(stored()).toEqual(before);
   });
 });
 

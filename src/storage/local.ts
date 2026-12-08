@@ -233,7 +233,7 @@ export async function writeBucketsWithHeader(
     else updates[bucketKey(index)] = toBase64Url(bytes);
   }
   updates[LOCAL_KEYS.meta] = header;
-  await area().set(updates);
+  await setVault(updates);
   if (removals.length > 0) await area().remove(removals);
 }
 
@@ -309,7 +309,7 @@ export async function readBase(): Promise<Bytes | null> {
 }
 
 export async function writeBase(sealed: Bytes, meta: BaseMeta): Promise<void> {
-  await area().set({ [LOCAL_KEYS.base]: toBase64Url(sealed), [LOCAL_KEYS.baseMeta]: meta });
+  await setVault({ [LOCAL_KEYS.base]: toBase64Url(sealed), [LOCAL_KEYS.baseMeta]: meta });
 }
 
 export async function readBaseMeta(): Promise<BaseMeta | null> {
@@ -610,7 +610,7 @@ export async function readConflicts(): Promise<Bytes | null> {
 
 export async function writeConflicts(sealed: Bytes | null): Promise<void> {
   if (sealed === null) await area().remove(LOCAL_KEYS.conflicts);
-  else await area().set({ [LOCAL_KEYS.conflicts]: toBase64Url(sealed) });
+  else await setVault({ [LOCAL_KEYS.conflicts]: toBase64Url(sealed) });
 }
 
 /* ------------------------------------------------------------------ rollback (Phase 8) */
@@ -638,7 +638,7 @@ export async function readRollbackMeta(): Promise<RollbackMeta | null> {
 }
 
 export async function writeRollback(sealed: Bytes, meta: RollbackMeta): Promise<void> {
-  await area().set({
+  await setVault({
     [LOCAL_KEYS.rollback]: toBase64Url(sealed),
     [LOCAL_KEYS.rollbackMeta]: meta,
   });
@@ -958,7 +958,7 @@ async function digestOf(bytes: Bytes): Promise<string> {
   return toBase64Url(await sha256(bytes));
 }
 
-/* ------------------------------------------------------------------ room for a repair (§5.4.2) */
+/* ---------------------------------------------------------- room for a repair or a save (§5.4.2) */
 
 /**
  * Whether `storage.local` refused a write for want of room.
@@ -974,10 +974,11 @@ export function refusedForRoom(error: unknown): boolean {
 }
 
 /**
- * What a repair asks for beyond the room it measures it needs (§5.4.2). Chrome counts a value as its
- * key plus its JSON, as the measurement does, but writes a timestamp as a double (`….0`); and the
- * worker may write a clock reading or the settings before the second attempt. Less than a picture.
- * Also how far a measurement may find room where Chrome found none and still be that error.
+ * What a repair asks for beyond the room it measures it needs (§5.4.2), and a save too (§5.1).
+ * Chrome counts a value as its key plus its JSON, as the measurement does, but writes a timestamp
+ * as a double (`….0`); and the worker may write a clock reading or the settings before the second
+ * attempt. Less than a picture. Also how far a measurement may find room where Chrome found none and
+ * still be that error.
  */
 export const REPAIR_ROOM_MARGIN = 16 * 1024;
 
@@ -1017,15 +1018,43 @@ const CACHES: Readonly<Record<CachedKind, { readonly prefix: string; readonly lr
  * Nothing is decrypted.
  */
 export async function makeRoomForRepair(writes: RepairWrites): Promise<number> {
+  return makeRoom(
+    [setAsideRecord(writes.aside), repairedHeaderRecord(writes.header, writes.notice)],
+    true,
+  );
+}
+
+/**
+ * One `set` of what the vault is made of — the buckets with their header, the merge base, the
+ * pending conflicts, a replace import's undo (§5.1). Refused for room, it takes its room from the
+ * caches as a repair does, measuring an unmeasurable need as none, and is made once more: the vault
+ * grew since a cache write last measured the room they leave it, and a save that fails is an edit a
+ * lock drops. The second answer is the save's.
+ */
+async function setVault(items: Record<string, unknown>): Promise<void> {
+  try {
+    await area().set(items);
+  } catch (error) {
+    if (!refusedForRoom(error)) throw error;
+    await makeRoom([items], false).catch(() => 0);
+    await area().set(items);
+  }
+}
+
+/**
+ * {@link makeRoomForRepair} for any `set`s Chrome refused for room. `whole` is what a need that cannot
+ * be measured takes: both caches, for a repair; nothing, for a save, which tries again anyway.
+ */
+async function makeRoom(
+  writes: readonly Readonly<Record<string, unknown>>[],
+  whole: boolean,
+): Promise<number> {
   if ((await readSettings()).providerId !== 'drive') return 0;
   const stored = await area().get(null);
   const order = await evictionOrder(stored);
   if (order.length === 0) return 0;
-  const short = await shortBy([
-    setAsideRecord(writes.aside),
-    repairedHeaderRecord(writes.header, writes.notice),
-  ]);
-  const taken = short === null ? order : await enoughOf(order, short);
+  const short = await shortBy(writes);
+  const taken = short !== null ? await enoughOf(order, short) : whole ? order : [];
   if (taken.length === 0) return 0;
 
   const lru: Record<string, Record<string, number>> = {};

@@ -1,0 +1,158 @@
+/**
+ * A Drive vault that outgrows the room the picture and icon caches left it (ARCHITECTURE §5.1, *The
+ * caches give way to the vault*).
+ *
+ * Real repository, real heavy-tier stores and their real eviction. The caches are filled through the
+ * paths a view fills them by, and then `storage.local` is filled to its last hundred bytes: that is
+ * the vault having grown while nothing was looked at — an import, say — so no cache write has
+ * measured the room since. Every save after that has to find its room in the caches, and the
+ * bookmarks added have to be there after a lock and an unlock. On Chrome sync nothing cached has a
+ * second copy: the save is refused as it always was, and nothing is removed.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import type { Bytes } from '../../src/crypto/codec.js';
+import { LOCAL_KEYS, iconKey, thumbKey } from '../../src/storage/local.js';
+import { VaultRepository } from '../../src/storage/repo.js';
+import { saveBase } from '../../src/sync/base.js';
+import { saveIcon } from '../../src/thumbs/favicons.js';
+import { saveThumb } from '../../src/thumbs/store.js';
+import { fakeDrive } from '../helpers/provider.js';
+import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../mocks/chrome.js';
+
+const PASSWORD = 'a reasonably long master password';
+const NOW = 1_800_000_000_000;
+const FILLER = 'other.filler';
+const PICTURES = Array.from({ length: 12 }, (_, n) => `p${n}`);
+
+let mock: ChromeMock;
+
+function worker(): VaultRepository {
+  return new VaultRepository({ now: () => NOW, coalesceMs: 60_000 });
+}
+
+/** Bytes that do not repeat, so a picture weighs what its length says. */
+function picture(seed: number, size: number): Bytes {
+  const out = new Uint8Array(size);
+  let state = seed;
+  for (let at = 0; at < size; at++) {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    out[at] = state >>> 24;
+  }
+  return out;
+}
+
+/** `count` bookmarks from `from` on, with addresses and titles that do not compress to nothing. */
+async function add(repo: VaultRepository, from: number, count: number): Promise<void> {
+  await repo.apply(
+    Array.from({ length: count }, (_, n) => {
+      const at = from + n;
+      const word = (at * 2_654_435_761) >>> 0;
+      return {
+        kind: 'add' as const,
+        input: {
+          type: 'bookmark' as const,
+          id: `b${at}`,
+          url: `https://site-${at % 89}.example/${word.toString(36)}/${at}`,
+          title: `Bookmark ${at} ${word.toString(16)}`,
+        },
+      };
+    }),
+  );
+}
+
+function stored(): Record<string, unknown> {
+  return structuredClone(mock.storage.local.snapshot());
+}
+
+/** Leave `room` bytes of `storage.local` free. */
+async function fill(room: number): Promise<void> {
+  const used = await mock.storage.local.getBytesInUse(null);
+  await mock.storage.local.set({
+    [FILLER]: 'x'.repeat(mock.storage.local.QUOTA_BYTES - used - FILLER.length - 2 - room),
+  });
+}
+
+/** A vault of 50 bookmarks with twelve pictures, viewed in order, and one icon shown before them. */
+async function cached(providerId: 'drive' | 'chrome'): Promise<VaultRepository> {
+  const repo = worker();
+  await repo.create(PASSWORD);
+  await add(repo, 0, 50);
+  await repo.flush();
+  await mock.storage.local.set({ [LOCAL_KEYS.settings]: { providerId } });
+  const drive = fakeDrive();
+  await saveIcon(
+    { cipher: repo.iconCipher(), provider: drive, now: () => NOW - 100_000 },
+    'site-1.example',
+    picture(99, 1_200),
+  );
+  for (const [n, id] of PICTURES.entries()) {
+    const deps = { cipher: repo.thumbCipher(), provider: drive, now: () => NOW - 50_000 + n };
+    await saveThumb(deps, id, picture(n + 1, 30_000));
+  }
+  return repo;
+}
+
+beforeEach(() => {
+  mock = installChromeMock();
+});
+
+afterEach(() => {
+  uninstallChromeMock();
+});
+
+describe('a save with no room left by the caches', () => {
+  it('lands on the Drive tier, and what was added survives a lock', async () => {
+    const repo = await cached('drive');
+    await fill(100);
+    const before = stored();
+
+    await add(repo, 50, 300);
+    await expect(repo.flush()).resolves.toBeUndefined();
+    await expect(
+      saveBase(repo.cipher(), repo.items(), {
+        lastSyncedRev: repo.header().vaultRev,
+        providerId: 'drive',
+        syncedAt: NOW,
+        remoteHash: 'remote',
+      }),
+    ).resolves.toBeUndefined();
+
+    // One more, saved by the lock itself: the edit that used to be dropped with the vault's memory.
+    await add(repo, 350, 1);
+    await repo.lock();
+
+    const opened = worker();
+    await expect(opened.unlock(PASSWORD)).resolves.toBeNull();
+    expect(opened.getAll()).toHaveLength(351);
+    expect(opened.getItem('b350')?.title).toMatch(/^Bookmark 350 /u);
+    await opened.lock({ flush: false });
+
+    // The pictures viewed longest ago made the room; the newest, the icon and the filler stayed.
+    const after = stored();
+    const gone = PICTURES.filter((id) => !(thumbKey(id) in after));
+    expect(gone.length).toBeGreaterThan(0);
+    expect(gone).toEqual(PICTURES.slice(0, gone.length));
+    expect(after[thumbKey(PICTURES.at(-1)!)]).toBe(before[thumbKey(PICTURES.at(-1)!)]);
+    const icon = Object.keys(before).find((key) => key.startsWith(LOCAL_KEYS.iconPrefix))!;
+    expect(icon).toBe(iconKey(icon.slice(LOCAL_KEYS.iconPrefix.length)));
+    expect(after[icon]).toBe(before[icon]);
+    expect(after[FILLER]).toBe(before[FILLER]);
+  }, 60_000);
+
+  it('is refused as before on the Chrome tier, and nothing cached is removed', async () => {
+    const repo = await cached('chrome');
+    await fill(100);
+    const cache = (): string[] =>
+      Object.keys(stored()).filter(
+        (key) => key.startsWith(LOCAL_KEYS.thumbPrefix) || key.startsWith(LOCAL_KEYS.iconPrefix),
+      );
+    const before = cache();
+
+    await add(repo, 50, 300);
+    await expect(repo.flush()).rejects.toThrow('quota exceeded');
+    expect(cache()).toEqual(before);
+    await repo.lock({ flush: false });
+  }, 60_000);
+});

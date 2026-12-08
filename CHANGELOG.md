@@ -242,6 +242,11 @@ below.
   an earlier version has no record of what was saved there, so a preview or icon that version had
   not yet uploaded can be lost: *Refresh preview and icon* on that page captures it again. On Chrome
   sync nothing is removed, and the unlock says the repair could not be saved.
+- **A large vault on Google Drive keeps saving when Chrome's storage for VaultaMark is full.**
+  Preview pictures and site icons kept on this computer could take 9 of its 10 MB, and past a few
+  thousand bookmarks every change failed to save and was lost when the vault locked. A change that
+  finds no room now removes as many of those pictures and icons as it needs, and is saved. Those in
+  your Drive come back when next shown. On Chrome sync nothing is removed.
 - **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is
   already in your vault", with *Refresh preview and icon* beside it, was meant to appear as soon as
   the menu opened, and only ever showed up after *Add this page*. Deleting that page from the list
