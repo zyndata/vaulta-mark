@@ -540,7 +540,8 @@ async function paintUndo(deps: Io, slot: HTMLElement): Promise<void> {
  *
  * The vault has no copy of them, so deleting the originals must leave them where they are. Kept for
  * the life of the page rather than of the screen: the confirmation asks the user to check the vault
- * first, and going back to the list to do that builds this screen again.
+ * first, and going back to the list to do that builds this screen again. Each import answers for
+ * what it was sent, so one that is sent an id and does not name it again took it.
  */
 const notTaken = new Set<string>();
 
@@ -712,13 +713,13 @@ async function runNativeImport(
     deps.say(msg('ioNativeNothingSelected'), 'danger');
     return;
   }
-  const response = await deps.busy(async () =>
-    await send({ type: 'IMPORT_NATIVE', ids: [...checked] }),
-  );
+  const ids = [...checked];
+  const response = await deps.busy(async () => await send({ type: 'IMPORT_NATIVE', ids }));
   if (response.type === 'ERROR') {
     deps.say(errorText(response.code), 'danger');
     return;
   }
+  for (const id of ids) notTaken.delete(id);
   for (const id of response.skippedIds) notTaken.add(id);
   deps.onVaultChanged();
   const passedOver = response.duplicates + response.skipped;

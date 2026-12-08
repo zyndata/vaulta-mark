@@ -362,6 +362,58 @@ describe('after an import that skipped something', () => {
     expect(sent).toEqual([['110', '111']]);
   });
 
+  it('lets go of one a later import took', async () => {
+    // Its address fixed in Chrome, the bookmark is ticked and copied in again — the vault holds it
+    // now, so it is no longer something the import skipped, and it may go.
+    const root = await screen();
+    tick(root, '112');
+    await importTicked(root);
+    const script = mock.bookmarkRoots[0]?.children?.[0]?.children?.[1]?.children?.[2];
+    if (script?.id !== '112') throw new Error('fixture has no bookmarklet');
+    script.url = 'https://example.com/now-fine';
+    tick(root, '112');
+    await importTicked(root);
+
+    tick(root, '112');
+    pressDelete(root);
+    expect(await confirmation()).toBe('ioNativeDeleteHeading_one(1)');
+    expect(confirmationBody().some((line) => line.startsWith('ioNativeDeleteKept'))).toBe(false);
+    await confirm();
+
+    expect(sent).toEqual([['112']]);
+  });
+
+  it('keeps one a later import did not cover', async () => {
+    const root = await screen();
+    tick(root, '112');
+    await importTicked(root);
+    tick(root, '10');
+    await importTicked(root);
+
+    tick(root, '11');
+    pressDelete(root);
+    expect(await confirmation()).toBe('ioNativeDeleteHeading_other(2)');
+    expect(confirmationBody()).toContain('ioNativeDeleteKept_one(1)');
+    await confirm();
+
+    expect(sent).toEqual([['110', '111']]);
+  });
+
+  it('keeps one a later import skipped again', async () => {
+    const root = await screen();
+    tick(root, '112');
+    await importTicked(root);
+    tick(root, '11');
+    await importTicked(root);
+
+    tick(root, '11');
+    pressDelete(root);
+    expect(await confirmation()).toBe('ioNativeDeleteHeading_other(2)');
+    await confirm();
+
+    expect(sent).toEqual([['110', '111']]);
+  });
+
   it('deletes what was ticked as before when nothing was skipped', async () => {
     const root = await screen();
     tick(root, '10');
