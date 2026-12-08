@@ -77,6 +77,13 @@ below.
   any other lock, while VaultaMark was still checking the password left the vault open once the
   check finished, although every open page already showed it locked. The unlock now gives way, and
   the vault stays locked.
+- **A page can no longer stop Chrome sync through the title of a link you save from it.** *Add link
+  to VaultaMark* names the bookmark after the text selected on the page, and the page decides what
+  that is: it could select a huge amount of text and hide the highlight, and the bookmark came out
+  too big for Chrome sync, which then failed on that computer until the bookmark was found and
+  renamed. The selected text is now cleaned of invisible characters and line breaks, and when it is
+  longer than 300 characters it is not used: the bookmark is named after the site instead, as for a
+  page without a title. Titles you type, and titles in an import, are never shortened.
 
 ### Fixed
 
