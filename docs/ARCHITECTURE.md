@@ -602,12 +602,15 @@ AAD is the UTF-8 encoding of canonical JSON:
 
 ```jsonc
 { "v": 2, "purpose": "bucket", "id": "7" }
-// or "thumb"/"<itemId>", "base"/"", "export"/"", "conflicts"/""
+// or "thumb"/"<itemId>", "base"/"", "export"/"", "conflicts"/"", "history"/""
 ```
 
 `conflicts` was added in Phase 7 for `vm.conflicts` (§5.1). It is a purpose of its own rather than a
 second slot under `base` because the two hold different shapes with different lifetimes, and a purpose
-is exactly the thing that stops one being opened as the other.
+is exactly the thing that stops one being opened as the other. `history` was added for the sealed
+copy of the history-cleanup queue (`vm.historyQueue` in `storage.local`, §9) for the same reason, and
+like `icon` it needed no `SCHEMA_VERSION` bump: `purpose` is a field of the AAD beside `v`, so a new
+one leaves every existing seal valid.
 
 The AAD is rebuilt field by field, never stringified from the caller's object: JSON key order follows
 insertion order, so an AAD constructed with its fields in a different order would produce different
@@ -749,6 +752,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.rollback` | sealed pre-replace-import snapshot (§11) | yes (`k_items`) |
 | `vm.rollbackMeta` | `{ createdAt, expiresAt }` | no (no content) |
 | `vm.onboarding` | `{ completedAt, step, incognitoSkipped }` (§12.5) | no (no content) |
+| `vm.historyQueue` | the hosts the incognito fallback queued for a history cleanup (§9), sealed: base64url of a JSON array of hostnames under AAD purpose `history`, id `''`. Written beside the session area's copy by an open in a normal window with *Clear this site from my history afterwards* ticked; removed by the lock that drains the queue, or by the drain after the next unlock. What a session that ended with no drain — Chrome closed, an update, a panic lock — left for the next one. Local only, never synced; erased unread by a destroy or an adoption over this vault | yes (`k_items`) |
 | `vm.drive` | Drive linkage: mode, account address, folder/file ids, and the **sealed** refresh token (§13.2) | the token only (`k_items`) |
 
 Every sealed value is stored as **base64url**, not as a `Uint8Array`. `chrome.storage.local`
@@ -1310,7 +1314,8 @@ vault, header included, which no tag detects at all; the repair adds nothing to 
 {
   "vm.session": { "dek": "<base64url 32B>", "unlockedUntil": 1750000600000, "providerId": "chrome" },
   // Hosts queued for the Phase-9 history cleanup by the normal-window fallback (§9). Vault-derived,
-  // so memory-backed by necessity rather than by convenience — see INV-6.
+  // so in the clear only here, in memory — see INV-6. Its sealed twin in `storage.local` (§5.1) is
+  // the copy that outlives the browser closing before the vault locks.
   "vm.historyQueue": ["example.com"],
   // The Drive access token (§13.2). A credential, so it gets the DEK's custody rather than a place
   // on disk. `storage.local` holds the *sealed* refresh token; this holds the short-lived one.
@@ -2711,11 +2716,35 @@ words is how one of them ends up out of date.
 > as a failing test rather than as a button nobody can explain. `src/ui/address.ts` survives for the
 > Google Cloud console values, which genuinely cannot be opened by anything we ship.
 
-The **history-cleanup queue** (`vm.historyQueue`) lives in `chrome.storage.session`, not in
-`storage.local`. The host of a vaulted URL is vault content, and INV-6 says vault content does not
-reach disk in the clear — so the queue is memory-backed, restricted to trusted contexts, and emptied
-by `session.lock()` along with the key. The cost is that locking before Phase 9 drains it drops the
-queue, which is the right way round to be wrong.
+The **history-cleanup queue** (`vm.historyQueue`) is kept twice, and neither copy reaches disk in
+the clear: the host of a vaulted URL is vault content, and INV-6 says vault content does not.
+
+- In `chrome.storage.session` — memory-backed, restricted to trusted contexts, and emptied by
+  `session.lock()` along with the key. The copy that holds when the other could not be written.
+- In `chrome.storage.local`, **sealed** under `k_items` with an AAD purpose of its own, `history`
+  (§4.3, §5.1). The copy that keeps the promise past what the session area does not survive:
+  Chrome closing, or the extension being updated or reloaded, before the vault locks. With the
+  session copy alone, each of those dropped the queue without a word, under a checkbox that says
+  "cleared the next time the vault locks" — and after the restart the vault *was* locked, and
+  nothing had been cleared.
+
+The open writes both, in that order, and only while no lock has begun since the open did (§5.5): an
+open a lock overtook queues nothing, because nothing is left unlocked to queue it under and that
+lock has had its turn. The sealed copy is written best-effort — `storage.local` can be full — and
+then the session copy keeps the promise until the lock. A lock drains both and removes both
+(§12.2). When a session ended without that drain — Chrome closed, an update, or a panic lock, which
+skips it on purpose — the next unlock drains the sealed copy, deferred so the unlock's answer does
+not wait on it, and removes it only if it still holds what was drained, so a host queued meanwhile
+is not lost with it. Without the `history` permission that drain leaves it for the next lock,
+which drops it, as a lock without the permission always has: "if you have allowed history access"
+is part of the promise. The sealed copy never syncs, and a destroy or an adoption over this vault
+erases it unread with everything else — an adopted vault's key could not open it anyway.
+
+It needs **no `SCHEMA_VERSION` bump**: it is local-only and outside both the vault format and the
+sync wire format, and a new AAD purpose leaves every existing seal valid. Its AAD carries `v` like
+every sealed value's, so a release that does bump `SCHEMA_VERSION` must re-seal an undrained record
+in its migration, or accept that the record is dropped across that update — read as empty, never as
+an error.
 
 `incognito: "spanning"` in the manifest means one shared service worker across normal and incognito
 windows, so an unlocked vault stays unlocked when the incognito window opens. With `"split"` we would
@@ -3403,12 +3432,15 @@ torn down and rebuilt since. The two numbers therefore agree by construction rat
 coincidence, and differ only when the history really has.
 
 **On lock.** `clearHistoryOnLock` (off by default) runs the same cleanup on every lock, and the queue
-of hosts left by the incognito fallback (`vm.historyQueue`, §9) is drained **unconditionally** —
-that tick was a promise about specific pages, so it is kept whatever the setting says. Both happen
-inside `session.lock()`, before the key is dropped, because the domain set comes from the decrypted
-vault; the worker is rehydrated from `storage.session` first if this instance is cold, which it
-usually is. A panic-lock skips both: immediacy is the point of that shortcut. The hook is injected
-from `background/index.ts` rather than imported, or `session.ts` and `items.ts` would cycle.
+of hosts left by the incognito fallback (`vm.historyQueue`, both copies, §9) is drained
+**unconditionally** — that tick was a promise about specific pages, so it is kept whatever the
+setting says. Both happen inside `session.lock()`, before the key is dropped, because the domain set
+comes from the decrypted vault and the queue's sealed copy opens under its key; the worker is
+rehydrated from `storage.session` first if this instance is cold, which it usually is. A panic-lock
+skips both: immediacy is the point of that shortcut. The queue's sealed copy stays on disk through
+it, and the next unlock drains it (§9) — the shortcut defers the promise rather than breaking it, as
+does a session that ends with no lock at all. The hook is injected from `background/index.ts`
+rather than imported, or `session.ts` and `items.ts` would cycle.
 
 ### 12.3 Quick-close
 
