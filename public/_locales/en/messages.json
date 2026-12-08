@@ -650,8 +650,8 @@
     "description": "Checkbox that queues a history cleanup for the site being opened."
   },
   "incognitoFallbackClearHistoryHint": {
-    "message": "Cleared the next time the vault locks, if you have allowed history access, or after the next unlock if Chrome closes first. The list stays on this computer, encrypted like your bookmarks, and is never synced.",
-    "description": "Explanation under the clear-history checkbox. The queue is drained by cleanOnLock in background/history.ts, and its encrypted copy in storage.local by drainAfterUnlock after the next unlock when a session ended without that lock. Before Phase 9 there was nothing to drain it and this string said so; until the encrypted copy it said memory only, and Chrome closing dropped the list. Both stopped being true and stayed on screen."
+    "message": "Cleared the next time the vault locks, if you have allowed history access. If Chrome closes or VaultaMark is updated before then, or the vault is locked with the “Lock the vault now” shortcut, the site is cleared just after the next unlock instead. The list stays on this computer, encrypted like your bookmarks, and is never synced.",
+    "description": "Explanation under the clear-history checkbox. The queue is drained by cleanOnLock in background/history.ts, and its encrypted copy in storage.local by drainAfterUnlock after the next unlock when a session ended without that drain: Chrome closed, the extension updated, or the panic lock (the cmdLock shortcut, named here by its text on chrome://extensions/shortcuts), which skips it on purpose. Before Phase 9 there was nothing to drain it and this string said so; until the encrypted copy it said memory only, and Chrome closing dropped the list. Both stopped being true and stayed on screen."
   },
   "incognitoFallbackButton": {
     "message": "Open in a normal window",

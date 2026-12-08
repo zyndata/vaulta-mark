@@ -16,6 +16,9 @@
  * derivation (the worker rehydrates from the DEK exactly as it does after MV3 kills it).
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stubPublicSuffixAsset } from '../../helpers/psl.js';
@@ -581,6 +584,23 @@ describe('the history queue, when the session ends before a lock drains it', () 
       expect([...mock.deletedHistory].sort()).toEqual(RECIPES);
     });
   });
+
+  /*
+   * The hint under the checkbox is the promise these tests hold the worker to. The panic lock is
+   * the one *lock* that leaves the site for the next unlock, so the hint has to say so — by the
+   * name Chrome's shortcuts page gives that shortcut, in every language VaultaMark ships in.
+   */
+  it.each(['en', 'pl'])(
+    'is described by the hint under the checkbox, panic lock included (%s)',
+    (locale) => {
+      const messages = JSON.parse(
+        readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+      ) as Record<string, { message: string } | undefined>;
+      const shortcut = messages['cmdLock']?.message;
+      expect(shortcut).toEqual(expect.any(String));
+      expect(messages['incognitoFallbackClearHistoryHint']?.message).toContain(shortcut);
+    },
+  );
 
   it('drains both copies at an ordinary lock, and leaves neither behind', async () => {
     seedHistory();

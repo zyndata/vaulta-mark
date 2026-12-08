@@ -119,7 +119,8 @@ below.
   locks.** The list of sites waiting to be cleared lived in memory only, so closing Chrome, an
   extension update, or a panic lock lost it without a word, and the site stayed in your history.
   The list is now also kept on this computer, encrypted like your bookmarks and never synced, and
-  whatever the vault did not get to clear at a lock is cleared just after the next unlock.
+  whatever the vault did not get to clear at a lock is cleared just after the next unlock. The note
+  under the checkbox says when each of those happens, the "Lock the vault now" shortcut included.
 - **Changes another computer has not finished sending are waited for, not overwritten.** Chrome
   sync delivers a computer's changes piece by piece, and while only part of them had arrived — or
   for good, if that computer was closed half way through — this one called the synced copy a

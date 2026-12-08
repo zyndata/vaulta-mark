@@ -575,7 +575,7 @@
     "message": "Wyczyść potem tę witrynę z mojej historii"
   },
   "incognitoFallbackClearHistoryHint": {
-    "message": "Czyszczone przy najbliższym zablokowaniu sejfu, jeśli zezwolisz na dostęp do historii, a jeśli Chrome zamknie się wcześniej — po następnym odblokowaniu. Lista zostaje na tym komputerze, zaszyfrowana tak jak Twoje zakładki, i nigdy nie jest synchronizowana."
+    "message": "Czyszczone przy najbliższym zablokowaniu sejfu, jeśli zezwolisz na dostęp do historii. Jeśli wcześniej Chrome zostanie zamknięty, VaultaMark zaktualizowany albo sejf zablokowany skrótem „Zablokuj sejf teraz”, witryna zostanie wyczyszczona zaraz po następnym odblokowaniu. Lista zostaje na tym komputerze, zaszyfrowana tak jak Twoje zakładki, i nigdy nie jest synchronizowana."
   },
   "incognitoFallbackButton": {
     "message": "Otwórz w zwykłym oknie"
