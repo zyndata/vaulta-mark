@@ -76,7 +76,8 @@ below.
   nor a bookmark opened in a normal window leave its site behind in memory, to be cleared from
   history, when the vault locked while the window was opening. A sync that was still running when
   the vault locked no longer puts a Google Drive access token, or its count of Chrome sync writes,
-  back into memory after the lock has cleared it.
+  back into memory after the lock has cleared it — nor does a bookmark being added when the vault
+  locked, as its icon and preview go up to Google Drive.
 - **A lock that arrives while the vault is being unlocked holds.** Pressing the panic shortcut, or
   any other lock, while VaultaMark was still checking the password left the vault open once the
   check finished, although every open page already showed it locked. The unlock now gives way, and

@@ -690,6 +690,22 @@ describe('lock — INV-7', () => {
       await session.rememberPopupFolder('a-folder', session.currentLockGeneration());
       expect(mock.storage.session.snapshot()).not.toHaveProperty(session.POPUP_FOLDER_KEY);
     }, 30_000);
+
+    /*
+     * Work that already held the vault goes on through the lock — an add sealing its preview while
+     * the lock's history cleanup reads the same repository — and builds its Drive provider then.
+     * Its uploads ask for a token after the lock's `clear()`, so a check taken now has to stay shut
+     * once the lock is over, as one taken before the lock does.
+     */
+    it('hands out a session-area write check that stays shut after this lock', async () => {
+      const open = session.sessionWriteGuard();
+      expect(open()).toBe(false);
+      release();
+      await locking;
+      expect(open()).toBe(false);
+      // Work that begins after the lock is not this lock's to stop (the no-vault adoption, §5.5).
+      expect(session.sessionWriteGuard()()).toBe(true);
+    }, 30_000);
   });
 
   it("does not remember the quick menu's folder for a vault that locked after it was read", async () => {
