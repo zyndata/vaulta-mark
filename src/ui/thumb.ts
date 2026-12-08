@@ -229,6 +229,11 @@ export class ThumbPopover {
   }
 
   async open(anchor: HTMLElement, id: string, pinned: boolean): Promise<void> {
+    // Whatever opens now, a hover still waiting out its delay is for a card nobody wants any more:
+    // left to run, it replaces a card pinned inside the delay with an unpinned one, which the
+    // pointer leaving then puts away. Safe for the hover's own open — it clears the timer first.
+    if (this.#hoverTimer !== null) clearTimeout(this.#hoverTimer);
+    this.#hoverTimer = null;
     // The generation is claimed *after* the close, because `close()` bumps it too — taking one
     // first and then closing would leave every open cancelling itself before it painted.
     this.close();

@@ -320,6 +320,43 @@ describe('ThumbPopover', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('keeps a card pinned by a click inside the hover delay', async () => {
+    /*
+     * The popup's eye is a button: the pointer enters it, arming the hover, and a quick click pins
+     * before the delay is up. A hover left running would reopen the card unpinned when it ran out,
+     * and the pointer leaving would then put away a card the user had pinned.
+     */
+    vi.useFakeTimers();
+    const { popover, host, anchor, fetch } = setup();
+
+    popover.hover(anchor, 'item-a');
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY_MS - 80);
+    popover.toggle(anchor, 'item-a');
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY_MS * 2);
+    popover.cancelHover();
+
+    expect(host.querySelectorAll('.vm-thumb-card')).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a card pinned with p while a hover on another row is waiting', async () => {
+    // The manager's keyboard route pins the cursor's row, which need not be the one under the
+    // pointer: a hover armed on that other row just before must not replace the pinned card.
+    vi.useFakeTimers();
+    const { popover, host, anchor, fetch } = setup();
+    const other = document.createElement('div');
+    host.append(other);
+
+    popover.hover(other, 'item-b');
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY_MS / 2);
+    popover.toggle(anchor, 'item-a');
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY_MS * 2);
+    popover.cancelHover();
+
+    expect(host.querySelectorAll('.vm-thumb-card')).toHaveLength(1);
+    expect(fetch.mock.calls).toEqual([['item-a']]);
+  });
+
   it('leaves a pinned card alone when the pointer moves off the row', async () => {
     const { popover, host, anchor } = setup();
     await popover.open(anchor, 'item-a', true);

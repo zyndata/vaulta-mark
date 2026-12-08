@@ -312,6 +312,11 @@ below.
   computers, and on that one once its storage had let the picture go, though it was in Drive
   nowhere. It now says "The preview picture is not on this computer.", which is also what it says
   with Google Drive when the picture has not reached Drive yet.
+- **A preview pinned with a quick click stays open.** Clicking a bookmark's eye within a moment of
+  pointing at it opened the preview, swapped it for one that was not pinned, and closed that when
+  the pointer moved away. In the manager, <kbd>P</kbd> pressed just after the pointer crossed
+  another bookmark showed that bookmark's preview instead, until the pointer moved on. A preview
+  pinned either way now stays.
 - **A preview refreshed while it was being opened keeps the new picture.** With Google Drive, a
   preview opened from Drive — a hover, or the manager's details — at the moment it was refreshed on
   the same computer could put the picture before back over the new one, which this computer then
