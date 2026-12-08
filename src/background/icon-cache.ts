@@ -11,6 +11,10 @@
  * page-declared icon is stored, which is exactly the event that makes an entry wrong. Keeping the
  * set private to one of them would mean either an import cycle or a refreshed icon that no open
  * list shows until the worker next dies — which is the bug this file was extracted to fix.
+ *
+ * A host is part of a URL, in the clear, so the set lasts only as long as the vault is open: a lock,
+ * a destroy and an adoption over the vault empty it (`session.ts`). Under another vault it would
+ * also be wrong.
  */
 
 const missing = new Set<string>();
@@ -30,7 +34,7 @@ export function forgetIconMiss(host: string): void {
   missing.delete(host);
 }
 
-/** Forget everything. Tests only; the worker's own lifetime does it for free. */
+/** Forget everything: the vault these answers were about is no longer open here. */
 export function resetIconMisses(): void {
   missing.clear();
 }

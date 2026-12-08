@@ -591,6 +591,18 @@ describe('lock — INV-7', () => {
     expect(item.deref() !== undefined, 'a decrypted item is still reachable').toBe(false);
   }, 30_000);
 
+  // A host is part of a URL (§10.1). The worker only forgot the hosts it had found no stored icon
+  // for when it died, and with a page open it lives on past the lock.
+  it('forgets the hosts the icon lookup found nothing for', async () => {
+    const icons = await import('../../../src/background/icon-cache.js');
+    await session.unlock(PASSWORD);
+    icons.markIconMissing('example.com');
+
+    await session.lock();
+
+    expect(icons.iconKnownMissing('example.com')).toBe(false);
+  }, 30_000);
+
   it('clears the auto-lock alarm and broadcasts the reason', async () => {
     await session.unlock(PASSWORD);
     const seen = mock.observeMessages();
@@ -1232,6 +1244,17 @@ describe('destroyVault', () => {
 
     expect(mock.alarms.has(FOCUS_WATCH_ALARM)).toBe(false);
     expect(mock.alarms.has(AUTOLOCK_ALARM)).toBe(false);
+  }, 30_000);
+
+  // The next vault made here would have found its stored icons hidden behind this one's misses.
+  it('forgets the hosts the icon lookup found nothing for', async () => {
+    const icons = await import('../../../src/background/icon-cache.js');
+    await session.unlock(PASSWORD);
+    icons.markIconMissing('example.com');
+
+    await session.destroyVault(() => Promise.resolve(null));
+
+    expect(icons.iconKnownMissing('example.com')).toBe(false);
   }, 30_000);
 });
 

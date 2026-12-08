@@ -85,7 +85,10 @@ const PLACEHOLDER_PAGE_URL = 'about:blank';
  */
 let placeholder: Promise<Bytes | null> | null = null;
 
-/** Forget what this worker has learned. Tests only; the worker's own lifetime does it for free. */
+/**
+ * Forget what this worker has learned. Tests only: the placeholder is the browser's and outlives any
+ * vault, and the session forgets the misses itself whenever the open vault goes.
+ */
 export function resetIconState(): void {
   placeholder = null;
   resetIconMisses();

@@ -60,6 +60,12 @@ below.
   one be created; in Chrome sync, the copy the destroy had just removed, so this computer offered to
   bring back the vault it had just destroyed. The destroy now lets both finish first, then removes
   what they wrote.
+- **Locking forgets which of your sites have no stored icon.** VaultaMark keeps in memory the sites
+  it found no stored icon for, so that drawing a list again does not look them up again. The list
+  lasted until Chrome next stopped VaultaMark in the background, which an open VaultaMark page puts
+  off, so the names of sites in your vault could stay in memory after the vault had locked. A lock
+  now empties it. So do destroying the vault and "Use the synced vault on this computer", after
+  which the icons the next vault had stored for those sites stayed hidden.
 - **A new master password stays changed on every computer.** If another computer synced before this
   one had sent the change, or had made more edits offline, sync put the old password back: the new
   one was refused as wrong, and the old one — perhaps the reason for changing it — opened the vault

@@ -56,6 +56,7 @@ import {
   neverExpires,
   owningWindowId,
 } from './autolock.js';
+import { resetIconMisses } from './icon-cache.js';
 import { forgetIncognitoAccess } from './incognito.js';
 
 /** The single `chrome.storage.session` key VaultaMark owns (ARCHITECTURE §5.5). */
@@ -351,6 +352,8 @@ export async function adoptRemoteVault(
       // Rebuilt from the old record while the key was derived, and maybe being written through.
       await stale?.lock({ flush: false });
       await stale?.settled();
+      // Which hosts have no stored icon is a fact about the vault going (§10.1).
+      resetIconMisses();
     });
   } catch (error) {
     await next.lock({ flush: false });
@@ -530,6 +533,8 @@ async function lockNow(options: LockOptions): Promise<void> {
   // "Cached per session" (§9) means per *unlocked* session: the next unlock re-reads the toggle
   // rather than inheriting an answer from before the user was last sent to fix it.
   forgetIncognitoAccess();
+  // Hosts of the vault, in the clear (§10.1): nothing of it outlives the lock in memory (INV-7).
+  resetIconMisses();
   await broadcast({ type: 'SESSION_LOCKED', reason });
   // A reading of the clock for the day's wait (§6.3): what a vault locked from here on is known to
   // have reached. `storage.local` only, no key involved, and after the pages are told, so a panic
@@ -862,6 +867,7 @@ export async function destroyVault<T>(beforeErase: () => Promise<T>): Promise<T>
   await clearAutolock();
   await clearFocusWatch();
   forgetIncognitoAccess();
+  resetIconMisses();
   await broadcast({ type: 'SESSION_LOCKED', reason: 'manual' });
   return before;
 }

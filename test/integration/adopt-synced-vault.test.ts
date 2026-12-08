@@ -648,6 +648,21 @@ describe('joining the synced vault instead of the one that is here', () => {
       expect((await session.currentRepository())!.getItem('a')).toBeDefined();
     }, 60_000);
 
+    // A note that a host has no stored icon is the replaced vault's, and hid the adopted vault's
+    // icon for that host until the worker died (§10.1).
+    it('takes no note of a missing icon across to the adopted vault', async () => {
+      const icons = await import('../../src/background/icon-cache.js');
+      await seedFirstProfile();
+      const session = await collide();
+      use(second);
+      const pulled = await providerFor().pullLight();
+      icons.markIconMissing('example.com');
+
+      await session.adoptRemoteVault(pulled!, PASSWORD, 'chrome');
+
+      expect(icons.iconKnownMissing('example.com')).toBe(false);
+    }, 60_000);
+
     it('is not put back over the adopted vault’s by a touch that read it before', async () => {
       await seedFirstProfile();
       const session = await collide();
