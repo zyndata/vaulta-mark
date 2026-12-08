@@ -2374,7 +2374,14 @@ and this vault is pushed into it — and is offered as usual. A Drive copy is ne
 2. Push to `storage.sync`, verify, flip `providerId`, reset the base. A vault already there that
    opens under this key is adopted exactly as in step 1 above — it is another computer that never
    left Chrome sync. What is measured then is the **merge**, before any of it is written: this vault
-   can fit on its own and the two together not, and the refusal says the count is of both.
+   can fit on its own and the two together not, and the refusal says the count is of both. One that
+   does not open is refused as `mismatch`, and the refusal names **Chrome sync** — the backend the
+   other vault is in — and says the vault still syncs through Drive. Neither of §6.5's answers is
+   offered on that screen: the two step 1 wires up both act on the Drive folder, which on the way
+   back holds this vault's own copy. Offered there, "overwrite" connected Drive again and reported a
+   replace that never touched Chrome sync, and "use the synced vault" erased this profile's vault for
+   the Drive copy of itself, losing whatever had not reached Drive yet. That vault leaves Chrome sync
+   from the computer that uses it.
 3. Keep existing thumbnails in the local cache but stop syncing them; warn that other devices will
    lose access to previews.
 4. Leave the Drive files untouched unless the user explicitly asks to delete them.
