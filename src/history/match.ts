@@ -35,7 +35,10 @@
  * confirms, never to widen an automatic one.
  */
 
-/** Whether a query parameter is decoration the comparison drops — the tracking strip's list. */
+/**
+ * Whether a query parameter is decoration the comparison drops — the tracking strip's list. Asked
+ * with the name as {@link bytesOf} writes it, which for every name on that list is the name itself.
+ */
 export type IsDecoration = (name: string) => boolean;
 
 /**
@@ -43,8 +46,10 @@ export type IsDecoration = (name: string) => boolean;
  *
  * Lowercased host, no fragment, no trailing slash on the path, no decoration, and the remaining
  * parameters sorted — two orderings of the same parameters are one page, and Chrome hands back
- * whichever the link used. Re-encoded rather than joined as decoded text, so that `x=1%26y=2` stays
- * one parameter instead of reading as the two of `x=1&y=2`.
+ * whichever the link used. Each name and value is the bytes it encodes ({@link bytesOf}), never text
+ * decoded from them: decoded as UTF-8, every byte of a legacy encoding is U+FFFD, and two searches
+ * on an ISO-8859-2 site were one page. Escaped rather than joined as decoded text, too, so that
+ * `x=1%26y=2` stays one parameter instead of reading as the two of `x=1&y=2`.
  */
 export function pageKeyOf(url: string, isDecoration: IsDecoration): string | null {
   let parsed: URL;
@@ -55,11 +60,36 @@ export function pageKeyOf(url: string, isDecoration: IsDecoration): string | nul
   }
   // `URL` already lowercases the host and the scheme, and resolves `.` and `..` out of the path.
   const path = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/u, '') : '';
-  const params = [...parsed.searchParams]
-    .filter(([key]) => !isDecoration(key))
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const query = new URLSearchParams(params).toString();
+  // Split as `URLSearchParams` splits: on `&` only, empty pairs skipped, the name ending at the
+  // first `=`.
+  const query = parsed.search
+    .slice(1)
+    .split('&')
+    .filter((pair) => pair !== '')
+    .map((pair) => {
+      const at = pair.includes('=') ? pair.indexOf('=') : pair.length;
+      return [bytesOf(pair.slice(0, at)), bytesOf(pair.slice(at + 1))] as const;
+    })
+    .filter(([name]) => !isDecoration(name))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, value]) => `${name}=${value}`)
+    .join('&');
   return query === '' ? `${parsed.origin}${path}` : `${parsed.origin}${path}?${query}`;
+}
+
+/**
+ * The bytes a name or value stands for, written one way: `%41` and `A` are one byte, so are `%3a`
+ * and `:`, and `+` is a space as `URLSearchParams` reads it. A letter, a digit or one of `_.*-`
+ * stays itself, which is every character of a tracking parameter's name; any other byte is `%XX`.
+ *
+ * `URL` has already escaped every character of a query outside ASCII, so a character here is a byte.
+ */
+function bytesOf(part: string): string {
+  return part.replace(/%([0-9A-Fa-f]{2})|[^\w.*-]/gu, (match, hex?: string) => {
+    const byte = hex === undefined ? (match === '+' ? 0x20 : match.charCodeAt(0)) : parseInt(hex, 16);
+    const char = String.fromCharCode(byte);
+    return /[\w.*-]/u.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+  });
 }
 
 /**

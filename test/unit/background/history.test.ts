@@ -385,6 +385,18 @@ describe('forgetting one bookmark', () => {
     expect(mock.historyEntries).toHaveLength(4);
   });
 
+  it('tells apart two searches a site encoded in a legacy single-byte encoding', async () => {
+    // `%B1` is `ą` and `%EA` is `ę` in ISO-8859-2; decoded as UTF-8 both are U+FFFD.
+    const mine = 'https://sklep.example.pl/szukaj.php?q=%B1';
+    const other = 'https://sklep.example.pl/szukaj.php?q=%EA';
+    await send({ type: 'ADD_URL', url: `${mine}&utm_source=mail`, title: 'Szukaj' });
+    mock.historyEntries.push({ url: `${mine}&utm_source=mail` }, { url: other });
+
+    const answer = await send({ type: 'FORGET_ITEM_HISTORY', id: await idOf(mine) });
+    expect(answer).toEqual({ type: 'COUNT', count: 1 });
+    expect(mock.deletedHistory).toEqual([`${mine}&utm_source=mail`]);
+  });
+
   it('searches only the domain of the bookmark it was asked about', async () => {
     seedHistory();
     await send({ type: 'FORGET_ITEM_HISTORY', id: await idOf('https://example.com/recipes') });

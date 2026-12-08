@@ -252,10 +252,12 @@ below.
   page is still in history and the button beside it counted every visit to an address behind it
   that had one — each topic of the forum, each search on the site — and the button deleted them
   all. The other way round, a page named by its `?…` part, such as `product.php?id=5`, was never
-  found in history after a visit from a link with tracking parameters on it. Both sides are now
-  compared without their tracking parameters, and otherwise exactly. A visit whose address carried
-  some other addition, such as `?ref=…`, now counts as a different page there; removing the site's
-  history in Settings → Privacy still reaches it.
+  found in history after a visit from a link with tracking parameters on it. And on a site that
+  writes its addresses in an older regional encoding instead of UTF-8, as some older Polish shops
+  and forums do, two different searches or products were taken for one page, and the button
+  deleted both. Both sides are now compared without their tracking parameters, and otherwise
+  exactly. A visit whose address carried some other addition, such as `?ref=…`, now counts as a
+  different page there; removing the site's history in Settings → Privacy still reaches it.
 - **Removing tracking parameters leaves the rest of an address as it was.** With *Remove tracking
   parameters when saving* on, every page saved had all of its other parameters rewritten too: `:`
   became `%3A` and `?edit` became `?edit=`, a forum that separates its parameters with `;` got a

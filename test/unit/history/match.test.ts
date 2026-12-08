@@ -138,6 +138,49 @@ describe('hostile and malformed input', () => {
       expect(same(item, entry)).toBe(false);
     });
   }
+
+  /*
+   * A query is bytes, and not every site encodes them in UTF-8: an older Polish site in ISO-8859-2
+   * or windows-1250 writes `ą` as `%B1` and `ę` as `%EA`. Decoded as UTF-8 both are U+FFFD, so a
+   * comparison of decoded text called two searches one page and deleted both from history.
+   */
+  const LEGACY: readonly (readonly [string, string, string])[] = [
+    ['two searches in a single-byte encoding', 'https://example.pl/szukaj.php?q=%B1', 'https://example.pl/szukaj.php?q=%EA'],
+    ['two product names in one', 'https://example.pl/produkt.php?id=%B3%F3d%BC', 'https://example.pl/produkt.php?id=%A1%E6d%A6'],
+    ['one byte against its UTF-8 replacement', 'https://example.com/a?id=%FF', 'https://example.com/a?id=%EF%BF%BD'],
+    ['a byte against a broken escape', 'https://example.com/a?id=%FF', 'https://example.com/a?id=%'],
+    ['a legacy name', 'https://example.pl/a?%B1=1', 'https://example.pl/a?%EA=1'],
+  ];
+
+  for (const [what, item, entry] of LEGACY) {
+    it(`tells apart ${what}`, () => {
+      expect(same(item, entry)).toBe(false);
+    });
+  }
+});
+
+describe('the same bytes in two spellings', () => {
+  const SAME_BYTES: readonly (readonly [string, string, string])[] = [
+    ['a legacy byte in either case', 'https://example.pl/szukaj.php?q=%B1', 'https://example.pl/szukaj.php?q=%b1'],
+    ['a legacy byte beside a tracking parameter', 'https://example.pl/szukaj.php?q=%B1', 'https://example.pl/szukaj.php?q=%B1&utm_source=x'],
+    ['a colon written and escaped', 'https://g.example.com/d?var-host=a:9100', 'https://g.example.com/d?var-host=a%3A9100'],
+    ['a space as + and as %20', 'https://example.com/s?q=a+b', 'https://example.com/s?q=a%20b'],
+    ['a letter escaped for no reason', 'https://example.com/a?id=A', 'https://example.com/a?id=%41'],
+    ['a name with no value and an empty one', 'https://example.com/w?edit', 'https://example.com/w?edit='],
+    ['UTF-8 written and escaped', 'https://example.com/s?q=żółw', 'https://example.com/s?q=%C5%BC%C3%B3%C5%82w'],
+    ['an escaped tracking name', 'https://example.com/a', 'https://example.com/a?utm%5Fsource=x'],
+    ['an empty pair', 'https://example.com/a?id=7', 'https://example.com/a?id=7&&'],
+  ];
+
+  for (const [what, item, entry] of SAME_BYTES) {
+    it(`matches ${what}`, () => {
+      expect(same(item, entry)).toBe(true);
+    });
+  }
+
+  it('keeps a plus that was escaped apart from a space', () => {
+    expect(same('https://example.com/s?q=a%2Bb', 'https://example.com/s?q=a+b')).toBe(false);
+  });
 });
 
 describe('the index over many entries', () => {
