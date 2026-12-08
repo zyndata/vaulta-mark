@@ -3503,8 +3503,13 @@ made the same way from both sides:
    `isTrackingParam` in `vault/model.ts`). The caller hands the list in, so `match.ts` stays as
    dependency-free as `domain.ts`.
 2. Compare origin, path and what is left of the query **exactly**, all normalized: host lowercased,
-   fragment and trailing slash dropped, parameters sorted by name and re-encoded — so `x=1%26y=2`
-   stays one parameter rather than reading as the two of `x=1&y=2`.
+   fragment and trailing slash dropped, parameters sorted by name, and every name and value taken
+   as **the bytes it encodes** — `+` and `%20` are one space, `:` and `%3A` one colon, `%b1` and
+   `%B1` one byte — and never as text decoded from them. A query is bytes, and not every site
+   encodes them in UTF-8: one in ISO-8859-2 or windows-1250, common on older Polish sites, writes
+   `ą` as `%B1` and `ę` as `%EA`, and decoded as UTF-8 both are U+FFFD, which made two searches
+   one page and deleted both. Bytes also keep `x=1%26y=2` one parameter rather than the two of
+   `x=1&y=2`.
 
 Step 1 exists because `stripTrackingParams` is on by default, so the vault routinely holds
 `example.com/post` for a page whose history entry is `example.com/post?utm_source=x` — and holds
