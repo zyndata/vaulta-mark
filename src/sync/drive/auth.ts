@@ -20,13 +20,14 @@
  *   expire while a sync is in flight and re-prompting for that would be absurd.
  * - **No network is {@link Offline}, not {@link AuthRequired}.** They look identical from a failed
  *   `fetch` and mean completely different things to the user: one resolves itself, the other needs
- *   them to do something.
+ *   them to do something. The same goes for a token endpoint that is busy or failing: only Google
+ *   saying the grant is gone costs the refresh token (§13.2).
  */
 
 import { toBase64Url, utf8, type Bytes } from '../../crypto/codec.js';
 import { sha256 } from '../../crypto/hash.js';
 import type { VaultCipher } from '../../storage/repo.js';
-import { AuthRequired, Offline } from '../provider.js';
+import { AuthRequired, Offline, RateLimited, UnexpectedResponse } from '../provider.js';
 import {
   clearAccessToken,
   openRefreshToken,
@@ -48,6 +49,12 @@ export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const REVOKE_ENDPOINT = 'https://accounts.google.com/o/oauth2/revoke';
+
+/**
+ * The token endpoint's `error` values that mean the grant itself is gone (RFC 6749 §5.2): withdrawn
+ * on the account page, aged out, or issued to a client that no longer exists. Nothing else is.
+ */
+const GRANT_GONE = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client']);
 
 /** The optional permissions Drive sync needs. Requested together, in context, never at install. */
 export const DRIVE_PERMISSIONS: chrome.permissions.Permissions = {
@@ -236,12 +243,12 @@ export class DriveAuth {
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
     });
-    // Anything but a token back means Google no longer accepts this grant — the user revoked
-    // access from their account page, or it aged out. Dropping it turns the next interactive call
-    // into a clean re-consent instead of an error nobody can act on. {@link Offline} is deliberately
-    // *not* caught: a refresh that failed because there is no network has a perfectly good token
-    // behind it, and throwing it away would mean a consent screen every time a train enters a
-    // tunnel.
+    // `null` is Google saying it no longer accepts this grant — the user revoked access from their
+    // account page, or it aged out. Dropping it turns the next interactive call into a clean
+    // re-consent instead of an error nobody can act on. Everything else `#postToken` throws, and
+    // none of it is caught here: a refresh that failed for want of a network, or on a minute of
+    // 503s at Google's end, has a perfectly good token behind it, and throwing it away would mean
+    // a consent screen every time a train enters a tunnel (§13.2).
     const response = await this.#postToken(body);
     if (response === null) {
       await patchDriveRecord({ refreshToken: null });
@@ -300,20 +307,38 @@ export class DriveAuth {
     return await this.#store(response, await this.#cipher());
   }
 
-  /** POST to the token endpoint. `null` for a refusal; {@link Offline} for no network. */
+  /**
+   * POST to the token endpoint.
+   *
+   * `null` only when Google says the grant is gone (§13.2) — what the caller drops the refresh
+   * token for. Every other failure is thrown as one the next sync retries with the same token: a
+   * busy or failing endpoint is {@link RateLimited}, no network or a page that is not Google's
+   * answer is {@link Offline}, and any other refusal is {@link UnexpectedResponse}.
+   */
   async #postToken(body: URLSearchParams): Promise<TokenResponse | null> {
     let response: Response;
+    let parsed: Partial<TokenResponse> & { readonly error?: unknown };
     try {
       response = await this.#fetch(TOKEN_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
       });
+      // Boxed, so JSON that is not an object (`null`, a bare string) reads as no token and no refusal.
+      parsed = Object(await response.json()) as typeof parsed;
     } catch (cause) {
+      // No network, or a proxy's or a captive portal's page where Google's answer should be.
       throw new Offline('Could not reach the Google token endpoint.', { cause });
     }
-    if (!response.ok) return null;
-    const parsed = (await response.json()) as Partial<TokenResponse>;
+    const { status } = response;
+    if (!response.ok) {
+      if ((status === 400 || status === 401) && GRANT_GONE.has(String(parsed.error))) return null;
+      if (status === 408 || status === 429 || status >= 500) {
+        const stated = Number(response.headers.get('Retry-After') ?? Number.NaN);
+        throw new RateLimited(stated >= 0 ? Math.min(stated, 60) * 1_000 : 60_000);
+      }
+      throw new UnexpectedResponse(`The Google token endpoint refused: ${String(status)}`);
+    }
     if (typeof parsed.access_token !== 'string' || parsed.access_token === '') return null;
     return {
       access_token: parsed.access_token,

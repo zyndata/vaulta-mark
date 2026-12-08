@@ -167,6 +167,12 @@ below.
   taken for a damaged copy and this computer's own was uploaded over it, undoing what your other
   computers had sent since this one last synced. Sync now says it failed, writes nothing, and tries
   again.
+- **A hiccup at Google no longer signs Google Drive out.** Where Chrome itself is not signed in to
+  Google, Drive sync keeps a sign-in of its own, and any answer from Google other than a fresh one —
+  a server error for a minute, a request to slow down, or a Wi-Fi sign-in page answering in Google's
+  place — threw that sign-in away: sync said it needed you to sign in again, and nothing would make
+  it work short of disconnecting Drive. Now only Google saying the access is gone does that. Anything
+  else is a failed sync, tried again with the same sign-in.
 - **Connecting Google Drive on a second computer keeps what the first one did there.** The second
   computer uploaded its own copy over the vault it found in Drive, so bookmarks added or changed on
   the first computer after it moved to Drive disappeared from both. The two are now merged, and a

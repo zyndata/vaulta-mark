@@ -11,7 +11,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { utf8, utf8Decode, type Bytes } from '../../../../src/crypto/codec.js';
 import type { VaultCipher } from '../../../../src/storage/repo.js';
-import { AuthRequired, Offline } from '../../../../src/sync/provider.js';
+import {
+  AuthRequired,
+  Offline,
+  RateLimited,
+  UnexpectedResponse,
+} from '../../../../src/sync/provider.js';
 import { DriveAuth, DRIVE_SCOPE } from '../../../../src/sync/drive/auth.js';
 import {
   patchDriveRecord,
@@ -178,6 +183,119 @@ describe('the PKCE fallback', () => {
     });
     await patchDriveRecord({ refreshToken: await sealed('web-refresh-token') });
     await expect(offline.token({ interactive: true })).rejects.toBeInstanceOf(Offline);
+  });
+
+  /*
+   * Every answer the token endpoint can give a refresh, and what becomes of the sealed token.
+   *
+   * Only Google saying the grant is gone throws it away (§13.2). Anything else is a sync that
+   * failed and will be tried again with the same token: dropped, it could only come back through a
+   * consent screen, and a 503 for a minute at Google's end would cost every profile on this route
+   * its connection.
+   */
+  describe('a refresh the token endpoint does not answer with a token', () => {
+    interface Answer {
+      readonly status: number;
+      readonly body: string;
+      readonly headers?: Record<string, string>;
+    }
+    const jsonBody = (value: unknown): string => JSON.stringify(value);
+    const html = '<!doctype html><title>Sign in to the Wi-Fi</title>';
+
+    /** The token endpoint answers the next refresh with `answer`; everything else is the mock. */
+    function refreshAnswering(answer: Answer): DriveAuth {
+      let served = false;
+      const fetch: typeof globalThis.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!served && url.startsWith('https://oauth2.googleapis.com/')) {
+          served = true;
+          return Promise.resolve(
+            new Response(answer.body, { status: answer.status, headers: answer.headers ?? {} }),
+          );
+        }
+        return drive.fetch(input, init);
+      };
+      return new DriveAuth({
+        clientId: CLIENT_ID,
+        fetch,
+        now: () => now,
+        cipher: () => Promise.resolve(cipher),
+        randomBytes: (count) => new Uint8Array(count).fill(7),
+      });
+    }
+
+    async function connected(): Promise<void> {
+      await auth().token({ interactive: true });
+      await chrome.storage.session.clear();
+      chromeMock.identity.authFlowUrls.length = 0;
+    }
+
+    const named = (error: unknown): string => jsonBody({ error });
+
+    it.each([
+      ['a 500', 500, named('internal_failure'), RateLimited],
+      ['a 502 with a proxy page', 502, html, Offline],
+      ['a 503', 503, named('temporarily_unavailable'), RateLimited],
+      ['a 429', 429, named('rate_limit_exceeded'), RateLimited],
+      ['a 408', 408, named('timeout'), RateLimited],
+      ['a 200 that is a captive portal page', 200, html, Offline],
+      ['a 200 with an empty body', 200, '', Offline],
+      ['a 400 with another error', 400, named('invalid_request'), UnexpectedResponse],
+      ['a 403', 403, named('access_denied'), UnexpectedResponse],
+      ['a 400 whose error is not a string', 400, named({ code: 'invalid_grant' }), UnexpectedResponse],
+      ['a 400 that is JSON but not an object', 400, jsonBody('invalid_grant'), UnexpectedResponse],
+      ['a 400 that is JSON null', 400, 'null', UnexpectedResponse],
+      ['a 404 with invalid_grant', 404, named('invalid_grant'), UnexpectedResponse],
+    ] as const)(
+      'keeps the refresh token over %s, and refreshes with it next time',
+      async (_name, status, body, kind) => {
+        await connected();
+        const kept = (await readDriveRecord()).refreshToken;
+        expect(kept).not.toBeNull();
+
+        const subject = refreshAnswering({ status, body });
+        await expect(subject.token()).rejects.toBeInstanceOf(kind);
+        expect((await readDriveRecord()).refreshToken).toBe(kept);
+
+        // The endpoint is well again, and the same token is all it takes: no consent screen.
+        expect(await subject.token()).toBe('web-access-token');
+        expect(chromeMock.identity.authFlowUrls).toHaveLength(0);
+      },
+    );
+
+    it('waits as long as Retry-After says, when it says', async () => {
+      await connected();
+      const subject = refreshAnswering({
+        status: 503,
+        body: jsonBody({ error: 'temporarily_unavailable' }),
+        headers: { 'Retry-After': '7' },
+      });
+      const error: unknown = await subject.token().catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(RateLimited);
+      expect((error as RateLimited).retryAfterMs).toBe(7_000);
+    });
+
+    it.each([
+      ['a 400 with invalid_grant', 400, 'invalid_grant'],
+      ['a 401 with invalid_client', 401, 'invalid_client'],
+      ['a 400 with unauthorized_client', 400, 'unauthorized_client'],
+      ['a 401 with invalid_grant', 401, 'invalid_grant'],
+    ] as const)('drops it over %s: Google says the grant is gone', async (_name, status, error) => {
+      await connected();
+      const subject = refreshAnswering({
+        status,
+        body: jsonBody({ error, error_description: 'Token has been expired or revoked.' }),
+      });
+      await expect(subject.token()).rejects.toBeInstanceOf(AuthRequired);
+      expect((await readDriveRecord()).refreshToken).toBeNull();
+    });
+
+    it('drops it over a 200 that carries no access token', async () => {
+      await connected();
+      const subject = refreshAnswering({ status: 200, body: jsonBody({ expires_in: 3600 }) });
+      await expect(subject.token()).rejects.toBeInstanceOf(AuthRequired);
+      expect((await readDriveRecord()).refreshToken).toBeNull();
+    });
   });
 
   it('reports a closed authorization window as AuthRequired', async () => {
