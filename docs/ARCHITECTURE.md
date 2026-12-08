@@ -1411,6 +1411,23 @@ and the unlock gives way to it as above, so INV-7 holds unchanged. An unlock tha
 reason after caching drops the mark too, and the next request closes what it cached. The same holds
 for creating a vault and for adopting one.
 
+**An adoption over the vault here ends its session once the password is proven** (§6.5.1). Until
+then the vault here is the open one — a wrong password has to cost nothing — and anything that needs
+it while the key is derived rebuilds it from the record as usual. From the moment the adopted vault
+has been decrypted the vault here is about to be erased, and nothing may hand it out or write it any
+more. It used to be both: a rebuild cached during the adoption, or a write through it, put the old
+vault's header back over the adopted one under a key that no longer opened it; and once the adopted
+vault was cached, it was handed out under the *old* record, which a cold worker would rebuild the
+old key from. So the adoption takes the record out of this area first, and counts as a lock for
+everything that read it before — a rebuild under way discards itself, and a touch or a settings
+change does not write the old key back over the new record. A request from then on reads no
+session, and the adopted vault, once cached, is marked as being opened like an unlock's. Then it
+waits for any lock under way, closes a rebuild of the old vault that was cached, and waits for every
+write the old vault's repositories had begun; only then does the erase run. A lock that landed
+before the password was proven still wins, as it does over an unlock: the adopted vault is on disk,
+and no session is opened on it. One that fails after the proof leaves the profile locked, never the
+old key over an erased vault.
+
 `chrome.storage.session` is memory-backed, cleared when the browser exits, and (with the default
 access level) unreachable from content scripts. We additionally call
 `chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })` at startup to make that
@@ -2227,6 +2244,13 @@ the extension can know. Settings → Sync carries both, neither preselected and 
   is not stamped into the vault for it. The erase used to take all three: the toolbar went back to
   its default look at the next wake, every preference the adopted vault had no opinion on went back
   to its default, and the confirmation had said nothing would be lost but bookmarks.
+
+  The session on the vault here ends once the password is proven, before anything is erased (§5.5),
+  and the adoption has the sync engine to itself (§6.6) from before the erase until the base is
+  recorded. A sync of the vault being replaced, still running — a push to Chrome sync while the vault
+  adopted is in Drive — finishes first. It used to go on beside the adoption: the record of a push
+  of it cut short (§6.3) was left on the adopted vault, and a base or conflicts it sealed under the
+  old key could land after the adoption's own.
 
 Neither is ever something the engine decides on its own, at any confidence.
 
