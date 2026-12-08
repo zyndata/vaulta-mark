@@ -1121,6 +1121,22 @@ async function setVault(items: Record<string, unknown>): Promise<void> {
 }
 
 /**
+ * A capture's writes to the picture or icon cache (§5.1, §14.6). Refused for room, they are made
+ * once more after the caches are brought within their room — what the pass after them would have
+ * done had there been room — on every tier, as that pass runs on every tier. The second answer is
+ * the capture's: its write is the only copy there is until the push.
+ */
+export async function keepCaptured(write: () => Promise<void>): Promise<void> {
+  try {
+    await write();
+  } catch (error) {
+    if (!refusedForRoom(error)) throw error;
+    await fitCaches({}).catch(() => undefined);
+    await write();
+  }
+}
+
+/**
  * {@link makeRoomForRepair} for any `set`s Chrome refused for room. `whole` is what a need that cannot
  * be measured takes: both caches, for a repair; nothing, for a save, which tries again anyway.
  */

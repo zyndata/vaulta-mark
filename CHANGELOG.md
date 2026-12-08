@@ -250,6 +250,9 @@ below.
   next shown. On Chrome sync nothing is removed to save a change.
 - **Syncing with Google Drive no longer fails again and again when Chrome's storage for VaultaMark
   is nearly full.** A sync now makes its room the way saving a change does.
+- **A page you add keeps its preview and site icon when Chrome's storage for VaultaMark is nearly
+  full.** They were not kept, nor saved to your Drive. Older ones kept on this computer now make
+  room for them.
 - **A preview or site icon from Google Drive is shown even when Chrome's storage for VaultaMark is
   full.** It was downloaded and then not shown at all, because this computer could not keep a copy.
 - **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is

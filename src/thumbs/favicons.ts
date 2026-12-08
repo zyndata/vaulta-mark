@@ -24,6 +24,7 @@ import {
   deleteIcons,
   fitCaches,
   forgetOnDrive,
+  keepCaptured,
   listIconNames,
   listOnDrive,
   readIcon,
@@ -188,8 +189,10 @@ export async function saveIcon(
 ): Promise<{ readonly name: string; readonly pushed: boolean }> {
   const name = await deps.cipher.name(host);
   const sealed = await deps.cipher.seal(name, frameIcon(source, bytes));
-  await writeIcon(name, sealed, deps.cipher.epoch);
-  await touchIcon(deps, name);
+  await keepCaptured(async () => {
+    await writeIcon(name, sealed, deps.cipher.epoch);
+    await touchIcon(deps, name);
+  });
   await evictIcons();
 
   const provider = deps.provider;

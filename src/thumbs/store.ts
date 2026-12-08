@@ -22,6 +22,7 @@ import { sha256 } from '../crypto/hash.js';
 import {
   deleteThumbs,
   fitCaches,
+  keepCaptured,
   readThumb,
   readThumbsLru,
   writeThumb,
@@ -85,6 +86,10 @@ export async function runUploads(uploads: readonly Upload[]): Promise<void> {
  * not name) until it is re-captured. Given
  * `defer`, the push is handed
  * to the caller rather than awaited here, and `pushed` answers `false` because it has not happened.
+ *
+ * A local write refused for room is made once more after the caches are brought within their room
+ * (§14.6): a storage the vault has filled since the last cache write would otherwise lose the
+ * picture and its push beside caches with megabytes to give.
  */
 export async function saveThumb(
   deps: ThumbStoreDeps,
@@ -93,8 +98,10 @@ export async function saveThumb(
   defer?: DeferUpload,
 ): Promise<{ readonly pushed: boolean; readonly sealedBytes: number }> {
   const sealed = await deps.cipher.seal(itemId, bytes);
-  await writeThumb(itemId, sealed, deps.cipher.epoch);
-  await touchThumb(deps, itemId);
+  await keepCaptured(async () => {
+    await writeThumb(itemId, sealed, deps.cipher.epoch);
+    await touchThumb(deps, itemId);
+  });
   await evictThumbs();
   // The *sealed* length, because that is what `ThumbMeta.bytes` is for: a quota estimate that costs
   // no decryption (§3.2).

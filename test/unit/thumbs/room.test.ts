@@ -182,3 +182,98 @@ describe('the room the vault leaves the caches (§5.1)', () => {
     expect(cached(LOCAL_KEYS.thumbPrefix)).toHaveLength(30);
   });
 });
+
+describe('a capture refused for room (§5.1, §14.6)', () => {
+  /**
+   * Pictures far over the room a three-megabyte vault leaves them, filling `storage.local` to its
+   * last `free` bytes: the vault grew with nothing captured or viewed since, so nothing measured the
+   * room. Answers their ids, viewed in that order.
+   */
+  async function overfull(free: number): Promise<string[]> {
+    const area = mock.storage.local;
+    await area.set({ [VAULT]: 'x'.repeat(3_000_000) });
+    const old: string[] = [];
+    while (area.QUOTA_BYTES - (await area.getBytesInUse(null)) > 60_000) {
+      const id = `old${String(old.length).padStart(3, '0')}`;
+      old.push(id);
+      await area.set({ [`${LOCAL_KEYS.thumbPrefix}${id}`]: 'y'.repeat(40_000) });
+    }
+    await area.set({ [LOCAL_KEYS.thumbsLru]: Object.fromEntries(old.map((id, n) => [id, n])) });
+    const left = area.QUOTA_BYTES - (await area.getBytesInUse(null));
+    await area.set({ [VAULT]: 'x'.repeat(3_000_000 + left - free) });
+    return old;
+  }
+
+  it('keeps the picture once the caches are within their room, and pushes it', async () => {
+    const old = await overfull(10_000);
+    const drive = fakeDrive();
+
+    const saved = await saveThumb(
+      { cipher: repo.thumbCipher(), provider: drive, now: () => clock },
+      'added',
+      picture(77, 28_000),
+    );
+
+    expect(saved.pushed).toBe(true);
+    expect(drive.thumbs.has('added')).toBe(true);
+    const kept = cached(LOCAL_KEYS.thumbPrefix);
+    expect(kept).toContain('added');
+    // The ones viewed longest ago made the room, in an unbroken run.
+    const gone = old.filter((id) => !kept.includes(id));
+    expect(gone.length).toBeGreaterThan(0);
+    expect(gone).toEqual(old.slice(0, gone.length));
+    expect(await bytesOf([LOCAL_KEYS.thumbPrefix, LOCAL_KEYS.iconPrefix])).toBeLessThanOrEqual(
+      await room(),
+    );
+  });
+
+  it("keeps a site's icon the same way", async () => {
+    await overfull(500);
+    const drive = fakeDrive();
+
+    const saved = await saveIcon(
+      { cipher: repo.iconCipher(), provider: drive, now: () => clock },
+      'added.example',
+      picture(78, 2_000),
+    );
+
+    expect(saved.pushed).toBe(true);
+    expect(drive.icons.has(saved.name)).toBe(true);
+    expect(cached(LOCAL_KEYS.iconPrefix)).toEqual([saved.name]);
+  });
+
+  it('keeps a picture on the Chrome tier too, where the pass runs as well', async () => {
+    await overfull(10_000);
+    await saveThumb({ cipher: repo.thumbCipher(), provider: null }, 'local', picture(79, 28_000));
+    expect(cached(LOCAL_KEYS.thumbPrefix)).toContain('local');
+  });
+
+  it('fails as before when the caches hold nothing to give', async () => {
+    const area = mock.storage.local;
+    const used = await area.getBytesInUse(null);
+    await area.set({ [VAULT]: 'x'.repeat(area.QUOTA_BYTES - used - VAULT.length - 2 - 10_000) });
+    await expect(
+      saveThumb(
+        { cipher: repo.thumbCipher(), provider: fakeDrive() },
+        'added',
+        picture(80, 28_000),
+      ),
+    ).rejects.toThrow('quota exceeded');
+    expect(cached(LOCAL_KEYS.thumbPrefix)).toEqual([]);
+  });
+
+  it('removes nothing for a failure that is not about room', async () => {
+    const old = await overfull(10_000);
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = () => Promise.reject(new Error('IO error: database is locked'));
+    try {
+      await expect(
+        saveThumb({ cipher: repo.thumbCipher(), provider: fakeDrive() }, 'added', picture(81, 9)),
+      ).rejects.toThrow('IO error');
+    } finally {
+      area.set = set;
+    }
+    expect(cached(LOCAL_KEYS.thumbPrefix).sort()).toEqual(old);
+  });
+});
