@@ -382,13 +382,21 @@ written case for a runtime dependency. This is not that case.
   is **on** by default and available as a setting; it removes campaign and click-identifier
   parameters only (`utm_*`, `gclid`, `fbclid`, `msclkid`, …) — nothing that could change which page
   a URL resolves to, which is what makes it safe to have on: none of it is load-bearing, and leaving
-  it makes the same article saved from two mailings look like two bookmarks. Switching the setting
-  on offers, once and only when there is something to offer, to apply the same strip to what is
-  already saved (`organize.countTracked` / `organize.stripTracked`, `ui/tracking.ts`); nothing is
-  ever rewritten without that being answered. Two bookmarks that collapse to the same address stay
-  two bookmarks — a clean-up of addresses is not a licence to delete one of them; removing one is
-  the separate, asked-for operation in §3.5.1. A URL `URL` cannot parse is kept verbatim: this is a
-  bookmark manager, not a validator, and a user should get back exactly what they saved.
+  it makes the same article saved from two mailings look like two bookmarks. The strip takes those
+  parameters out of the query **as it was written** and leaves every other character of it alone.
+  It never re-serializes what is left, as `URLSearchParams` does on any change: that form-encodes
+  the rest, so an address grows (`:` is `%3A` to it), bytes in a legacy encoding (`%B1`) become an
+  encoded U+FFFD, and a server can read something else (`action=profile;u=7` becomes
+  `action=profile%3Bu%3D7`, and a forum that splits on `;` no longer finds `u`). So the strip only
+  ever shortens an address, and one with nothing on the list comes out of it unchanged. A parameter
+  is matched by its name as `URLSearchParams` decodes it, so `utm%5Fsource` goes too. Switching the
+  setting on offers, once and only when there is something to offer, to apply the same strip to
+  what is already saved (`organize.countTracked` / `organize.stripTracked`, `ui/tracking.ts`);
+  nothing is ever rewritten without that being answered. Two bookmarks that collapse to the same
+  address stay two bookmarks — a clean-up of addresses is not a licence to delete one of them;
+  removing one is the separate, asked-for operation in §3.5.1. A URL `URL` cannot parse is kept
+  verbatim: this is a bookmark manager, not a validator, and a user should get back exactly what
+  they saved.
 - **Duplicate keys** are computed on demand and **never stored** — a second normalization of the
   same URL sitting in the ciphertext would be redundant bytes and a second thing to migrate. There
   are **two** of them, and which one applies depends on what a match is about to do. See §3.5.1.
@@ -404,23 +412,24 @@ written case for a runtime dependency. This is not that case.
   `normalizeUrl`, which keeps such input verbatim once it is already stored.
 - **How long an address may be: 2,048 characters**, counted on the address as it would be stored:
   after normalization, which percent-encodes (700 characters of `é` make a 4,220-character
-  address), and after the tracking strip, which can bring a long one back under. Longer is refused
-  — `UnsupportedUrlError('too-long')`, `URL_TOO_LONG` on the wire — and never cut, because any part
-  of an address may be the part that matters, so there is no shorter version of it to keep. The
-  limit is the sync tier's, not the web's. A page decides the address *Add link to VaultaMark*
-  saves, and nothing on Chrome's side shortens it (Chrome takes 2 MB): one bookmark whose address a
-  page made 150,000 random characters long seals to more than the whole 100 KB of
-  `chrome.storage.sync`, and every push from that computer then fails with `QUOTA_EXCEEDED` until
-  the bookmark is found and edited. Measured on 2026-12-08 with the real codec and provider: a
-  bookmark whose address is 2,048 of the least compressible characters an address can carry costs
-  about 2.8 KB of `storage.sync` with an ordinary title — a little over a third of one 7,600-character
-  part (§5.2) — and 4.1 KB with a 300-character title of random CJK beside it: still one part, with
-  nearly half of it to spare, and less than the 5 % (5,120 bytes) that §5.3 keeps between its add
-  block and the quota. Twice the limit, 4,096, measures 4.8 KB with the ordinary title and 6.2 KB
-  with the other: four-fifths of a part, and more than that 5 %. 2,048 is also where the sitemap
-  protocol draws its line for an address, so a page meant to be linked to is rarely longer; what is
-  longer is mostly an application keeping its whole state in the address — a dashboard with every
-  filter in its query — and the refusal says to save the site's shorter link instead.
+  address), and after the tracking strip, which only ever shortens one (above) and can bring a long
+  one back under. Longer is refused — `UnsupportedUrlError('too-long')`, `URL_TOO_LONG` on the wire
+  — and never cut, because any part of an address may be the part that matters, so there is no
+  shorter version of it to keep. The limit is the sync tier's, not the web's. A page decides the
+  address *Add link to VaultaMark* saves, and nothing on Chrome's side shortens it (Chrome takes
+  2 MB): one bookmark whose address a page made 150,000 random characters long seals to more than
+  the whole 100 KB of `chrome.storage.sync`, and every push from that computer then fails with
+  `QUOTA_EXCEEDED` until the bookmark is found and edited. Measured on 2026-12-08 with the real
+  codec and provider: a bookmark whose address is 2,048 of the least compressible characters an
+  address can carry costs about 2.8 KB of `storage.sync` with an ordinary title — a little over a
+  third of one 7,600-character part (§5.2) — and 4.1 KB with a 300-character title of random CJK
+  beside it: still one part, with nearly half of it to spare, and less than the 5 % (5,120 bytes)
+  that §5.3 keeps between its add block and the quota. Twice the limit, 4,096, measures 4.8 KB with
+  the ordinary title and 6.2 KB with the other: four-fifths of a part, and more than that 5 %.
+  2,048 is also where the sitemap protocol draws its line for an address, so a page meant to be
+  linked to is rarely longer; what is longer is mostly an application keeping its whole state in
+  the address — a dashboard with every filter in its query — and the refusal says to save the
+  site's shorter link instead.
 
   It applies at every door `vaultableUrl` guards: the four add gestures, the detail pane's address
   box, and an import from Chrome's bookmarks, which skips such a bookmark and counts it with the
