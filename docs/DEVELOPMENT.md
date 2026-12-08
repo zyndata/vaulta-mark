@@ -192,7 +192,8 @@ path is covered against a mocked `chrome.bookmarks` in
 `src/import/**`.
 
 On a profile with real bookmarks in it — several folders, at least one nested, and ideally something
-the vault will refuse such as a `javascript:` bookmarklet or a `file://` link:
+the vault will refuse such as a `javascript:` bookmarklet, a `file://` link or an address longer
+than 2,048 characters:
 
 1. Load `dist/` unpacked, create or unlock a vault, and open the manager → **Import & export** →
    *Import from this browser*.
