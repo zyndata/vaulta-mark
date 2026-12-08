@@ -308,6 +308,10 @@ below.
   been deleted or a subfolder made among the bookmarks, when it was also saved and synced as a
   change. It now says nothing and saves nothing, and a move with the keyboard counts what actually
   moved rather than what was selected.
+- **Destroying the vault stops the focus check.** With "Lock when this window loses focus" on,
+  destroying the vault left that check running, waking VaultaMark every 30 seconds on a computer
+  with no vault left, until a new vault was created. It now stops with the destroy, and a computer
+  it was left running on stops it the next time it runs.
 
 ### Changed
 

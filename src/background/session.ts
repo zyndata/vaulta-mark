@@ -825,6 +825,7 @@ export async function destroyVault<T>(beforeErase: () => Promise<T>): Promise<T>
     locking -= 1;
   }
   await clearAutolock();
+  await clearFocusWatch();
   forgetIncognitoAccess();
   await broadcast({ type: 'SESSION_LOCKED', reason: 'manual' });
   return before;

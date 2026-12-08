@@ -12,7 +12,11 @@ import { runInNewContext } from 'node:vm';
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AUTOLOCK_ALARM, NEVER_EXPIRES } from '../../../src/background/autolock.js';
+import {
+  AUTOLOCK_ALARM,
+  FOCUS_WATCH_ALARM,
+  NEVER_EXPIRES,
+} from '../../../src/background/autolock.js';
 import { LOCAL_KEYS, readSettings } from '../../../src/storage/local.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import {
@@ -1211,6 +1215,23 @@ describe('housekeep', () => {
     await session.housekeep();
 
     expect(repo!.getAll({ includeDeleted: true })).toEqual([]);
+  }, 30_000);
+});
+
+describe('destroyVault', () => {
+  // A destroy ends the session as a lock does (§7.3): with the blur lock on, the focus watch was left
+  // armed, and woke the worker every thirty seconds on a profile that no longer held a vault.
+  it('clears the focus watch with the auto-lock alarm', async () => {
+    mock.openWindows.push({ id: 1, incognito: false, type: 'normal' });
+    await session.unlock(PASSWORD);
+    mock.triggerFocusChanged(1);
+    await session.updateSettings({ lockOnBrowserBlur: true });
+    expect(mock.alarms.has(FOCUS_WATCH_ALARM)).toBe(true);
+
+    await session.destroyVault(() => Promise.resolve(null));
+
+    expect(mock.alarms.has(FOCUS_WATCH_ALARM)).toBe(false);
+    expect(mock.alarms.has(AUTOLOCK_ALARM)).toBe(false);
   }, 30_000);
 });
 
