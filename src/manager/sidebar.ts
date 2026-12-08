@@ -27,7 +27,7 @@ import { h, msg, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import type { FolderNode, TagCount, TreeResponse } from '../shared/messages.js';
 import { ROOT_ID } from '../vault/types.js';
-import { dropZone, reorderZone, startItemDrag, type DropPlacement } from './dnd.js';
+import { dropZone, startItemDrag } from './dnd.js';
 import type { Scope } from './state.js';
 
 export interface SidebarDeps {
@@ -52,18 +52,15 @@ export interface SidebarDeps {
   readonly editFolder: (folder: FolderNode) => void;
   /** Whether the drag in flight may land in this folder. `ROOT_ID` is the top level. */
   readonly acceptsDrop: (folderId: string) => boolean;
-  readonly onDropInFolder: (folderId: string) => void;
   /**
-   * Put the drag in flight beside `folderId` rather than inside it — a folder reordered among its
-   * siblings, or re-parented to the level the anchor is on (Phase 12).
+   * Put the drag in flight into `folderId`.
    *
-   * The tree offers this whatever the list is sorted by. The list's sort order is a property of
-   * the *list*, and the tree has always been in the folders' own order; a folder tree that
-   * rearranged itself by date would be a different product.
+   * The tree's only drop. It is drawn A–Z at every level whatever the list is sorted by
+   * (`buildTree`), so a place *beside* a folder is one it could never show — a drop between two rows
+   * and Alt+Up/Down here once moved the folder's order key while the tree stayed exactly as it was.
+   * A folder's place among its siblings is set in the list, under "My own order" (ARCHITECTURE §5.1).
    */
-  readonly onDropBeside: (folderId: string, placement: 'before' | 'after') => void;
-  /** Alt+Up / Alt+Down on a focused folder: one step among its siblings. */
-  readonly nudgeFolder: (folderId: string, step: -1 | 1) => void;
+  readonly onDropInFolder: (folderId: string) => void;
   /** A folder has started being dragged. Returns the ids the drag carries, or none to refuse it. */
   readonly onDragFolder: (folderId: string) => readonly string[];
   /** Delete the folder, having asked what happens to what is inside it. */
@@ -303,19 +300,15 @@ function treeItem(
   item.dataset['folderId'] = node.id;
 
   /*
-   * The zone is on the `li`, which contains its children's rows when it is open — so the
-   * `stopPropagation` inside `reorderZone` matters here more than anywhere: without it a drop on a
-   * nested row would be answered by every ancestor as well, and the outermost would win.
+   * The zone is on the row, not the `li`, for the reason the drag handle is: an open folder's `li`
+   * contains its children's rows. A child that refuses the drag — the folder being dragged, or one
+   * inside it — would otherwise pass the refusal up to its parent's `li`, which accepts, and the
+   * drop would move the folder into the place it already is.
    */
-  reorderZone(item, {
-    placements: (): readonly DropPlacement[] => [
-      'before',
-      'after',
-      ...(deps.acceptsDrop(node.id) ? (['into'] as const) : []),
-    ],
-    onDrop: (placement) => {
-      if (placement === 'into') deps.onDropInFolder(node.id);
-      else deps.onDropBeside(node.id, placement);
+  dropZone(row, {
+    accepts: () => deps.acceptsDrop(node.id),
+    onDrop: () => {
+      deps.onDropInFolder(node.id);
     },
   });
 
@@ -365,17 +358,6 @@ function onTreeKeydown(
     target.tabIndex = 0;
     target.focus();
   };
-
-  /*
-   * Alt+Up / Alt+Down move the folder among its siblings — the keyboard equivalent of dragging it
-   * in the tree, and the same pair the list uses for the same thing (`onListKey` in `app.ts`).
-   * Checked before the switch because unmodified they move the focus instead.
-   */
-  if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && id !== undefined) {
-    deps.nudgeFolder(id, event.key === 'ArrowUp' ? -1 : 1);
-    event.preventDefault();
-    return;
-  }
 
   switch (event.key) {
     case 'ArrowDown':

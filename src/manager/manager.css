@@ -502,7 +502,7 @@ body.vm-manager {
  */
 .vm-row.is-drop-target,
 .vm-nav-button.is-drop-target,
-.vm-tree-item.is-drop-target > .vm-tree-row {
+.vm-tree-row.is-drop-target {
   outline: 2px dashed var(--vm-accent);
   outline-offset: -2px;
   background: var(--vm-surface);
@@ -525,14 +525,6 @@ body.vm-manager {
 }
 
 .vm-row.is-drop-after {
-  box-shadow: inset 0 -2px 0 0 var(--vm-accent);
-}
-
-.vm-tree-item.is-drop-before > .vm-tree-row {
-  box-shadow: inset 0 2px 0 0 var(--vm-accent);
-}
-
-.vm-tree-item.is-drop-after > .vm-tree-row {
   box-shadow: inset 0 -2px 0 0 var(--vm-accent);
 }
 

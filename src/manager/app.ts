@@ -557,12 +557,6 @@ export function mountManager(
         onDropInFolder: (folderId) => {
           void dropInFolder(folderId);
         },
-        onDropBeside: (folderId, placement) => {
-          void dropBesideFolder(folderId, placement);
-        },
-        nudgeFolder: (folderId, step) => {
-          void nudgeFolder(folderId, step);
-        },
         onDragFolder: (folderId) => beginFolderDrag(folderId),
         deleteFolder: (folder) => {
           void deleteFolder(folder);
@@ -1134,71 +1128,6 @@ export function mountManager(
     await reloadAll();
     reselect(ids);
     say(plural('reorderMoved', response.count, [String(response.count)]));
-  }
-
-  /**
-   * A drop beside a folder in the sidebar tree: reorder among siblings, or re-parent to that level.
-   *
-   * The anchor's *parent* is the destination, which is what makes this both operations at once —
-   * dropping a top-level folder just below a nested one moves it into that nesting, at that
-   * position, which is the thing the insertion line was drawn between. The tree is the one place
-   * this is offered unconditionally: folders have always been in their own order, and there is no
-   * sort selector over the tree to disagree with.
-   */
-  async function dropBesideFolder(anchorId: string, placement: 'before' | 'after'): Promise<void> {
-    const ids = dragging;
-    dragging = [];
-    if (ids.length === 0) return;
-
-    const folders = state.tree?.folders ?? [];
-    const anchor = folders.find((folder) => folder.id === anchorId);
-    if (anchor === undefined) return;
-    // An anchor being dragged is no anchor: the position it names is about to stop existing.
-    if (ids.includes(anchorId)) return;
-
-    const siblings = folders.filter(
-      (folder) => folder.parentId === anchor.parentId && !ids.includes(folder.id),
-    );
-    const at = siblings.findIndex((folder) => folder.id === anchorId);
-    const target = placement === 'after' ? at : at - 1;
-    const afterId = target < 0 ? null : (siblings[target]?.id ?? null);
-
-    const response = await send({
-      type: 'MOVE_ITEMS',
-      ids,
-      parentId: anchor.parentId,
-      afterId,
-    });
-    if (response.type === 'ERROR') {
-      warn(response.code);
-      return;
-    }
-    await reloadAll();
-    say(plural('reorderMoved', response.count, [String(response.count)]));
-  }
-
-  /**
-   * Alt+Up / Alt+Down on a folder in the tree: one step among its siblings.
-   *
-   * Expressed as a drop beside its new neighbour rather than as a swap, so it goes through exactly
-   * the code the drag does — one `MOVE_ITEMS`, one revision, one thing to get right.
-   */
-  async function nudgeFolder(folderId: string, step: -1 | 1): Promise<void> {
-    const folders = state.tree?.folders ?? [];
-    const self = folders.find((folder) => folder.id === folderId);
-    if (self === undefined) return;
-    const siblings = folders.filter((folder) => folder.parentId === self.parentId);
-    const at = siblings.findIndex((folder) => folder.id === folderId);
-    const neighbour = siblings[at + step];
-    if (neighbour === undefined) return;
-
-    dragging = [folderId];
-    await dropBesideFolder(neighbour.id, step === -1 ? 'before' : 'after');
-    // The tree is rebuilt by `reloadAll`, so the focus has to be put back on the folder that moved
-    // or a second press goes nowhere — the same reason the list's nudge reselects.
-    layout
-      .querySelector<HTMLElement>(`[role="treeitem"][data-folder-id="${CSS.escape(folderId)}"]`)
-      ?.focus();
   }
 
   /**

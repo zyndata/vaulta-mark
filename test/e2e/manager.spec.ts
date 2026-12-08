@@ -61,6 +61,22 @@ async function rowTitles(page: Page): Promise<string[]> {
   return await page.locator('.vm-row .vm-row-title').allInnerTexts();
 }
 
+/** Ask the worker something from a page, the way `vault` does, and hand back its answer. */
+async function ask(page: Page, message: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return await page.evaluate<Record<string, unknown>, Record<string, unknown>>(
+    async (m) => await chrome.runtime.sendMessage(m),
+    message,
+  );
+}
+
+/**
+ * The list's titles, top to bottom — polled, because every move is a round trip to the worker and
+ * a reload, and a bare read races the repaint.
+ */
+async function expectRowOrder(page: Page, ...titles: string[]): Promise<void> {
+  await expect.poll(async () => await rowTitles(page)).toEqual(titles);
+}
+
 /** Vault a URL. Sent from a page: a worker's own `sendMessage` is not delivered to its listeners. */
 async function vault(page: Page, url: string, title: string): Promise<void> {
   await page.evaluate(
@@ -555,30 +571,23 @@ test('reorders bookmarks by dragging between rows, and by the keyboard', async (
  */
 test('a bookmark reaches the top of the bookmarks under a subfolder made after them', async () => {
   const page = await openPage('manager.html');
-  const ask = async (message: Record<string, unknown>): Promise<Record<string, unknown>> =>
-    await page.evaluate<Record<string, unknown>, Record<string, unknown>>(
-      async (m) => await chrome.runtime.sendMessage(m),
-      message,
-    );
 
   // Seeded through the worker, in an order the test knows: three bookmarks appended into the
   // folder, then the subfolder, whose key is therefore the last.
-  const parent = (await ask({ type: 'CREATE_FOLDER', title: 'Kinds apart' }))['id'] as string;
+  const parent = (await ask(page, { type: 'CREATE_FOLDER', title: 'Kinds apart' }))['id'] as string;
   const ids: string[] = [];
   for (const title of ['Delta', 'Echo', 'Foxtrot']) {
     const url = `https://kinds-e2e.invalid/${title.toLowerCase()}`;
-    ids.push(((await ask({ type: 'ADD_URL', url, title }))['item'] as { id: string }).id);
+    ids.push(((await ask(page, { type: 'ADD_URL', url, title }))['item'] as { id: string }).id);
   }
-  await ask({ type: 'MOVE_ITEMS', ids, parentId: parent });
-  await ask({ type: 'CREATE_FOLDER', title: 'Subfolder', parentId: parent });
+  await ask(page, { type: 'MOVE_ITEMS', ids, parentId: parent });
+  await ask(page, { type: 'CREATE_FOLDER', title: 'Subfolder', parentId: parent });
   await page.reload();
 
   await page.getByRole('treeitem', { name: /Kinds apart/ }).click();
   await page.getByLabel('Sort by').selectOption('manual');
   const expectOrder = async (...titles: string[]): Promise<void> => {
-    await expect
-      .poll(async () => await page.locator('.vm-row .vm-row-title').allInnerTexts())
-      .toEqual(titles);
+    await expectRowOrder(page, ...titles);
   };
   await expectOrder('Subfolder', 'Delta', 'Echo', 'Foxtrot');
 
@@ -930,6 +939,59 @@ test('drags a folder onto another folder in the sidebar, and deletes one with th
   await dialog.getByRole('button', { name: 'Keep them, one level up' }).click();
 
   await expect(doomed).toHaveCount(0);
+  await expect(page.locator('#vm-status .vm-notice--danger')).toHaveCount(0);
+  await page.close();
+});
+
+/**
+ * The tree is drawn A–Z and offers no position (ARCHITECTURE §5.1).
+ *
+ * It used to offer one anyway — Alt+↑/↓ on a focused folder, and a band at the top and bottom of
+ * every row — and both moved the folder's order key while the tree stayed exactly as it was. The
+ * move turned up only in the list, under "My own order", where nobody had asked for it.
+ */
+test('the folder tree stays A–Z: Alt+arrows move nothing, and a drop on a row’s edge goes into it', async () => {
+  const page = await openPage('manager.html');
+
+  // Made in an order that is not A–Z, so the list's own order and the tree's tell them apart.
+  const parent = (await ask(page, { type: 'CREATE_FOLDER', title: 'Stays sorted' }))['id'] as string;
+  for (const title of ['Work', 'Banking', 'Recipes']) {
+    await ask(page, { type: 'CREATE_FOLDER', title, parentId: parent });
+  }
+  await page.reload();
+
+  const treeItem = (title: string): Locator =>
+    page.locator(`.vm-tree-item:has(> .vm-tree-row > .vm-tree-title:text-is("${title}"))`);
+  const inside = treeItem('Stays sorted').locator(
+    '> [role="group"] > .vm-tree-item > .vm-tree-row > .vm-tree-title',
+  );
+
+  await treeItem('Stays sorted').locator('> .vm-tree-row > .vm-tree-title').click();
+  await treeItem('Stays sorted').locator('> .vm-tree-row > .vm-twisty').click();
+  await page.getByLabel('Sort by').selectOption('manual');
+  await expectRowOrder(page, 'Work', 'Banking', 'Recipes');
+  await expect(inside).toHaveText(['Banking', 'Recipes', 'Work']);
+
+  // Alt+↑ is no command in the tree: the focus steps up as it does for ↑, and nothing moves.
+  await treeItem('Recipes').focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(treeItem('Banking')).toBeFocused();
+  await expectRowOrder(page, 'Work', 'Banking', 'Recipes');
+  await expect(inside).toHaveText(['Banking', 'Recipes', 'Work']);
+
+  // A drop on the top edge of a row is a drop into that folder, not a place beside it.
+  await dragBeside(
+    page,
+    treeItem('Work').locator('> .vm-tree-row'),
+    treeItem('Banking').locator('> .vm-tree-row'),
+    'top',
+  );
+  await expect(page.getByText('Moved 1 item.')).toBeVisible();
+  await expectRowOrder(page, 'Banking', 'Recipes');
+  await expect(treeItem('Banking')).toHaveAttribute('aria-expanded', 'false');
+
+  // Back to the order the tests after this one have been reading.
+  await page.getByLabel('Sort by').selectOption('title');
   await expect(page.locator('#vm-status .vm-notice--danger')).toHaveCount(0);
   await page.close();
 });

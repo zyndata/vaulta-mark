@@ -294,6 +294,14 @@ below.
   hears "Kitchen, 2 bookmarks" rather than "Kitchen (2)", and a tag reads as its name and count
   — "dinner, 1 bookmark" — with "Show bookmarks tagged dinner" as its description. Voice control
   can reach both by the words on screen.
+- **Folders are no longer rearranged in the manager's sidebar, where they never visibly moved.**
+  The sidebar lists folders A to Z. <kbd>Alt</kbd>+<kbd>↑</kbd> or <kbd>Alt</kbd>+<kbd>↓</kbd> on a
+  folder there, or dropping a folder just above or below another, changed the folder's place in *My
+  own order* while the sidebar stayed exactly as it was: the change showed up only in the list,
+  where nobody had asked for it. A folder dropped on another folder in the sidebar now goes into it,
+  wherever on the row it lands, and <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> there moves between
+  folders as the arrows alone do. To arrange folders, open the folder they are in and use *My own
+  order*.
 
 ## [1.2.3] - 2026-11-26
 
