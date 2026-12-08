@@ -891,6 +891,17 @@ finishes first, and whatever it writes — the base, a conflict, the record of a
 before the erase and goes with it, as its push lands before the synced copy is removed; a sync asked
 for meanwhile waits, and finds no vault.
 
+**Nor does a picture or an icon being stored.** The heavy tier seals with a cipher the repository
+lends (§10.1, §14.6), and the key in it outlives the lock a destroy makes: a preview still being
+sealed after its capture, or a preview or an icon still arriving from Drive, was written — sealed —
+after the erase, with its LRU entry. Waiting for them is not an option, since a download is a
+network round trip. So every erase moves a count on before it lists what to remove, a cipher
+carries the count it was lent under, and a picture, an icon or an LRU entry is written only while
+the two agree — checked in the tick the write is issued. One issued before the erase began lands
+first and is removed with the rest, because `storage.local` takes operations in the order they were
+issued. An adoption over the vault (§6.5.1) erases too, and the replaced vault's pictures stand
+down the same way.
+
 `chrome.storage.local` has a ~10 MB quota unless `unlimitedStorage` is requested. We deliberately do
 **not** request it: VaultaMark's permission set produces no install-time warning today, and we intend
 to keep it that way.
