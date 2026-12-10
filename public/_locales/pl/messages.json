@@ -3023,6 +3023,42 @@
       }
     }
   },
+  "ioNativeImportedHeldBack_one": {
+    "message": "1 zakładka różni się od zapisanej tylko kotwicą i zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_few": {
+    "message": "$COUNT$ zakładki różnią się od zapisanych tylko kotwicą i zostają w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_many": {
+    "message": "$COUNT$ zakładek różni się od zapisanych tylko kotwicą i zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_other": {
+    "message": "$COUNT$ zakładki różni się od zapisanych tylko kotwicą i zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
   "ioNativeImportedRefused_one": {
     "message": "Nie da się zapisać 1 adresu.",
     "placeholders": {

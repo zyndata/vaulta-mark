@@ -492,11 +492,13 @@ below.
   deleted bookmarks as imported bookmarks, more than the preview said the file held, and restoring
   the vault's own backup said "Imported 0 bookmarks." A merge now says how many bookmarks it added,
   and a replace how many it restored.
-- **Copying from Chrome's bookmarks counts duplicates and unsupported addresses apart.** The message
-  after the copy said "N were skipped as duplicates or unsupported addresses", one number for two
-  things, while *Delete the originals from Chrome* then counted only the bookmarks kept back in
-  Chrome, so the two numbers could differ. It now says how many were already in the vault and how
-  many addresses cannot be saved, each only when there are some.
+- **Copying from Chrome's bookmarks counts what it did not copy by reason.** The message after the
+  copy said "N were skipped as duplicates or unsupported addresses", one number for several things,
+  while *Delete the originals from Chrome* then counted only the bookmarks kept back in Chrome, so
+  the two numbers could differ. It now says, each only when there are some, how many were already in
+  the vault, how many differ from a saved bookmark only in the anchor (as `guide#install` beside
+  `guide`) and stay in Chrome, and how many addresses cannot be saved. The last two are the ones
+  the deletion keeps.
 
 ### Changed
 

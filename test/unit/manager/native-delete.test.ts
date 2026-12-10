@@ -442,7 +442,8 @@ describe('the line said after an import', () => {
    * One sentence used to count the duplicates and the addresses the vault cannot save together, as
    * "skipped", while the deletion that follows keeps back only what the vault has no copy of — so
    * after one import the two numbers could differ. Each is its own sentence now, and a count of
-   * zero is not said at all.
+   * zero is not said at all. The stub's duplicates all have their address in the vault; one held
+   * back for its anchor is `native-import-summary.test.ts`'s, over the real worker.
    */
   beforeEach(() => {
     const work = mock.bookmarkRoots[0]?.children?.[0]?.children?.[1];
@@ -460,7 +461,7 @@ describe('the line said after an import', () => {
         'ioNativeImportedDuplicates_other(2) ioNativeImportedRefused_one(1)',
     ]);
 
-    // The deletion keeps back the one the summary said cannot be saved — the same number.
+    // The deletion keeps back the one the summary said cannot be saved, and none of the duplicates.
     tick(root, '1');
     pressDelete(root);
     await confirmation();

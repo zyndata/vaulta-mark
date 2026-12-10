@@ -1303,6 +1303,7 @@ export interface NativeImportResponse {
   readonly type: 'NATIVE_IMPORT';
   readonly bookmarks: number;
   readonly folders: number;
+  /** Bookmarks not copied as duplicates by the key, the held-back ones in `skippedIds` included. */
   readonly duplicates: number;
   /**
    * Bookmarks whose URL the vault will not store — `javascript:`, `file:`, a Chrome page, or one
@@ -1312,6 +1313,8 @@ export interface NativeImportResponse {
   /**
    * Their Chrome ids, and those of the duplicates whose address the vault does not hold (another
    * anchor of a page it holds). Deleting the originals leaves these in Chrome (ARCHITECTURE §11.1).
+   * So `skippedIds.length - skipped` is how many duplicates were held back, which the manager
+   * says apart from the ones in the vault.
    */
   readonly skippedIds: readonly string[];
 }

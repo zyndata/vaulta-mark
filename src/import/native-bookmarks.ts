@@ -50,7 +50,11 @@ export interface NativeImportResult {
   readonly bookmarks: number;
   /** Folders **created**. One the vault already had under the same parent is reused, not counted. */
   readonly folders: number;
-  /** Selected bookmarks the vault already held, matched by `duplicateKeyOf`. */
+  /**
+   * Selected bookmarks not copied because the vault, or this import a moment earlier, already held
+   * the page by `duplicateKeyOf`. Counts the ones held back in `skippedIds` too, whose own address
+   * the vault does not hold.
+   */
   readonly duplicates: number;
   /**
    * Selected bookmarks whose URL the vault will not store — `javascript:`, `file:`, `chrome:`, or

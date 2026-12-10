@@ -2825,7 +2825,7 @@
   },
   "ioNativeImportedDuplicates_one": {
     "message": "1 bookmark was already in the vault.",
-    "description": "After a native import: bookmarks it did not copy because the vault already held them. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "description": "After a native import: bookmarks it did not copy because the vault already held their address. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "duplicates": {
         "content": "$1",
@@ -2835,9 +2835,29 @@
   },
   "ioNativeImportedDuplicates_other": {
     "message": "$DUPLICATES$ bookmarks were already in the vault.",
-    "description": "After a native import: bookmarks it did not copy because the vault already held them. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "description": "After a native import: bookmarks it did not copy because the vault already held their address. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "duplicates": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_one": {
+    "message": "1 bookmark differs from a saved one only in its anchor and stays in Chrome.",
+    "description": "After a native import: bookmarks it did not copy because they match a saved one apart from the part after the # (an anchor), while the vault does not hold their own address. The deletion of the originals keeps them in Chrome. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_other": {
+    "message": "$COUNT$ bookmarks differ from saved ones only in their anchors and stay in Chrome.",
+    "description": "After a native import: bookmarks it did not copy because they match a saved one apart from the part after the # (an anchor), while the vault does not hold their own address. The deletion of the originals keeps them in Chrome. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "count": {
         "content": "$1",
         "example": "4"
       }

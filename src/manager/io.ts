@@ -794,21 +794,24 @@ async function runNativeImport(
   deps.onVaultChanged();
   // The copy gave up the undo of an earlier replace, so the offer above must not stay on screen.
   void paintUndo(deps);
+  // A duplicate by the key is in the vault only when its address is: one that differs from a saved
+  // bookmark in its anchor alone is held back, and `skippedIds` names it beside the refused (§11.1).
+  const heldBack = response.skippedIds.length - response.skipped;
+  const inVault = response.duplicates - heldBack;
   deps.say(
     [
       plural('ioNativeImportedBookmarks', response.bookmarks, [String(response.bookmarks)]),
       plural('ioNativeImportedFolders', response.folders, [String(response.folders)]),
       // Omitted rather than said with a zero in it: "0 were already in the vault" is a sentence
       // about nothing, and this line is read after an import that went to plan more often than not.
-      // Two sentences, not one "skipped": the deletion that follows keeps back what cannot be
-      // saved and counts it on its own, and a duplicate is in the vault already.
-      ...(response.duplicates === 0
+      // Three sentences, not one "skipped": the last two are what the deletion that follows keeps
+      // back in Chrome, and the first is what it may take.
+      ...(inVault === 0
         ? []
-        : [
-            plural('ioNativeImportedDuplicates', response.duplicates, [
-              String(response.duplicates),
-            ]),
-          ]),
+        : [plural('ioNativeImportedDuplicates', inVault, [String(inVault)])]),
+      ...(heldBack === 0
+        ? []
+        : [plural('ioNativeImportedHeldBack', heldBack, [String(heldBack)])]),
       ...(response.skipped === 0
         ? []
         : [plural('ioNativeImportedRefused', response.skipped, [String(response.skipped)])]),
