@@ -177,6 +177,14 @@ function folderTree(deps: SidebarDeps, folders: readonly FolderNode[]): HTMLElem
   const rendered = [...root.querySelectorAll<HTMLElement>('[role="treeitem"]')];
   if (!rendered.some((item) => item.tabIndex === 0)) rendered[0]?.setAttribute('tabindex', '0');
 
+  // Then the stop follows the focus, however it got there: an arrow key, a click, or a repaint
+  // putting it back on a folder that is not the open one (`renderKeepingFocus`).
+  root.addEventListener('focusin', (event: FocusEvent) => {
+    const focused = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]');
+    if (focused === null) return;
+    for (const item of root.querySelectorAll<HTMLElement>('[role="treeitem"]')) item.tabIndex = -1;
+    focused.tabIndex = 0;
+  });
   root.addEventListener('keydown', (event: KeyboardEvent) => {
     onTreeKeydown(event, deps, byId);
   });
@@ -290,6 +298,9 @@ function treeItem(
       'aria-selected': selected ? 'true' : 'false',
       tabindex: selected ? 0 : -1,
       ...(hasChildren ? { 'aria-expanded': open ? 'true' : 'false' } : {}),
+      // The folder's id: what the keyboard handler acts on, and what a repaint finds the focused
+      // row by — its label carries the count, which the change being drawn may have moved.
+      'data-key': node.id,
       onclick: (event: Event) => {
         event.stopPropagation();
         deps.goTo({ kind: 'folder', folderId: node.id });
@@ -297,7 +308,6 @@ function treeItem(
     },
     row,
   );
-  item.dataset['folderId'] = node.id;
 
   /*
    * The zone is on the row, not the `li`, for the reason the drag handle is: an open folder's `li`
@@ -349,14 +359,11 @@ function onTreeKeydown(
   const index = visible.indexOf(current);
   const isOpen = current.getAttribute('aria-expanded') === 'true';
   const hasChildren = current.hasAttribute('aria-expanded');
-  const id = current.dataset['folderId'];
+  const id = current.dataset['key'];
 
+  // The roving stop moves with the focus (`focusin`, above).
   const focusAt = (next: number): void => {
-    const target = visible[Math.max(0, Math.min(visible.length - 1, next))];
-    if (target === undefined) return;
-    for (const item of visible) item.tabIndex = -1;
-    target.tabIndex = 0;
-    target.focus();
+    visible[Math.max(0, Math.min(visible.length - 1, next))]?.focus();
   };
 
   switch (event.key) {
@@ -526,6 +533,8 @@ function navButton(
       type: 'button',
       class: `vm-nav-button${current ? ' is-current' : ''}`,
       'aria-current': current ? 'true' : false,
+      // The label without the count, which is how a repaint finds this button again.
+      'data-key': label,
       onclick: onClick,
     },
     h('span', null, label),

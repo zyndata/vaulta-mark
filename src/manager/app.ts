@@ -22,7 +22,7 @@ import {
   type StateResponse,
   type SyncStatusResponse,
 } from '../shared/messages.js';
-import { applyTheme, h, msg, qs, render } from '../ui/dom.js';
+import { applyTheme, h, msg, qs, render, renderKeepingFocus } from '../ui/dom.js';
 import { forgetStoredIcons, useStoredIcons, type StoredIconLookup } from '../ui/favicon.js';
 import { errorText, syncErrorText } from '../ui/strings.js';
 import { normalizeTags } from '../vault/model.js';
@@ -517,8 +517,10 @@ export function mountManager(
   /* ---------------------------------------------------------------- painting */
 
   function paintSidebar(): void {
-    render(
+    renderKeepingFocus(
       sidebarSlot,
+      // A folder that has gone hands the keyboard to the tree's tab stop.
+      () => sidebarSlot.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]'),
       sidebar({
         tree: state.tree,
         scope: state.scope,
@@ -614,14 +616,16 @@ export function mountManager(
     // A ranked search has no sort order to choose, so the control says so rather than sitting there
     // doing nothing.
     const ranked = state.view?.ranked === true;
-    render(
+    renderKeepingFocus(
       sortSlot,
+      null,
       ranked ? h('p', { class: 'vm-small vm-muted' }, msg('managerSortRanked')) : sortSelect,
     );
     sortSelect.value = state.sort;
 
-    render(
+    renderKeepingFocus(
       crumbSlot,
+      () => list.element,
       ...(state.view?.path ?? []).flatMap((crumb, index) => [
         index === 0 ? null : h('span', { class: 'vm-crumb-sep', role: 'presentation' }, '/'),
         h(
@@ -659,8 +663,11 @@ export function mountManager(
   function paintActions(): void {
     const selected = state.selection.size;
     const sole = soleSelection(state);
-    render(
+    // A pressed button that now has nothing to do — "Clear selection", with nothing selected —
+    // hands the keyboard to the list it was acting on.
+    renderKeepingFocus(
       actionSlot,
+      () => list.element,
       action('actionOpen', selected !== 1 || sole?.type !== 'bookmark', () => {
         if (sole !== undefined) void openItem(sole.id);
       }),

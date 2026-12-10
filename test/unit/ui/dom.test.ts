@@ -18,6 +18,7 @@ import {
   msg,
   qs,
   render,
+  renderKeepingFocus,
 } from '../../../src/ui/dom.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
@@ -72,6 +73,102 @@ describe('append and render', () => {
     expect(parent.innerHTML).toBe('<span>new</span>');
     render(parent);
     expect(parent.innerHTML).toBe('');
+  });
+});
+
+/**
+ * A rebuilt region gives the keyboard back to what it was on. `render` alone removes the focused
+ * element, and a browser hands the focus of a removed element to `<body>`: the next arrow key in a
+ * rebuilt folder tree went nowhere.
+ */
+describe('renderKeepingFocus', () => {
+  function slot(...children: HTMLElement[]): HTMLElement {
+    const element = h('div', null, ...children);
+    document.body.append(element);
+    return element;
+  }
+
+  it('finds the focused element again by what it is, not by where it was', () => {
+    const region = slot(h('li', { tabindex: -1, 'data-key': 'b' }, 'Banking 1'));
+    qs(region, 'li').focus();
+
+    renderKeepingFocus(
+      region,
+      null,
+      h('li', { tabindex: -1, 'data-key': 'a' }, 'Archive 0'),
+      h('li', { tabindex: -1, 'data-key': 'b' }, 'Banking 2'),
+    );
+
+    expect(document.activeElement?.textContent).toBe('Banking 2');
+  });
+
+  it('knows a field by its name and a button by its label, and keeps the caret', () => {
+    const region = slot(
+      h('input', { name: 'title', value: 'One' }),
+      h('textarea', { name: 'note' }),
+      h('button', { 'aria-label': 'Remove tag a' }, '×'),
+      h('button', null, 'Save'),
+    );
+    const note = region.querySelector('textarea')!;
+    note.value = 'half a sentence';
+    note.focus();
+    note.setSelectionRange(5, 6);
+
+    const next = h('textarea', { name: 'note' });
+    next.value = 'half a sentence';
+    renderKeepingFocus(region, null, h('input', { name: 'title', value: 'One' }), next);
+    expect(document.activeElement).toBe(next);
+    expect([next.selectionStart, next.selectionEnd]).toEqual([5, 6]);
+
+    qs(region, 'input').focus();
+    renderKeepingFocus(region, null, next, h('input', { name: 'title' }));
+    expect(document.activeElement?.getAttribute('name')).toBe('title');
+
+    render(region, h('button', { 'aria-label': 'Remove tag a' }, '×'), h('button', null, 'Save'));
+    qs(region, 'button').focus();
+    renderKeepingFocus(
+      region,
+      null,
+      h('button', null, 'Save'),
+      h('button', { 'aria-label': 'Remove tag a' }, '×'),
+    );
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove tag a');
+  });
+
+  it('puts the focus back on an element that was taken out and put back', () => {
+    const select = h('select', { 'aria-label': 'Sort' }, h('option', null, 'Newest'));
+    const region = slot(select);
+    select.focus();
+
+    renderKeepingFocus(region, null, select);
+
+    expect(document.activeElement).toBe(select);
+  });
+
+  it('hands the focus to the fallback when the element is gone or now disabled', () => {
+    const list = h('div', { tabindex: 0 });
+    document.body.append(list);
+    const region = slot(h('button', null, 'Clear selection'));
+    qs(region, 'button').focus();
+
+    renderKeepingFocus(region, () => list, h('button', { disabled: true }, 'Clear selection'));
+    expect(document.activeElement).toBe(list);
+
+    qs(region, 'button').removeAttribute('disabled');
+    qs(region, 'button').focus();
+    renderKeepingFocus(region, null, h('button', null, 'Select all'));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('leaves the focus alone when it was not in the region', () => {
+    const search = h('input', { type: 'search' });
+    document.body.append(search);
+    const region = slot(h('button', null, 'Save'));
+    search.focus();
+
+    renderKeepingFocus(region, () => region, h('button', null, 'Save'));
+
+    expect(document.activeElement).toBe(search);
   });
 });
 
