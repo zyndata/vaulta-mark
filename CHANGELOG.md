@@ -442,7 +442,8 @@ below.
   as in `app.example/#/inbox` and `app.example/#/settings`, it names a page of the app. The second
   is no longer refused as already saved, the duplicates screen no longer offers one for removal, and
   an import from Chrome's bookmarks brings in both. A plain anchor, as in `guide#install` and
-  `guide#usage`, is still one page.
+  `guide#usage`, is still one page, and the duplicates screen's note on what it ignores now says
+  anchors like `#top` instead of everything after `#`.
 
 ## [1.2.3] - 2026-11-26
 

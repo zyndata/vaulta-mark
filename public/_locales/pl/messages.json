@@ -891,7 +891,7 @@
     }
   },
   "dupesRule": {
-    "message": "Zakładki pasują do siebie, gdy adres jest ten sam pomijając parametry kampanii, takie jak utm_source, część po # oraz kolejność zapytania."
+    "message": "Zakładki pasują do siebie, gdy adres jest ten sam, pomijając parametry kampanii, takie jak utm_source, kotwice w rodzaju #top oraz kolejność zapytania."
   },
   "dupesEmpty": {
     "message": "Żaden adres nie jest zapisany dwa razy."

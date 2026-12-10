@@ -964,7 +964,7 @@
     }
   },
   "dupesRule": {
-    "message": "Bookmarks match when the address is the same apart from campaign parameters such as utm_source, the part after #, and the order of the query.",
+    "message": "Bookmarks match when the address is the same apart from campaign parameters such as utm_source, anchors like #top, and the order of the query.",
     "description": "The matching rule, stated where the groups are shown rather than left for the user to infer from what got grouped."
   },
   "dupesEmpty": {
