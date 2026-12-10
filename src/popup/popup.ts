@@ -21,6 +21,7 @@ import { createVaultForm } from '../ui/create-form.js';
 import { closeDialogs } from '../ui/dialog.js';
 import { applyTheme, h, msg, qs, render } from '../ui/dom.js';
 import { forgetStoredIcons, useStoredIcons, type StoredIconLookup } from '../ui/favicon.js';
+import { declareDocumentLanguage } from '../ui/plural.js';
 import { LOCK_REASON_KEYS, errorText } from '../ui/strings.js';
 import type { VaultSettings } from '../vault/types.js';
 import { settingsScreen } from './settings.js';
@@ -28,6 +29,9 @@ import { vaultScreen } from './vault.js';
 
 const root = qs(document, '#vm-root');
 const headerAction = qs(document, '#vm-header-action');
+
+// Before the first paint, so nothing is ever read out under the HTML's `en` (§18.6).
+declareDocumentLanguage();
 
 /*
  * Tell the worker that this popup, and not another application, has the user (§7.3).

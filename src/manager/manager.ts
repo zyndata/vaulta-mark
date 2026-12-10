@@ -22,6 +22,7 @@ import { onBroadcast, send } from '../shared/messages.js';
 import { closeDialogs } from '../ui/dialog.js';
 import { applyTheme, h, localize, msg, qs, render } from '../ui/dom.js';
 import { incognitoPrompt } from '../ui/incognito-prompt.js';
+import { declareDocumentLanguage } from '../ui/plural.js';
 import { mountManager } from './app.js';
 import { mountOnboarding } from './onboarding/screen.js';
 import { resumeStep } from './onboarding/steps.js';
@@ -29,6 +30,8 @@ import { resumeStep } from './onboarding/steps.js';
 const INCOGNITO_HASH = /^#incognito(?:=(.*))?$/u;
 const SETTINGS_HASH = '#settings';
 
+// With the static labels, so the loading line is never read out under the HTML's `en` (§18.6).
+declareDocumentLanguage();
 localize(document);
 
 /*

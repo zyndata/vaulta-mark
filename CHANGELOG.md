@@ -397,6 +397,9 @@ below.
 - **At 95 % Settings no longer says Chrome sync is full.** The red notice under the sync storage
   bar said storage was full and new bookmarks stayed on this device, but they still synced. It now
   says storage is almost full, and suggests deleting some bookmarks or connecting Google Drive.
+- **A screen reader reads the Polish interface as Polish.** The quick menu and the manager told it
+  they were in English whatever language they were shown in, so Polish was read out with English
+  pronunciation. They now name the language they are shown in.
 
 ### Changed
 

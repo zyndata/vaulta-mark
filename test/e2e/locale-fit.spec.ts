@@ -219,13 +219,17 @@ test.describe('the popup settings screen fits Chrome, in every locale', () => {
       expect(m.sample).toContain('Ustawienia');
       expectItFits(m, 'pl');
 
+      // Read here rather than left to axe, which asks only whether a `lang` is there and
+      // well-formed: it was green over a root that said `en` above Polish text (§18.6).
+      expect(await page.evaluate(() => document.documentElement.lang)).toBe('pl');
+
       /*
        * The axe pass, in Polish (PLAN Phase 18: "an `aria-label` is a translated string too").
        *
        * The English passes live in popup.spec.ts and manager.spec.ts and are not repeated here.
        * What is different about a second locale is that every accessible name on the screen is a
-       * different string: a label that was translated as an empty string, or a `lang` that says
-       * `en` over Polish text, is a defect this run can see and the English one cannot.
+       * different string: a label that was translated as an empty string is a defect this run can
+       * see and the English one cannot.
        */
       await expectNoA11yViolations(page, 'the popup settings screen, in Polish');
     } finally {
