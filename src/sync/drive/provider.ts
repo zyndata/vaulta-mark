@@ -34,7 +34,14 @@ import {
   type RemoteStamp,
   type SyncProvider,
 } from '../provider.js';
-import { DriveApi, FILE_MIME, FOLDER_MIME, type DriveFile } from './api.js';
+import {
+  DriveApi,
+  FILE_MIME,
+  FOLDER_MIME,
+  NotFound,
+  type DriveFile,
+  type UploadRequest,
+} from './api.js';
 import { DriveAuth } from './auth.js';
 import { decodeVault, encodeVault } from './container.js';
 import {
@@ -186,9 +193,8 @@ export class DriveSyncProvider implements SyncProvider {
     );
     const written =
       current === null
-        ? await this.#api.upload(null, {
+        ? await this.#create(() => this.#folderId(), {
             name: VAULT_FILE_NAME,
-            parents: [await this.#folderId()],
             mimeType: FILE_MIME,
             appProperties,
             media,
@@ -233,9 +239,8 @@ export class DriveSyncProvider implements SyncProvider {
     const media = new Uint8Array(blob);
     const appProperties = { vmItem: itemId };
     if (existing === null) {
-      await this.#api.upload(null, {
+      await this.#create(() => this.#thumbsFolderId(), {
         name: thumbFileName(itemId),
-        parents: [await this.#thumbsFolderId()],
         mimeType: FILE_MIME,
         appProperties,
         media,
@@ -274,9 +279,8 @@ export class DriveSyncProvider implements SyncProvider {
     const media = new Uint8Array(blob);
     const appProperties = { vmIcon: name };
     if (existing === null) {
-      await this.#api.upload(null, {
+      await this.#create(() => this.#iconsFolderId(), {
         name: iconFileName(name),
-        parents: [await this.#iconsFolderId()],
         mimeType: FILE_MIME,
         appProperties,
         media,
@@ -384,6 +388,23 @@ export class DriveSyncProvider implements SyncProvider {
       });
     }
     return found;
+  }
+
+  /**
+   * Create a file in the folder `parent` finds — once more, in one found or made afresh, when Drive
+   * answers that folder is not there (§13.6). Deleted since its id was cached, it would otherwise
+   * refuse every create for good. A second refusal is the caller's.
+   */
+  async #create(parent: () => Promise<string>, request: UploadRequest): Promise<DriveFile> {
+    const create = async (): Promise<DriveFile> =>
+      await this.#api.upload(null, { ...request, parents: [await parent()] });
+    try {
+      return await create();
+    } catch (error) {
+      if (!(error instanceof NotFound)) throw error;
+      await this.#forgetFolders();
+      return await create();
+    }
   }
 
   /**

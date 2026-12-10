@@ -429,6 +429,7 @@ below.
   retried." at every sync. With the folder in the bin, computers that knew it kept syncing into the
   bin, apart from any computer that had started a new folder. Now the folder is made again, and a
   copy another computer made in its place is merged — or, if it is another vault, reported as one.
+  Previews and site icons are saved again too when only their own folder in Drive was deleted.
 
 ### Changed
 

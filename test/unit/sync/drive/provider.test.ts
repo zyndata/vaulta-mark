@@ -11,13 +11,15 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { toBase64Url, utf8Decode, type Bytes } from '../../../../src/crypto/codec.js';
 import { sha256 } from '../../../../src/crypto/hash.js';
 import { VaultRepository } from '../../../../src/storage/repo.js';
-import { DriveApi } from '../../../../src/sync/drive/api.js';
+import { DriveApi, NotFound } from '../../../../src/sync/drive/api.js';
 import { DriveAuth } from '../../../../src/sync/drive/auth.js';
 import {
   DRIVE_FOLDER_NAME,
   DriveSyncProvider,
+  ICONS_FOLDER_NAME,
   THUMBS_FOLDER_NAME,
   VAULT_FILE_NAME,
+  iconFileName,
   thumbFileName,
 } from '../../../../src/sync/drive/provider.js';
 import {
@@ -686,6 +688,21 @@ describe('a folder that is gone', () => {
     return (await chrome.storage.local.get(key))[key];
   }
 
+  /** A provider whose Drive runs `after` once, as soon as a request to `path` has answered. */
+  function interrupted(path: string, after: () => void): DriveSyncProvider {
+    let pending: (() => void) | null = after;
+    return provider(async (input, init) => {
+      const response = await drive.fetch(input, init);
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (pending !== null && url.includes(path)) {
+        const run = pending;
+        pending = null;
+        run();
+      }
+      return response;
+    });
+  }
+
   it('is created again when it was deleted, rather than failing every push', async () => {
     const subject = provider();
     await subject.pushLight(await snapshot(1), null);
@@ -764,6 +781,83 @@ describe('a folder that is gone', () => {
     await subject.peek();
     expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
     expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+  });
+
+  it('is made afresh when it goes between the check and the upload', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    await subject.deleteLight();
+    const gone = folder().id;
+    // The check of the folder finds it there; it is deleted the moment that answer is in.
+    const racing = interrupted(`files/${gone}?`, () => {
+      drive.remove(gone);
+    });
+
+    expect((await racing.pushLight(await snapshot(2), null)).vaultRev).toBe(2);
+    expect(folder().id).not.toBe(gone);
+    expect(drive.byName(VAULT_FILE_NAME)?.parents).toEqual([folder().id]);
+  });
+
+  it.each([
+    [
+      'a picture',
+      THUMBS_FOLDER_NAME,
+      thumbFileName('item-2'),
+      (subject: DriveSyncProvider) => subject.putThumb('item-2', thumb),
+    ],
+    [
+      'an icon',
+      ICONS_FOLDER_NAME,
+      iconFileName('other-host'),
+      (subject: DriveSyncProvider) => subject.putIcon('other-host', icon),
+    ],
+  ])('stores %s when its own folder was deleted', async (_what, sub, name, put) => {
+    const subject = provider();
+    await subject.putThumb('item-1', thumb);
+    await subject.putIcon('keyed-host', icon);
+    const gone = drive.byName(sub)?.id ?? '';
+    drive.remove(gone);
+
+    await put(subject);
+    const stored = drive.byName(name);
+    expect(stored?.parents).toEqual([drive.byName(sub)?.id]);
+    expect(drive.byName(sub)?.id).not.toBe(gone);
+    expect(drive.byName(sub)?.parents).toEqual([folder().id]);
+    // The notes went with the folder, and the upload that found it gone set out before they did.
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
+    expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+  });
+
+  it('stores a picture when the whole folder went before its pictures folder was made', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    const gone = folder().id;
+    drive.remove(gone);
+
+    await subject.putThumb('item-1', thumb);
+    expect(folder().id).not.toBe(gone);
+    expect(drive.byName(THUMBS_FOLDER_NAME)?.parents).toEqual([folder().id]);
+    expect(drive.byName(thumbFileName('item-1'))?.parents).toEqual([
+      drive.byName(THUMBS_FOLDER_NAME)?.id,
+    ]);
+  });
+
+  it('reports a create Drive refuses a second time', async () => {
+    let creates = 0;
+    const subject = provider(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/upload/') && init?.method === 'POST') {
+        creates++;
+        const body = { error: { message: 'File not found.', errors: [{ reason: 'notFound' }] } };
+        return new Response(JSON.stringify(body), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return await drive.fetch(input, init);
+    });
+    await expect(subject.putThumb('item-1', thumb)).rejects.toBeInstanceOf(NotFound);
+    expect(creates).toBe(2);
   });
 });
 
