@@ -120,18 +120,29 @@ export function declaredEdge(bytes: Uint8Array): number {
     // from its track at the track header's size and ignores the item's (measured), so both are read.
     // Each is found by its type wherever its box nests it, so no arrangement of boxes hides one.
     // JPEG XL: the first codestream box, `jxlc` or `jxlp` (whose piece follows a part index), read
-    // as a codestream bounded by its box. A box that claims more than the file holds, or a 64-bit
-    // size, ends the walk and keeps what was read — a truncated `mdat` is how an AVIF is cut short,
-    // and it comes after `meta`. A file in no box format at all stops at a first "size" that is
-    // nonsense, or finds nothing; a stray match anywhere can only refuse, never let through.
+    // as a codestream bounded by its box. A box that claims more than the file holds ends the walk
+    // and keeps what was read — a truncated `mdat` is how an AVIF is cut short, and it comes after
+    // `meta`. A file in no box format at all stops at a first "size" that is nonsense, or finds
+    // nothing; a stray match anywhere can only refuse, never let through.
     let longest = 0;
     for (let at = 0; at + 8 <= bytes.length; ) {
       const type = be32(at + 4);
-      // Size 0 is "to the end of the file".
-      const next = be32(at) ? at + be32(at) : bytes.length;
-      if (next > bytes.length || next < at + 8) break;
+      // Size 0 is "to the end of the file"; 1 is a 64-bit size after the type, which no file under
+      // 5 MB needs and a page can write anyway — the decoder reads it, so the walk does. A 64-bit
+      // size cut off by the end of the file claims more than the file holds, rather than throwing.
+      const small = be32(at);
+      const body = at + (small === 1 ? 16 : 8);
+      const next =
+        small === 1
+          ? body > bytes.length
+            ? body
+            : at + be32(at + 8) * 2 ** 32 + be32(at + 12)
+          : small
+            ? at + small
+            : bytes.length;
+      if (next > bytes.length || next < body) break;
       if (type === 0x6d657461 || type === 0x6d6f6f76) {
-        for (let i = at + 8; i + 16 <= next; i++) {
+        for (let i = body; i + 16 <= next; i++) {
           // `ispe`: the type, four bytes of version and flags, then width and height.
           if (be32(i) === 0x69737065) longest = max(longest, be32(i + 8), be32(i + 12));
           // `tkhd`: the type, version and flags, times 32-bit in version 0 and 64-bit in version 1,
@@ -142,7 +153,7 @@ export function declaredEdge(bytes: Uint8Array): number {
         }
       }
       if (type === 0x6a786c63 || type === 0x6a786c70) {
-        return declaredEdge(bytes.subarray(at + (type === 0x6a786c70 ? 12 : 8), next));
+        return declaredEdge(bytes.subarray(body + (type === 0x6a786c70 ? 4 : 0), next));
       }
       at = next;
     }

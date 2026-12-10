@@ -165,7 +165,7 @@ export function ispe(width: number, height: number): number[] {
 }
 
 /** A `meta` (a full box) whose `iprp` → `ipco` holds the given properties. */
-function itemMeta(properties: readonly (readonly number[])[]): number[] {
+export function itemMeta(properties: readonly (readonly number[])[]): number[] {
   return box('meta', zeros(4), box('hdlr', zeros(8), 'pict', zeros(13)), box('pitm', zeros(6)), box('iprp', box('ipco', ...properties)));
 }
 

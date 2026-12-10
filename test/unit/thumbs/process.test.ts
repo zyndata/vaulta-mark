@@ -34,15 +34,19 @@ import {
   avif,
   avifSequence,
   bmp,
+  box,
   bytes,
   gif,
   ico,
   ispe,
+  itemMeta,
   jpeg,
   jxl,
+  largeBox,
   png,
   sof,
   tkhd,
+  u32be,
   webpExtended,
 } from '../../helpers/image-headers.js';
 
@@ -401,6 +405,9 @@ describe('the header check before the decode', () => {
     ['AVIF', avif(ispe(20_000, 20_000))],
     // Decoded at its track's size; its item says 64².
     ['AVIF image sequence', avifSequence(ispe(64, 64), tkhd(20_000, 20_000))],
+    // A page can write any box with a 64-bit size, and the decoder reads it.
+    ['AVIF (a 64-bit meta box)', bytes(box('ftyp', 'avif', u32be(0)), largeBox('meta', [0, 0, 0, 0], ispe(20_000, 1)))],
+    ['AVIF image sequence (a 64-bit moov box)', bytes(box('ftyp', 'avis', u32be(0)), itemMeta([ispe(64, 64)]), largeBox('moov', tkhd(20_000, 1)))],
     ['JPEG XL', bytes(jxl(20_000, 20_000))],
   ] as const;
 

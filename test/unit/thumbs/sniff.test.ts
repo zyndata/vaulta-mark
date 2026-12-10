@@ -29,6 +29,7 @@ import {
   gif,
   ico,
   ispe,
+  itemMeta,
   jpeg,
   jxl,
   jxlContainer,
@@ -137,6 +138,9 @@ const BOMBS: readonly Row[] = [
   ['a JPEG frame header of 10,001 after its tables', jpeg(JFIF, sof(10_001, 300)), 10_001],
   ['a WebP canvas of 20,000² around a 16-pixel lossless frame', webpExtended(20_000, 20_000, [...webpLossless(16, 16).slice(12)]), 20_000],
   ['an AVIF item declaring 20,000²', avif(ispe(20_000, 20_000)), 20_000],
+  // Chromium 159 decoded a 2 KB libavif still of 12,000², its `meta` rewritten into a 64-bit box, in
+  // 0.4 s (2026-12-10). Nothing in a 5 MB file needs a 64-bit size; a page can still write one.
+  ['an AVIF item declaring 20,000² in a `meta` with a 64-bit size', bytes(box('ftyp', 'avif', u32be(0)), largeBox('meta', [0, 0, 0, 0], box('iprp', box('ipco', ispe(20_000, 1))))), 20_000],
   ['a JPEG XL codestream declaring 20,000²', bytes(jxl(20_000, 20_000)), 20_000],
   ['a JPEG XL container declaring 20,000²', jxlContainer(box('jxlc', jxl(20_000, 20_000))), 20_000],
 ];
@@ -149,6 +153,9 @@ const BOMBS: readonly Row[] = [
  */
 const SEQUENCE_BOMB = avifSequence(ispe(64, 64), tkhd(20_000, 20_000));
 
+/** The same with its `moov` in a 64-bit box — which Chromium 159 decoded too (2026-12-10). */
+const LARGE_SEQUENCE_BOMB = bytes(box('ftyp', 'avis', u32be(0), 'avis'), itemMeta([ispe(64, 64)]), largeBox('moov', box('trak', tkhd(20_000, 20_000))));
+
 describe('a header that declares more than its body could hold', () => {
   it.each(BOMBS)('%s', (_label, input, edge) => {
     expect(declaredEdge(input)).toBe(edge);
@@ -156,6 +163,10 @@ describe('a header that declares more than its body could hold', () => {
 
   it('an AVIF image sequence whose track declares 20,000² behind an item of 64²', () => {
     expect(declaredEdge(SEQUENCE_BOMB)).toBe(20_000);
+  });
+
+  it('the same, its `moov` in a box with a 64-bit size', () => {
+    expect(declaredEdge(LARGE_SEQUENCE_BOMB)).toBe(20_000);
   });
 });
 
@@ -267,11 +278,18 @@ describe('look-alikes and polyglots', () => {
     expect(declaredEdge(input)).toBe(0);
   });
 
-  it('stops at an ISOBMFF box with a 64-bit size: unknown, and decoded as before', () => {
-    // No real image needs one under a 5 MB cap, and reading it would cost the worker bytes. The
-    // decoder still judges the file, and the check on its bitmap after it.
-    const input = bytes(box('ftyp', 'avif', u32be(0)), largeBox('meta', [0, 0, 0, 0], box('iprp', box('ipco', ispe(20_000, 1)))));
-    expect(declaredEdge(input)).toBe(0);
+  it.each<Row>([
+    // No real image under 5 MB needs a 64-bit size, but the decoder reads one, so a page can use one.
+    ['a box with a 64-bit size before `meta`', bytes(box('ftyp', 'avif', u32be(0)), largeBox('free', [1, 2, 3]), box('meta', [0, 0, 0, 0], box('iprp', box('ipco', ispe(20_000, 1))))), 20_000],
+    ['a JPEG XL codestream box with a 64-bit size', jxlContainer(largeBox('jxlc', jxl(20_000, 20_000))), 20_000],
+    ['a JPEG XL part with a 64-bit size', jxlContainer(largeBox('jxlp', u32be(0), jxl(20_000, 20_000))), 20_000],
+    // A size of 2³² or more is more than any file under 5 MB holds: the walk ends, as for any other.
+    ['a 64-bit size past the file, after `meta`', bytes(box('ftyp', 'avif', u32be(0)), box('meta', [0, 0, 0, 0], ispe(300, 700)), u32be(1), 'mdat', u32be(1), u32be(0), [1, 2, 3]), 700],
+    ['a 64-bit size shorter than its own header', bytes(box('ftyp', 'avif', u32be(0)), u32be(1), 'meta', u32be(0), u32be(12), ispe(20_000, 1)), 0],
+    // Read anyway, the missing half of the size would throw and answer "unknown" for the whole file.
+    ['a 64-bit size cut off by the end of the file, after `meta`', bytes(box('ftyp', 'avif', u32be(0)), box('meta', [0, 0, 0, 0], ispe(20_000, 1)), u32be(1), 'mdat', [0, 0, 0]), 20_000],
+  ])('ISOBMFF: %s', (_label, input, edge) => {
+    expect(declaredEdge(input)).toBe(edge);
   });
 
   it('finds every item size in `meta` however deeply its boxes nest them', () => {
@@ -340,13 +358,16 @@ describe('a truncated header is unknown, never a guess', () => {
     }
   });
 
-  it('every cut of an AVIF sequence answers 0, the whole answer, or its item while `moov` is cut', () => {
+  it.each([
+    // The first is followed by a 24-byte `mdat`; the second ends with its `moov`.
+    ['', SEQUENCE_BOMB, SEQUENCE_BOMB.length - 24],
+    [', its `moov` in a 64-bit box', LARGE_SEQUENCE_BOMB, LARGE_SEQUENCE_BOMB.length],
+  ])('every cut of an AVIF sequence%s answers 0, the whole answer, or its item while `moov` is cut', (_label, input, moovEnd) => {
     // The walk keeps what it read before a box that claims more than the file holds, because an AVIF
     // still is cut short in its `mdat`. A sequence cut inside its `moov` therefore answers its item's
     // 64 — and Chromium 159 refused a libavif sequence cut there, as it refused one cut in its `mdat`.
-    const moovEnd = SEQUENCE_BOMB.length - box('mdat', new Array<number>(16).fill(0)).length;
-    for (let length = 0; length < SEQUENCE_BOMB.length; length++) {
-      const edge = declaredEdge(SEQUENCE_BOMB.subarray(0, length));
+    for (let length = 0; length < input.length; length++) {
+      const edge = declaredEdge(input.subarray(0, length));
       expect(edge === 0 || edge === 20_000 || (edge === 64 && length < moovEnd)).toBe(true);
     }
   });
@@ -387,6 +408,7 @@ describe('never throws, whatever follows a signature', () => {
     bytes([0, 0, 0, 24], 'ftyp'),
     bytes([0, 0, 0, 12], 'JXL '),
     bytes([0, 0, 0, 120], 'moov', [0, 0, 0, 112], 'trak', [0, 0, 0, 104], 'tkhd'),
+    bytes([0, 0, 0, 1], 'meta', [0, 0, 0, 0]),
   ];
 
   it.each(SIGNATURES.map((signature, index) => [index, signature] as const))(
@@ -416,7 +438,7 @@ describe('never throws, whatever follows a signature', () => {
 
   it('real headers with bytes flipped', () => {
     const next = random(99);
-    for (const input of [...BOMBS.map(([, bomb]) => bomb), SEQUENCE_BOMB]) {
+    for (const input of [...BOMBS.map(([, bomb]) => bomb), SEQUENCE_BOMB, LARGE_SEQUENCE_BOMB]) {
       for (let round = 0; round < 200; round++) {
         const copy = Uint8Array.from(input);
         copy[Math.floor(next() * copy.length)] = Math.floor(next() * 256);
