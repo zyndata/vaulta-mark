@@ -3528,7 +3528,11 @@ Import modes:
   nobody knows is there. The housekeeping alarm deletes it (§7.3), locked or not: waiting for the
   screen that offers the undo to ask would keep exactly the snapshots nobody went back for. While
   the browser runs, one outlives its 24 hours by twelve at most. A password change leaves it alone:
-  the data key is the same, so the undo is too.
+  the data key is the same, so the undo is too. An undo pressed after its snapshot is gone — an
+  import in another tab gave it up, or its day ended on a screen left open — changes nothing and
+  answers `VAULT_STATE`, not `CORRUPT_VAULT`: the vault is not damaged, there is only no undo left,
+  and *damaged, restore a backup* would send someone to the very replace the undo guards against.
+  The page takes the offer down and says the import can no longer be undone.
 
 **Either mode takes a file's bookmarks as the file holds them.** The rules §3.5 applies at the doors
 — the scheme allowlist, the 2,048-character limit on an address — are not applied again: a `.vmv` is
