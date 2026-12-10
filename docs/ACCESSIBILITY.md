@@ -91,7 +91,9 @@ pressed — *Clear selection*, with nothing selected — hands the keyboard to t
 into the detail pane and not yet saved stays, caret and all, while the pane still shows that
 bookmark; a field you have not touched shows the change made elsewhere. A change that takes the
 bookmark out of the list — moved or deleted elsewhere, or no longer in the search or *Untagged* —
-empties the pane, and what was typed into it goes with it.
+empties the pane, and what was typed into it goes with it. The keyboard then stays on the pane, not
+the list: there, keys typed for a note would run the list's commands — Enter would open another
+bookmark.
 
 **In the list** (a multi-selectable `listbox`; its `aria-description` says most of this out loud):
 
