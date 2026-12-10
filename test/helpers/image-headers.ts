@@ -164,11 +164,41 @@ export function ispe(width: number, height: number): number[] {
   return box('ispe', zeros(4), u32be(width), u32be(height));
 }
 
-/** ftyp, then a `meta` (a full box) whose `iprp` → `ipco` holds the given properties. */
+/** A `meta` (a full box) whose `iprp` → `ipco` holds the given properties. */
+function itemMeta(properties: readonly (readonly number[])[]): number[] {
+  return box('meta', zeros(4), box('hdlr', zeros(8), 'pict', zeros(13)), box('pitm', zeros(6)), box('iprp', box('ipco', ...properties)));
+}
+
+/** ftyp, then a `meta` whose `iprp` → `ipco` holds the given properties. */
 export function avif(...properties: readonly number[][]): Bytes {
+  return bytes(box('ftyp', 'avif', u32be(0), 'mif1', 'avif'), itemMeta(properties), box('mdat', zeros(16)));
+}
+
+/**
+ * A track header (ISO/IEC 14496-12 §8.3.2): version and flags; creation and modification times,
+ * track id, a reserved word and the duration — the times and the duration 32-bit in version 0,
+ * 64-bit in version 1; 16 bytes of layer, group and volume; the 36-byte matrix; then width and
+ * height in 16.16 fixed point.
+ */
+export function tkhd(width: number, height: number, version: 0 | 1 = 0): number[] {
+  const times = version ? [...zeros(16), ...u32be(1), ...zeros(12)] : [...zeros(8), ...u32be(1), ...zeros(8)];
+  const matrix = [...u32be(0x1_0000), ...zeros(12), ...u32be(0x1_0000), ...zeros(12), ...u32be(0x4000_0000)];
+  const fixed = (n: number): number[] => u32be(Math.round(n * 0x1_0000));
+  return box('tkhd', version, 0, 0, 3, times, zeros(16), matrix, fixed(width), fixed(height));
+}
+
+/**
+ * An AVIF image sequence laid out as libavif writes one: `ftyp` with the major brand `avis`, the
+ * first frame as an item in `meta` with the given property, then a `moov` with one track per header
+ * given. Chromium decodes a sequence from its track, at its track header's size (measured
+ * 2026-12-10), whatever the item says.
+ */
+export function avifSequence(item: readonly number[], ...headers: readonly number[][]): Bytes {
+  const tracks = headers.map((header) => box('trak', header, box('mdia', box('hdlr', zeros(8), 'pict', zeros(13)))));
   return bytes(
-    box('ftyp', 'avif', u32be(0), 'mif1', 'avif'),
-    box('meta', zeros(4), box('hdlr', zeros(8), 'pict', zeros(13)), box('pitm', zeros(6)), box('iprp', box('ipco', ...properties))),
+    box('ftyp', 'avis', u32be(0), 'avif', 'avis', 'msf1', 'miaf'),
+    itemMeta([item]),
+    box('moov', box('mvhd', zeros(100)), ...tracks),
     box('mdat', zeros(16)),
   );
 }

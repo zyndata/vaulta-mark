@@ -115,23 +115,30 @@ export function declaredEdge(bytes: Uint8Array): number {
     }
 
     // Anything else is walked as ISOBMFF boxes, top level only: AVIF opens with `ftyp`, the JPEG XL
-    // container with its `JXL ` box. AVIF: every `ispe` property inside `meta` — one per item, the
-    // largest counts — found by its type wherever `meta` nests it, so no arrangement of boxes hides
-    // one. JPEG XL: the first codestream box, `jxlc` or `jxlp` (whose piece follows a part index),
-    // read as a codestream bounded by its box. A box that claims more than the file holds, or a
-    // 64-bit size, ends the walk and keeps what was read — a truncated `mdat` is how an AVIF is cut
-    // short, and it comes after `meta`. A file in no box format at all stops at a first "size" that
-    // is nonsense, or finds nothing; a stray match anywhere can only refuse, never let through.
+    // container with its `JXL ` box. AVIF: every `ispe` property — one per item — and every track
+    // header, `tkhd`, inside `meta` or `moov`, the largest counts. Chrome decodes an image sequence
+    // from its track at the track header's size and ignores the item's (measured), so both are read.
+    // Each is found by its type wherever its box nests it, so no arrangement of boxes hides one.
+    // JPEG XL: the first codestream box, `jxlc` or `jxlp` (whose piece follows a part index), read
+    // as a codestream bounded by its box. A box that claims more than the file holds, or a 64-bit
+    // size, ends the walk and keeps what was read — a truncated `mdat` is how an AVIF is cut short,
+    // and it comes after `meta`. A file in no box format at all stops at a first "size" that is
+    // nonsense, or finds nothing; a stray match anywhere can only refuse, never let through.
     let longest = 0;
     for (let at = 0; at + 8 <= bytes.length; ) {
       const type = be32(at + 4);
       // Size 0 is "to the end of the file".
       const next = be32(at) ? at + be32(at) : bytes.length;
       if (next > bytes.length || next < at + 8) break;
-      // `ispe`: the type, four bytes of version and flags, then width and height.
-      if (type === 0x6d657461) {
+      if (type === 0x6d657461 || type === 0x6d6f6f76) {
         for (let i = at + 8; i + 16 <= next; i++) {
+          // `ispe`: the type, four bytes of version and flags, then width and height.
           if (be32(i) === 0x69737065) longest = max(longest, be32(i + 8), be32(i + 12));
+          // `tkhd`: the type, version and flags, times 32-bit in version 0 and 64-bit in version 1,
+          // layering and the matrix, then width and height in 16.16 — read only inside the box, as
+          // a size past the end of the file would throw and answer "unknown" for the whole file.
+          const size = i + (u8(i + 4) ? 92 : 80);
+          if (be32(i) === 0x746b6864 && size + 8 <= next) longest = max(longest, be32(size) >>> 16, be32(size + 4) >>> 16);
         }
       }
       if (type === 0x6a786c63 || type === 0x6a786c70) {

@@ -21,6 +21,7 @@ import {
   GIF_EXTENSIONS,
   JFIF,
   avif,
+  avifSequence,
   bmp,
   bmpCore,
   box,
@@ -35,6 +36,7 @@ import {
   png,
   segment,
   sof,
+  tkhd,
   u32be,
   unbase64,
   webpExtended,
@@ -72,6 +74,13 @@ describe('what a header declares', () => {
     ['WebP, extended', webpExtended(640, 480), 640],
     ['AVIF', avif(ispe(300, 700)), 700],
     ['AVIF, every item measured — the largest one counts', avif(ispe(300, 700), ispe(1200, 80)), 1200],
+    // A sequence is decoded from its track, at the size its track header gives, and its first frame's
+    // item size is not looked at (measured in Chromium 159: the item rewritten to 64², the file still
+    // decoded at the track's size; the track rewritten to 64², the file was refused).
+    ["AVIF image sequence: its track's size, not its item's", avifSequence(ispe(64, 64), tkhd(300, 700)), 700],
+    ['AVIF image sequence, a version 1 track header (64-bit times)', avifSequence(ispe(64, 64), tkhd(640, 480, 1)), 640],
+    ['AVIF image sequence, the fraction of a 16.16 size dropped', avifSequence(ispe(1, 1), tkhd(640.75, 480)), 640],
+    ['AVIF image sequence, every track measured — the largest one counts', avifSequence(ispe(64, 64), tkhd(300, 700), tkhd(1200, 80)), 1200],
     ['JPEG XL, a small size (multiples of 8)', bytes(jxl(64, 256)), 256],
     ['JPEG XL, explicit sizes', bytes(jxl(1000, 700)), 1000],
     ['JPEG XL, height only, ratio 2:1', bytes(jxl(0, 300, 7)), 600],
@@ -102,6 +111,13 @@ describe('what a header declares', () => {
       ),
       700,
     ],
+    [
+      'libavif image sequence, 300 × 700, everything before the image data, its item rewritten to 64²',
+      unbase64(
+        'AAAALGZ0eXBhdmlzAAAAAGF2aWZhdmlzbXNmMWlzbzhtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAPlAAAAYAAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAQAAAAEAAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAQwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAACxm1vb3YAAAB4bXZoZAEAAAAAAAAA50B8nwAAAADnQHyfAAAD6P//////////AAEAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAJGdHJhawAAAGh0a2hkAQAAAQAAAADnQHyfAAAAAOdAfJ8AAAABAAAAAP//////////AAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAEsAAACvAAAAAAALGVkdHMAAAAkZWxzdAEAAAEAAAABAAAAAAAAAMgAAAAAAAAAAAABAAAAAAGqbWRpYQAAACxtZGhkAQAAAAAAAADnQHyfAAAAAOdAfJ8AAAPoAAAAAAAAAMhVxAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAABVW1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAARVzdGJsAAAAlXN0c2QAAAAAAAAAAQAAAIVhdjAxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAASwCvABIAAAASAAAAAAAAAABCkFPTSBDb2RpbmcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAADGF2MUOBAQwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABBjY3N0AAAAAHwAAAAAAAAYc3R0cwAAAAAAAAABAAAAAgAAAGQAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAIAAAABAAAAHHN0c3oAAAAAAAAAAAAAAAIAAABgAAAAPAAAABRzdGNvAAAAAAAAAAEAAAPlAAAAFHN0c3MAAAAAAAAAAQAAAAE=',
+      ),
+      700,
+    ],
   ];
 
   it.each(ROWS)('%s', (_label, input, edge) => {
@@ -125,9 +141,21 @@ const BOMBS: readonly Row[] = [
   ['a JPEG XL container declaring 20,000²', jxlContainer(box('jxlc', jxl(20_000, 20_000))), 20_000],
 ];
 
+/**
+ * An AVIF image sequence whose first frame's item says 64² and whose track says 20,000². Kept out of
+ * {@link BOMBS} because a cut inside its `moov` answers the item's 64 — see the truncation table.
+ * Chromium 159 decoded a 4 KB libavif sequence of this shape, item rewritten to 64², to 12,000² in
+ * 0.5 s (2026-12-10).
+ */
+const SEQUENCE_BOMB = avifSequence(ispe(64, 64), tkhd(20_000, 20_000));
+
 describe('a header that declares more than its body could hold', () => {
   it.each(BOMBS)('%s', (_label, input, edge) => {
     expect(declaredEdge(input)).toBe(edge);
+  });
+
+  it('an AVIF image sequence whose track declares 20,000² behind an item of 64²', () => {
+    expect(declaredEdge(SEQUENCE_BOMB)).toBe(20_000);
   });
 });
 
@@ -142,6 +170,7 @@ describe('a zero size', () => {
     ['BMP, 0 × 0', bmp(0, 0), 0],
     ['WebP, lossy 0 × 0', webpLossy(0, 0), 0],
     ['AVIF, 0 × 0', avif(ispe(0, 0)), 0],
+    ['AVIF image sequence, a 0 × 0 item and track', avifSequence(ispe(0, 0), tkhd(0, 0)), 0],
   ])('%s', (_label, input, edge) => {
     expect(declaredEdge(input)).toBe(edge);
   });
@@ -157,6 +186,7 @@ describe('the largest sizes each format can state', () => {
     ['WebP, lossless: 14 bits plus one', webpLossless(16_384, 16_384), 16_384],
     ['WebP, extended: 24 bits plus one', webpExtended(2 ** 24, 2 ** 24), 2 ** 24],
     ['AVIF, 2³² − 1', avif(ispe(0xffff_ffff, 0xffff_ffff)), 0xffff_ffff],
+    ['AVIF image sequence, a track of 65,535 and all of its fraction', avifSequence(ispe(1, 1), tkhd(0xffff + 0xffff / 0x1_0000, 1)), 0xffff],
     ['JPEG XL, 30 bits plus one', bytes(jxl(1, 2 ** 30)), 2 ** 30],
     ['JPEG XL, that height at 2:1', bytes(jxl(0, 2 ** 30, 7)), 2 ** 31],
     ['ISOBMFF, a last box that runs to the end of the file', bytes(box('ftyp', 'avif', u32be(0)), [0, 0, 0, 0], 'meta', [0, 0, 0, 0], box('iprp', box('ipco', ispe(1, 20_000)))), 20_000],
@@ -254,6 +284,27 @@ describe('look-alikes and polyglots', () => {
     expect(declaredEdge(input)).toBe(700);
   });
 
+  it('finds every track size in `moov` however deeply its boxes nest them', () => {
+    const moov = box('moov', box('trak', tkhd(300, 700), box('mdia', box('free', tkhd(20_000, 1)))));
+    expect(declaredEdge(bytes(box('ftyp', 'avis', u32be(0)), moov))).toBe(20_000);
+  });
+
+  it('reads no track size from outside `moov`, where the image data could spell one by chance', () => {
+    const input = bytes(box('ftyp', 'avis', u32be(0)), box('moov', box('trak', tkhd(300, 700))), box('mdat', tkhd(20_000, 20_000)));
+    expect(declaredEdge(input)).toBe(700);
+  });
+
+  it.each([
+    ['version 0', 0],
+    ['version 1', 1],
+  ])('reads no size from a %s track header cut short by the end of `moov`', (_label, version) => {
+    // The type spelled near the end of the last box: its size would lie past the end of the file.
+    // Read anyway, that would throw and answer "unknown" for the whole file, real track and all.
+    const stray = box('free', 'tkhd', version, 0, 0, 0, new Array<number>(70).fill(0x7f));
+    const input = bytes(box('ftyp', 'avis', u32be(0)), box('moov', box('trak', tkhd(20_000, 300)), stray));
+    expect(declaredEdge(input)).toBe(20_000);
+  });
+
   it('walks a file in no format it knows without refusing it', () => {
     // A first "box size" that is nonsense, or boxes with nothing in them.
     expect(declaredEdge(bytes([0, 0, 0, 16], 'free', [1, 2, 3, 4, 5, 6, 7, 8], [0, 0, 0, 8], 'skip'))).toBe(0);
@@ -286,6 +337,17 @@ describe('a truncated header is unknown, never a guess', () => {
   it.each(BOMBS)('every cut of %s answers 0 or the whole answer', (_label, input, edge) => {
     for (let length = 0; length < input.length; length++) {
       expect([0, edge]).toContain(declaredEdge(input.subarray(0, length)));
+    }
+  });
+
+  it('every cut of an AVIF sequence answers 0, the whole answer, or its item while `moov` is cut', () => {
+    // The walk keeps what it read before a box that claims more than the file holds, because an AVIF
+    // still is cut short in its `mdat`. A sequence cut inside its `moov` therefore answers its item's
+    // 64 — and Chromium 159 refused a libavif sequence cut there, as it refused one cut in its `mdat`.
+    const moovEnd = SEQUENCE_BOMB.length - box('mdat', new Array<number>(16).fill(0)).length;
+    for (let length = 0; length < SEQUENCE_BOMB.length; length++) {
+      const edge = declaredEdge(SEQUENCE_BOMB.subarray(0, length));
+      expect(edge === 0 || edge === 20_000 || (edge === 64 && length < moovEnd)).toBe(true);
     }
   });
 
@@ -324,6 +386,7 @@ describe('never throws, whatever follows a signature', () => {
     bytes(0xff, 0x0a),
     bytes([0, 0, 0, 24], 'ftyp'),
     bytes([0, 0, 0, 12], 'JXL '),
+    bytes([0, 0, 0, 120], 'moov', [0, 0, 0, 112], 'trak', [0, 0, 0, 104], 'tkhd'),
   ];
 
   it.each(SIGNATURES.map((signature, index) => [index, signature] as const))(
@@ -353,7 +416,7 @@ describe('never throws, whatever follows a signature', () => {
 
   it('real headers with bytes flipped', () => {
     const next = random(99);
-    for (const [, input] of BOMBS) {
+    for (const input of [...BOMBS.map(([, bomb]) => bomb), SEQUENCE_BOMB]) {
       for (let round = 0; round < 200; round++) {
         const copy = Uint8Array.from(input);
         copy[Math.floor(next() * copy.length)] = Math.floor(next() * 256);

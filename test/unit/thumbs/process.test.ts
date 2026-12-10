@@ -32,6 +32,7 @@ import { MAX_DIMENSION, ThumbRejected, type RejectReason } from '../../../src/th
 import {
   JFIF,
   avif,
+  avifSequence,
   bmp,
   bytes,
   gif,
@@ -41,6 +42,7 @@ import {
   jxl,
   png,
   sof,
+  tkhd,
   webpExtended,
 } from '../../helpers/image-headers.js';
 
@@ -397,6 +399,8 @@ describe('the header check before the decode', () => {
     ['BMP', bmp(MAX_DIMENSION + 1, MAX_DIMENSION + 1)],
     ['WebP', webpExtended(20_000, 20_000)],
     ['AVIF', avif(ispe(20_000, 20_000))],
+    // Decoded at its track's size; its item says 64².
+    ['AVIF image sequence', avifSequence(ispe(64, 64), tkhd(20_000, 20_000))],
     ['JPEG XL', bytes(jxl(20_000, 20_000))],
   ] as const;
 
