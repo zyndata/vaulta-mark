@@ -81,11 +81,10 @@ export async function runUploads(uploads: readonly Upload[]): Promise<void> {
  *
  * The push happens **after** the local write and its failure is not fatal: a device that captured a
  * picture and could not reach Drive still has the picture. Nothing re-pushes it later, though — on
- * another device the item keeps its `thumb` record and {@link loadThumb} answers `none` (Drive has
- * no such file) or, after a refresh, `remote` (Drive has the picture before, which the record does
- * not name) until it is re-captured. Given
- * `defer`, the push is handed
- * to the caller rather than awaited here, and `pushed` answers `false` because it has not happened.
+ * another device the item keeps its `thumb` record and {@link loadThumb} answers `remote` until it
+ * is re-captured: Drive has no such file, or after a refresh only the picture before, which the
+ * record does not name. Given `defer`, the push is handed to the caller rather than awaited here,
+ * and `pushed` answers `false` because it has not happened.
  *
  * A local write refused for room is made once more after the caches are brought within their room
  * (§14.6): a storage the vault has filled since the last cache write would otherwise lose the
@@ -134,15 +133,15 @@ export type ThumbState =
   | 'ready'
   /**
    * The item claims a thumbnail, this device does not hold it, and the backend that does cannot be
-   * reached from here — or holds only an earlier picture than the one the record names (§14.6).
-   * The row shows favicon and title with a quiet "not on this computer" note rather than a spinner
-   * that never resolves (§14.5) — not "in Drive": a Chrome-tier preview kept on one computer only
-   * reaches this state too, and has no Drive copy.
+   * reached from here — or holds no file for it, or only an earlier picture than the one the record
+   * names (§14.1, §14.6). The row shows favicon and title with a quiet "not on this computer" note
+   * rather than a spinner that never resolves (§14.5) — not "in Drive": a Chrome-tier preview kept
+   * on one computer only reaches this state too, and has no Drive copy.
    */
   | 'remote'
   /**
-   * None here, and nothing this vault can open on the backend — which is also how a first picture
-   * whose push failed looks from every other computer (§14.1).
+   * No picture: none named by a record and none on the backend, or a file there this vault cannot
+   * open.
    */
   | 'none';
 
@@ -197,7 +196,7 @@ function settled(stamp: number): boolean {
  * computer this cache still holds the picture before; and Drive can lag the record, because the
  * push comes after it and a failed one is swallowed. Cached bytes that do not match are dropped and
  * fetched again; fetched bytes that do not match are not cached, and answer `remote` so that the
- * next view asks again.
+ * next view asks again — as does no file at all, when the record names a picture.
  *
  * `stamp` is {@link pictureStamp} from when `expected` was read. If a capture wrote since, the cache
  * may hold a picture a newer record names, and nothing is dropped or cached — each check is made in
@@ -237,7 +236,9 @@ export async function loadThumb(
   } catch {
     return { state: 'remote', bytes: null };
   }
-  if (fetched === null) return { state: 'none', bytes: null };
+  // No file on Drive. With a record naming a picture, that picture's push failed or has not run
+  // yet (§14.1): it exists, and this is not where it is.
+  if (fetched === null) return { state: expected === undefined ? 'none' : 'remote', bytes: null };
 
   const bytes = await openQuietly(deps, itemId, fetched);
   if (bytes === null) return { state: 'none', bytes: null };

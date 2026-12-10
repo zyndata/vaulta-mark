@@ -204,7 +204,7 @@ describe('the Drive tier', () => {
     expect(await loadThumb(deps(offline), 'item-a')).toEqual({ state: 'remote', bytes: null });
   });
 
-  it('answers `none` when the backend simply has nothing for that item', async () => {
+  it('answers `none` when the backend has nothing and no record names a picture', async () => {
     expect(await loadThumb(deps(fakeDrive()), 'unknown')).toEqual({ state: 'none', bytes: null });
   });
 
@@ -287,9 +287,9 @@ describe('the Drive tier', () => {
     expect(await readThumb('item-a')).toBeNull();
   });
 
-  it('answers `none` for a first picture Drive never received, though the record names it', async () => {
-    // Only a refresh leaves Drive an earlier picture to disagree with the record; a first capture
-    // whose push failed leaves Drive nothing, and nothing tells that apart from no picture (§14.1).
+  it('answers `remote` for a first picture Drive never received, because the record names it', async () => {
+    // A first capture whose push failed leaves Drive no file at all. The record still names a
+    // picture, and the row shows its eye: "no preview" beside it contradicted the row (§14.1, §14.5).
     const drive = fakeDrive();
     const unreachable: SyncProvider = {
       ...drive,
@@ -302,8 +302,43 @@ describe('the Drive tier', () => {
 
     const loaded = await loadThumb(deps(drive), 'item-a', await digest(plain));
 
-    expect(loaded).toEqual({ state: 'none', bytes: null });
+    expect(loaded).toEqual({ state: 'remote', bytes: null });
     expect(drive.reads).toEqual(['thumb:item-a']);
+  });
+
+  it('asks Drive again at the next view, and shows a picture whose push landed since', async () => {
+    // A push not run yet looks like a failed one from another computer (§14.1). `remote` must not
+    // be remembered as an answer: the view after the push lands fetches, shows and keeps it.
+    const drive = fakeDrive();
+    const plain = webp(900);
+    const deferred: (() => Promise<void>)[] = [];
+    await saveThumb(deps(drive), 'item-a', plain, (upload) => deferred.push(upload));
+    await chrome.storage.local.remove(`${LOCAL_KEYS.thumbPrefix}item-a`);
+    const expected = await digest(plain);
+
+    expect(await loadThumb(deps(drive), 'item-a', expected)).toEqual({
+      state: 'remote',
+      bytes: null,
+    });
+    for (const upload of deferred) await upload();
+    expect(await loadThumb(deps(drive), 'item-a', expected)).toEqual({
+      state: 'ready',
+      bytes: plain,
+    });
+    expect(drive.reads).toEqual(['thumb:item-a', 'thumb:item-a']);
+    expect(await readThumb('item-a')).toEqual(drive.thumbs.get('item-a'));
+  });
+
+  it('still answers `none` for a Drive file this vault cannot open, though the record names one', async () => {
+    // Bytes sealed by another vault, or damaged: there is a file, and nothing in it is a picture
+    // this vault has. Unchanged by the answer for a missing file.
+    const drive = fakeDrive();
+    drive.thumbs.set('item-a', new Uint8Array([0x02, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]));
+
+    expect(await loadThumb(deps(drive), 'item-a', await digest(webp(900)))).toEqual({
+      state: 'none',
+      bytes: null,
+    });
   });
 
   it('keeps the picture when the push fails, rather than throwing the capture away', async () => {

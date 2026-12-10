@@ -12,11 +12,12 @@
 
 // @vitest-environment jsdom
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 import { detailPane } from '../../../src/manager/detail.js';
 import type { ItemDetail } from '../../../src/shared/messages.js';
+import type { ThumbData } from '../../../src/ui/thumb.js';
 import { ROOT_ID } from '../../../src/vault/types.js';
 
 const ITEM: ItemDetail = {
@@ -34,16 +35,16 @@ const ITEM: ItemDetail = {
   path: [],
 };
 
-function pane(capturing: boolean): HTMLElement {
+function pane(capturing: boolean, card: ThumbData['state'] = 'none'): HTMLElement {
   return detailPane({
-    item: ITEM,
+    item: card === 'none' ? ITEM : { ...ITEM, hasPreview: true },
     selectionCount: 1,
     loadThumb: () =>
       Promise.resolve({
-        state: 'none',
+        state: card,
         image: null,
-        width: 0,
-        height: 0,
+        width: card === 'none' ? 0 : 320,
+        height: card === 'none' ? 0 : 168,
         ogTitle: null,
         ogDescription: null,
       }),
@@ -78,6 +79,20 @@ describe('the detail pane’s refresh', () => {
     const element = pane(true);
     expect(refreshButton(element)).not.toBe(null);
     expect(element.textContent).toContain('thumbRefreshExplain');
+  });
+
+  it('is offered beside a picture that is not on this computer, as it is beside none', async () => {
+    // On Google Drive a first picture whose push failed answers `remote`, where it answered `none`
+    // (ARCHITECTURE §14.1). Capturing it again is what brings it back, so the answer must not take
+    // the offer away.
+    const element = pane(true, 'remote');
+    document.body.append(element);
+    await vi.waitFor(() => {
+      expect(element.querySelector('.vm-thumb-absent')?.textContent).toBe('thumbNotHere');
+    });
+    expect(refreshButton(element)).not.toBe(null);
+    expect(element.textContent).toContain('thumbRefreshExplain');
+    element.remove();
   });
 
   it('is not offered where nothing is captured, and neither is the sentence', () => {

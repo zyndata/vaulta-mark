@@ -351,6 +351,10 @@ below.
   computers, and on that one once its storage had let the picture go, though it was in Drive
   nowhere. It now says "The preview picture is not on this computer.", which is also what it says
   with Google Drive after a refresh whose new picture has not reached Drive yet.
+- **A preview that has not reached Google Drive no longer says there is none.** When a new
+  bookmark's preview picture had not been uploaded to Drive yet, or its upload had failed, your
+  other computers showed the bookmark's eye, and its preview said "No preview available." It now
+  says "The preview picture is not on this computer.", and shows the picture once it is on Drive.
 - **A preview pinned with a quick click stays open.** Clicking a bookmark's eye within a moment of
   pointing at it opened the preview, swapped it for one that was not pinned, and closed that when
   the pointer moved away. In the manager, <kbd>P</kbd> pressed just after the pointer crossed
