@@ -289,9 +289,11 @@ describe('importing', () => {
 
 describe('the undo of a replace', () => {
   /*
-   * Only a look at the offer used to delete an expired snapshot, and only the Import/Export screen
-   * looks. An undo nobody went back for — the likeliest kind — stayed on disk for good: a sealed copy
-   * of the vault the replace removed, past its 24 hours and past the tombstone purge (§11.1).
+   * How long the snapshot behind it lives (§11.1). Only a look at the offer used to delete an
+   * expired one, and only the Import/Export screen looks: an undo nobody went back for — the
+   * likeliest kind — stayed on disk for good, a sealed copy of the vault the replace removed, past
+   * its 24 hours and past the tombstone purge. And a later import left it on offer as the undo of
+   * "the last import", which restoring it would have taken away too.
    */
   const DAY = 24 * 60 * 60 * 1000;
   let emptyFile: Promise<string> | null = null;
