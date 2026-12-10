@@ -801,7 +801,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.clockSeen` | the latest reading of this install's clock the worker has noted: a number, written — while a vault exists — by a sync (the vault locked or not), a start of the worker or a wake from idle, the housekeeping alarm, or a lock, whichever finds the clock an hour or more past it. Never moved back: one taken while the clock ran ahead stays until the clock passes it, through any number of syncs, and only a destroy removes it. An adoption over this vault keeps it: it is a reading of this install's clock, not of the vault the adoption erases (§6.3, §6.5.1) | no (no content) |
 | `vm.settings` | UI/behaviour settings: theme, idle timeout, provider id, toggles. An adoption over this vault keeps it, and lays the adopted vault's record over it (§6.5.1, §6.7) | no (no vault content) |
 | `vm.setAside` | what a repair at unlock replaced (§5.4.2): `{ <storage key>: <value as it was stored> }` for `vm.meta`, each bucket whose header entry the repair rebuilt, and each bucket stored in a slot the repaired header still lists as empty — a byte-exact copy, written before the repair. Local only, never synced, read by nothing in this release; kept until a destroy or an adoption over this vault erases it, or a later repair replaces it | the buckets are (`k_items`), the header is what `vm.meta` is |
-| `vm.repairNotice` | `{ missing, evicted }`: a repair at unlock (§5.4.2) the person has not been told about yet — `evicted` when it removed cached pictures or icons to make its room — written in the same `set` as the repaired header, taken off by the next password unlock that opens a session, which says it. Local only, never synced; kept until then, or until a destroy or an adoption over this vault erases it | no (no content) |
+| `vm.repairNotice` | `{ missing, evicted }`: a repair at unlock (§5.4.2) the person has not been told about yet — `evicted` when it removed cached pictures or icons to make its room — written in the same `set` as the repaired header, and, with `evicted`, by a repair short of room before it removes anything; taken off by the next password unlock that opens a session, which says it. Local only, never synced; kept until then, or until a destroy or an adoption over this vault erases it | no (no content) |
 | `vm.ownWrapping` | the `kdf.salt` of the wrapping of the DEK the last password change on this install made, while no push has begun to carry it: written before that change's header reaches `vm.meta`, and taken off before the first byte of a push carrying it, ahead of `vm.pushStarted`. Read by a sync's merge, to tell a password change made here and never offered to the sync area from a wrapping taken from another computer (§6.3). Local only, never synced; erased by a destroy or an adoption over this vault | no (a salt is public) |
 | `vm.passwordNotice` | `{ salt }`: a password change made here that another computer's replaced before it was synced, and the wrapping that replaced it (§6.3) — written by the merge that took it, after the merge is in `vm.meta`, and moved by a later sync's merge that replaces that wrapping with another computer's — never by a migration's adoption. Read when a password is checked against `vm.meta`'s wrapping: a wrong one, while `salt` names that wrapping, is answered as a password changed on another computer. Taken off by a password found right for the wrapping it names — an unlock with no such notice writes nothing; erased by a destroy or an adoption over this vault. Local only, never synced | no (a salt is public) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
@@ -1281,12 +1281,16 @@ or step 4 is refused for room, and only then:
 3. Cached pictures and icons are taken, in the order below, until they free that much. When the two
    caches together hold less than the room without its margin, nothing is taken or written, and the
    answer is `VAULT_REPAIR_FAILED`: emptying them would not let the repair land. When they hold less
-   than the room with it, all of them are taken. Those taken leave `vm.thumbsLru` and `vm.iconsLru`
-   first, in one `set`, and their bytes go after, in one `remove`.
+   than the room with it, all of them are taken. Before anything is taken, `vm.repairNotice` is
+   written, in a `set` of its own: the notice the refused attempt was writing, with `evicted`. Those
+   taken then leave `vm.thumbsLru` and `vm.iconsLru`, in one `set`, and their bytes go after, in one
+   `remove`. When Chrome has no room even for the notice, it is written once more after the bytes
+   have gone.
 4. The repair starts again from step 1 — a fresh read, in the same turn of the queue, step 3 before
    step 4 as always — and that attempt's answer is the unlock's. Its notice says `evicted`, so the
    person is told what went (*What the person sees*, below). Refused again, for room or for anything
-   else, it is `VAULT_REPAIR_FAILED`. There is no third attempt.
+   else, it is `VAULT_REPAIR_FAILED`, and the notice on disk stays for the unlock that does repair
+   (*Restartable*, below). There is no third attempt.
 
 *Refused for room* is Chrome's own answer: a `set` rejected with an error whose message says
 `quota exceeded`. Measured 2026-12-07 in Playwright's Chromium (159), filling `storage.local` from
@@ -1358,8 +1362,9 @@ for each key the two writes set, the key's length and the length of its new valu
 `getBytesInUse` of the value it replaces — taken at the fuller of the two moments, after the first
 `set` and after the second — less `QUOTA_BYTES`. What each entry frees is `getBytesInUse` of its
 key. The measurement can differ from Chrome's own count by a few bytes per number — Chrome writes a
-timestamp as a double, `….0` — and the worker may write a clock reading (§6.3) or the settings
-before the second attempt; the 16 KB covers both and is less than one picture. That error runs one
+timestamp as a double, `….0` — the worker may write a clock reading (§6.3) or the settings before
+the second attempt, and the notice that attempt writes with its header is on disk already at its
+first `set` (step 3); the 16 KB covers all three and is less than one picture. That error runs one
 way, so it can leave the measurement finding room where Chrome has just refused for want of it —
 two bytes for each timestamp in the two headers a repair writes, when that is all Chrome lacks. A
 measurement that finds room, and less of it than the margin, is that error: the need is taken as
@@ -1388,12 +1393,17 @@ bytes a second time. Once it has landed, the next unlock finds a whole vault, op
 what the repair did — the notice landed with the header. Room made for a repair is the same: a
 worker that ends after the removal and before the second attempt leaves the vault as it was and the
 cache smaller, and the next unlock repairs it — in the room already made, or measuring again and
-making the rest from what is left. That repair says `evicted` only for a removal of its own: what
-the first removed is recorded nowhere but in the notice it never wrote. One that ends between the
-two halves of the removal leaves bytes with no LRU entry, which the order puts first in their group
-— the state §14.6 already sorts first — so the next unlock short of room takes them first. Repairs
-run in one queue for every repository in the worker, and each starts again from step 1 inside it, so
-two unlocks at once — two popups — repair once, and the second opens what the first wrote. The
+making the rest from what is left. It says `evicted` for the removal all the same: the notice
+written before it is one an earlier repair left untold, which a repair folds in (step 4 of *The
+order*) — and so is the one left by a second attempt that fails for anything else. Only when Chrome
+had no room for that notice and the worker ends right after the removal is the removal recorded
+nowhere, and the repair that lands does not say it. A worker that ends after the notice and before
+the removal leaves the notice saying `evicted` of entries still stored; the next unlock is shorter
+of room than this one was, and takes them. One that ends between the two halves of the removal
+leaves bytes with no LRU entry, which the order puts first in their group — the state §14.6 already
+sorts first — so the next unlock short of room takes them first. Repairs run in one queue for every
+repository in the worker, and each starts again from step 1 inside it, so two unlocks at once — two
+popups — repair once, and the second opens what the first wrote. The
 taking of what a repair is to say (*What the person sees*, below) runs in the same queue, so no
 unlock takes it while another is taking it or a repair is writing it.
 
@@ -1418,13 +1428,14 @@ repairs it with the password and syncs both, on both backends.
 
 **What the person sees.** The popup's unlock form is the only unlock there is (the manager does not
 offer one). A repair answers `UNLOCK` with `REPAIRED` instead of `OK`, `missing: true` when B was
-rebuilt or C′ held an item and `evicted: true` when it made its room, and the quick menu shows one
-sentence until the popup closes or the vault locks: the vault on this computer was damaged by an
+rebuilt or C′ held an item and `evicted: true` when room was made for it, and the quick menu shows
+one sentence until the popup closes or the vault locks: the vault on this computer was damaged by an
 interrupted save and has been repaired — and, with `missing`, that some bookmarks or folders may be
-missing. With `evicted: true` — room was made for it (*When there is no room*, above) — a second
-sentence beside it says that some preview pictures and site icons kept on this computer were removed
-for the repair: those saved in the person's Drive come back when shown, and *Refresh preview and
-icon* brings back the others. It is taken, folded and said with the first, never apart from it.
+missing. With `evicted: true` — room was made for it, at this unlock or at one before it that could
+not finish (*When there is no room*, above) — a second sentence beside it says that some preview
+pictures and site icons kept on this computer were removed for the repair: those saved in the
+person's Drive come back when shown, and *Refresh preview and icon* brings back the others. It is
+taken, folded and said with the first, never apart from it.
 **Said once, by the unlock that opens a session.** That unlock takes `vm.repairNotice` off disk
 after the session record is written, and answers what it held. An unlock a lock overtook (§5.5)
 opens no session and takes nothing, and a worker that ends between step 4 and the taking leaves the
