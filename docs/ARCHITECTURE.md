@@ -860,7 +860,10 @@ a position stays on its own side of: the listing draws subfolders before bookmar
 keys say, and the two kinds share one key order, so a subfolder's key can sit anywhere among the
 bookmarks'. A bookmark is therefore offered positions among the bookmarks and a folder among the
 folders, a drag carrying both is offered none (only a folder to drop into), and Alt+↑ on the first
-bookmark stays where it is, as it does on the first row. A position is named by a row of the moved
+bookmark stays where it is, as it does on the first row. Alt+arrow on a selection holding both kinds
+steps by its edge row — the first going up, the last going down — and stops where that row would
+cross the line; the rest of the block goes to the same place in key order, so its rows of the other
+kind land wherever that key falls among their own. A position is named by a row of the moved
 block's own kind — *before* the next one (`MOVE_ITEMS`'s `beforeId`) wherever there is one, *after*
 the last one only at the end of its kind — never by the row drawn above it, which for the first
 bookmark is the last folder and names wherever that folder's key happens to be. A move that leaves
