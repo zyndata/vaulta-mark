@@ -1401,6 +1401,9 @@ origin — which D26's permission table does not contain. Building it starts wit
   cost 16 KB itself. The list moved to `public/public-suffix-list.txt`, the worker measures
   **178.8 KB**, and the ceiling is ratcheted to **220 KB** — the same ~40 KB of room 340 KB was
   drawn to leave. ARCHITECTURE §12.1 carries the three properties that make it safe.
+  **Raised to 225 KB on 2026-12-10** (maintainer decision): the fixes from the review after 1.2.3
+  took the worker to 214.3 KB with about 5 KB still to land, one of them the image-header check of
+  §14.2. Five more KB was preferred to dropping that check.
 - Bundle analysis committed as a report artifact; tree-shaking verified; dead code removed.
 - Drag-and-drop reordering and re-parenting in the folder tree and list (the one optional feature
   promoted into 1.0 because the manager feels incomplete without it), with full keyboard equivalents.

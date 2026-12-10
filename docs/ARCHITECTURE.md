@@ -3557,7 +3557,7 @@ from, and the parser is the only thing that has to agree with `update-psl.mjs`.
 > worker may not code-split (§2), so the list sat inside `background.js`: 144 KB of a 327.7 KB file
 > parsed every time Chrome wakes the worker, against a 340 KB ceiling that 1.2.0 had left 12 KB of.
 > Read as an asset instead, the worker is **178.8 KB** and the ceiling came down to 220 KB
-> (`scripts/check-budgets.mjs`). Nothing about the list's content or its authority changed.
+> (`scripts/check-budgets.mjs`; raised to 225 KB on 2026-12-10, see PLAN §9 Phase 12). Nothing about the list's content or its authority changed.
 >
 > Three properties survive the move and are the reason it is safe:
 >
