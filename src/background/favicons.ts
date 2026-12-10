@@ -54,6 +54,7 @@ import {
   markIconMissing,
   resetIconMisses,
 } from './icon-cache.js';
+import { sessionWriteGuard } from './session.js';
 import { activeProvider, capturePageIcon } from './thumbs.js';
 
 /**
@@ -131,6 +132,9 @@ export async function captureOnAdd(
  * per host forever: the page is told once that there are no stored icons here and stops asking.
  */
 export async function iconFor(repo: VaultRepository, url: string): Promise<IconResponse> {
+  // A miss is a host, which a lock forgets with the key (§10.1). One found after a lock began is
+  // not noted: the lock has already emptied the set it would go into.
+  const open = sessionWriteGuard();
   const provider = await activeProvider();
   if (!hasHeavyTier(provider)) return { type: 'ICON', url, image: null, available: false };
 
@@ -152,7 +156,7 @@ export async function iconFor(repo: VaultRepository, url: string): Promise<IconR
 
   if (iconKnownMissing(host)) return answer(url, null);
   const stored = await loadIcon(deps, host);
-  if (stored === null) markIconMissing(host);
+  if (stored === null && open()) markIconMissing(host);
   return answer(url, stored?.bytes ?? null);
 }
 
@@ -179,6 +183,7 @@ export async function iconFor(repo: VaultRepository, url: string): Promise<IconR
  * 3. Neither: whatever is stored stays, and is the answer — as it is for a row's own question.
  */
 export async function refreshIcon(repo: VaultRepository, url: string): Promise<IconResponse> {
+  const open = sessionWriteGuard(); // as in `iconFor`
   const provider = await activeProvider();
   if (!hasHeavyTier(provider)) return { type: 'ICON', url, image: null, available: false };
 
@@ -196,7 +201,7 @@ export async function refreshIcon(repo: VaultRepository, url: string): Promise<I
   }
 
   const stored = await loadIcon(deps, host);
-  if (stored === null) markIconMissing(host);
+  if (stored === null && open()) markIconMissing(host);
   return answer(url, stored?.bytes ?? null);
 }
 

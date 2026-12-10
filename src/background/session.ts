@@ -777,8 +777,9 @@ export const POPUP_FOLDER_KEY = 'vm.popupFolder';
 
 /**
  * The lock check for a write to `storage.session` made outside this file — the history queue an open
- * leaves, and the sync engine's probe timestamp, Drive token and write budget (§5.5). Take it when
- * the work begins, before its first `await`; ask it in the tick of the write.
+ * leaves, and the sync engine's probe timestamp, Drive token and write budget (§5.5) — and for the
+ * hosts with no stored icon, which a lock forgets with this area (§10.1). Take it when the work
+ * begins, before its first `await`; ask it in the tick of the write.
  *
  * Taken during a lock, it stays shut after that lock too: an add builds its icon and preview
  * providers under a lock whose history cleanup still has the vault open, and uploads after it.

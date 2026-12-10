@@ -68,7 +68,8 @@ below.
   lasted until Chrome next stopped VaultaMark in the background, which an open VaultaMark page puts
   off, so the names of sites in your vault could stay in memory after the vault had locked. A lock
   now empties it. So do destroying the vault and "Use the synced vault on this computer", after
-  which the icons the next vault had stored for those sites stayed hidden.
+  which the icons the next vault had stored for those sites stayed hidden. A site still being looked
+  up when the vault locks is not added to the list afterwards.
 - **A new master password stays changed on every computer.** If another computer synced before this
   one had sent the change, or had made more edits offline, sync put the old password back: the new
   one was refused as wrong, and the old one — perhaps the reason for changing it — opened the vault

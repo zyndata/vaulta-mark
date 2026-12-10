@@ -21,6 +21,7 @@ import { fromBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { LOCAL_KEYS, listIconNames } from '../../../src/storage/local.js';
 import { configureSync, resetSync } from '../../../src/sync/engine.js';
+import { iconHost } from '../../../src/thumbs/favicons.js';
 import { DEFAULT_FAVICON_SIZE } from '../../../src/ui/favicon.js';
 import {
   ICON_SIZE,
@@ -30,6 +31,8 @@ import {
   resetIconState,
   sweepOrphans,
 } from '../../../src/background/favicons.js';
+import { iconKnownMissing } from '../../../src/background/icon-cache.js';
+import { lock } from '../../../src/background/session.js';
 import { parseResponse } from '../../../src/shared/messages.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -316,6 +319,62 @@ describe('refreshing', () => {
     await refreshIcon(repo, PAGE);
 
     expect(drive.icons.get(name!)).not.toEqual(before);
+  });
+});
+
+/*
+ * A host with nothing stored is noted in memory, and a lock forgets every note: a host is part of a
+ * URL, and nothing of the vault outlives the lock in memory (§10.1, INV-7). A lookup that was still
+ * waiting on Drive when the lock ran used to note its miss after the lock had forgotten the rest.
+ */
+describe('a lookup a lock overtook', () => {
+  /** A Drive whose next icon read waits until `answer()`, and says when it has been asked. */
+  function heldDrive(): { readonly drive: FakeProvider; readonly asked: Promise<void>; readonly answer: () => void } {
+    const drive = fakeDrive();
+    const getIcon = drive.getIcon.bind(drive);
+    let answer!: () => void;
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    let ask!: () => void;
+    const asked = new Promise<void>((resolve) => (ask = resolve));
+    vi.spyOn(drive, 'getIcon').mockImplementation(async (name) => {
+      ask();
+      await gate;
+      return await getIcon(name);
+    });
+    return { drive, asked, answer };
+  }
+
+  it('notes no missing icon for a row asked about before the lock', async () => {
+    const { drive, asked, answer } = heldDrive();
+    useProvider(drive);
+
+    const answered = iconFor(repo, PAGE);
+    await asked;
+    await lock();
+    answer();
+
+    expect((await answered).image).toBeNull();
+    expect(iconKnownMissing(iconHost(PAGE)!)).toBe(false);
+  });
+
+  it('notes no missing icon for a refresh that began before the lock', async () => {
+    const { drive, asked, answer } = heldDrive();
+    useProvider(drive);
+
+    const refreshed = refreshIcon(repo, PAGE);
+    await asked;
+    await lock();
+    answer();
+
+    expect((await refreshed).image).toBeNull();
+    expect(iconKnownMissing(iconHost(PAGE)!)).toBe(false);
+  });
+
+  it('still notes one for a lookup the lock did not overtake', async () => {
+    useProvider(fakeDrive());
+    await lock();
+    await iconFor(repo, PAGE);
+    expect(iconKnownMissing(iconHost(PAGE)!)).toBe(true);
   });
 });
 
