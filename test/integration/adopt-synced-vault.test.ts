@@ -13,7 +13,17 @@
  * own `storage.local` and `storage.session`, sharing one sync area.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 
 import { UnsupportedSchemaError, WrongPasswordError } from '../../src/crypto/errors.js';
 import {
@@ -27,9 +37,11 @@ import { VaultRepository } from '../../src/storage/repo.js';
 import { ChromeSyncProvider } from '../../src/sync/chrome-provider.js';
 import { configureSync, resetSync, syncNow } from '../../src/sync/engine.js';
 import { WriteBudget, type BudgetStore } from '../../src/sync/rate.js';
+import { saveIcon } from '../../src/thumbs/favicons.js';
 import { VaultLockedError, VaultStateError } from '../../src/vault/errors.js';
 import { stampSettings } from '../../src/vault/settings-sync.js';
 import { DEFAULT_SETTINGS, type VaultSettings } from '../../src/vault/types.js';
+import { fakeDrive } from '../helpers/provider.js';
 import { createChromeMock, uninstallChromeMock, type ChromeMock } from '../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -534,12 +546,13 @@ describe('joining the synced vault instead of the one that is here', () => {
       await Promise.allSettled(running.splice(0));
     });
 
-    /** Stop the next `storage.local` call to `method` that `matches` until `release`. */
+    /** Stop the next call to `method` on `area` that `matches` until `release`. */
     function holdNext(
       method: 'get' | 'set' | 'remove',
       matches: (arg: unknown) => boolean,
+      where: 'local' | 'session' = 'local',
     ): Held {
-      const area = second.storage.local as unknown as Record<
+      const area = second.storage[where] as unknown as Record<
         string,
         (arg: unknown) => Promise<unknown>
       >;
@@ -774,6 +787,139 @@ describe('joining the synced vault instead of the one that is here', () => {
       await session.adoptRemoteVault(pulled!, PASSWORD, 'chrome');
 
       expect(icons.iconKnownMissing('example.com')).toBe(false);
+    }, 60_000);
+
+    /**
+     * The vault here open, a synced one to adopt over it, and a Drive whose answer to the next icon
+     * lookup waits until `lookup.release` — so a lookup can be held past the adoption's end.
+     */
+    async function adoptionWithIconLookupHeld() {
+      const icons = await import('../../src/background/icon-cache.js');
+      const items = await import('../../src/background/items.js');
+      // The worker's notes outlive a test here, and one left noted would answer before Drive is asked.
+      icons.resetIconMisses();
+      await seedFirstProfile();
+      const session = await collide();
+      use(second);
+      const pulled = (await providerFor().pullLight())!;
+      const drive = fakeDrive();
+      const getIcon = drive.getIcon.bind(drive);
+      let asked: () => void = () => undefined;
+      let answer: () => void = () => undefined;
+      const answered = new Promise<void>((resolve) => (answer = resolve));
+      const lookup: Held = {
+        reached: new Promise<void>((resolve) => (asked = resolve)),
+        release: () => {
+          answer();
+        },
+      };
+      held.push(lookup);
+      vi.spyOn(drive, 'getIcon').mockImplementationOnce(async (name) => {
+        asked();
+        await answered;
+        return await getIcon(name);
+      });
+      configureSync({ repository: () => session.currentRepository(), provider: () => drive });
+      // The old record's removal comes right after the proof, so holding it holds the hook there.
+      const removal = holdNext('remove', (keys) => keys === session.SESSION_KEY, 'session');
+      return { icons, items, session, pulled, drive, lookup, removal };
+    }
+
+    /** No miss noted, and the adopted vault's own icon for the host is the one a row is shown. */
+    async function expectNoMissNoted(
+      setup: Awaited<ReturnType<typeof adoptionWithIconLookupHeld>>,
+    ): Promise<void> {
+      const { icons, items, session, drive } = setup;
+      expect(icons.iconKnownMissing('example.com')).toBe(false);
+      const adopted = (await session.currentRepository())!;
+      const png = new Uint8Array(64);
+      png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      await saveIcon({ cipher: adopted.iconCipher(), provider: drive }, 'example.com', png);
+      expect((await items.icon('https://example.com/a')).image).not.toBeNull();
+    }
+
+    // A refresh asked for while the key is derived is handed the vault rebuilt from the old record,
+    // and took its lock check only after its touch: past the proof, so the check stayed open, and a
+    // miss Drive answered after the adoption had forgotten every note was noted under the adopted
+    // vault — hiding that vault's own icon for the host until the worker died (§10.1).
+    it('takes no note of a missing icon from a refresh begun on the vault being replaced', async () => {
+      const setup = await adoptionWithIconLookupHeld();
+      const { items, session, pulled, lookup, removal } = setup;
+      // The refresh's touch is reading the settings when the password is proven.
+      const touching = holdNext('get', asksForSettings);
+
+      const adopting = session.adoptRemoteVault(pulled, PASSWORD, 'chrome');
+      running.push(adopting);
+      const refreshing = items.refreshIcon('https://example.com/z');
+      running.push(refreshing);
+      await touching.reached;
+      await removal.reached;
+      touching.release();
+      await lookup.reached;
+      removal.release();
+      await adopting;
+      lookup.release();
+      await refreshing;
+
+      await expectNoMissNoted(setup);
+    }, 60_000);
+
+    // A row's question takes the same check, and has the same window, only narrower: nothing is
+    // awaited between the vault being handed over and the lookup beginning. The proof is landed
+    // in it by hand, in the read that finds the vault rebuilt from the old record still open.
+    it('takes no note of a missing icon from a row asked about as the password is proven', async () => {
+      const setup = await adoptionWithIconLookupHeld();
+      const { items, session, pulled, lookup, removal } = setup;
+      let reachProof: () => void = () => undefined;
+      let prove: () => void = () => undefined;
+      const proof = new Promise<void>((resolve) => (prove = resolve));
+      const proofReached = new Promise<void>((resolve) => (reachProof = resolve));
+      held.push({
+        reached: proofReached,
+        release: () => {
+          prove();
+        },
+      });
+      // The adoption's proof waits for `prove`. Once used, the spy calls through to the original.
+      const adopt = vi
+        .spyOn(VaultRepository.prototype, 'adoptOver')
+        .mockImplementationOnce(function (this: VaultRepository, vault, password, beforeErase) {
+          return this.adoptOver(vault, password, async () => {
+            reachProof();
+            await proof;
+            await beforeErase?.();
+          });
+        });
+      onTestFinished(() => {
+        adopt.mockRestore();
+      });
+
+      const adopting = session.adoptRemoteVault(pulled, PASSWORD, 'chrome');
+      running.push(adopting);
+      await proofReached;
+      // A page rebuilt the vault here while the key was derived. A row's question is handed it, and
+      // the password is proven as it is: in the read that finds that vault still open.
+      expect((await session.currentRepository())?.getItem('z')).toBeDefined();
+      const opened = vi
+        .spyOn(VaultRepository.prototype, 'locked', 'get')
+        .mockImplementationOnce(() => {
+          prove();
+          return false;
+        });
+      onTestFinished(() => {
+        opened.mockRestore();
+      });
+      const asking = items.icon('https://example.com/z');
+      running.push(asking);
+      await removal.reached;
+      await lookup.reached;
+      removal.release();
+      await adopting;
+      lookup.release();
+      await asking;
+
+      expect(opened).toHaveBeenCalled();
+      await expectNoMissNoted(setup);
     }, 60_000);
 
     it('is not put back over the adopted vault’s by a touch that read it before', async () => {

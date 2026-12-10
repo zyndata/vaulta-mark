@@ -130,11 +130,18 @@ export async function captureOnAdd(
  *
  * `available: false` is the tier gate, and it is what stops a Chrome-tier profile paying a message
  * per host forever: the page is told once that there are no stored icons here and stops asking.
+ *
+ * `open` is the session's lock check, taken before the caller asked for `repo` (§5.5, §10.1). A miss
+ * is a host, which a lock forgets with the key; one found after a lock began is not noted, as the
+ * lock has already emptied the set it would go into. The default takes it now, which is right only
+ * for a caller that did not wait for `repo`: taken after that wait, the check could postdate an
+ * adoption's proof while `repo` is the vault that adoption is replacing.
  */
-export async function iconFor(repo: VaultRepository, url: string): Promise<IconResponse> {
-  // A miss is a host, which a lock forgets with the key (§10.1). One found after a lock began is
-  // not noted: the lock has already emptied the set it would go into.
-  const open = sessionWriteGuard();
+export async function iconFor(
+  repo: VaultRepository,
+  url: string,
+  open: () => boolean = sessionWriteGuard(),
+): Promise<IconResponse> {
   const provider = await activeProvider();
   if (!hasHeavyTier(provider)) return { type: 'ICON', url, image: null, available: false };
 
@@ -182,8 +189,11 @@ export async function iconFor(repo: VaultRepository, url: string): Promise<IconR
  * 2. Chrome, unchanged: a real answer is stored and returned.
  * 3. Neither: whatever is stored stays, and is the answer — as it is for a row's own question.
  */
-export async function refreshIcon(repo: VaultRepository, url: string): Promise<IconResponse> {
-  const open = sessionWriteGuard(); // as in `iconFor`
+export async function refreshIcon(
+  repo: VaultRepository,
+  url: string,
+  open: () => boolean = sessionWriteGuard(), // as in `iconFor`
+): Promise<IconResponse> {
   const provider = await activeProvider();
   if (!hasHeavyTier(provider)) return { type: 'ICON', url, image: null, available: false };
 

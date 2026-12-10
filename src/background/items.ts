@@ -377,15 +377,19 @@ export async function refreshThumb(id: string): Promise<ThumbResponse> {
  * which is the opposite of what the idle window is for.
  */
 export async function icon(url: string): Promise<IconResponse> {
+  // Before the vault is asked for (§10.1): the one handed over may be the vault an adoption is
+  // replacing, and a check taken after its proof would note that vault's miss under the next.
+  const open = session.sessionWriteGuard();
   const repo = await requireVault();
-  return await icons.iconFor(repo, url);
+  return await icons.iconFor(repo, url, open);
 }
 
 /** Work out what one host's icon is now — the page, then Chrome — and write that down. */
 export async function refreshIcon(url: string): Promise<IconResponse> {
+  const open = session.sessionWriteGuard(); // as in `icon`
   const repo = await requireVault();
   await session.touch();
-  return await icons.refreshIcon(repo, url);
+  return await icons.refreshIcon(repo, url, open);
 }
 
 export async function incognitoAccess(recheck = false): Promise<IncognitoAccessResponse> {
