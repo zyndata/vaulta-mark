@@ -2573,7 +2573,7 @@
     "message": "Scalanie dokłada to, czego brakuje, i zachowuje wszystko, co już masz. Tam, gdzie zakładka różni się po obu stronach, zachowywane są obie wersje, a Ty wybierasz później. Nic nie ginie."
   },
   "ioPreviewReplaceExplained": {
-    "message": "Zastąpienie wyrzuca obecny sejf i wstawia na jego miejsce kopię zapasową. Masz jedną szansę, aby to cofnąć, przez 24 godziny."
+    "message": "Zastąpienie wyrzuca obecny sejf i wstawia na jego miejsce kopię zapasową. Masz jedną szansę, aby to cofnąć: przez 24 godziny albo do następnego importu."
   },
   "ioModeMerge": {
     "message": "Scal z tym sejfem"
@@ -2787,7 +2787,7 @@
     }
   },
   "importReplaceUndo": {
-    "message": "Kopia obecnego sejfu jest trzymana przez 24 godziny, więc można to raz cofnąć."
+    "message": "Kopia obecnego sejfu jest trzymana przez 24 godziny albo do następnego importu, więc można to raz cofnąć."
   },
   "importReplaceNoUndo": {
     "message": "Tego nie da się cofnąć."

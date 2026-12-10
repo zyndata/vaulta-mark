@@ -457,7 +457,9 @@ below.
   Previews and site icons are saved again too when only their own folder in Drive was deleted.
 - ***Undo the import* undoes only the last import.** After a restore that replaced the vault, a
   later merge or a copy from Chrome's bookmarks left the replace's undo on offer, and using it took
-  that later import away too, with everything done since. Any later import now ends the undo.
+  that later import away too, with everything done since. Any later import now ends the undo, and
+  the two places that offer a replace say so: "for 24 hours or until the next import", where they
+  promised 24 hours.
 - **The message after an import counts bookmarks.** A merge counted the backup's folders and
   deleted bookmarks as imported bookmarks, more than the preview said the file held, and restoring
   the vault's own backup said "Imported 0 bookmarks." A merge now says how many bookmarks it added,

@@ -2514,8 +2514,8 @@
     "description": "Explanation of merge mode."
   },
   "ioPreviewReplaceExplained": {
-    "message": "Replace throws away the current vault and puts the backup in its place. You get one chance to undo it, for 24 hours.",
-    "description": "Explanation of replace mode."
+    "message": "Replace throws away the current vault and puts the backup in its place. You get one chance to undo it, for 24 hours or until the next import.",
+    "description": "Explanation of replace mode. Any later import — a merge, a replace, or a copy from the browser's bookmarks — ends the undo early."
   },
   "ioModeMerge": {
     "message": "Merge into this vault",
@@ -2646,8 +2646,8 @@
     }
   },
   "importReplaceUndo": {
-    "message": "A copy of the current vault is kept for 24 hours, so this can be undone once.",
-    "description": "Reassurance in the replace-import confirmation."
+    "message": "A copy of the current vault is kept for 24 hours or until the next import, so this can be undone once.",
+    "description": "Reassurance in the replace-import confirmation. Any later import — a merge, a replace, or a copy from the browser's bookmarks — ends the undo early."
   },
   "importReplaceNoUndo": {
     "message": "This cannot be undone.",

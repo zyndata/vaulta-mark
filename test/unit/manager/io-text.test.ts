@@ -27,6 +27,7 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { countsLine, importedLine, knownLine } from '../../../src/manager/io.js';
+import { SHIPPED_LOCALES, type ShippedLocale } from '../../../src/ui/plural.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
 const MESSAGES = JSON.parse(
@@ -166,5 +167,30 @@ describe('importedLine', () => {
       expect(message, key).toBeDefined();
       if (placeholder !== null) expect(message, key).toContain(placeholder);
     }
+  });
+});
+
+/*
+ * The undo a replace is sold on, in the two places it is promised: the mode chooser and the typed
+ * confirmation. Any later import gives that undo up (ARCHITECTURE §11.1), so "for 24 hours" alone
+ * promised a way back that a merge or a copy from Chrome ten minutes later takes away — in the
+ * dialogs where someone decides whether to throw a vault away. No behaviour test can see a sentence
+ * outliving its rule, so the sentences are read here: each has to name both ends of the undo.
+ */
+describe('the undo promised before a replace', () => {
+  const BOTH_ENDS: Record<ShippedLocale, RegExp> = {
+    en: /\b24 hours\b.*\bnext import\b/u,
+    pl: /\b24 godziny\b.*\bnastępnego importu\b/u,
+  };
+
+  it.each(
+    SHIPPED_LOCALES.flatMap((locale) =>
+      ['ioPreviewReplaceExplained', 'importReplaceUndo'].map((key) => [locale, key] as const),
+    ),
+  )('in %s, %s ends it after 24 hours or at the next import', (locale, key) => {
+    const catalogue = JSON.parse(
+      readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+    ) as Record<string, { message: string } | undefined>;
+    expect(catalogue[key]?.message).toMatch(BOTH_ENDS[locale]);
   });
 });
