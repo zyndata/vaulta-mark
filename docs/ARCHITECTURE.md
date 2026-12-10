@@ -4180,6 +4180,19 @@ finished sending its changes. Reported as an unreadable copy, which is what `Cor
 on Drive, it would be wrong the other way: the copy is fine, the request failed, and after a day the
 copy would have been offered for replacing.
 
+**Every request has a deadline.** A request gets a minute, from the moment it is sent to the last
+byte of its answer, and each attempt of the backoff above gets its own. One that carries a file gets
+a second more for every 64 KB it may carry — what a 512 kbit/s connection moves in that second: an
+upload by its own size, and the vault file's download by the 50 MB the light tier may take on Drive,
+because its size is not known before it arrives, which comes to about fourteen minutes. A picture
+or an icon, at most 64 KB, keeps the minute when it is downloaded. The token endpoint's request and
+the revocation's (§13.2) get the minute too. A request past its deadline is `Offline`, as a dropped
+connection is: a failed sync, tried again at the next trigger. So is an answer whose body stops
+arriving part way, for either reason — only one that arrives whole and is not JSON is
+`UnexpectedResponse`. Before this, a request Drive was never going to answer held its sync for good,
+and with it everything that waits for the sync in flight to end: a migration (§6.6), a conflict
+answer (§6.5), a destroy (§5.1) and an adoption of the synced vault (§6.5.1).
+
 **An absent remote is created again; an unreadable one is waited for.** What tells them apart is
 whether there is a file at all. A vault file that is there and cannot be read — cut short in upload,
 mangled by a tool — is `CorruptRemote`, and the engine writes nothing over it (§6.3). A vault file or
