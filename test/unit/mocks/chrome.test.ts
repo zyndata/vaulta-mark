@@ -26,6 +26,33 @@ describe('chrome.storage mock', () => {
     expect(seen).toEqual([{ area: 'sync', keys: ['vm.s.meta'] }]);
   });
 
+  /*
+   * The quota is charged on every write, and the room tests write hundreds of times beside a
+   * stand-in vault of several megabytes. Measuring the whole area again for each write made each of
+   * those tests take seconds, and past five under a loaded machine.
+   */
+  it('charges a write for what it writes, without measuring again what is already stored', async () => {
+    const { chrome } = createChromeMock();
+    const vault = 'x'.repeat(1_000_000);
+    await chrome.storage.local.set({ vault, other: { a: 1 } });
+
+    const stringify = vi.spyOn(JSON, 'stringify');
+    try {
+      await chrome.storage.local.set({ small: 'y'.repeat(10) });
+      await chrome.storage.local.remove('other');
+      const used = await chrome.storage.local.getBytesInUse(null);
+      expect(stringify.mock.calls.filter(([value]) => value === vault)).toEqual([]);
+      expect(used).toBe(itemBytes('vault', vault) + itemBytes('small', 'y'.repeat(10)));
+    } finally {
+      stringify.mockRestore();
+    }
+    // And the quota still counts what was there before.
+    await expect(
+      chrome.storage.local.set({ more: 'z'.repeat(10_485_760 - 1_000_000) }),
+    ).rejects.toThrow('QUOTA_BYTES quota exceeded');
+    expect(await chrome.storage.local.getBytesInUse('vault')).toBe(itemBytes('vault', vault));
+  });
+
   describe('sync quotas', () => {
     it('enforces QUOTA_BYTES_PER_ITEM', async () => {
       const { chrome } = createChromeMock();

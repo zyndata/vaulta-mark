@@ -96,6 +96,14 @@ export function itemBytes(key: string, value: StoredValue): number {
 
 class StorageArea {
   readonly #data = new Map<string, StoredValue>();
+  /**
+   * What each stored item is charged, measured when it was written, and their sum. Measuring the
+   * whole area again on every write made a test that writes beside megabytes of data spend seconds
+   * serialising what had not changed. Chrome serialises a value when it is written, so a stored
+   * object changed afterwards in place changes nothing it is charged for — here neither.
+   */
+  readonly #sizes = new Map<string, number>();
+  #total = 0;
   readonly #writes: number[] = [];
 
   constructor(
@@ -153,24 +161,31 @@ class StorageArea {
 
     const { quotaBytesPerItem, maxItems, quotaBytes } = this.limits;
 
+    const sizes = new Map<string, number>();
     for (const [key, value] of Object.entries(items)) {
       if (value === undefined) {
         return Promise.reject(
           new Error(`${this.name}: value for "${key}" is not JSON-serializable`),
         );
       }
-      if (quotaBytesPerItem !== undefined && itemBytes(key, value) > quotaBytesPerItem) {
+      const size = itemBytes(key, value);
+      if (quotaBytesPerItem !== undefined && size > quotaBytesPerItem) {
         return Promise.reject(new Error('QUOTA_BYTES_PER_ITEM quota exceeded'));
       }
+      sizes.set(key, size);
     }
 
-    const projected = new Map(this.#data);
-    for (const [key, value] of Object.entries(items)) projected.set(key, value);
+    let count = this.#data.size;
+    let total = this.#total;
+    for (const [key, size] of sizes) {
+      if (!this.#data.has(key)) count += 1;
+      total += size - (this.#sizes.get(key) ?? 0);
+    }
 
-    if (maxItems !== undefined && projected.size > maxItems) {
+    if (maxItems !== undefined && count > maxItems) {
       return Promise.reject(new Error('MAX_ITEMS quota exceeded'));
     }
-    if (this.#bytesOf(projected) > quotaBytes) {
+    if (total > quotaBytes) {
       return Promise.reject(new Error('QUOTA_BYTES quota exceeded'));
     }
 
@@ -180,7 +195,9 @@ class StorageArea {
       if (this.#data.has(key)) changes[key] = { oldValue, newValue: value };
       else changes[key] = { newValue: value };
       this.#data.set(key, value);
+      this.#sizes.set(key, sizes.get(key) ?? 0);
     }
+    this.#total = total;
     this.emit(changes, this.name);
     return Promise.resolve();
   };
@@ -194,6 +211,8 @@ class StorageArea {
       if (!this.#data.has(key)) continue;
       changes[key] = { oldValue: this.#data.get(key) };
       this.#data.delete(key);
+      this.#total -= this.#sizes.get(key) ?? 0;
+      this.#sizes.delete(key);
     }
     if (Object.keys(changes).length > 0) this.emit(changes, this.name);
     return Promise.resolve();
@@ -206,17 +225,17 @@ class StorageArea {
     const changes: Record<string, StorageChange> = {};
     for (const [key, value] of this.#data) changes[key] = { oldValue: value };
     this.#data.clear();
+    this.#sizes.clear();
+    this.#total = 0;
     if (Object.keys(changes).length > 0) this.emit(changes, this.name);
     return Promise.resolve();
   };
 
   getBytesInUse = (keys?: string | string[] | null): Promise<number> => {
-    if (keys === undefined || keys === null) return Promise.resolve(this.#bytesOf(this.#data));
+    if (keys === undefined || keys === null) return Promise.resolve(this.#total);
     const list = typeof keys === 'string' ? [keys] : keys;
     let total = 0;
-    for (const key of list) {
-      if (this.#data.has(key)) total += itemBytes(key, this.#data.get(key));
-    }
+    for (const key of list) total += this.#sizes.get(key) ?? 0;
     return Promise.resolve(total);
   };
 
@@ -226,12 +245,6 @@ class StorageArea {
     this.accessLevel = options.accessLevel;
     return Promise.resolve();
   };
-
-  #bytesOf(data: Map<string, StoredValue>): number {
-    let total = 0;
-    for (const [key, value] of data) total += itemBytes(key, value);
-    return total;
-  }
 
   #writesSince(windowMs: number): number {
     const cutoff = this.clock.now() - windowMs;
