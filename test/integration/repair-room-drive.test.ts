@@ -200,7 +200,7 @@ async function repairNeeds(): Promise<number> {
   };
   const repo = worker();
   try {
-    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: false });
   } finally {
     area.set = set;
     await repo.lock({ flush: false });
@@ -230,7 +230,7 @@ describe('a repair short of room on the Drive tier', () => {
     const before = stored();
 
     const opened = worker();
-    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
     expect(opened.items().get('p1')?.title).toBe('Renamed');
 
     // The picture viewed longest ago made the room, as the 8 MB cap would have taken it — and
@@ -282,7 +282,7 @@ describe('a repair short of room on the Drive tier', () => {
     const before = stored();
 
     const opened = worker();
-    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
 
     const after = stored();
     expect(after[thumbKey('p1')]).toBeUndefined();
@@ -315,7 +315,7 @@ describe('a repair short of room on the Drive tier', () => {
     const before = stored();
 
     const opened = worker();
-    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
     await opened.lock({ flush: false });
 
     const after = stored();

@@ -104,6 +104,33 @@ describe('after an unlock that repaired the vault', () => {
     });
     await settle();
     expect(notices()).toContain('unlockRepaired');
+    expect(notices()).not.toContain('unlockRepairedEvicted');
+  }, 30_000);
+
+  it('says, beside it, that previews and icons were removed when the repair made its room', async () => {
+    // The repair that made its room is said by whichever unlock takes its notice: here the next.
+    await openPopup({ ...torn, 'vm.repairNotice': { missing: false, evicted: true } });
+    unlock();
+    await vi.waitFor(() => {
+      expect(document.querySelector('.vm-vault')).not.toBe(null);
+    });
+    await settle();
+    expect(notices()).toEqual(expect.arrayContaining(['unlockRepaired', 'unlockRepairedEvicted']));
+    const said = notices();
+    expect(said.indexOf('unlockRepairedEvicted')).toBe(said.indexOf('unlockRepaired') + 1);
+
+    // Said once: the next unlock says neither.
+    await mock.sendMessage({ type: 'LOCK' });
+    await vi.waitFor(() => {
+      expect(document.querySelector('form input[type="password"]')).not.toBe(null);
+    });
+    unlock();
+    await vi.waitFor(() => {
+      expect(document.querySelector('.vm-vault')).not.toBe(null);
+    });
+    await settle();
+    expect(notices()).not.toContain('unlockRepaired');
+    expect(notices()).not.toContain('unlockRepairedEvicted');
   }, 30_000);
 
   it('says items may be missing when a listed bucket was not there to repair', async () => {

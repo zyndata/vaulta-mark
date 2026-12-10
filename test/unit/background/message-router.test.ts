@@ -338,7 +338,7 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
   it('answers REPAIRED, which a page reads as an answer and not as a failure', async () => {
     await tearSeed();
     const response = await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
-    expect(response).toEqual({ type: 'REPAIRED', missing: false });
+    expect(response).toEqual({ type: 'REPAIRED', missing: false, evicted: false });
     expect(parseResponse(response)).toEqual(response);
     const state = (await mock.sendMessage({ type: 'GET_STATE' })) as { locked: boolean };
     expect(state.locked).toBe(false);
@@ -350,7 +350,18 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
     await expect(mock.sendMessage({ type: 'UNLOCK', password: PASSWORD })).resolves.toEqual({
       type: 'REPAIRED',
       missing: true,
+      evicted: false,
     });
+  }, 60_000);
+
+  it('says previews and icons were removed when the repair made its room from them', async () => {
+    // A repair whose unlock never got to say so: the next unlock says it, as it says "missing".
+    await tearSeed();
+    await mock.storage.local.set({ 'vm.repairNotice': { missing: false, evicted: true } });
+    const response = await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+    expect(response).toEqual({ type: 'REPAIRED', missing: false, evicted: true });
+    expect(parseResponse(response)).toEqual(response);
+    expect(mock.storage.local.snapshot()).not.toHaveProperty('vm.repairNotice');
   }, 60_000);
 
   it('answers VAULT_DAMAGED when a bucket does not open, and stays locked', async () => {

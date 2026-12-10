@@ -249,10 +249,10 @@ describe('a vault the old flush left torn', () => {
 
         const repo = worker();
         const repaired = await repo.unlock(PASSWORD);
-        expect(repaired, where).toEqual({ missing: want.missing });
+        expect(repaired, where).toEqual({ missing: want.missing, evicted: false });
         expect(contents(repo), where).toEqual({ live: want.live, tombstones: want.tombstones });
         // What the person is told waits on disk beside the header, for the unlock that says it.
-        expect(snapshot()[NOTICE], where).toEqual({ missing: want.missing });
+        expect(snapshot()[NOTICE], where).toEqual({ missing: want.missing, evicted: false });
 
         // The damaged records, byte for byte, before anything replaced them.
         const header = storedHeader();
@@ -332,12 +332,12 @@ describe('what a repair leaves to be said', () => {
       return set(items);
     };
     try {
-      await expect(worker().unlock(PASSWORD)).resolves.toEqual({ missing: true });
+      await expect(worker().unlock(PASSWORD)).resolves.toEqual({ missing: true, evicted: false });
     } finally {
       area.set = set;
     }
     expect(writes).toEqual([[SET_ASIDE], [LOCAL_KEYS.meta, NOTICE]]);
-    expect(snapshot()[NOTICE]).toEqual({ missing: true });
+    expect(snapshot()[NOTICE]).toEqual({ missing: true, evicted: false });
   }, 30_000);
 
   it('writes no notice when the repaired header could not be written', async () => {
@@ -360,9 +360,20 @@ describe('what a repair leaves to be said', () => {
     await tear(rename, 1);
     await mock.storage.local.set({ [NOTICE]: { missing: true } });
     const repo = worker();
-    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: true });
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: true, evicted: false });
     await repo.lock({ flush: false });
-    expect(snapshot()[NOTICE]).toEqual({ missing: true });
+    expect(snapshot()[NOTICE]).toEqual({ missing: true, evicted: false });
+  }, 30_000);
+
+  it('keeps "previews were removed" from an earlier repair nobody was told about', async () => {
+    // An earlier repair made its room from the caches and its unlock never said so; this one makes
+    // none, and the pictures that went are no less gone.
+    await tear(rename, 1);
+    await mock.storage.local.set({ [NOTICE]: { missing: false, evicted: true } });
+    const repo = worker();
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
+    await repo.lock({ flush: false });
+    expect(snapshot()[NOTICE]).toEqual({ missing: false, evicted: true });
   }, 30_000);
 
   it('leaves an untold notice alone when there is nothing to repair', async () => {
@@ -377,7 +388,7 @@ describe('what a repair leaves to be said', () => {
     // A read and a removal each: without the queue, all three read it before any removed it.
     await mock.storage.local.set({ [NOTICE]: { missing: true } });
     const taken = await Promise.all([takeNotice(), takeNotice(), takeNotice()]);
-    expect(taken.filter((notice) => notice !== null)).toEqual([{ missing: true }]);
+    expect(taken.filter((notice) => notice !== null)).toEqual([{ missing: true, evicted: false }]);
     expect(snapshot()[NOTICE]).toBeUndefined();
   });
 });
@@ -471,7 +482,7 @@ describe('what a repair does not do', () => {
 
     await mock.storage.local.remove(filler);
     const repo = worker();
-    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: false });
     expect(contents(repo).live).toEqual(['Renamed']);
     await repo.lock({ flush: false });
   }, 30_000);
@@ -514,7 +525,7 @@ describe('what a repair finds stored in a slot listed as empty, and does not tak
     }
 
     const opened = worker();
-    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: true });
+    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: true, evicted: false });
     expect(contents(opened)).toEqual({ live: ['Kept'], tombstones: [] });
     const aside = snapshot()[SET_ASIDE] as Record<string, unknown>;
     expect(aside).toEqual({
@@ -539,7 +550,7 @@ describe('what a repair finds stored in a slot listed as empty, and does not tak
     const torn = snapshot();
 
     const opened = worker();
-    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    await expect(opened.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: false });
     expect(contents(opened)).toEqual({ live: ['Renamed'], tombstones: ['Gone'] });
     await opened.lock({ flush: false });
     expect((snapshot()[SET_ASIDE] as Record<string, unknown>)[bucketKey(bucket.z)]).toBe('junk');
@@ -588,7 +599,7 @@ describe('a repair cut short, or run twice at once', () => {
     expect(snapshot()[LOCAL_KEYS.meta]).toEqual(torn[LOCAL_KEYS.meta]);
 
     const retried = worker();
-    await expect(retried.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    await expect(retried.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: false });
     await retried.lock({ flush: false });
     expect(snapshot()).toEqual(repaired);
   }, 60_000);
@@ -624,7 +635,7 @@ describe('a repair cut short, or run twice at once', () => {
     } finally {
       area.set = set;
     }
-    expect(outcomes.map((outcome) => outcome.repaired)).toEqual([{ missing: false }, null]);
+    expect(outcomes.map((outcome) => outcome.repaired)).toEqual([{ missing: false, evicted: false }, null]);
     expect(writes).toEqual([[SET_ASIDE], [LOCAL_KEYS.meta, NOTICE]]);
     expect(outcomes[1].header).toEqual(outcomes[0].header);
     expect(outcomes[1].items).toEqual(outcomes[0].items);
@@ -648,7 +659,7 @@ describe('a repair cut short, or run twice at once', () => {
     } finally {
       area.set = set;
     }
-    expect(outcomes.filter((outcome) => outcome !== null)).toEqual([{ missing: false }]);
+    expect(outcomes.filter((outcome) => outcome !== null)).toEqual([{ missing: false, evicted: false }]);
     expect(writes).toEqual([[SET_ASIDE], [LOCAL_KEYS.meta, NOTICE]]);
     expect(contents(first)).toEqual(contents(second));
     expect(first.header()).toEqual(second.header());
@@ -818,12 +829,14 @@ describe('a repair short of room (§5.4.2)', () => {
     const writes = record();
     const repo = worker();
     try {
-      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
     } finally {
       writes.restore();
     }
     expect(contents(repo)).toEqual({ live: ['Renamed'], tombstones: ['Gone'] });
     await repo.lock({ flush: false });
+    // What the person is told waits beside the header: the repair, and the pictures it took.
+    expect(snapshot()[NOTICE]).toEqual({ missing: false, evicted: true });
 
     // Refused; the picture Drive holds that was viewed longest ago made the room — its LRU entry,
     // then its bytes — and the whole repair again, copy first. One picture is all this one needs.
@@ -862,7 +875,7 @@ describe('a repair short of room (§5.4.2)', () => {
     const torn = snapshot();
 
     const repo = worker();
-    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
     await repo.lock({ flush: false });
 
     // All four entries on record, then the picture with no LRU entry, and nothing after it.
@@ -884,7 +897,7 @@ describe('a repair short of room (§5.4.2)', () => {
     const torn = snapshot();
 
     const repo = worker();
-    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
     expect(contents(repo)).toEqual({ live: ['Renamed'], tombstones: ['Gone'] });
     await repo.lock({ flush: false });
 
@@ -978,7 +991,7 @@ describe('a repair short of room (§5.4.2)', () => {
       const torn = snapshot();
 
       const repo = worker();
-      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
       await repo.lock({ flush: false });
 
       expect(taken(torn, snapshot())).toEqual(ORDER);
@@ -1007,7 +1020,7 @@ describe('a repair short of room (§5.4.2)', () => {
     };
     const writes = record();
     try {
-      await expect(worker().unlock(PASSWORD)).resolves.toEqual({ missing: false });
+      await expect(worker().unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
     } finally {
       writes.restore();
       area.set = set;
@@ -1022,7 +1035,7 @@ describe('a repair short of room (§5.4.2)', () => {
     ]);
     expect(taken(torn, snapshot())).toEqual([thumbKey('held-1')]);
     await expectJustEnough(torn, [thumbKey('held-1')]);
-    expect(snapshot()[NOTICE]).toEqual({ missing: false });
+    expect(snapshot()[NOTICE]).toEqual({ missing: false, evicted: true });
   }, 30_000);
 
   it('tries once more and no more: refused again, it answers as before', async () => {
@@ -1109,10 +1122,12 @@ describe('a repair short of room (§5.4.2)', () => {
     expect(cut[LOCAL_KEYS.meta]).toEqual(torn[LOCAL_KEYS.meta]);
     expect(cut[SET_ASIDE]).toBeUndefined();
 
+    // This unlock removes nothing, and nothing recorded the removal before it: the notice it never
+    // wrote was the only place that would have (§5.4.2, *Restartable*).
     const writes = record();
     const repo = worker();
     try {
-      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: false });
     } finally {
       writes.restore();
     }
@@ -1150,7 +1165,7 @@ describe('a repair short of room (§5.4.2)', () => {
     const writes = record();
     const repo = worker();
     try {
-      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false });
+      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
     } finally {
       writes.restore();
     }
@@ -1478,7 +1493,10 @@ describe('damaged records nobody wrote on purpose', () => {
       expect(repaired).toBeNull();
       expect(snapshot()).toEqual(before);
     } else {
-      expect(repaired).toEqual({ missing: verdict === 'repaired, may be missing' });
+      expect(repaired).toEqual({
+        missing: verdict === 'repaired, may be missing',
+        evicted: false,
+      });
       // Whatever the repaired header still lists as empty and was stored, kept byte for byte.
       const aside = snapshot()[SET_ASIDE] as Record<string, unknown>;
       expect(aside[LOCAL_KEYS.meta]).toEqual(before[LOCAL_KEYS.meta]);

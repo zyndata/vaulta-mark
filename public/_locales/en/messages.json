@@ -205,6 +205,10 @@
     "message": "The vault on this computer was damaged by a save that was interrupted, and it has been repaired — but part of it could not be recovered, so some bookmarks or folders may be missing.",
     "description": "Shown instead of unlockRepaired when a part of the vault was not there to repair and was rebuilt as empty."
   },
+  "unlockRepairedEvicted": {
+    "message": "To make room for the repair, some preview pictures and site icons kept on this computer were removed. Those saved in your Google Drive come back when shown; for the others, use Refresh preview and icon.",
+    "description": "Shown beside unlockRepaired or unlockRepairedMissing when the repair had to remove cached previews and site icons to fit in Chrome's storage. 'Refresh preview and icon' is the button of that name (thumbRefresh)."
+  },
   "lockedManual": {
     "message": "The vault was locked.",
     "description": "Shown on the unlock screen after the user locked the vault."

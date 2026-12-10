@@ -771,6 +771,8 @@ export interface RepairedResponse {
   readonly type: 'REPAIRED';
   /** A part of the vault was not there to repair, and was rebuilt as empty: items may be missing. */
   readonly missing: boolean;
+  /** Cached pictures and icons were removed to make room for the repair. */
+  readonly evicted: boolean;
 }
 
 /**

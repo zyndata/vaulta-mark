@@ -579,7 +579,7 @@ describe('what Drive is on record as holding', () => {
       // Only its size is measured here.
       const header = {} as VaultHeader;
       await expect(
-        makeRoomForRepair({ aside: {}, header, notice: { missing: false } }),
+        makeRoomForRepair({ aside: {}, header, notice: { missing: false, evicted: false } }),
       ).resolves.toBe(1);
       expect(await readThumb('item-1')).toEqual(thumb);
       expect(await readThumb('item-2')).toBeNull();

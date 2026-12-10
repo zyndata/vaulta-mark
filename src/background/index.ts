@@ -147,7 +147,9 @@ export async function handleRequest(request: Request): Promise<Response> {
         const { repaired } = await session.unlock(request.password);
         // "Clear this site afterwards" that the last session ended without clearing (§9).
         void history.drainAfterUnlock();
-        return repaired === null ? { type: 'OK' } : { type: 'REPAIRED', missing: repaired.missing };
+        return repaired === null
+          ? { type: 'OK' }
+          : { type: 'REPAIRED', missing: repaired.missing, evicted: repaired.evicted };
       }
       case 'LOCK':
         await (request.panic === true ? panicLock() : session.lock({ reason: 'manual' }));

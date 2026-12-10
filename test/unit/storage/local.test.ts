@@ -345,27 +345,35 @@ describe('the wrapping made here, and the notice of one replaced', () => {
 
 describe("a repair's notice", () => {
   it('lands with the header, and is taken once', async () => {
-    await writeRepairedHeader(HEADER, { missing: true });
+    await writeRepairedHeader(HEADER, { missing: true, evicted: true });
     expect(await readHeader()).toEqual(HEADER);
-    expect(await takeRepairNotice()).toEqual({ missing: true });
+    expect(await takeRepairNotice()).toEqual({ missing: true, evicted: true });
     expect(await takeRepairNotice()).toBeNull();
     expect(mock.storage.local.snapshot()).not.toHaveProperty(LOCAL_KEYS.repairNotice);
   });
 
   // Only a repair writes one. Anything else in that slot is damage, and the sentence that is wrong
-  // the safe way is "some bookmarks may be missing", not silence.
+  // the safe way is "some bookmarks may be missing", not silence. "Previews were removed" is said
+  // only when a repair wrote it: told wrongly, it sends the person to refresh pages for nothing —
+  // and a notice written before the flag existed removed nothing.
   it.each([
-    [{ missing: false }, false],
-    [{ missing: true }, true],
-    [{}, true],
-    [{ missing: 'no' }, true],
-    [{ missing: 0 }, true],
-    [null, true],
-    ['missing', true],
-    [7, true],
-    [[], true],
-  ])('reads %j as missing: %s', (raw, missing) => {
-    expect(parseRepairNotice(raw)).toEqual({ missing });
+    [{ missing: false }, false, false],
+    [{ missing: true }, true, false],
+    [{ missing: false, evicted: true }, false, true],
+    [{ missing: true, evicted: true }, true, true],
+    [{ missing: false, evicted: false }, false, false],
+    [{ evicted: true }, true, true],
+    [{ missing: false, evicted: 'yes' }, false, false],
+    [{ missing: false, evicted: 1 }, false, false],
+    [{}, true, false],
+    [{ missing: 'no' }, true, false],
+    [{ missing: 0 }, true, false],
+    [null, true, false],
+    ['missing', true, false],
+    [7, true, false],
+    [[], true, false],
+  ])('reads %j as missing: %s, evicted: %s', (raw, missing, evicted) => {
+    expect(parseRepairNotice(raw)).toEqual({ missing, evicted });
   });
 
   it('reads an absent notice as none', () => {
@@ -373,7 +381,7 @@ describe("a repair's notice", () => {
   });
 
   it('goes with everything else when the vault does', async () => {
-    await writeRepairedHeader(HEADER, { missing: false });
+    await writeRepairedHeader(HEADER, { missing: false, evicted: true });
     await clearVault({ keepDevice: true });
     expect(await takeRepairNotice()).toBeNull();
   });
@@ -1073,7 +1081,11 @@ describe('making room for a repair (§5.4.2)', () => {
 
   /** A repair whose copy is `size` characters of one stored value. */
   function writes(size: number): RepairWrites {
-    return { aside: { 'vm.meta': 'x'.repeat(size) }, header: HEADER, notice: { missing: false } };
+    return {
+      aside: { 'vm.meta': 'x'.repeat(size) },
+      header: HEADER,
+      notice: { missing: false, evicted: false },
+    };
   }
 
   /** What those writes would take, by Chrome's count: the header is the one already stored. */

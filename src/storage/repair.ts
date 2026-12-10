@@ -60,6 +60,8 @@ export interface Repaired {
    * stored under an entry that says empty held items the repair did not take (C′).
    */
   readonly missing: boolean;
+  /** Cached pictures or icons were removed to make the repair's room (§5.4.2). */
+  readonly evicted: boolean;
 }
 
 export interface StoredVault {
@@ -169,17 +171,19 @@ async function openOrRepair(
     if (removed === 0) throw new VaultDamagedError(true, { cause: error.cause });
   }
   try {
-    return await repairOnce(proven, keys, now);
+    return await repairOnce(proven, keys, now, true);
   } catch (error) {
     if (error instanceof RefusedForRoom) throw new VaultDamagedError(true, { cause: error.cause });
     throw error;
   }
 }
 
+/** `evicted`: the room this attempt writes in was made from the caches, which its notice says. */
 async function repairOnce(
   proven: VaultHeader,
   keys: BucketKeys,
   now: number,
+  evicted = false,
 ): Promise<StoredVault> {
   const indices = proven.buckets.map((meta) => meta.i);
   const stored = await readStoredVault(indices);
@@ -234,9 +238,12 @@ async function repairOnce(
   if (!wellFormed(header)) throw new VaultDamagedError(false);
 
   // What the person is told, with what an earlier repair left untold folded in: the notice on disk
-  // is replaced by this one, and "may be missing" is not something a second repair can take back.
+  // is replaced by this one, and neither "may be missing" nor "pictures were removed" is something
+  // a second repair can take back.
+  const untold = parseRepairNotice(stored[LOCAL_KEYS.repairNotice]);
   const notice = {
-    missing: missing || parseRepairNotice(stored[LOCAL_KEYS.repairNotice])?.missing === true,
+    missing: missing || untold?.missing === true,
+    evicted: evicted || untold?.evicted === true,
   };
   let vault: StoredVault;
   try {

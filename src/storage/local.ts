@@ -253,17 +253,20 @@ export async function readStoredVault(
 /** What a repair at unlock is to tell the person (§5.4.2). Never anything the vault holds. */
 export interface RepairNotice {
   readonly missing: boolean;
+  /** It removed cached pictures or icons to make its room. */
+  readonly evicted: boolean;
 }
 
 /**
  * Read a stored notice. Only a repair writes one, so anything here that is not one is damage, and
- * "some bookmarks may be missing" is the side of the sentence to be wrong on.
+ * "some bookmarks may be missing" is the side of the sentence to be wrong on. "Pictures were
+ * removed" is said only when a repair wrote it: wrongly, it sends the person to refresh for nothing.
  */
 export function parseRepairNotice(raw: unknown): RepairNotice | null {
   if (raw === undefined) return null;
-  const missing =
-    raw !== null && typeof raw === 'object' ? (raw as { missing?: unknown }).missing : null;
-  return { missing: missing !== false };
+  const { missing, evicted } =
+    raw !== null && typeof raw === 'object' ? (raw as Partial<Record<string, unknown>>) : {};
+  return { missing: missing !== false, evicted: evicted === true };
 }
 
 /**

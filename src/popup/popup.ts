@@ -16,7 +16,7 @@ import '../ui/styles.css';
 import './popup.css';
 
 import { startFocusBeacon } from '../shared/focus-beacon.js';
-import { onBroadcast, send, type LockReason } from '../shared/messages.js';
+import { onBroadcast, send, type LockReason, type RepairedResponse } from '../shared/messages.js';
 import { createVaultForm } from '../ui/create-form.js';
 import { closeDialogs } from '../ui/dialog.js';
 import { applyTheme, h, msg, qs, render } from '../ui/dom.js';
@@ -54,7 +54,7 @@ let lastLockReason: LockReason | null = null;
  * repaints the whole shell and a sentence drawn by the screen before it would go with it. It stays
  * until the popup closes or the vault locks: it is about this unlock, not the next.
  */
-let lastRepair: { readonly missing: boolean } | null = null;
+let lastRepair: RepairedResponse | null = null;
 
 /**
  * Which of the two unlocked screens is up.
@@ -227,7 +227,7 @@ function unlockScreen(): HTMLElement {
       return;
     }
     password.value = '';
-    lastRepair = response.type === 'REPAIRED' ? { missing: response.missing } : null;
+    lastRepair = response.type === 'REPAIRED' ? response : null;
     await refresh();
   }
 

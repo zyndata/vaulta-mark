@@ -161,6 +161,9 @@
   "unlockRepairedMissing": {
     "message": "Sejf na tym komputerze został uszkodzony przez przerwany zapis i został naprawiony — ale części nie udało się odzyskać, więc może brakować niektórych zakładek lub folderów."
   },
+  "unlockRepairedEvicted": {
+    "message": "Aby zrobić miejsce na naprawę, usunięto część podglądów i ikon witryn przechowywanych na tym komputerze. Te zapisane na Twoim Dysku Google wrócą przy wyświetleniu; pozostałe przywróci przycisk Odśwież podgląd i ikonę."
+  },
   "lockedManual": {
     "message": "Sejf został zablokowany."
   },

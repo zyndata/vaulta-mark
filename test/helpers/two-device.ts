@@ -3136,7 +3136,7 @@ describe('a vault the old three-call flush left torn, repaired at unlock (§5.4.
         { kind: 'add', input: { type: 'bookmark', id: d, url: 'https://example.com/d', title: 'Delta' } },
       ]);
     }, 1);
-    expect(repaired).toEqual({ missing: false });
+    expect(repaired).toEqual({ missing: false, evicted: false });
     expect(titles(alice)).toEqual({ [a]: 'Renamed by Alice', [b]: 'Beta', [d]: 'Delta' });
 
     await settle([alice, bob]);
@@ -3163,7 +3163,7 @@ describe('a vault the old three-call flush left torn, repaired at unlock (§5.4.
     // A purge of the tombstone empties its bucket; the old flush removes it and stops before the
     // header, which still lists it (B).
     const repaired = await tearAndRepair(() => alice.repo.purge(-1), 1);
-    expect(repaired).toEqual({ missing: true });
+    expect(repaired).toEqual({ missing: true, evicted: false });
 
     await settle([alice, bob]);
     expect(liveIds(alice)).toEqual([a]);

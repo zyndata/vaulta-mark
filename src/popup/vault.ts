@@ -153,7 +153,7 @@ export interface VaultScreenDeps {
   /** Swap the popup over to the settings screen. */
   readonly openSettings: () => void;
   /** What the unlock repaired (§5.4.2), said above everything else until the shell drops it. */
-  readonly repaired?: { readonly missing: boolean } | null;
+  readonly repaired?: { readonly missing: boolean; readonly evicted: boolean } | null;
 }
 
 export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
@@ -1020,6 +1020,9 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
         { class: `vm-notice${deps.repaired.missing ? ' vm-notice--danger' : ''}`, role: 'status' },
         msg(deps.repaired.missing ? 'unlockRepairedMissing' : 'unlockRepaired'),
       ),
+    // Beside it, and only with it: what the repair took to make its room (§5.4.2).
+    deps.repaired?.evicted === true &&
+      h('p', { class: 'vm-notice', role: 'status' }, msg('unlockRepairedEvicted')),
     notice,
     h('div', { class: 'vm-field vm-field--filter' }, filter),
     tabList,

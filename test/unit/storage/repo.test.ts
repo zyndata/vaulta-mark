@@ -218,7 +218,7 @@ describe('unlock', () => {
       },
     });
     const repo = repository();
-    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: true });
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: true, evicted: false });
     expect(repo.header().buckets[0]).toMatchObject({ parts: 0, tag: header.buckets[0]?.tag });
     await repo.lock({ flush: false });
   }, 30_000);

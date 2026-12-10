@@ -349,7 +349,7 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
   it('repairs it, says so, and opens a session on what it repaired', async () => {
     await tearSeed();
     const { unlockedUntil, repaired } = await session.unlock(PASSWORD);
-    expect(repaired).toEqual({ missing: false });
+    expect(repaired).toEqual({ missing: false, evicted: false });
     expect(unlockedUntil).toBeGreaterThan(Date.now());
     expect(storedDek()).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const repo = await session.currentRepository();
@@ -373,7 +373,7 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
     // The repair itself landed, and what it did is said at the next unlock instead — once.
     vi.restoreAllMocks();
     await expect(session.unlock(PASSWORD)).resolves.toMatchObject({
-      repaired: { missing: false },
+      repaired: { missing: false, evicted: false },
     });
     const repo = await session.currentRepository();
     expect(repo?.getAll().map((item) => item.title)).toEqual(['Renamed']);
@@ -394,7 +394,7 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
 
     vi.restoreAllMocks();
     await expect(session.unlock(PASSWORD)).resolves.toMatchObject({
-      repaired: { missing: true },
+      repaired: { missing: true, evicted: false },
     });
     await session.lock();
     await expect(session.unlock(PASSWORD)).resolves.toMatchObject({ repaired: null });
@@ -406,12 +406,12 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
     const listed = header.buckets.find((meta) => meta.parts > 0)!;
     await mock.storage.local.remove(`${LOCAL_KEYS.bucketPrefix}${String(listed.i)}`);
     const repo = new VaultRepository({ coalesceMs: 0 });
-    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: true });
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: true, evicted: false });
     await repo.lock({ flush: false });
 
     await restartWorker();
     await expect(session.unlock(PASSWORD)).resolves.toMatchObject({
-      repaired: { missing: true },
+      repaired: { missing: true, evicted: false },
     });
   }, 60_000);
 
@@ -465,6 +465,7 @@ describe('unlocking a vault the old flush left torn (ARCHITECTURE §5.4.2)', () 
     expect(said(outcomes)).toBe(1);
     expect(outcomes.find((outcome) => outcome.repaired !== null)?.repaired).toEqual({
       missing: false,
+      evicted: false,
     });
     expect(mock.storage.local.snapshot()).not.toHaveProperty(LOCAL_KEYS.repairNotice);
     await session.lock();
