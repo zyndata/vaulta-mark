@@ -4284,9 +4284,12 @@ then are `putIcon` / `putThumb` run. Pushing first put a network round trip, wit
 behind it, in front of the injection and in front of the record that makes the preview exist; a
 worker torn down mid-push left the sealed bytes on disk and a bookmark with no preview. A failed push
 is still swallowed, and nothing re-pushes it: on another device the row still offers a preview, and
-opening it answers `none` — Drive has no such file — until the page is re-captured there or here;
-after a *refresh* whose push failed, Drive still has the previous picture, which does not match the
-new record and answers `remote` (§14.6). The explicit refresh keeps the same order, record first.
+opening it answers `remote` — the record names a picture and Drive has no such file, so the card
+says the picture is not on this computer (§14.5) — until the page is re-captured there or here. A
+push that has not run yet looks the same from there, and the next view after it lands shows the
+picture: nothing remembers the miss. After a *refresh* whose push failed, Drive still has the
+previous picture, which does not match the new record and answers `remote` too (§14.6). The
+explicit refresh keeps the same order, record first.
 
 **A record that cannot be written leaves the preview as it was.** The picture reaches the cache
 before its record does, so a record refused after it — the vault locked during the capture — left
@@ -4546,20 +4549,23 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
 - **Graceful absence**: an item with `thumb` metadata whose bytes are unavailable (authored on a
   Drive machine, viewed on a Chrome-tier machine, captured on a Chrome-tier machine with local-only
   previews and viewed on any other, evicted from the cache, or — on Drive — not yet the picture the
-  record names, §14.6) renders favicon + title with a quiet "The preview picture is not on this
-  computer." note. No spinner, no layout shift, no error toast. The stored `w`/`h` travel with the
-  `remote` answer precisely so the box keeps its shape.
+  record names, §14.6, or a first picture Drive has not received, §14.1) renders favicon + title
+  with a quiet "The preview picture is not on this computer." note. No spinner, no layout shift, no
+  error toast. The stored `w`/`h` travel with the `remote` answer precisely so the box keeps its
+  shape.
 
   **The note says where the picture is not, never where it is.** It said "Preview stored in Drive"
   until 2026-12, and that was false on most of the paths above: a local-only preview's record syncs
   through Chrome while its bytes never leave the computer that captured it (§14.4), so neither another
   computer nor this one after eviction has a Drive to point at; and on Drive a refreshed record can
   name a picture Drive does not hold yet, or never will after a push that failed (§14.1), while Drive
-  still holds the one before it. (A *first* picture Drive never received is not among them: Drive
-  holds nothing for the item, so the view answers `none`, §14.1, and the card says there is no
-  preview, or shows only the page's words.) Telling those apart would take a provenance field in
-  `ThumbMeta` — a vault format change for one sentence — so the page shows the one sentence that is
-  true on all of them, whatever the provider.
+  still holds the one before it — and a first picture whose push failed or has not run leaves Drive
+  no file for the item at all. That last one answered `none` until 2026-12, so the card said there
+  was no preview beside the eye that said there was one. A record that names a picture is now
+  answered `remote` when Drive has no file for it; `none` is left for an item whose record names no
+  picture, and for a Drive file this vault cannot open. Telling the `remote` paths apart would take a
+  provenance field in `ThumbMeta` — a vault format change for one sentence — so the page shows the
+  one sentence that is true on all of them, whatever the provider.
 
 ### 14.6 Cache management
 
