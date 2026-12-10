@@ -885,6 +885,84 @@ describe('a folder that is gone', () => {
     expect(await held('icon')).toEqual({});
   });
 
+  /*
+   * Drive takes a create into a folder in the bin, so a subfolder binned on its own was never
+   * noticed: every new preview or icon went into the bin, where no other computer finds it.
+   */
+  it.each([
+    [
+      'a picture',
+      THUMBS_FOLDER_NAME,
+      thumbFileName('item-2'),
+      (subject: DriveSyncProvider) => subject.putThumb('item-2', thumb),
+    ],
+    [
+      'an icon',
+      ICONS_FOLDER_NAME,
+      iconFileName('other-host'),
+      (subject: DriveSyncProvider) => subject.putIcon('other-host', icon),
+    ],
+  ])('stores %s outside the bin when its own folder was put there', async (_what, sub, name, put) => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    await subject.putThumb('item-1', thumb);
+    await subject.putIcon('keyed-host', icon);
+    const binned = drive.byName(sub);
+    if (binned === undefined) throw new Error('no subfolder');
+    binned.trashed = true;
+
+    await put(subject);
+    const stored = drive.byName(name);
+    expect(stored).toBeDefined();
+    expect(stored?.parents).toEqual([drive.byName(sub)?.id]);
+    expect(drive.byName(sub)?.id).not.toBe(binned.id);
+    expect(drive.byName(sub)?.parents).toEqual([folder().id]);
+    // Left where the person put it: the bin is theirs to empty.
+    expect(drive.files.get(binned.id)?.trashed).toBe(true);
+    // What was noted of the binned folder's files describes files no longer there.
+    expect(await held('thumb')).toEqual({});
+    expect(await held('icon')).toEqual({});
+    // The vault file's folder was never in question.
+    expect((await subject.peek())?.vaultRev).toBe(1);
+  });
+
+  it('reads a picture another computer stored after the pictures folder went to the bin', async () => {
+    const subject = provider();
+    await subject.putThumb('item-1', thumb);
+    const mine = await readDriveRecord();
+    const binned = drive.byName(THUMBS_FOLDER_NAME);
+    if (binned === undefined) throw new Error('no subfolder');
+    binned.trashed = true;
+    // Another computer, with its own `vm.drive`, finds no picture outside the bin and stores it
+    // again — into a pictures folder it makes afresh.
+    await forget();
+    await provider().putThumb('item-1', thumb);
+    await writeDriveRecord(mine);
+
+    expect([...((await subject.getThumb('item-1')) ?? [])]).toEqual([...thumb]);
+    expect((await readDriveRecord()).thumbsFolderId).toBeNull();
+    await subject.putThumb('item-2', thumb);
+    const folders = [...drive.files.values()].filter(
+      (file) => file.name === THUMBS_FOLDER_NAME && !drive.isTrashed(file),
+    );
+    expect(folders).toHaveLength(1);
+    expect(drive.byName(thumbFileName('item-2'))?.parents).toEqual([folders[0]?.id]);
+  });
+
+  it('is asked about only when a picture is not found in it', async () => {
+    const subject = provider();
+    await subject.putThumb('item-1', thumb);
+    const pictures = drive.byName(THUMBS_FOLDER_NAME)?.id ?? '';
+    drive.requests.length = 0;
+
+    await subject.getThumb('item-1');
+    expect(drive.requests.some((request) => request.url.includes(`files/${pictures}?`))).toBe(false);
+    expect(await subject.getThumb('item-9')).toBeNull();
+    expect(drive.requests.filter((request) => request.url.includes(`files/${pictures}?`))).toHaveLength(1);
+    // Still there and not in the bin: kept.
+    expect((await readDriveRecord()).thumbsFolderId).toBe(pictures);
+  });
+
   it('stores a picture when the whole folder went before its pictures folder was made', async () => {
     const subject = provider();
     await subject.pushLight(await snapshot(1), null);

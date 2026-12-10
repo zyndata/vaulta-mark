@@ -378,14 +378,7 @@ export class DriveSyncProvider implements SyncProvider {
       if (known !== null && known.trashed !== true) return known;
       await patchDriveRecord({ fileId: null });
     }
-    let found = await this.#search(VAULT_FILE_NAME, record.folderId);
-    if (found === null && record.folderId !== null) {
-      const folder = await this.#api.metadata(record.folderId, 'id,trashed');
-      if (folder === null || folder.trashed === true) {
-        await this.#forgetFolders();
-        found = await this.#search(VAULT_FILE_NAME, null);
-      }
-    }
+    const found = await this.#find(VAULT_FILE_NAME, record.folderId);
     if (found !== null) {
       await patchDriveRecord({
         fileId: found.id,
@@ -419,8 +412,9 @@ export class DriveSyncProvider implements SyncProvider {
   }
 
   /**
-   * The cached folder is gone (§13.6). Its subfolders went with it, and so did what this computer
-   * noted Drive held in them (§13.3) — forgotten first, so no note in flight lands after.
+   * A cached folder is gone or in the bin (§13.6): the VaultaMark folder, whose subfolders went with
+   * it, or one of those. Every id goes, and so does what this computer noted Drive held in them
+   * (§13.3) — forgotten first, so no note in flight lands after.
    */
   async #forgetFolders(): Promise<void> {
     await clearOnDrive();
@@ -429,12 +423,28 @@ export class DriveSyncProvider implements SyncProvider {
 
   async #thumbFile(itemId: string): Promise<DriveFile | null> {
     const record = await readDriveRecord();
-    return await this.#search(thumbFileName(itemId), record.thumbsFolderId);
+    return await this.#find(thumbFileName(itemId), record.thumbsFolderId);
   }
 
   async #iconFile(name: string): Promise<DriveFile | null> {
     const record = await readDriveRecord();
-    return await this.#search(iconFileName(name), record.iconsFolderId);
+    return await this.#find(iconFileName(name), record.iconsFolderId);
+  }
+
+  /**
+   * A file, by name, in the folder whose id is cached — the vault file's, or a picture's or an
+   * icon's subfolder. Found nowhere there, the folder is checked in one request (§13.6): gone or in
+   * the bin, it is forgotten, and the file searched for anywhere. A subfolder binned on its own was
+   * never noticed before — Drive takes a create into the bin — so every new preview and icon went
+   * there with it.
+   */
+  async #find(name: string, folderId: string | null): Promise<DriveFile | null> {
+    const found = await this.#search(name, folderId);
+    if (found !== null || folderId === null) return found;
+    const folder = await this.#api.metadata(folderId, 'id,trashed');
+    if (folder !== null && folder.trashed !== true) return null;
+    await this.#forgetFolders();
+    return await this.#search(name, null);
   }
 
   async #search(name: string, parentId: string | null): Promise<DriveFile | null> {
