@@ -3179,7 +3179,9 @@ the vault must not outlive the lock in memory (INV-7), and the worker dying was 
 used to forget them — rarely, with a manager open. A destroy and an adoption over the vault forget
 them too, because under another vault a note is simply wrong: it hid that vault's stored icons until
 the worker next died. A lookup still waiting on the store when the lock, the destroy or the adoption
-runs notes nothing afterwards: it takes the session's lock check (§5.5) when it starts.
+runs notes nothing afterwards: it takes the session's lock check (§5.5) before it asks for the vault.
+Taken any later, it could be handed the vault being replaced and take the check after the adoption's
+password was proven — a check that stays open, under the adopted vault.
 
 An upgrade never overwrites. A stored icon is replaced only by moment 3, because "Chrome's cache
 changed" is not evidence that the site's icon did — that cache is evicted, re-populated and resized
