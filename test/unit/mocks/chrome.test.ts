@@ -170,6 +170,22 @@ describe('chrome runtime, alarms and windows mocks', () => {
     await expect(mock.sendMessage({ type: 'PING' })).resolves.toBeUndefined();
   });
 
+  it('counts the messages sent and not answered yet, from a page or from the worker', async () => {
+    const mock = createChromeMock();
+    let answer!: () => void;
+    mock.chrome.runtime.onMessage.addListener((_message, _sender, sendResponse) => {
+      answer = () => {
+        sendResponse({ type: 'PONG' });
+      };
+      return true;
+    });
+    const asked = mock.chrome.runtime.sendMessage({ type: 'PING' });
+    expect(mock.messagesInFlight()).toBe(1);
+    answer();
+    await asked;
+    expect(mock.messagesInFlight()).toBe(0);
+  });
+
   it('arms and fires alarms against the mock clock', () => {
     const mock = createChromeMock();
     const fired: string[] = [];

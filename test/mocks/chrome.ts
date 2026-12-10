@@ -426,6 +426,11 @@ export interface ChromeMock {
   /** Send a message the way a popup would, resolving with the first response given. */
   sendMessage(message: unknown): Promise<unknown>;
   /**
+   * Messages sent — by a test, a page or the worker — and not answered yet. What a page test waits
+   * on to know that every request it made has had its answer.
+   */
+  messagesInFlight(): number;
+  /**
    * Register an extra `onMessage` listener, the way an open extension page does. Returns the
    * messages it received — which is how a test observes a broadcast from the service worker.
    */
@@ -705,17 +710,30 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
   let actionIcon: Record<string, string> | null = null;
   let actionTitle: string | null = null;
 
-  const sendMessage = (message: unknown): Promise<unknown> =>
-    new Promise((resolve) => {
+  let unanswered = 0;
+  const sendMessage = (message: unknown): Promise<unknown> => {
+    unanswered += 1;
+    return new Promise((resolve) => {
+      const answer = (response: unknown): void => {
+        resolve(response);
+        unanswered -= 1;
+      };
       // Chrome's contract: the first `sendResponse` wins, and a listener that returns `true`
-      // keeps the channel open to answer later. Resolving twice is a no-op, so the trailing
-      // resolve only fires for messages nobody claimed.
+      // keeps the channel open to answer later. Only the first answer counts, so the trailing
+      // one only fires for messages nobody claimed.
+      let answered = false;
+      const once = (response: unknown): void => {
+        if (answered) return;
+        answered = true;
+        answer(response);
+      };
       let asyncListener = false;
       for (const listener of onMessage.listeners) {
-        if (listener(message, { id: EXTENSION_ID }, resolve) === true) asyncListener = true;
+        if (listener(message, { id: EXTENSION_ID }, once) === true) asyncListener = true;
       }
-      if (!asyncListener) resolve(undefined);
+      if (!asyncListener) once(undefined);
     });
+  };
 
   const api = {
     runtime: {
@@ -1195,6 +1213,7 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
     },
     idleDetectionInterval: () => idleDetectionInterval,
     sendMessage,
+    messagesInFlight: () => unanswered,
     observeMessages: () => {
       const received: unknown[] = [];
       onMessage.addListener((message) => {

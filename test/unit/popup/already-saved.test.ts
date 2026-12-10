@@ -21,9 +21,10 @@
  * and the E2E suite opens the popup as a tab, where the page in front of it is the popup itself.
  */
 
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
+import { drainWorker } from '../../helpers/worker.js';
 import { toBase64Url } from '../../../src/crypto/codec.js';
 import type { StateResponse, ThumbResponse } from '../../../src/shared/messages.js';
 import { h } from '../../../src/ui/dom.js';
@@ -92,9 +93,18 @@ function stubImagePlatform(): void {
   };
 }
 
-/** Let every message already sent be answered. The worker's replies are a few awaits deep. */
+/**
+ * Let every message already sent be answered, and the page act on the answers.
+ *
+ * Turns of the event loop until nothing is unanswered, rather than a fixed count of timer ticks: a
+ * `setTimeout(0)` waits for the system timer — about 15.6 ms on Windows — so the fifty this used
+ * to wait took most of a second per call, and past the 5 s budget on a loaded machine. The page
+ * sends its next request in the same turn it reads an answer, so the count only reaches zero once
+ * the exchange is over, however long the worker's crypto takes.
+ */
 async function settle(): Promise<void> {
-  for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  do await new Promise((resolve) => setImmediate(resolve));
+  while (mock.messagesInFlight() > 0);
 }
 
 /** Open the popup over the page in front, the way the shell draws the unlocked screen. */
@@ -159,6 +169,10 @@ beforeEach(async () => {
   await mock.sendMessage({ type: 'CREATE_VAULT', password: PASSWORD });
   openPage(PAGE);
 });
+
+// The sync debounce an add leaves and the probe 3 s after a start outlived the test that made them,
+// and fired in the next test or the one after it, syncing a vault nobody was asking about any more.
+afterEach(drainWorker);
 
 afterAll(() => {
   const globals = globalThis as { createImageBitmap?: unknown; OffscreenCanvas?: unknown };
