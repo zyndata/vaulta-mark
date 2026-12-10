@@ -3517,15 +3517,18 @@ Import modes:
   from it: that record was protecting nothing (§6.5 is about one sync record replacing another).
 - **Replace** — double confirmation (a typed `REPLACE MY VAULT`, then a second dialog that says how
   many bookmarks are about to go), plus a one-shot rollback snapshot of the previous vault in
-  `storage.local` for 24 hours. The snapshot is **sealed** (`purpose: 'rollback'`) — it is a complete
-  copy of the item set, and INV-6 has no exception for "temporarily". Beside it, `vm.rollbackMeta`
-  holds two timestamps and deliberately nothing else, so "is there an undo, and until when?" is
-  answerable without a key. Restoring consumes it; an expired one is deleted rather than merely
-  hidden, so an unused snapshot does not become a second copy of the vault that nobody knows is
-  there. The housekeeping alarm deletes it (§7.3), locked or not: waiting for the screen that
-  offers the undo to ask would keep exactly the snapshots nobody went back for. While the browser
-  runs, one outlives its 24 hours by twelve at most. A password change leaves it alone: the data
-  key is the same, so the undo is too.
+  `storage.local` for 24 hours. The snapshot is **sealed** (`purpose: 'rollback'`) — it is a
+  complete copy of the item set, and INV-6 has no exception for "temporarily". Beside it,
+  `vm.rollbackMeta` holds two timestamps and deliberately nothing else, so "is there an undo, and
+  until when?" is answerable without a key. Restoring consumes it, and any later import deletes it —
+  a merge, or a copy from Chrome's bookmarks: the undo offers to put back the vault from before *the
+  last* import, and restoring the replace's snapshot then would take that import away as well, with
+  everything done since. A later replace takes a snapshot of its own. An expired one is deleted
+  rather than merely hidden, so an unused snapshot does not become a second copy of the vault that
+  nobody knows is there. The housekeeping alarm deletes it (§7.3), locked or not: waiting for the
+  screen that offers the undo to ask would keep exactly the snapshots nobody went back for. While
+  the browser runs, one outlives its 24 hours by twelve at most. A password change leaves it alone:
+  the data key is the same, so the undo is too.
 
 **Either mode takes a file's bookmarks as the file holds them.** The rules §3.5 applies at the doors
 — the scheme allowlist, the 2,048-character limit on an address — are not applied again: a `.vmv` is
