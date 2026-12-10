@@ -173,10 +173,30 @@ async function addDuplicatePair(path: string): Promise<[string, string]> {
 
 /* ---------------------------------------------------------------- harness */
 
+/**
+ * Drain the worker before tearing the browser down.
+ *
+ * The repository coalesces writes for 300 ms, the sync engine debounces for 3 s, and the worker
+ * probes 3 s after it starts — and `terminateWorker()` clears listeners but not timers. So a worker
+ * left running fires into whichever test's storage mock exists when its timer comes due. That is
+ * the mechanism behind every "a bookmark from another test appeared in this list" failure this file
+ * has ever produced.
+ */
+async function drainWorker(): Promise<void> {
+  const session = await import('../../../src/background/session.js');
+  await (await session.currentRepository())?.flush();
+  (await import('../../../src/sync/engine.js')).resetSync();
+}
+
 beforeAll(async () => {
   mock = installChromeMock();
   await startWorker();
   await send({ type: 'CREATE_VAULT', password: PASSWORD });
+  // The worker that made the seed goes the same way. Its probe came due about 3 s into the file —
+  // near its end, where the duplicates are — synced the seed vault into that test's Chrome sync
+  // area, and turned that test's next sync into a merge: a revision of its own, between the two
+  // that "exactly one revision" counts.
+  await drainWorker();
   seededLocal = structuredClone(mock.storage.local.snapshot());
   seededSession = structuredClone(mock.storage.session.snapshot());
   mock.terminateWorker();
@@ -191,16 +211,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // Drain before tearing the browser down.
-  //
-  // The repository coalesces writes for 300 ms and the sync engine debounces for 3 s, and
-  // `terminateWorker()` clears listeners but not timers — so a test that ends mid-window leaves a
-  // write that lands in the *next* test's storage mock, on top of its seed. That is the mechanism
-  // behind every "a bookmark from another test appeared in this list" failure this file has ever
-  // produced.
-  const session = await import('../../../src/background/session.js');
-  await (await session.currentRepository())?.flush();
-  (await import('../../../src/sync/engine.js')).resetSync();
+  await drainWorker();
   uninstallChromeMock();
 });
 
