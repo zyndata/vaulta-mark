@@ -1063,4 +1063,52 @@ describe('housekeeping', () => {
     // The live item keeps its picture.
     expect(await chrome.storage.local.get(`${LOCAL_KEYS.thumbPrefix}${id}`)).not.toEqual({});
   });
+
+  /*
+   * The sweeps wait: on Drive, and on a sync in flight before they look at a picture no record
+   * names (§14.6). A lock in that wait took the key the icon sweep after it needs, and the run threw
+   * out of an alarm listener that nothing awaits — an uncaught rejection in the worker.
+   */
+  it('ends quietly when the vault locks while a sweep waits for a sync', async () => {
+    await send({ type: 'SET_SETTINGS', settings: { localThumbnails: true } });
+    mock.captureResult = captured();
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+    const session = await import('../../../src/background/session.js');
+    const engine = await import('../../../src/sync/engine.js');
+    // The record cleared as a sync brings it from another computer: the bytes here stay, unnamed.
+    const repo = await session.currentRepository();
+    await repo!.apply([{ kind: 'update', id, patch: { thumb: null } }]);
+    let open: () => void = () => undefined;
+    const syncing = engine.holdSync(
+      () =>
+        new Promise<void>((resolve) => {
+          open = resolve;
+        }),
+    );
+
+    let ended = false;
+    const housekeeping = session.housekeep().finally(() => {
+      ended = true;
+    });
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ended).toBe(false);
+    await send({ type: 'LOCK' });
+    open();
+    await syncing;
+
+    await expect(housekeeping).resolves.toBeUndefined();
+    expect(await chrome.storage.local.get(`${LOCAL_KEYS.thumbPrefix}${id}`)).not.toEqual({});
+  });
+
+  it('still fails when a sweep fails with the vault open', async () => {
+    const session = await import('../../../src/background/session.js');
+    const area = mock.storage.local as unknown as Record<string, (keys: unknown) => Promise<unknown>>;
+    const get = area['get']!;
+    // Every sweep starts by listing what is stored; nothing else in the run reads the whole area.
+    area['get'] = (keys: unknown): Promise<unknown> =>
+      keys === null ? Promise.reject(new Error('storage.local refused')) : get(keys);
+
+    await expect(session.housekeep()).rejects.toThrow('storage.local refused');
+  });
 });

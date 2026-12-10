@@ -927,8 +927,14 @@ export async function housekeep(): Promise<void> {
   await expireRollback(Date.now());
   const repo = await currentRepository();
   if (repo === null) return;
-  await repo.purge();
-  if (afterPurge !== null) await afterPurge(repo);
+  try {
+    await repo.purge();
+    if (afterPurge !== null) await afterPurge(repo);
+  } catch (error) {
+    // The sweeps wait on Drive and on a sync in flight, and a lock meanwhile took their key. That
+    // ends the run, and the next alarm sweeps again (§14.6): nothing in the worker awaits this one.
+    if (!(error instanceof VaultLockedError && repo.locked)) throw error;
+  }
 }
 
 type AfterPurge = (repo: VaultRepository) => Promise<unknown>;
