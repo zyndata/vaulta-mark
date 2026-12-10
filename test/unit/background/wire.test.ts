@@ -330,10 +330,12 @@ async function exchange(type: RequestType): Promise<Exchange> {
   };
 }
 
+// PBKDF2 at 600,000 iterations is half a second, so the vault is created once below and restored
+// per test — and the rows that need a second vault or a backup still run it two or three times.
+// Set here, while the file is being collected: each row takes its limit when it is collected.
+vi.setConfig({ testTimeout: 30_000 });
+
 beforeAll(async () => {
-  // PBKDF2 at 600,000 iterations is half a second, so the vault is created once here and restored
-  // per test — and the rows that need a second vault or a backup still run it two or three times.
-  vi.setConfig({ testTimeout: 30_000 });
   mock = installChromeMock({ grantedPermissions: GRANTED });
   await startWorker();
   await ask({ type: 'CREATE_VAULT', password: PASSWORD });
@@ -387,5 +389,13 @@ describe('what an open page hears', () => {
   it.each(Object.entries(PROVOKED_BY))('%s reaches a subscriber', async (broadcast, type) => {
     const { heard } = await exchange(type);
     expect(heard.map((message) => message.type)).toContain(broadcast);
+  });
+});
+
+describe('the time a row is given', () => {
+  // A row's limit is fixed when `it.each` collects it, before any hook runs: set in `beforeAll`, it
+  // never reached the rows, which kept the 5 s default.
+  it('is the 30 s the rows that run the key derivation again need', ({ task }) => {
+    expect(task.timeout).toBe(30_000);
   });
 });
