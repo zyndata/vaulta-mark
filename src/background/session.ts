@@ -281,9 +281,9 @@ export async function unlock(
 
 /**
  * What a repair did, said by the unlock that opened a session (§5.4.2). The notice is written with
- * the repaired header and taken only here, so a repair whose unlock a lock overtook, or whose
- * worker ended before it answered, is said now instead — for a bucket rebuilt as empty, the only
- * sign anywhere that bookmarks may be missing.
+ * the repaired header — and, for room made for it, before anything is removed — and taken only
+ * here, so a repair whose unlock a lock overtook, or whose worker ended before it answered, is said
+ * now instead — for a bucket rebuilt as empty, the only sign anywhere that bookmarks may be missing.
  *
  * What was taken, and not this unlock's own repair: with two unlocks at once, the other may have
  * taken the notice this one's repair wrote, and said it. Only a notice that cannot be taken at all

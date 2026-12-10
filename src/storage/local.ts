@@ -1062,6 +1062,7 @@ export const REPAIR_ROOM_MARGIN = 16 * 1024;
 export interface RepairWrites {
   readonly aside: Record<string, unknown>;
   readonly header: VaultHeader;
+  /** With any notice an earlier repair left untold folded in, as a repair writes it. */
   readonly notice: RepairNotice;
 }
 
@@ -1082,16 +1083,19 @@ interface CacheEntry {
  * What Drive is on record as holding goes first, then the rest, pictures before icons and each cache
  * by its cap's own order — just enough to free what the writes need, with {@link REPAIR_ROOM_MARGIN}.
  * Nothing, when the whole of both caches would not free what they need without it; both caches whole,
- * when the need cannot be measured. The LRU maps lose their entries first, in one `set` — a smaller
- * value, which Chrome takes from a full area — and the bytes go after, in one `remove`. Cut in
- * between, the bytes are left with no LRU entry, which the order puts first again. The records of
- * what Drive holds are left as they are: removing this computer's copy changes nothing on Drive.
- * Nothing is decrypted.
+ * when the need cannot be measured. Before anything goes, the notice the writes carry is written
+ * with `evicted`: whichever unlock repairs folds it in, so the removal is said even when the attempt
+ * after it goes no further — and once more after the bytes, when Chrome had no room for it before.
+ * The LRU maps lose their entries first, in one `set` — a smaller value, which Chrome takes from a
+ * full area — and the bytes go after, in one `remove`. Cut in between, the bytes are left with no
+ * LRU entry, which the order puts first again. The records of what Drive holds are left as they
+ * are: removing this computer's copy changes nothing on Drive. Nothing is decrypted.
  */
 export async function makeRoomForRepair(writes: RepairWrites): Promise<number> {
   return makeRoom(
     [setAsideRecord(writes.aside), repairedHeaderRecord(writes.header, writes.notice)],
     true,
+    { [LOCAL_KEYS.repairNotice]: { ...writes.notice, evicted: true } },
   );
 }
 
@@ -1137,10 +1141,12 @@ export async function keepCaptured(write: () => Promise<void>): Promise<void> {
 /**
  * {@link makeRoomForRepair} for any `set`s Chrome refused for room. `whole` is what a need that cannot
  * be measured takes: both caches, for a repair; nothing, for a save, which tries again anyway.
+ * `notice` is written before anything is taken, and once more after the bytes if it was not.
  */
 async function makeRoom(
   writes: readonly Readonly<Record<string, unknown>>[],
   whole: boolean,
+  notice?: Readonly<Record<string, unknown>>,
 ): Promise<number> {
   if ((await readSettings()).providerId !== 'drive') return 0;
   const stored = await area().get(null);
@@ -1150,6 +1156,16 @@ async function makeRoom(
   const taken = short !== null ? await enoughOf(order, short) : whole ? order : [];
   if (taken.length === 0) return 0;
 
+  const tell = (): Promise<boolean> =>
+    notice === undefined
+      ? Promise.resolve(true)
+      : area()
+          .set(notice)
+          .then(
+            () => true,
+            () => false,
+          );
+  const told = await tell();
   const lru: Record<string, Record<string, number>> = {};
   for (const kind of ['thumb', 'icon'] as const) {
     const names = taken.filter((entry) => entry.kind === kind).map((entry) => entry.name);
@@ -1158,6 +1174,7 @@ async function makeRoom(
   }
   if (Object.keys(lru).length > 0) await area().set(lru);
   await area().remove(taken.map((entry) => entry.key).sort());
+  if (!told) await tell();
   return taken.length;
 }
 

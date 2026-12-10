@@ -15,8 +15,8 @@
  * fresh read — so a repair cut short is done again from the start, and two unlocks repair once.
  *
  * A repair Chrome refuses for room makes room once — with Drive the provider, from the cached
- * pictures and icons and from nothing else, just enough and by their caps' own order — and is made
- * again from the start (§5.4.2).
+ * pictures and icons and from nothing else, just enough and by their caps' own order, saying so on
+ * disk before anything goes — and is made again from the start (§5.4.2).
  */
 
 import { fromBase64Url, utf8 } from '../crypto/codec.js';
@@ -154,8 +154,9 @@ class RefusedForRoom extends Error {
  * One repair, and — when Chrome refused it for room — one more, after room was made from the
  * picture and icon caches (§5.4.2, *When there is no room*). Each attempt reads afresh and writes the
  * copy before the header. No room made, or a second refusal, answers as the first attempt would
- * have; a failure for anything but room removes nothing. The first attempt's decrypted vault is gone
- * with its frame before anything is removed: only what it was writing is carried over.
+ * have; a failure for anything but room removes nothing. The room is said on disk before it is made,
+ * so whichever unlock does repair says it, this one or a later one. The first attempt's decrypted
+ * vault is gone with its frame before anything is removed: only what it was writing is carried over.
  */
 async function openOrRepair(
   proven: VaultHeader,

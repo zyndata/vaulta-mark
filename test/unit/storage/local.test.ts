@@ -1079,12 +1079,15 @@ describe('making room for a repair (§5.4.2)', () => {
     });
   }
 
-  /** A repair whose copy is `size` characters of one stored value. */
+  /**
+   * A repair whose copy is `size` characters of one stored value, and whose notice folds in the one
+   * {@link seed} leaves untold, as a repair's does.
+   */
   function writes(size: number): RepairWrites {
     return {
       aside: { 'vm.meta': 'x'.repeat(size) },
       header: HEADER,
-      notice: { missing: false, evicted: false },
+      notice: { missing: true, evicted: false },
     };
   }
 
@@ -1106,7 +1109,10 @@ describe('making room for a repair (§5.4.2)', () => {
     return ORDER.filter((key) => key in before && !(key in after));
   }
 
-  /** Every key but the caches and their LRU maps, with the value it had. */
+  /**
+   * Every key but the caches, their LRU maps and the notice, with the value it had — and the notice
+   * the repair's own, saying that something was removed for it.
+   */
   function expectNothingElse(
     before: Record<string, unknown>,
     after: Record<string, unknown>,
@@ -1115,10 +1121,23 @@ describe('making room for a repair (§5.4.2)', () => {
     const outside = (snapshot: Record<string, unknown>): Record<string, unknown> =>
       Object.fromEntries(
         Object.entries(snapshot).filter(
-          ([key]) => !ORDER.includes(key) && !lru.has(key) && !key.startsWith('vm.thumbs.'),
+          ([key]) =>
+            !ORDER.includes(key) &&
+            !lru.has(key) &&
+            !key.startsWith('vm.thumbs.') &&
+            key !== LOCAL_KEYS.repairNotice,
         ),
       );
     expect(outside(after)).toEqual(outside(before));
+    expect(after[LOCAL_KEYS.repairNotice]).toEqual({ missing: true, evicted: true });
+  }
+
+  /** What the removal freed since `used`, by Chrome's count: not the notice written beside it. */
+  async function freedSince(used: number, before: Record<string, unknown>): Promise<number> {
+    const notice = (snapshot: Record<string, unknown>): number =>
+      itemBytes(LOCAL_KEYS.repairNotice, snapshot[LOCAL_KEYS.repairNotice]);
+    const now = await mock.storage.local.getBytesInUse(null);
+    return used - now + notice(stored()) - notice(before);
   }
 
   it('takes what Drive holds first, then the rest by the caps’ order, and just enough', async () => {
@@ -1136,7 +1155,7 @@ describe('making room for a repair (§5.4.2)', () => {
     expect(taken).toEqual(ORDER.slice(0, 4));
     // Enough for the writes and the margin, and one entry fewer would not have been.
     const need = cost(repair) - 100 + REPAIR_ROOM_MARGIN;
-    const freed = used - (await mock.storage.local.getBytesInUse(null));
+    const freed = await freedSince(used, before);
     expect(freed).toBeGreaterThanOrEqual(need);
     expect(freed - itemBytes(taken.at(-1)!, before[taken.at(-1)!])).toBeLessThan(need);
 
@@ -1191,7 +1210,7 @@ describe('making room for a repair (§5.4.2)', () => {
       const after = stored();
       const taken = gone(before, after);
       expect(taken).toEqual(ORDER.slice(0, 3));
-      const freed = used - (await mock.storage.local.getBytesInUse(null));
+      const freed = await freedSince(used, before);
       expect(freed).toBeGreaterThanOrEqual(1 + REPAIR_ROOM_MARGIN);
       expect(freed - itemBytes(taken.at(-1)!, before[taken.at(-1)!])).toBeLessThan(
         1 + REPAIR_ROOM_MARGIN,
@@ -1249,9 +1268,10 @@ describe('making room for a repair (§5.4.2)', () => {
     } finally {
       area.remove = remove;
     }
-    // Bytes with no LRU entry: the state the caps' order puts first.
+    // Bytes with no LRU entry: the state the caps' order puts first. The notice went ahead of both.
     expect(gone(before, stored())).toEqual([]);
     expect(stored()[LOCAL_KEYS.thumbsLru]).toEqual({ pending: 3, garbled: 4 });
+    expect(stored()[LOCAL_KEYS.repairNotice]).toEqual({ missing: true, evicted: true });
 
     await expect(makeRoomForRepair(writes(10_000))).resolves.toBe(4);
     expect(gone(before, stored()).sort()).toEqual(ORDER.slice(0, 4).sort());

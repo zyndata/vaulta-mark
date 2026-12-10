@@ -586,6 +586,7 @@ describe('what Drive is on record as holding', () => {
     } finally {
       await chrome.storage.local.remove([
         LOCAL_KEYS.settings,
+        LOCAL_KEYS.repairNotice,
         onDriveKey('thumb', 'item-2'),
         'vm.thumbs.item-1',
         filler,

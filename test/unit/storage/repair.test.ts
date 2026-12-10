@@ -838,10 +838,12 @@ describe('a repair short of room (§5.4.2)', () => {
     // What the person is told waits beside the header: the repair, and the pictures it took.
     expect(snapshot()[NOTICE]).toEqual({ missing: false, evicted: true });
 
-    // Refused; the picture Drive holds that was viewed longest ago made the room — its LRU entry,
-    // then its bytes — and the whole repair again, copy first. One picture is all this one needs.
+    // Refused; the picture Drive holds that was viewed longest ago made the room — said first, then
+    // its LRU entry, then its bytes — and the whole repair again, copy first. One picture is all
+    // this one needs.
     expect(writes.calls).toEqual([
       [SET_ASIDE],
+      [NOTICE],
       [THUMBS_LRU],
       ['remove', thumbKey('held-1')],
       [SET_ASIDE],
@@ -1025,11 +1027,14 @@ describe('a repair short of room (§5.4.2)', () => {
       writes.restore();
       area.set = set;
     }
+    // Ten bytes of room: not enough to say it before the picture goes, so it is said after.
     expect(writes.calls).toEqual([
       [SET_ASIDE],
       [LOCAL_KEYS.meta, NOTICE],
+      [NOTICE],
       [THUMBS_LRU],
       ['remove', thumbKey('held-1')],
+      [NOTICE],
       [SET_ASIDE],
       [LOCAL_KEYS.meta, NOTICE],
     ]);
@@ -1062,12 +1067,15 @@ describe('a repair short of room (§5.4.2)', () => {
     expect((failure as VaultDamagedError).repairable).toBe(true);
     expect(writes.calls).toEqual([
       [SET_ASIDE],
+      [NOTICE],
       [THUMBS_LRU],
       ['remove', thumbKey('held-1')],
       [SET_ASIDE],
     ]);
     expect(snapshot()[LOCAL_KEYS.meta]).toEqual(torn[LOCAL_KEYS.meta]);
     expect(snapshot()[SET_ASIDE]).toBeUndefined();
+    // Left for the unlock that does repair.
+    expect(snapshot()[NOTICE]).toEqual({ missing: false, evicted: true });
   }, 30_000);
 
   it('writes nothing at an unlock that repairs nothing, however full the storage', async () => {
@@ -1096,38 +1104,55 @@ describe('a repair short of room (§5.4.2)', () => {
     for (const [key, value] of Object.entries(torn)) expect(after[key], key).toEqual(value);
   }, 30_000);
 
-  it('leaves a vault the next unlock repairs, in the room made, when the worker ends after making it', async () => {
+  /**
+   * From the removal of the cached bytes on, every `set` fails with `error` — a worker that ended
+   * once the room was made, or a storage failing for anything but room — `times` times.
+   */
+  function failAfterRoomMade(error: string, times = Infinity): () => void {
+    const area = mock.storage.local;
+    const { set, remove } = area;
+    let roomMade = false;
+    let left = times;
+    area.set = (items) => {
+      if (roomMade && left-- > 0) return Promise.reject(new Error(error));
+      return set(items);
+    };
+    area.remove = async (keys) => {
+      await remove(keys);
+      roomMade = true;
+    };
+    return () => {
+      area.set = set;
+      area.remove = remove;
+    };
+  }
+
+  it('says what it removed at the unlock that repairs, when the worker ends after making the room', async () => {
     await tear(rename, 1);
     await cache('drive');
     await fill();
     const torn = snapshot();
 
     // Room made; the second attempt is the write a dead worker never makes.
-    const area = mock.storage.local;
-    const { set } = area;
-    let roomMade = false;
-    area.set = (items) => {
-      if (roomMade) return Promise.reject(new Error(GONE));
-      if (THUMBS_LRU in items) roomMade = true;
-      return set(items);
-    };
+    const restore = failAfterRoomMade(GONE);
     try {
       await expect(worker().unlock(PASSWORD)).rejects.toThrow(VaultDamagedError);
     } finally {
-      area.set = set;
+      restore();
     }
     const cut = snapshot();
     expect(taken(torn, cut)).toEqual([thumbKey('held-1')]);
     expect(cut[THUMBS_LRU]).toEqual({ pending: 1, 'held-2': 3, 'held-3': 4 });
     expect(cut[LOCAL_KEYS.meta]).toEqual(torn[LOCAL_KEYS.meta]);
     expect(cut[SET_ASIDE]).toBeUndefined();
+    // Said before the bytes went: the one record of the removal (§5.4.2, *Restartable*).
+    expect(cut[NOTICE]).toEqual({ missing: false, evicted: true });
 
-    // This unlock removes nothing, and nothing recorded the removal before it: the notice it never
-    // wrote was the only place that would have (§5.4.2, *Restartable*).
+    // This unlock removes nothing, and says what the one before it removed.
     const writes = record();
     const repo = worker();
     try {
-      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: false });
+      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
     } finally {
       writes.restore();
     }
@@ -1139,6 +1164,81 @@ describe('a repair short of room (§5.4.2)', () => {
       [LOCAL_KEYS.meta]: torn[LOCAL_KEYS.meta],
       [bucketKey(bucket.x)]: torn[bucketKey(bucket.x)],
     });
+  }, 30_000);
+
+  it('says what it removed at the next unlock, when the attempt after making the room fails for anything but room', async () => {
+    await tear(rename, 1);
+    await cache('drive');
+    await fill();
+    const torn = snapshot();
+
+    // One storage failure, the second attempt's copy: the unlock says the repair failed.
+    const restore = failAfterRoomMade('IO error: database is locked', 1);
+    try {
+      const failure = await worker()
+        .unlock(PASSWORD)
+        .catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(VaultDamagedError);
+      expect((failure as VaultDamagedError).repairable).toBe(true);
+    } finally {
+      restore();
+    }
+    expect(taken(torn, snapshot())).toEqual([thumbKey('held-1')]);
+    expect(snapshot()[LOCAL_KEYS.meta]).toEqual(torn[LOCAL_KEYS.meta]);
+
+    const repo = worker();
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
+    await repo.lock({ flush: false });
+    expect(taken(torn, snapshot())).toEqual([thumbKey('held-1')]);
+  }, 30_000);
+
+  it('says it after the removal when there was no room to say it before', async () => {
+    await tear(rename, 1);
+    await cache('drive');
+    // Less room than the notice takes, even with the LRU entry the room is made from gone.
+    await fill(10);
+    const torn = snapshot();
+
+    const writes = record();
+    const repo = worker();
+    try {
+      await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
+    } finally {
+      writes.restore();
+    }
+    await repo.lock({ flush: false });
+    expect(writes.calls).toEqual([
+      [SET_ASIDE],
+      [NOTICE],
+      [THUMBS_LRU],
+      ['remove', thumbKey('held-1')],
+      [NOTICE],
+      [SET_ASIDE],
+      [LOCAL_KEYS.meta, NOTICE],
+    ]);
+    expect(taken(torn, snapshot())).toEqual([thumbKey('held-1')]);
+    expect(snapshot()[NOTICE]).toEqual({ missing: false, evicted: true });
+  }, 30_000);
+
+  it('cannot say it when there was no room to say it before and the worker ends right after the removal', async () => {
+    // The one cut left untold (§5.4.2, *Restartable*): what was removed is recorded nowhere.
+    await tear(rename, 1);
+    await cache('drive');
+    await fill(10);
+    const torn = snapshot();
+
+    const restore = failAfterRoomMade(GONE);
+    try {
+      await expect(worker().unlock(PASSWORD)).rejects.toThrow(VaultDamagedError);
+    } finally {
+      restore();
+    }
+    expect(taken(torn, snapshot())).toEqual([thumbKey('held-1')]);
+    expect(snapshot()[NOTICE]).toBeUndefined();
+
+    const repo = worker();
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: false });
+    await repo.lock({ flush: false });
   }, 30_000);
 
   it('makes the room again at the next unlock when the worker ended halfway through making it', async () => {
@@ -1160,6 +1260,7 @@ describe('a repair short of room (§5.4.2)', () => {
     expect(taken(torn, cut)).toEqual([]);
     expect(cut[THUMBS_LRU]).toEqual({ pending: 1, 'held-2': 3, 'held-3': 4 });
     expect(cut[SET_ASIDE]).toBeUndefined();
+    expect(cut[NOTICE]).toEqual({ missing: false, evicted: true });
 
     // Bytes with no LRU entry go first: the same picture, and no other.
     const writes = record();
@@ -1172,10 +1273,38 @@ describe('a repair short of room (§5.4.2)', () => {
     await repo.lock({ flush: false });
     expect(writes.calls).toEqual([
       [SET_ASIDE],
+      [NOTICE],
       ['remove', thumbKey('held-1')],
       [SET_ASIDE],
       [LOCAL_KEYS.meta, NOTICE],
     ]);
+    expect(taken(torn, snapshot())).toEqual([thumbKey('held-1')]);
+  }, 30_000);
+
+  it('takes what it said it would at the next unlock, when the worker ended after saying it', async () => {
+    await tear(rename, 1);
+    await cache('drive');
+    await fill();
+    const torn = snapshot();
+
+    // The notice lands; the LRU map is the write a dead worker never makes.
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = (items) => (THUMBS_LRU in items ? Promise.reject(new Error(GONE)) : set(items));
+    try {
+      await expect(worker().unlock(PASSWORD)).rejects.toThrow(VaultDamagedError);
+    } finally {
+      area.set = set;
+    }
+    const cut = snapshot();
+    expect(taken(torn, cut)).toEqual([]);
+    expect(cut[THUMBS_LRU]).toEqual(torn[THUMBS_LRU]);
+    expect(cut[NOTICE]).toEqual({ missing: false, evicted: true });
+
+    // Shorter of room than before, by the notice: the same picture goes, and the sentence is true.
+    const repo = worker();
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: false, evicted: true });
+    await repo.lock({ flush: false });
     expect(taken(torn, snapshot())).toEqual([thumbKey('held-1')]);
   }, 30_000);
 });
