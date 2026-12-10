@@ -74,7 +74,8 @@ export const MIGRATIONS: readonly MigrationStep[] = [v1ToV2];
  * a version we once knew and dropped, or a header claiming something that was never a version.
  *
  * `strict` is how an import reads a file (ARCHITECTURE §11.1): an item {@link asVaultItem} would
- * have to tidy refuses the whole file instead, naming the item's position and nothing it holds.
+ * have to tidy or leave out refuses the whole file instead, naming the item's position and nothing
+ * it holds.
  */
 export function migrate(
   raw: unknown,
@@ -97,7 +98,7 @@ export function migrate(
     payload = step.run(payload);
     version = step.to;
   }
-  return { items: payload.items.map((item, index) => asVaultItem(item, index, strict)) };
+  return { items: payload.items.flatMap((item, index) => asVaultItem(item, index, strict) ?? []) };
 }
 
 /** Whether `migrate` would change anything — i.e. whether unlock has to mark the vault dirty. */
@@ -170,13 +171,21 @@ const OPTIONAL_FIELDS: readonly (readonly [string, (value: unknown) => boolean])
  * the same way, so merges still agree; and a well-formed item is returned as the very object it came
  * in as, so reading never changes a byte of a vault any build wrote.
  *
- * `strict` (an import, §11.1) refuses whatever would be tidied, and an id no build mints — empty, or
- * the root's — because there the user still has the file and nothing has been written. Not an item
- * that is its own parent: reading keeps one, so this build writes it into its own backups, and
- * either import mode puts it at the top level. Errors name the item's position in the payload,
+ * An item under an id no build mints — empty, or the root's — is left out (`null`): the id is the
+ * item, so there is nothing to tidy. One named after the root is the parent of the whole top level,
+ * and deleting it deletes all of that; an empty one cannot be opened, edited or deleted. An item
+ * that is its own parent is kept, since a merge or an import puts it at the top level.
+ *
+ * `strict` (an import, §11.1) refuses whatever would be tidied or left out, because there the user
+ * still has the file and nothing has been written. Reading leaves nothing behind that this refuses,
+ * so a file this build writes is one it restores. Errors name the item's position in the payload,
  * never anything it holds.
  */
-function asVaultItem(raw: Record<string, unknown>, index: number, strict: boolean): VaultItem {
+function asVaultItem(
+  raw: Record<string, unknown>,
+  index: number,
+  strict: boolean,
+): VaultItem | null {
   const fail = (what: string): never => {
     throw new CorruptVaultError(`Vault item ${index} has ${what}.`);
   };
@@ -191,7 +200,7 @@ function asVaultItem(raw: Record<string, unknown>, index: number, strict: boolea
   if (type === 'bookmark' && !isString(raw['url'])) fail('no string "url"');
 
   const id = raw['id'];
-  if (strict && (id === '' || id === ROOT_ID)) fail('an unusable "id"');
+  if (id === '' || id === ROOT_ID) return strict ? fail('an unusable "id"') : null;
   let item = raw;
   const tidied = (field: string): Record<string, unknown> => {
     if (strict) fail(`an unusable "${field}"`);

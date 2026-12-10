@@ -252,6 +252,25 @@ describe('migrate, given an item of the wrong shape', () => {
     expect(listChildren(result.items, ROOT_ID).map((item) => item.id)).toEqual(['evil', 'new']);
   });
 
+  it.each([
+    ['an empty id', ''],
+    ["the root's id", ROOT_ID],
+  ])('leaves out an item with %s, in every shape, and keeps the rest', (_label, id) => {
+    // No build mints either, and neither can be tidied: the id is the item. One under the root's id
+    // is everything at the top level's parent, so deleting it took the whole top level with it.
+    const raw = [
+      { ...GOOD, id: 'first' },
+      { ...GOOD, id },
+      { ...GOOD, id, type: 'folder', url: undefined },
+      { ...GOOD, id, deleted: true, deletedAt: 2 },
+      { ...GOOD, id: 'last' },
+    ];
+    const items = migrate({ items: raw }, 2).items;
+    expect(items.map((item) => item.id)).toEqual(['first', 'last']);
+    expect(items[0]).toBe(raw[0]);
+    expect(items[1]).toBe(raw[4]);
+  });
+
   it('keeps an item that is its own parent, as the very object it was given', () => {
     // Nothing a listing can reach, but nothing lost: a merge or an import brings it back to the top
     // level (§6.4), so reading leaves it for them.
@@ -262,7 +281,8 @@ describe('migrate, given an item of the wrong shape', () => {
 
 /**
  * The same table, read strictly, as an import reads a file (ARCHITECTURE §11.1): nothing has been
- * written yet and the user still has the file, so what unlock would tidy refuses the file instead.
+ * written yet and the user still has the file, so what unlock would tidy or leave out refuses the
+ * file instead.
  */
 describe('migrate, strictly, as an import reads a file', () => {
   const GOOD = {
@@ -294,6 +314,7 @@ describe('migrate, strictly, as an import reads a file', () => {
     ['an unusable order key', { order: '~' }],
     ['an empty id', { id: '' }],
     ["the root's id", { id: ROOT_ID }],
+    ["the root's id, as a folder", { id: ROOT_ID, type: 'folder', url: undefined }],
     ['an unknown type', { type: 'https://secret.example/' }],
     ['a title that is not a string', { title: 5 }],
   ])('refuses an item with %s, naming its position and nothing it holds', (_label, change) => {

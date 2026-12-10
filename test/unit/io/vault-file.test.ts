@@ -27,7 +27,7 @@ import { exportVault, serializeVmv } from '../../../src/io/export-encrypted.js';
 import { openVaultFile, parseVaultFile, previewOfFile } from '../../../src/io/vault-file.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { encodeVault } from '../../../src/sync/drive/container.js';
-import { SCHEMA_VERSION, type ItemMap, type VaultItem } from '../../../src/vault/types.js';
+import { ROOT_ID, SCHEMA_VERSION, type ItemMap, type VaultItem } from '../../../src/vault/types.js';
 import { T0, bookmark, folder, itemMap, liveIds } from '../../helpers/items.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
@@ -275,6 +275,20 @@ describe('restoring what this build wrote', () => {
       const items = await openVaultFile(parseVaultFile(text), PASSWORD);
       expect(liveIds(items)).toEqual(['good', 'loop', 'self']);
     }
+  }, 60_000);
+
+  it('restores both from a vault holding an item under an id no build gives', async () => {
+    const { held, files } = await writtenFrom(
+      bookmark('good'),
+      folder(ROOT_ID, { title: 'Private title' }),
+      bookmark(''),
+    );
+    for (const text of files) {
+      const items = await openVaultFile(parseVaultFile(text), PASSWORD);
+      expect(liveIds(items)).toEqual(['good']);
+    }
+    // Left out when the vault was read (§3.3), so neither file carried them.
+    expect(liveIds(held)).toEqual(['good']);
   }, 60_000);
 });
 

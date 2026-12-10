@@ -25,6 +25,7 @@ import type { Bytes } from '../../src/crypto/codec.js';
 import { WrongPasswordError } from '../../src/crypto/errors.js';
 import { applyImport } from '../../src/io/import-encrypted.js';
 import { restoreRollback } from '../../src/io/rollback.js';
+import { openVaultFile, parseVaultFile } from '../../src/io/vault-file.js';
 import {
   clearPushStarted,
   readBaseMeta,
@@ -38,6 +39,7 @@ import {
 } from '../../src/storage/local.js';
 import { bucketOf } from '../../src/storage/buckets.js';
 import { VaultRepository } from '../../src/storage/repo.js';
+import { encodeVault } from '../../src/sync/drive/container.js';
 import {
   configureSync,
   fetchRemote,
@@ -998,6 +1000,41 @@ describe('two devices, one vault', () => {
     useDevice(bob);
     expect(allTags(bob.repo.items())).toEqual([{ tag: 'kept', count: 1 }]);
     expect(phases.every((phase) => phase === 'idle'), phases.join(' ')).toBe(true);
+  }, 60_000);
+
+  it('keeps syncing, and writes files it restores, over items under an id no build gives', async () => {
+    // What an earlier version's import of a crafted file left behind (ARCHITECTURE §3.3): a folder
+    // named after the top level itself and a bookmark with an empty id, pushed as they were. Every
+    // computer that read them kept them, and wrote them into a sync file its own restore refused.
+    await add(alice, 'own', 'Own');
+    useDevice(alice);
+    const own = alice.repo.getItem('own');
+    const crafted = [
+      { ...own, id: ROOT_ID, type: 'folder', url: undefined, title: 'Crafted' },
+      { ...own, id: '', title: 'Crafted' },
+    ] as unknown as VaultItem[];
+    await applyImport(alice.repo, new Map(crafted.map((item) => [item.id, item])), 'merge', {
+      now: () => clock.now(),
+    });
+    await alice.repo.flush();
+    const phases: string[] = [(await sync(alice)).phase];
+
+    // Alice runs this build from here on: her next unlock reads what she stored.
+    alice = await unlockWith(alice, PASSWORD);
+    phases.push((await sync(bob)).phase);
+    await edit(bob, 'own', { title: 'Edited on Bob' });
+    for (const device of [bob, alice, bob, alice]) phases.push((await sync(device)).phase);
+    expect(titles(alice)['own']).toBe('Edited on Bob');
+    expect(phases.every((phase) => phase === 'idle'), phases.join(' ')).toBe(true);
+
+    for (const device of [alice, bob]) {
+      expect(liveIds(device), device.name).toEqual(['own']);
+      const file = new TextDecoder().decode(
+        encodeVault(await device.repo.sealSnapshot(device.repo.items())),
+      );
+      const restored = await openVaultFile(parseVaultFile(file), PASSWORD);
+      expect([...restored.keys()], device.name).toEqual(['own']);
+    }
   }, 60_000);
 });
 
