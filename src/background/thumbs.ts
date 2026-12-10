@@ -33,12 +33,13 @@ import {
   writeThumb,
 } from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
-import { currentProvider } from '../sync/engine.js';
+import { currentProvider, holdSync } from '../sync/engine.js';
 import type { SyncProvider } from '../sync/provider.js';
 import { hasIcon, iconHost, saveIcon, type IconStoreDeps } from '../thumbs/favicons.js';
 import { processIcon, processThumb } from '../thumbs/process.js';
 import {
   dropThumbs,
+  dropUnnamedThumbs,
   hasHeavyTier,
   loadThumb,
   pictureStamp,
@@ -52,7 +53,7 @@ import {
 import { validateCandidate, validateIconCandidate } from '../thumbs/validate.js';
 import { ItemNotFoundError } from '../vault/errors.js';
 import { duplicateKeyOf, withoutTrackingParams } from '../vault/model.js';
-import { isBookmark, isDeleted, type VaultSettings } from '../vault/types.js';
+import { isBookmark, isDeleted, type ItemMap, type VaultSettings } from '../vault/types.js';
 import { forgetIconMiss } from './icon-cache.js';
 
 /** The file `build/mv3-plugin.ts` emits for `src/content/og-capture.ts`. */
@@ -633,17 +634,44 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
  * What Drive is on record as holding is compared too, and not only for the pictures stored here: one
  * the cap evicted before its item went, or whose bytes went while Drive was out of reach, leaves an
  * entry nothing else would ever forget.
+ *
+ * Then the pictures of items still here whose record names none — see {@link sweepUnnamed}.
  */
 export async function sweepOrphans(repo: VaultRepository): Promise<readonly string[]> {
   const live = repo.items();
   const left = (await listOnDrive('thumb')).filter((id) => !live.has(id));
   if (left.length > 0) await forgetOnDrive('thumb', ...left);
   const stored = await listThumbIds();
-  if (stored.length === 0) return [];
   const orphans = stored.filter((id) => !live.has(id));
-  if (orphans.length === 0) return [];
-  await dropThumbs(storeDeps(repo, await activeProvider()), orphans);
-  return orphans;
+  if (orphans.length > 0) await dropThumbs(storeDeps(repo, await activeProvider()), orphans);
+  // Only when there is one to look at: the hold waits out a sync in flight, a round trip or three.
+  const unnamed = stored.some((id) => unnamedIn(live, id))
+    ? await holdSync(() => sweepUnnamed(repo))
+    : [];
+  return [...orphans, ...unnamed];
+}
+
+/**
+ * Remove the cached bytes of items still in the vault whose record names no picture (§14.6).
+ *
+ * Another computer cleared the record and took its own copy and Drive's, and the sync that brought
+ * the cleared record here never reaches this cache: the bytes were never shown again, and stayed
+ * until the cap evicted them. This computer's copy only. Run with the engine to itself, because a
+ * sync can be writing a record that names these very bytes; a lock while it waited ends it.
+ */
+async function sweepUnnamed(repo: VaultRepository): Promise<readonly string[]> {
+  if (repo.locked) return [];
+  // In the same tick as the records, so a capture that writes before the removal is seen.
+  const stamp = pictureStamp();
+  const items = repo.items();
+  const unnamed = (await listThumbIds()).filter((id) => unnamedIn(items, id));
+  return (await dropUnnamedThumbs(unnamed, stamp)) ? unnamed : [];
+}
+
+/** An item in the vault — a tombstone too, which keeps its record for the undo — naming no picture. */
+function unnamedIn(items: ItemMap, id: string): boolean {
+  const item = items.get(id);
+  return item !== undefined && (!isBookmark(item) || item.thumb === undefined);
 }
 
 /* ------------------------------------------------------------------ plumbing */

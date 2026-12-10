@@ -36,7 +36,7 @@ import { chromeTier, fakeDrive, type FakeProvider } from '../../helpers/provider
 import { toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { LOCAL_KEYS, listIconNames } from '../../../src/storage/local.js';
-import { configureSync, resetSync } from '../../../src/sync/engine.js';
+import { configureSync, resetSync, syncNow } from '../../../src/sync/engine.js';
 import { merge } from '../../../src/sync/merge.js';
 import { loadIcon, type IconStoreDeps } from '../../../src/thumbs/favicons.js';
 import { runUploads, type Upload } from '../../../src/thumbs/store.js';
@@ -47,7 +47,7 @@ import {
   wantsPageIcon,
   type IconOutcome,
 } from '../../../src/background/favicons.js';
-import { capture, get, refresh } from '../../../src/background/thumbs.js';
+import { capture, get, refresh, sweepOrphans } from '../../../src/background/thumbs.js';
 import { parseResponse } from '../../../src/shared/messages.js';
 import { VaultLockedError } from '../../../src/vault/errors.js';
 import type { Bookmark, ItemMap, ThumbMeta } from '../../../src/vault/types.js';
@@ -982,5 +982,139 @@ describe('a capture whose record is not written (§14.1)', () => {
     expect(provider.icons.size).toBe(1);
     expect(provider.thumbs.has(id)).toBe(false);
     expect(await cached(id)).toBeUndefined();
+  });
+});
+
+/* ------------------------------------------------------------ the sweep and an unnamed picture */
+
+/**
+ * The computer that clears a picture's record removes its own copy and Drive's file. The sync
+ * carries the cleared record to every other computer, and nothing reaches their caches: the bytes
+ * there were never shown again and stayed until the cap evicted them or the bookmark left the vault
+ * for good. The housekeeping sweep removes them, here only (§14.6).
+ */
+describe('the housekeeping sweep and a picture no record names (§14.6)', () => {
+  function key(id: string): string {
+    return `${LOCAL_KEYS.thumbPrefix}${id}`;
+  }
+
+  async function cached(id: string): Promise<unknown> {
+    return (await chrome.storage.local.get(key(id)))[key(id)];
+  }
+
+  async function lru(): Promise<Record<string, number>> {
+    const stored = await chrome.storage.local.get(LOCAL_KEYS.thumbsLru);
+    return (stored[LOCAL_KEYS.thumbsLru] ?? {}) as Record<string, number>;
+  }
+
+  /** The record cleared as a sync brings it here: the record goes, the bytes stay. */
+  async function clearedElsewhere(id: string): Promise<ThumbMeta> {
+    const record = (repo.getItem(id) as Bookmark).thumb!;
+    await repo.apply([{ kind: 'update', id, patch: { thumb: null } }]);
+    return record;
+  }
+
+  /** A sync that is under way until `open` is called. */
+  function syncUnderWay(): { readonly open: () => void; readonly done: Promise<unknown> } {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    vi.spyOn(provider, 'peek').mockImplementation(async () => {
+      await gate;
+      return null;
+    });
+    return { open, done: syncNow() };
+  }
+
+  /** Long enough for a sweep that does not wait to have finished. */
+  async function aMoment(): Promise<void> {
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it('removes this computer’s copy of a picture whose record was cleared elsewhere', async () => {
+    const { id } = await addLikeTheProductDoes();
+    expect(provider.thumbs.has(id)).toBe(true);
+    await clearedElsewhere(id);
+
+    expect(await sweepOrphans(repo)).toEqual([id]);
+    expect(await cached(id)).toBeUndefined();
+    expect(await lru()).not.toHaveProperty(id);
+    // Drive's file is the business of the computer that cleared the record.
+    expect(provider.deletedThumbs).toEqual([]);
+    expect(provider.thumbs.has(id)).toBe(true);
+  });
+
+  it('on the Chrome tier too, asking nothing of the provider', async () => {
+    provider = chromeTier();
+    configureSync({ repository: () => Promise.resolve(repo), provider: () => provider });
+    await chrome.storage.local.set({ [LOCAL_KEYS.settings]: { localThumbnails: true } });
+    const { id } = await addLikeTheProductDoes();
+    const deleteThumb = vi.spyOn(provider, 'deleteThumb');
+    await clearedElsewhere(id);
+
+    expect(await sweepOrphans(repo)).toEqual([id]);
+    expect(await cached(id)).toBeUndefined();
+    expect(deleteThumb).not.toHaveBeenCalled();
+  });
+
+  it('keeps a picture its record names, and a deleted bookmark’s for its undo', async () => {
+    const { id: named } = await addLikeTheProductDoes();
+    const { id: deleted } = await addLikeTheProductDoes('https://vault-only.example/other');
+    await repo.apply([{ kind: 'delete', id: deleted }]);
+
+    expect(await sweepOrphans(repo)).toEqual([]);
+    expect(await cached(named)).toBeTypeOf('string');
+    expect(await cached(deleted)).toBeTypeOf('string');
+  });
+
+  it('waits for a sync under way, which may be bringing the record back', async () => {
+    const { id } = await addLikeTheProductDoes();
+    const record = await clearedElsewhere(id);
+    const sync = syncUnderWay();
+
+    const sweeping = sweepOrphans(repo);
+    await aMoment();
+    expect(await cached(id)).toBeTypeOf('string');
+
+    // The other computer captured the same picture again, and this sync is writing its record.
+    await repo.apply([{ kind: 'update', id, patch: { thumb: record } }]);
+    sync.open();
+    await sync.done;
+    expect(await sweeping).toEqual([]);
+    expect(await cached(id)).toBeTypeOf('string');
+    expect(await get(repo, id)).toMatchObject({ state: 'ready' });
+  });
+
+  it('removes nothing a capture on this computer is still writing', async () => {
+    const id = await addBookmark();
+    // Between the picture reaching the cache and its record: where an alarm can land.
+    let swept: readonly string[] | undefined;
+    const apply = repo.apply.bind(repo);
+    vi.spyOn(repo, 'apply').mockImplementation(async (ops) => {
+      if (swept === undefined && ops.some((op) => op.kind === 'update' && op.patch.thumb)) {
+        swept = await sweepOrphans(repo);
+      }
+      return apply(ops);
+    });
+
+    expect((await capture(repo, id)).thumb).toBe('stored');
+    expect(swept).toEqual([]);
+    expect(await cached(id)).toBeTypeOf('string');
+    expect(await get(repo, id)).toMatchObject({ state: 'ready' });
+  });
+
+  it('ends quietly when the vault locks while it waits for a sync', async () => {
+    const { id } = await addLikeTheProductDoes();
+    await clearedElsewhere(id);
+    const sync = syncUnderWay();
+
+    const sweeping = sweepOrphans(repo);
+    await aMoment();
+    await repo.lock({ flush: false });
+    sync.open();
+    await sync.done;
+    await expect(sweeping).resolves.toEqual([]);
+    expect(await cached(id)).toBeTypeOf('string');
   });
 });

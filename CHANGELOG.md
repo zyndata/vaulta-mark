@@ -368,6 +368,10 @@ below.
   preview opened from Drive — a hover, or the manager's details — at the moment it was refreshed on
   the same computer could put the picture before back over the new one, which this computer then
   went on showing. A preview opened during a refresh now leaves the stored pictures as they are.
+- **A preview removed on another computer no longer takes space on this one.** Its picture, once
+  shown here, could not be shown again, yet stayed in this computer's storage until the room was
+  needed. The tidy-up VaultaMark runs every twelve hours with the vault unlocked now deletes it
+  here; nothing is deleted from Google Drive.
 - **"Delete this page from history" deletes that page and no other.** For a bookmark whose address
   ends without a `?…` part, such as a forum's front page or a site's home page, the warning that the
   page is still in history and the button beside it counted every visit to an address behind it

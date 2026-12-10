@@ -13,7 +13,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { sweepOrphans as sweepIconsOf } from '../../src/background/favicons.js';
 import { sweepOrphans as sweepThumbsOf } from '../../src/background/thumbs.js';
-import type { Bytes } from '../../src/crypto/codec.js';
+import { toBase64Url, type Bytes } from '../../src/crypto/codec.js';
+import { sha256 } from '../../src/crypto/hash.js';
 import { iconBytesInUse, iconKey, thumbBytesInUse, thumbKey } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import { DriveApi } from '../../src/sync/drive/api.js';
@@ -88,9 +89,13 @@ describe('what Drive is on record as holding, when an item or a host leaves the 
     for (const [n, [id, url]] of Object.entries(pages).entries()) {
       clock += 1_000;
       const thumbs = { cipher: repo.thumbCipher(), provider: provider(), now: () => clock };
-      await expect(saveThumb(thumbs, id, picture(n + 1, 2_000))).resolves.toMatchObject({
-        pushed: true,
-      });
+      const bytes = picture(n + 1, 2_000);
+      const stored = await saveThumb(thumbs, id, bytes);
+      expect(stored.pushed).toBe(true);
+      // Recorded as a capture records it: the sweep also removes a picture no record names (§14.6).
+      const digest = toBase64Url(await sha256(bytes));
+      const thumb = { sha256: digest, w: 1, h: 1, bytes: stored.sealedBytes, at: clock };
+      await repo.apply([{ kind: 'update', id, patch: { thumb: { ...thumb, src: 'og' } } }]);
       const icons = { cipher: repo.iconCipher(), provider: provider(), now: () => clock };
       const host = new URL(url).hostname;
       const saved = await saveIcon(icons, host, picture(n + 11, 600));

@@ -277,6 +277,23 @@ export async function dropThumbs(deps: ThumbStoreDeps, itemIds: readonly string[
   }
 }
 
+/**
+ * Take cached pictures no record names off this computer (§14.6): the bytes and their LRU entries,
+ * and nothing on the provider. Answers whether it did.
+ *
+ * `stamp` is {@link pictureStamp} from when the records were read. A capture that wrote since may
+ * have put a picture in the cache that its record is about to name, and then nothing is removed —
+ * checked in the tick the removal is issued, as {@link loadThumb} checks.
+ */
+export async function dropUnnamedThumbs(
+  itemIds: readonly string[],
+  stamp: number,
+): Promise<boolean> {
+  if (itemIds.length === 0 || !settled(stamp)) return false;
+  await deleteThumbs(itemIds);
+  return true;
+}
+
 /** Record that a picture was looked at. This is the whole of the LRU's input. */
 export async function touchThumb(deps: ThumbStoreDeps, itemId: string): Promise<void> {
   const lru = await readThumbsLru();
