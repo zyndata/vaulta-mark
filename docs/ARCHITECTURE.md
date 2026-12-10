@@ -350,7 +350,12 @@ in sequence. Rules:
   no clue where it came from. An **optional** field of the wrong shape is dropped instead — `tags`
   that is not an array of strings, a `note` that is not a string, a `deleted` that is not `true`, an
   `openedAt`, `openCount` or `deletedAt` that is not a number, an `og` or a `thumb` not shaped as
-  §3.2 says — and an `order` that is not a key §3.4 could have produced becomes `a0`.
+  §3.2 says — and an `order` that is not a key §3.4 could have produced becomes `a0`. An item whose
+  `id` no build gives — empty, or `root`, the name of the top level itself — is left out whole,
+  because an id cannot be tidied: it is the item. One named `root` is the parent of everything at
+  the top level, so deleting it deletes all of that with it; an empty one cannot be opened, edited
+  or deleted. An item that is its own parent is kept: only its place is wrong, and a merge or an
+  import puts it at the top level (§6.4).
 
   Authentication does not make the bytes ours. A `.vmv` opens under a password its author chose, so
   it proves only that whoever made the file knew that password, and an import (§11.1) can bring in
@@ -358,7 +363,8 @@ in sequence. Rules:
   every later merge on every computer that held it, and an unusable `order` at the top level broke
   every add there; a check at the import alone does not reach a vault that already holds one, or a
   computer that receives it by sync from one that does. Dropping rather than refusing keeps such a
-  vault unlockable. Every computer drops the same fields from the same bytes, so merges still agree.
+  vault unlockable. Every computer drops the same fields and items from the same bytes, so merges
+  still agree.
   **A well-formed item comes out as the very object that went in**, so reading never changes a byte
   of a vault any build wrote; what was dropped reaches storage with the next change to its bucket.
   An import is stricter, and refuses the file (§11.1).
@@ -3527,15 +3533,16 @@ address but not lengthen it (§3.5). The same is true of a sync merge, for the s
 
 **What a file's items are checked for is their shape.** Opening the file proves only that whoever
 made it knew its password, not that VaultaMark wrote it (§3.3). So every item has to pass §3.3's
-check with nothing dropped or replaced, and have an id that is not empty, not `root` and not its own
-parent. One that does not refuses the whole file, before anything is written, with
-`CorruptVaultError` naming the item's position in the file — never its title or address, which are
-what a diagnostic must not carry. Refused here rather than tidied as at unlock: an unlock has no
-other copy to fall back on, an import has not written anything yet, and a backup or sync file
-VaultaMark wrote passes — one that does not was built or edited by something else, or written by an
-earlier version from a vault that had already taken in such a file. Each mode then keeps every item
-in sight: a merge brings an item whose folder is missing, deleted, a bookmark, or inside the item
-itself back to the top level (§6.4), and so does a replace.
+check with nothing dropped, replaced or left out: an item that would be tidied, or left out for an
+empty or `root` id, refuses the whole file, before anything is written, with `CorruptVaultError`
+naming the item's position in the file — never its title or address, which are what a diagnostic
+must not carry. Refused here rather than tidied as at unlock: an unlock has no other copy to fall back on, an
+import has not written anything yet, and a backup or sync file VaultaMark wrote passes, because it
+writes what it read and reading has already tidied or left out everything this check refuses. One
+that does not was built or edited by something else, or written by an earlier version from a vault
+that had already taken in such a file. Each mode then keeps every item in sight: a merge brings an
+item whose folder is missing, deleted, a bookmark, or inside the item itself back to the top level
+(§6.4), and so does a replace — which is why an item that is its own parent is not refused.
 
 **There is no plaintext export.** A Netscape bookmark-file export was specified here and built in
 Phase 8 behind a typed `EXPORT UNENCRYPTED` gate; it was removed afterwards on the maintainer's call.
