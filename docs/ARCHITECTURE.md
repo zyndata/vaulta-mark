@@ -4079,8 +4079,8 @@ by nothing else: when Drive accepts an upload or serves a download, the SHA-256 
 goes into `vm.thumbsOnDrive.<itemId>` or `vm.iconsOnDrive.<name>`, one key per entry (§5.1); before
 a file is deleted its entry goes; an entry whose item, or host, has left the vault goes at the
 housekeeping sweep that finds it gone, whether or not its file is deleted then (§14.6); and every
-entry of both goes when the Drive copy is deleted, the connection is forgotten, or the folder is
-found gone or in the bin (§13.6).
+entry of both goes when the Drive copy is deleted, the connection is forgotten, or the folder — or
+the pictures' or the icons' folder — is found gone or in the bin (§13.6).
 
 **A note is written only on the connection its request was made on.** Each heavy-tier request takes
 a counter as it sets out, and every removal of the records or of `vm.drive` — a disconnect, deleting
@@ -4214,18 +4214,29 @@ anywhere. A copy another computer created in a new folder is found that way — 
 vault's, it is reported as `VAULT_MISMATCH` with that error's two answers (§6.3) rather than gone
 past. Found nowhere, the next push makes a new folder.
 
-A create can still find its folder gone: deleted between that check and the upload, or a picture's
-or an icon's subfolder deleted on its own, which no check looks at. Drive refuses a create into a
-folder that is not there with a `404`, and that is answered the same way, once: the folder ids and
-the notes are forgotten and the create goes again, into a folder found or made afresh. For the vault
-file the search by name anywhere comes first, as above, because whoever deleted the folder may
-already have made a new one with its own vault file in it. A second file created beside that one
-would fork the vault in silence — each computer keeps the id of its own file and syncs only that —
-so a copy found there refuses the push with `PreconditionFailed` and that copy's stamp, as a write
-that got there first; the next sync merges it, or reports it as another vault's. Only when there is
-none is the file created. A picture or an icon uploaded that way leaves no note: the request that
-sent it set out before the notes were forgotten (§13.3), and a missing note is the side to be wrong
-on. A second `404` is reported.
+**The pictures' and the icons' folders are checked the same way.** A picture or an icon is looked
+for by name inside its cached subfolder, and only when that search finds nothing does one metadata
+read ask whether the subfolder is still there and not in the bin — which Drive reports alike for a
+subfolder binned on its own and for one inside a binned `VaultaMark` folder. Gone or binned, it is
+answered as the folder is: the folder ids and the notes are forgotten, the file is searched for
+again by name anywhere — another computer may have stored it in a subfolder it made afresh — and
+the next create makes the subfolder again. The read costs one request, on a search that finds
+nothing: a new picture's or icon's first upload, or the download of one Drive does not have. Without
+it a subfolder in the bin was never noticed, because Drive takes a create into a binned folder, and
+every new preview and icon went into the bin with it.
+
+A create can still find its folder gone: deleted between that check and the upload. Drive refuses
+a create into a folder that is not there with a `404`, and that is answered the same way, once: the
+folder ids and the notes are forgotten and the create goes again, into a folder found or made
+afresh. For the vault file the search by name anywhere comes first, as above, because whoever
+deleted the folder may already have made a new one with its own vault file in it. A second file
+created beside that one would fork the vault in silence — each computer keeps the id of its own file
+and syncs only that — so a copy found there refuses the push with `PreconditionFailed` and that
+copy's stamp, as a write that got there first; the next sync merges it, or reports it as another
+vault's. Only when there is none is the file created. A picture or an icon uploaded after its folder
+was found gone or binned, either way, leaves no note: the request that sent it set out before the
+notes were forgotten (§13.3), and a missing note is the side to be wrong on. A second `404` is
+reported.
 Before this, nothing looked at a cached folder id again: a computer that had one created into a
 deleted folder, and was refused, on every sync for good — "Syncing failed. It will be retried." —
 and one whose folder was in the bin kept syncing into the bin.
