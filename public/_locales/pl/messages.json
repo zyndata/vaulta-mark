@@ -2623,6 +2623,42 @@
       }
     }
   },
+  "ioImportDoneRestored_one": {
+    "message": "Przywrócono 1 zakładkę.",
+    "placeholders": {
+      "restored": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
+  "ioImportDoneRestored_few": {
+    "message": "Przywrócono $RESTORED$ zakładki.",
+    "placeholders": {
+      "restored": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
+  "ioImportDoneRestored_many": {
+    "message": "Przywrócono $RESTORED$ zakładek.",
+    "placeholders": {
+      "restored": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
+  "ioImportDoneRestored_other": {
+    "message": "Przywrócono $RESTORED$ zakładki.",
+    "placeholders": {
+      "restored": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
   "ioImportDoneHolds_one": {
     "message": "Sejf zawiera teraz 1 element.",
     "placeholders": {

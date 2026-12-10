@@ -2535,7 +2535,7 @@
   },
   "ioImportDoneAdded_one": {
     "message": "Imported 1 bookmark.",
-    "description": "Announced after a successful import: what came in. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "description": "Announced after a merge import: the bookmarks it brought in. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "added": {
         "content": "$1",
@@ -2545,9 +2545,29 @@
   },
   "ioImportDoneAdded_other": {
     "message": "Imported $ADDED$ bookmarks.",
-    "description": "Announced after a successful import: what came in. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "description": "Announced after a merge import: the bookmarks it brought in. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "added": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
+  "ioImportDoneRestored_one": {
+    "message": "Restored 1 bookmark.",
+    "description": "Announced after a replace-mode import: the bookmarks the vault holds now, all restored from the file. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "restored": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
+  "ioImportDoneRestored_other": {
+    "message": "Restored $RESTORED$ bookmarks.",
+    "description": "Announced after a replace-mode import: the bookmarks the vault holds now, all restored from the file. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "restored": {
         "content": "$1",
         "example": "412"
       }

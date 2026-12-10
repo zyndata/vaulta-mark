@@ -21,6 +21,7 @@
 import {
   send,
   type ImportPreviewResponse,
+  type ImportResultResponse,
   type NativeNodeView,
 } from '../shared/messages.js';
 import { confirmDialog, dialogField, dialogPlural, dialogText, openDialog } from '../ui/dialog.js';
@@ -346,7 +347,7 @@ async function runRestore(deps: Io, file: File): Promise<void> {
   // Straight to the screen that settles them, rather than a number on a page that cannot act on it.
   // The announcement still happens, because the live region is what a screen reader hears and the
   // navigation is not something it would otherwise be told about.
-  const added = plural('ioImportDoneAdded', result.added, [String(result.added)]);
+  const added = importedLine(result);
   if (result.conflicts > 0) {
     deps.say(
       `${added} ${plural('ioImportDoneDiffer', result.conflicts, [String(result.conflicts)])}`,
@@ -467,6 +468,21 @@ export function countsLine(bookmarks: number, folders: number): string {
   const first = plural('ioPreviewCountsBookmarks', bookmarks, [String(bookmarks)]);
   if (folders === 0) return `${first} ${msg('ioPreviewCountsNoFolders')}`;
   return `${first} ${plural('ioPreviewCountsFolders', folders, [String(folders)])}`;
+}
+
+/**
+ * What an import did, in bookmarks: the ones a merge brought in, or the ones a replace restored.
+ *
+ * A replace says what the vault now is rather than what was new to it, because a restore of the
+ * vault's own backup brings in nothing new and was announced as "Imported 0 bookmarks". Exported
+ * for the test that pins which key each mode picks.
+ */
+export function importedLine(
+  result: Pick<ImportResultResponse, 'mode' | 'added' | 'bookmarks'>,
+): string {
+  return result.mode === 'replace'
+    ? plural('ioImportDoneRestored', result.bookmarks, [String(result.bookmarks)])
+    : plural('ioImportDoneAdded', result.added, [String(result.added)]);
 }
 
 /** How much of the file this vault already holds — "none", "one", or a number. */

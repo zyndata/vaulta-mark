@@ -1265,6 +1265,9 @@ export interface ImportResultResponse {
   readonly type: 'IMPORT_RESULT';
   readonly mode: 'merge' | 'replace';
   readonly total: number;
+  /** Live bookmarks afterwards: what a replace restored. */
+  readonly bookmarks: number;
+  /** Live bookmarks a merge brought in. */
   readonly added: number;
   readonly updated: number;
   readonly conflicts: number;

@@ -26,7 +26,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { countsLine, knownLine } from '../../../src/manager/io.js';
+import { countsLine, importedLine, knownLine } from '../../../src/manager/io.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
 const MESSAGES = JSON.parse(
@@ -123,6 +123,48 @@ describe('knownLine', () => {
       const message = MESSAGES[key]?.message;
       expect(message, key).toBeDefined();
       expect(message?.includes('$COUNT$'), key).toBe(hasCount);
+    }
+  });
+});
+
+/*
+ * The sentence after an import. A merge reports the bookmarks it brought in; a replace reports the
+ * bookmarks it restored, because a restore of the vault's own backup brings in nothing new and used
+ * to be announced as "Imported 0 bookmarks".
+ */
+describe('importedLine', () => {
+  it.each([
+    ['merge', 1, 9, 'ioImportDoneAdded_one'],
+    ['merge', 0, 9, 'ioImportDoneAdded_other'],
+    ['replace', 0, 1, 'ioImportDoneRestored_one'],
+    ['replace', 0, 28, 'ioImportDoneRestored_other'],
+  ] as const)('a %s adding %i, leaving %i bookmarks, reads from %s', (mode, added, n, key) => {
+    installChromeMock();
+    expect(importedLine({ mode, added, bookmarks: n })).toBe(key);
+  });
+
+  it.each([
+    [1, 'ioImportDoneRestored_one'],
+    [3, 'ioImportDoneRestored_few'],
+    [5, 'ioImportDoneRestored_many'],
+    [22, 'ioImportDoneRestored_few'],
+  ])('in Polish, %i restored reads from %s', (bookmarks, key) => {
+    installChromeMock({ uiLanguage: 'pl-PL' });
+    expect(importedLine({ mode: 'replace', added: 0, bookmarks })).toBe(key);
+  });
+
+  it('names only strings that exist, carrying the number in the forms that have one', () => {
+    installChromeMock();
+    for (const [mode, count, placeholder] of [
+      ['merge', 1, null],
+      ['merge', 7, '$ADDED$'],
+      ['replace', 1, null],
+      ['replace', 7, '$RESTORED$'],
+    ] as const) {
+      const key = importedLine({ mode, added: count, bookmarks: count });
+      const message = MESSAGES[key]?.message;
+      expect(message, key).toBeDefined();
+      if (placeholder !== null) expect(message, key).toContain(placeholder);
     }
   });
 });

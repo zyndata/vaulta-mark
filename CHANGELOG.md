@@ -458,6 +458,10 @@ below.
 - ***Undo the import* undoes only the last import.** After a restore that replaced the vault, a
   later merge or a copy from Chrome's bookmarks left the replace's undo on offer, and using it took
   that later import away too, with everything done since. Any later import now ends the undo.
+- **The message after an import counts bookmarks.** A merge counted the backup's folders and
+  deleted bookmarks as imported bookmarks, more than the preview said the file held, and restoring
+  the vault's own backup said "Imported 0 bookmarks." A merge now says how many bookmarks it added,
+  and a replace how many it restored.
 
 ### Changed
 

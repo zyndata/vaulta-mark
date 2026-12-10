@@ -88,7 +88,16 @@ export interface ImportResult {
   readonly mode: ImportMode;
   /** Items in the vault afterwards, tombstones excluded. */
   readonly total: number;
-  /** Ids the vault did not have before. */
+  /** Bookmarks in the vault afterwards, tombstones excluded: what a replace restored. */
+  readonly bookmarks: number;
+  /**
+   * Live bookmarks the vault did not hold, live, before: what a merge brought in.
+   *
+   * Bookmarks only, as the sentence that reports it says, and counted by the rule the preview's
+   * `known` is: an earlier version counted every id that was new, so a backup's folders and
+   * deletions were announced as imported bookmarks — more of them than the preview had said the
+   * file held.
+   */
   readonly added: number;
   /** Ids that existed and now hold something different. */
   readonly updated: number;
@@ -311,13 +320,7 @@ export async function applyImport(
     const changes = countChanges(local, replacing);
     await repo.replaceAll(replacing, { ...header, vaultRev: header.vaultRev + 1 });
     options.onProgress?.(imported.size, imported.size);
-    return {
-      mode,
-      total: liveCount(replacing),
-      ...changes,
-      conflicts: 0,
-      rollback: true,
-    };
+    return { mode, ...changes, conflicts: 0, rollback: true };
   }
 
   const pending = await loadConflicts(repo.cipher());
@@ -338,33 +341,27 @@ export async function applyImport(
   await clearRollback();
   await saveConflicts(repo.cipher(), conflicts);
 
-  return {
-    mode,
-    total: liveCount(result.merged),
-    ...changes,
-    conflicts: result.conflicts.length,
-    rollback: false,
-  };
+  return { mode, ...changes, conflicts: result.conflicts.length, rollback: false };
 }
 
 function countChanges(
   before: ItemMap,
   after: ItemMap,
-): { readonly added: number; readonly updated: number } {
+): Pick<ImportResult, 'total' | 'bookmarks' | 'added' | 'updated'> {
+  let total = 0;
+  let bookmarks = 0;
   let added = 0;
   let updated = 0;
   for (const [id, item] of after) {
     const previous = before.get(id);
-    if (previous === undefined) added += 1;
-    else if (previous !== item) updated += 1;
+    if (previous !== undefined && previous !== item) updated += 1;
+    if (isDeleted(item)) continue;
+    total += 1;
+    if (!isBookmark(item)) continue;
+    bookmarks += 1;
+    if (previous === undefined || isDeleted(previous)) added += 1;
   }
-  return { added, updated };
-}
-
-function liveCount(items: ItemMap): number {
-  let live = 0;
-  for (const item of items.values()) if (!isDeleted(item)) live += 1;
-  return live;
+  return { total, bookmarks, added, updated };
 }
 
 /* ------------------------------------------------------------------ input guards */

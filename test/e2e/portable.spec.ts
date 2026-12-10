@@ -203,6 +203,10 @@ test('backs the vault up and restores it from the file', async () => {
 
   // The 24-hour undo is offered as soon as the replace lands.
   await expect(page.getByRole('button', { name: 'Undo the import' })).toBeVisible();
+  // Every bookmark in the file was one this vault already had, one of them deleted: a restore, said
+  // as one, rather than "Imported 0 bookmarks".
+  const restored = 'Restored 2 bookmarks. The vault now holds 2 items.';
+  await expect(page.getByRole('status').filter({ hasText: restored })).toBeVisible();
 
   await page.getByRole('button', { name: 'Back to bookmarks' }).click();
   // The backup is the vault again — including the bookmark deleted after it was taken.

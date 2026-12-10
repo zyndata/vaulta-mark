@@ -344,6 +344,69 @@ describe('applyImport, with the vault in use', () => {
   }, 30_000);
 });
 
+describe('what an import reports', () => {
+  /*
+   * The manager says "Imported N bookmarks" after a merge and "Restored N bookmarks" after a
+   * replace, beside "The vault now holds M items". Both numbers are bookmarks: an earlier version
+   * counted every id the vault did not have, so a backup's folders and deletions were announced
+   * as bookmarks — 5 "imported" from a file the preview had said held 2 — and a restore of the
+   * vault's own backup reported 0, every id in it being one the vault already had.
+   */
+  let repo: VaultRepository;
+
+  beforeEach(async () => {
+    installChromeMock();
+    repo = new VaultRepository({ coalesceMs: 0 });
+    await repo.create(PASSWORD);
+  }, 30_000);
+
+  afterEach(async () => {
+    await repo.lock({ flush: false });
+    uninstallChromeMock();
+  });
+
+  const FILE = itemMap(
+    folder('f1'),
+    bookmark('b1', { parentId: 'f1' }),
+    bookmark('b2'),
+    deleted(bookmark('b3')),
+    deleted(folder('f2')),
+  );
+
+  it('counts only the live bookmarks a merge brought in', async () => {
+    const result = await applyImport(repo, FILE, 'merge', { now: () => T0 });
+    expect(result).toMatchObject({ mode: 'merge', added: 2, bookmarks: 2, total: 3 });
+  }, 30_000);
+
+  it('does not count a bookmark the vault already has, or one it deleted', async () => {
+    await applyImport(repo, itemMap(bookmark('b1'), deleted(bookmark('b2'))), 'merge', {
+      now: () => T0,
+    });
+    // b1 is already here; b2 is deleted here and alive in the file, which a merge asks about
+    // rather than brings back (§6.4) — so neither came in.
+    const result = await applyImport(repo, itemMap(bookmark('b1'), bookmark('b2')), 'merge', {
+      now: () => T0 + 1_000,
+    });
+    expect(result).toMatchObject({ added: 0, bookmarks: 1 });
+  }, 30_000);
+
+  it('reports every bookmark a replace restored, ones the vault already had too', async () => {
+    await applyImport(repo, FILE, 'merge', { now: () => T0 });
+    const backup = repo.items();
+    // Restoring the vault's own backup, unchanged: every id in it is one the vault already has.
+    const unchanged = await applyImport(repo, new Map(backup), 'replace', { now: () => T0 });
+    expect(unchanged).toMatchObject({ mode: 'replace', bookmarks: 2, total: 3 });
+
+    // And after everything in it was deleted: back from tombstones, so new to the live vault.
+    await repo.apply([
+      { kind: 'delete', id: 'b1' },
+      { kind: 'delete', id: 'b2' },
+    ]);
+    const restored = await applyImport(repo, new Map(backup), 'replace', { now: () => T0 });
+    expect(restored).toMatchObject({ mode: 'replace', added: 2, bookmarks: 2, total: 3 });
+  }, 30_000);
+});
+
 describe('a backup brings its addresses back as they were', () => {
   /*
    * The other half of the one rule on an address's length (ARCHITECTURE §3.5): what a vault already
