@@ -484,12 +484,25 @@ answers. Both keys are pure, both are computed on demand, neither is ever stored
 
 | | Key | Where | What a match does |
 | --- | --- | --- | --- |
-| **Narrow** | `duplicateKeyOf(url)` — scheme + host + path + sorted query, fragment dropped, a bare origin's trailing slash normalised away | `background/add.ts` (`findDuplicate`), `import/native-bookmarks.ts` | **Refuses the save.** The popup answers "you already have this page" and offers to open it |
+| **Narrow** | `duplicateKeyOf(url)` — scheme + host + path + sorted query, a fragment dropped unless it is a route (below), a bare origin's trailing slash normalised away | `background/add.ts` (`findDuplicate`), `import/native-bookmarks.ts` | **Refuses the save.** The popup answers "you already have this page" and offers to open it |
 | **Wide** | `duplicateKey(url)` — the same, **preceded by the tracking-parameter strip** | `vault/duplicates.ts`, the manager's duplicates screen | **Proposes a comparison.** Two rows side by side; nothing is removed until a button is pressed |
 
 So `example.com/a` and `example.com/a?utm_source=x` are **one** address to the wide key and **two**
 to the narrow one, while `watch?v=a` and `watch?v=b` are two videos to both — the query is kept,
 only campaign parameters come off.
+
+**A fragment is dropped unless it is a route** (maintainer decision, 2026-12-10). A plain anchor —
+`…/guide#install`, `…/guide#usage` — is a place on one page, and both keys drop it. A fragment that
+starts `#/` or `#!` is how a single-page app names its pages: `app.example/#/inbox` and
+`app.example/#/settings` are two screens of one document, so both keys keep it, character for
+character — its case, and a `?` or a second `#` inside it, included — and both can be saved. Up to
+1.2.3 every fragment was dropped, so the second route was refused as "already saved". An empty
+route (`#/`, `#!`, `#!/`) is no fragment, like an empty `#`: `app.example/` and `app.example/#/`
+stay one page. The rule reads the literal text and nothing else, so an app that routes by a
+fragment without the slash (`…/#inbox`, `…/#label/Receipts`) reads as anchors and the second is
+refused; the import's deletion of the originals never takes such a duplicate (§11.1). The tracking
+strip works on the query alone and leaves a route as it is. The keys are never stored, so the
+change needed no migration.
 
 **The asymmetry is the point, not an inconsistency to be tidied away.** A false match at add time
 costs the user a bookmark they asked for and did not get; a false match in the cleanup screen costs
@@ -3504,15 +3517,17 @@ asked for a folder with one inside; the confirmation says in one sentence how ma
 and when nothing else is left ticked that sentence is all there is, with nothing to confirm.
 
 A duplicate is among them when the vault holds its page under another address. `duplicateKeyOf`
-drops the fragment, and for an app that routes by it — `…/#/inbox` and `…/#/settings`, two mail
-labels — the fragment is the page: the import keeps the first and counts the second as a
-duplicate, with or without an earlier vault, and the vault then has no copy of the second. So a
-duplicate is held back unless the vault holds its address as the import would store it, fragment
-included, compared after the key's own normalization (query order, a bare origin's slash; an empty
-`#` is no fragment). A section of a page the vault holds (`…/guide#install` beside `…/guide`) is
-held back too: the address differs, and keeping is the side that loses nothing. A duplicate whose
-address the vault holds — the same address, or one that differs only in a tracking parameter the
-strip took off — is not: taking the Chrome copy out of the omnibox is what the step is for.
+keeps a route (`…/#/inbox` and `…/#/settings` are two pages, and both are imported) but drops any
+other fragment (§3.5.1), and an app may route by one of those too — two mail labels, `…/#inbox`
+and `…/#label/Receipts` — where the fragment is the page: the import keeps the first and counts
+the second as a duplicate, with or without an earlier vault, and the vault then has no copy of the
+second. So a duplicate is held back unless the vault holds its address as the import would store
+it, fragment included, compared after the key's own normalization (query order, a bare origin's
+slash; an empty `#` or an empty route is no fragment). A section of a page the vault holds
+(`…/guide#install` beside `…/guide`) is held back too: the address differs, and keeping is the
+side that loses nothing. A duplicate whose address the vault holds — the same address, or one that
+differs only in a tracking parameter the strip took off — is not: taking the Chrome copy out of the
+omnibox is what the step is for.
 
 The ids are Chrome's and name nothing of the vault. Reloading the manager forgets them, and the
 deletion is then what it is for a bookmark that was never imported: what is ticked goes.
@@ -4108,8 +4123,8 @@ then the active tab may be another one — a keyboard-shortcut add followed by C
 closed by a click elsewhere. Asking for "the active tab" again injected into whatever was in front:
 usually refused, which lost the preview, and on a tab still holding an `activeTab` grant from an
 earlier gesture, a different page's preview stored on this bookmark. So the worker reads the added
-tab with `tabs.get` and injects only while it still shows the added page (fragment and campaign
-parameters ignored, the same key duplicate detection uses); a tab
+tab with `tabs.get` and injects only while it still shows the added page (campaign parameters and
+a plain anchor ignored, a route not: the same key duplicate detection uses, §3.5.1); a tab
 that has navigated has also lost its grant, and is not asked.
 
 **Drive is the last thing an add waits for.** The icon and the picture are sealed into

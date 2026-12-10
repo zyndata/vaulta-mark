@@ -215,8 +215,9 @@ than 2,048 characters:
    Then tick the folder holding a bookmark the import skipped: pressing the button unticks that
    bookmark and its folder, the confirmation says how many stay in Chrome, and after confirming
    they are still in `chrome://bookmarks`. The same holds for two bookmarks of one web app that
-   differ only after the `#` (`…/#/inbox`, `…/#/settings`): the import keeps one and counts the
-   other as a duplicate, and the deletion leaves that other in Chrome.
+   differ only after a `#` that is not a route (`…/#inbox`, `…/#label/Receipts`): the import keeps
+   one and counts the other as a duplicate, and the deletion leaves that other in Chrome. Two
+   routes (`…/#/inbox`, `…/#/settings`) are two pages: both are imported, and both may go.
 7. Type one of the deleted bookmarks' addresses into the omnibox: it should no longer be suggested.
    That is the whole point of the second step, and the only way to see it is to look.
 8. Take the permission back on `chrome://extensions` and confirm the screen returns to step 2.

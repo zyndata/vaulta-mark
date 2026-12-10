@@ -1850,6 +1850,9 @@ recorded here so it is not re-derived as an oversight. **#22 is closed by the cl
   the moments differ: at add time a match *refuses a save*, so it must be conservative; here a match
   only *proposes a comparison*, and nothing is removed without the user pressing a button. That
   asymmetry is the whole reason both exist.
+  **Amended after 1.2.3** (maintainer decision, 2026-12-10): a fragment that is a route — `#/…` or
+  `#!…` — names a page of a single-page app and stays in both keys; a plain anchor is still
+  dropped, and an empty route counts as none (ARCHITECTURE §3.5.1).
   - `withoutTrackingParams` therefore moves from `src/background/add.ts` down to `src/vault/model.ts`,
     beside `normalizeUrl` and `duplicateKeyOf`. It is pure URL arithmetic with no `chrome.*` and no
     I/O, and `src/vault/` may not import from `src/background/` — the layering, not a preference.
