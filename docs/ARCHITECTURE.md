@@ -2715,7 +2715,7 @@ session rehydrate. An attacker who suppresses alarms still cannot use an expired
 | Alarm | When | What it does |
 | --- | --- | --- |
 | `vm.autolock` | armed at `unlockedUntil`, floored at 30 s, cleared on lock, on destroy and for a "never" session | re-checks `unlockedUntil`: locks if it has passed, **re-arms if it has not** |
-| `vm.housekeeping` | every 12 h, armed once per worker start if not already armed | purges tombstones past the 90-day TTL (D20), only while unlocked; notes the clock for the day's wait (§6.3), locked or not |
+| `vm.housekeeping` | every 12 h, armed once per worker start if not already armed | purges tombstones past the 90-day TTL (D20), only while unlocked; notes the clock for the day's wait (§6.3) and deletes an expired replace-import undo (§11.1), locked or not |
 | `vm.focuswatch` | every 30 s, armed while the vault is unlocked and *lock when this window loses focus* is on; cleared on lock, on destroy, when the setting goes off, and by a firing that finds it off | samples the focus (§7.1) |
 
 `vm.autolock` re-arms rather than locking on an early fire, because Chrome clamping a short delay is
@@ -3522,7 +3522,10 @@ Import modes:
   holds two timestamps and deliberately nothing else, so "is there an undo, and until when?" is
   answerable without a key. Restoring consumes it; an expired one is deleted rather than merely
   hidden, so an unused snapshot does not become a second copy of the vault that nobody knows is
-  there.
+  there. The housekeeping alarm deletes it (§7.3), locked or not: waiting for the screen that
+  offers the undo to ask would keep exactly the snapshots nobody went back for. While the browser
+  runs, one outlives its 24 hours by twelve at most. A password change leaves it alone: the data
+  key is the same, so the undo is too.
 
 **Either mode takes a file's bookmarks as the file holds them.** The rules §3.5 applies at the doors
 — the scheme allowlist, the 2,048-character limit on an address — are not applied again: a `.vmv` is
