@@ -371,17 +371,22 @@ interface Failure {
 }
 
 async function describe(response: Response): Promise<Failure> {
+  let body: unknown;
   try {
-    const body = (await response.json()) as {
-      error?: { message?: string; errors?: { reason?: string }[] };
-    };
-    return {
-      reason: body.error?.errors?.[0]?.reason ?? '',
-      message: body.error?.message ?? response.statusText,
-    };
-  } catch {
-    return { reason: '', message: response.statusText };
+    body = await response.json();
+  } catch (cause) {
+    // A refusal's reason is in its body. One that stopped arriving said nothing, and its status
+    // alone would misname it — a 403 as a sign-in to redo, a 404 as no remote (§13.6).
+    if (!(cause instanceof SyntaxError)) throw offline(cause);
   }
+  // Boxed, so JSON that is not an object (`null`, a string) reads as no reason given.
+  const { error } = Object(body) as {
+    error?: { message?: string; errors?: { reason?: string }[] } | null;
+  };
+  return {
+    reason: error?.errors?.[0]?.reason ?? '',
+    message: error?.message ?? response.statusText,
+  };
 }
 
 const RATE_LIMIT_REASONS = new Set([

@@ -170,6 +170,39 @@ describe('failures', () => {
   });
 
   /*
+   * A refusal's reason is read out of whatever came back whole. A body that is not Drive's error
+   * object names no reason, and the refusal goes by its status; it arrived, so it is no sign of a
+   * connection that dropped.
+   */
+  it.each([
+    ['null', 'null'],
+    ['a string', '"rateLimitExceeded"'],
+    ['a number', '403'],
+    ['an array', '[{"reason":"rateLimitExceeded"}]'],
+    ['an error that is null', '{"error":null}'],
+    ['a list of reasons that is a string', '{"error":{"errors":"rateLimitExceeded"}}'],
+    ['a list of reasons holding null', '{"error":{"errors":[null]}}'],
+    ['a reason that is not a string', '{"error":{"errors":[{"reason":{}}]}}'],
+    ['a message that is not a string', '{"error":{"message":{"x":1}}}'],
+    ['empty', ''],
+    ['a proxy’s page', '<html>Sign in to this network</html>'],
+  ])('reads a 403 whose body is %s by its status alone', async (_what, text) => {
+    const client = new DriveApi({
+      auth: new DriveAuth({ clientId: 'test-client', fetch: drive.fetch }),
+      fetch: () =>
+        Promise.resolve(
+          new Response(text, { status: 403, headers: { 'Content-Type': 'application/json' } }),
+        ),
+      sleep: (ms) => {
+        waits.push(ms);
+        return Promise.resolve();
+      },
+    });
+    await expect(client.account()).rejects.toBeInstanceOf(AuthRequired);
+    expect(waits).toEqual([]);
+  });
+
+  /*
    * `CorruptRemote` is what the engine reads as a synced copy nobody can read, and waits on for the
    * computer whose upload it was (§6.3). A refusal this client has no other name for, and an answer
    * that is not Drive's at all, say something about the request — nothing about that copy.
@@ -358,4 +391,29 @@ describe('deadlines', () => {
       .catch((caught: unknown) => caught);
     expect(downloaded).toBeInstanceOf(Offline);
   });
+
+  /*
+   * A refusal says what it is in its body, and one that stopped arriving said nothing. Read by its
+   * status alone, a cut-off 403 asked the user to sign in again, a cut-off 404 was a vault file that
+   * is not there, and a cut-off 500 was tried five more times as congestion.
+   */
+  const cutOffRefusals = [400, 401, 403, 404, 409, 500].flatMap((status) =>
+    [
+      ['the deadline passed', new DOMException('The operation timed out.', 'TimeoutError')],
+      ['the connection dropped', new TypeError('network error')],
+    ].map(([why, reason]) => [status, why, reason] as [number, string, Error]),
+  );
+  it.each(cutOffRefusals)(
+    'takes a %i cut off because %s for a dropped connection, not for what its status says',
+    async (status, _why, reason) => {
+      const refusing = client(() =>
+        Promise.resolve(cutOff(reason, { 'Content-Type': 'application/json' }, status)),
+      );
+      const outcome = (request: Promise<unknown>): Promise<unknown> =>
+        request.catch((caught: unknown) => caught);
+      expect(await outcome(refusing.account())).toBeInstanceOf(Offline);
+      expect(await outcome(refusing.metadata('file-1'))).toBeInstanceOf(Offline);
+      expect(await outcome(refusing.download('file-1'))).toBeInstanceOf(Offline);
+    },
+  );
 });

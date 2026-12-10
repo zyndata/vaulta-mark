@@ -53,15 +53,23 @@ export function silentFetch(sent: AbortSignal[]): typeof fetch {
   };
 }
 
-/** A response whose body starts and then stops: the connection dropped, or the deadline passed. */
-export function cutOff(reason: Error, headers: Record<string, string> = {}): Response {
+/**
+ * A response whose body starts and then stops: the connection dropped, or the deadline passed. A
+ * refusal (`status` other than 200) stops part way through Drive's error object, before its reason.
+ */
+export function cutOff(
+  reason: Error,
+  headers: Record<string, string> = {},
+  status = 200,
+): Response {
+  const start = status === 200 ? '{"files":[' : '{"error":{"errors":[{"reason":"rateLim';
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(new TextEncoder().encode('{"files":['));
+      controller.enqueue(new TextEncoder().encode(start));
       queueMicrotask(() => {
         controller.error(reason);
       });
     },
   });
-  return new Response(body, { status: 200, headers });
+  return new Response(body, { status, headers });
 }

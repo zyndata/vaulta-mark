@@ -473,6 +473,8 @@ below.
   gives up after a minute, or longer while it moves the vault, and sync tries again as it does when
   the connection drops. Until then, moving between Chrome sync and Drive, answering a conflict,
   destroying the vault and using the synced vault on this computer all waited behind it.
+- **A connection lost while Google Drive refuses a request no longer asks you to sign in again.**
+  Sync now treats it as offline and tries again.
 - ***Undo the import* undoes only the last import.** After a restore that replaced the vault, a
   later merge or a copy from Chrome's bookmarks left the replace's undo on offer, and using it took
   that later import away too, with everything done since. Any later import now ends the undo, and
