@@ -502,7 +502,7 @@ stay one page. The rule reads the literal text and nothing else, so an app that 
 fragment without the slash (`…/#inbox`, `…/#label/Receipts`) reads as anchors and the second is
 refused; the import's deletion of the originals never takes such a duplicate (§11.1). The tracking
 strip works on the query alone and leaves a route as it is. The keys are never stored, so the
-change needed no migration.
+change needed no migration. History's page match keeps a route by the same rule (§12.6).
 
 **The asymmetry is the point, not an inconsistency to be tidied away.** A false match at add time
 costs the user a bookmark they asked for and did not get; a false match in the cleanup screen costs
@@ -3790,8 +3790,9 @@ made the same way from both sides:
 1. Take the **tracking parameters** off both addresses — the list the add-time strip uses (§3.5,
    `isTrackingParam` in `vault/model.ts`). The caller hands the list in, so `match.ts` stays as
    dependency-free as `domain.ts`.
-2. Compare origin, path and what is left of the query **exactly**, all normalized: host lowercased,
-   fragment and trailing slash dropped, parameters sorted by name, and every name and value taken
+2. Compare origin, path, what is left of the query and a route **exactly**, all normalized: host
+   lowercased, trailing slash and any other fragment dropped, parameters sorted by name, and every
+   name and value taken
    as **the bytes it encodes** — `+` and `%20` are one space, `:` and `%3A` one colon, `%b1` and
    `%B1` one byte — and never as text decoded from them. A query is bytes, and not every site
    encodes them in UTF-8: one in ISO-8859-2 or windows-1250, common on older Polish sites, writes
@@ -3806,6 +3807,17 @@ on a page whose address has a query of its own. With the setting off, a bookmark
 `utm_source` matches a visit that carried none, for the same reason. Step 2 is exact because a query
 is often the identity of the page: `youtube.com/watch?v=a` and `?v=b` are two videos, and
 `index.php` and `index.php?topic=101` are a forum's front page and one of its topics.
+
+**A route is part of the page here, as it is to the duplicate keys** (§3.5.1, from 2026-12-10).
+`app.example/#/inbox` and `app.example/#/settings` are two bookmarks since that decision, and with
+the fragment dropped they were one page here: the inbox was marked as in history when only the
+settings had been opened, and *Delete this page from history* under the inbox's title deleted the
+settings' visits and the app's front page too. So a fragment that starts `#/` or `#!` stays in the
+comparison, as written; an empty route (`#/`, `#!`, `#!/`) is none, and a plain anchor is still
+dropped. The route is compared exactly, its own query included, as the duplicate keys compare it: a
+campaign parameter inside it (`#/inbox?utm_source=x`) is not taken off, and that visit is missed
+here — the same direction as the accepted consequence below. `match.ts` cannot import
+`duplicateKeyOf`, so a test holds the two to one answer about which fragment is a route.
 
 **This replaced an asymmetric rule, and why is worth keeping.** Up to 1.2.3 it was the bookmark's
 lack of a query that widened the match: a bookmark with no query accepted *any* entry on its path.
