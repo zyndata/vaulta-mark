@@ -211,20 +211,27 @@ export function withoutTrackingParams(url: URL | string): string {
 }
 
 /**
- * The key two bookmarks share when they are "the same page": scheme, host, path, sorted query.
- * Fragment dropped.
+ * The key two bookmarks share when they are "the same page": scheme, host, path, sorted query, and
+ * the fragment only when it is a route (§3.5.1).
+ *
+ * A route — `#/…` or `#!…` — is how a single-page app names its screens, so `#/inbox` and
+ * `#/settings` are two pages; it is kept as written, its case and any `?` or `#` in it included.
+ * Any other fragment is a place on one page and is dropped. An empty route (`#/`, `#!`, `#!/`) is
+ * no fragment, as an empty `#` is, so an app's root and its `#/` stay one page.
  *
  * Computed on demand for duplicate detection and **never stored** — a second normalization of the
  * same URL sitting in the ciphertext would be redundant bytes and a second thing to migrate.
  *
- * `withFragment` keeps the fragment on the end, for the one question that is about the address
- * rather than the page: may Chrome's copy of a duplicate be deleted (§11.1)? For an app that routes
- * by the fragment, the fragment is the page. An empty `#` adds nothing.
+ * `withFragment` keeps any fragment on the end, for the one question that is about the address
+ * rather than the page: may Chrome's copy of a duplicate be deleted (§11.1)? An app may route by a
+ * fragment that is not a route here (`#inbox`), and there the fragment is the page. Two addresses
+ * that are one with it are always one page without it.
  */
 export function duplicateKeyOf(url: string, withFragment = false): string {
   try {
     const parsed = new URL(url);
-    const fragment = withFragment ? parsed.hash : '';
+    const hash = /^#(?:\/|!\/?)$/.test(parsed.hash) ? '' : parsed.hash;
+    const fragment = withFragment || /^#[/!]/.test(hash) ? hash : '';
     parsed.hash = '';
     parsed.searchParams.sort();
     // A trailing slash on a bare origin and its absence name the same page to every server.

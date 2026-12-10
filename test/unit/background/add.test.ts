@@ -279,6 +279,17 @@ describe('findDuplicate', () => {
     );
   });
 
+  it('does not match another route of a web app, and matches its own', () => {
+    const items = [bookmark('inbox', 'https://app.example/#/inbox'), bookmark('root', 'https://app.example/')];
+    expect(findDuplicate(items, 'https://app.example/#/settings')).toBe(undefined);
+    expect(findDuplicate(items, 'https://app.example/#!/inbox')).toBe(undefined);
+    expect(findDuplicate(items, 'https://app.example/?b=1#/inbox')).toBe(undefined);
+    expect(findDuplicate(items, 'https://app.example#/inbox')?.id).toBe('inbox');
+    // An empty route is the app's root.
+    expect(findDuplicate(items, 'https://app.example/#/')?.id).toBe('root');
+    expect(findDuplicate(items, 'https://app.example/#!')?.id).toBe('root');
+  });
+
   it('ignores tombstones — a deleted bookmark is not "already vaulted"', () => {
     const deleted = { ...bookmark('one', 'https://example.com/a'), deleted: true as const };
     expect(findDuplicate([deleted], 'https://example.com/a')).toBe(undefined);

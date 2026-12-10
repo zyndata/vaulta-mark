@@ -308,37 +308,50 @@ describe('importNative', () => {
   }, 30_000);
 
   /*
-   * A duplicate is matched by `duplicateKeyOf`, which drops the fragment — and for an app that routes
-   * by it the fragment is the page. Such a bookmark is counted as a duplicate, but the vault holds
-   * another address, so it is named with what was skipped and the deletion of the originals leaves
-   * it in Chrome (§11.1). A duplicate whose address the vault holds is not named: taking Chrome's
-   * copy out of the omnibox is what the deletion is for. Each row: what the vault holds before, then
-   * what the ticked Chrome folder holds; `true` where that bookmark must stay in Chrome.
+   * A duplicate is matched by `duplicateKeyOf`, which keeps a route (`#/…`, `#!…`) and drops any
+   * other fragment (§3.5.1). Two routes are two pages, so both come in. But an app may route by a
+   * fragment that is no route there (`#inbox`), and then the fragment is the page: such a bookmark
+   * is counted as a duplicate, but the vault holds another address, so it is named with what was
+   * skipped and the deletion of the originals leaves it in Chrome (§11.1). A duplicate whose
+   * address the vault holds is not named: taking Chrome's copy out of the omnibox is what the
+   * deletion is for. Each row: what the vault holds before, then what the ticked Chrome folder
+   * holds, each with its fate — `new` comes into the vault, `stays` is a duplicate that must stay
+   * in Chrome, `goes` a duplicate the deletion may take.
    */
-  const DUPLICATES: readonly (readonly [string, readonly string[], readonly (readonly [string, boolean])[]])[] = [
+  type Fate = 'new' | 'stays' | 'goes';
+  const DUPLICATES: readonly (readonly [string, readonly string[], readonly (readonly [string, Fate])[]])[] = [
     [
       'two routes of one app, in one import',
       [],
-      [['https://app.example/#/inbox', false], ['https://app.example/#/settings', true]],
+      [['https://app.example/#/inbox', 'new'], ['https://app.example/#/settings', 'new']],
+    ],
+    [
+      'two hashbang routes, in one import',
+      [],
+      [['https://app.example/#!/inbox', 'new'], ['https://app.example/#!/settings', 'new']],
     ],
     [
       'two mail labels, in one import',
       [],
-      [['https://mail.example/mail/u/0/#inbox', false], ['https://mail.example/mail/u/0/#label/Receipts', true]],
+      [['https://mail.example/mail/u/0/#inbox', 'new'], ['https://mail.example/mail/u/0/#label/Receipts', 'stays']],
     ],
-    ['a route the vault holds another of', ['https://app.example/#/inbox'], [['https://app.example/#/settings', true]]],
-    ['a section of a page the vault holds', ['https://example.com/guide'], [['https://example.com/guide#install', true]]],
-    ['a page the vault holds a section of', ['https://example.com/guide#install'], [['https://example.com/guide', true]]],
-    ['the same route', ['https://app.example/#/inbox'], [['https://app.example/#/inbox', false]]],
-    ['the same address twice, in one import', [], [['https://example.com/a', false], ['https://example.com/a', false]]],
-    ['the same query in another order', ['https://example.com/s?a=1&b=2'], [['https://example.com/s?b=2&a=1', false]]],
-    ['an empty fragment', ['https://example.com/e'], [['https://example.com/e#', false]]],
-    ['a tracking parameter the strip removes', ['https://example.com/t'], [['https://example.com/t?utm_source=news', false]]],
-    ['a route with a tracking parameter', ['https://app.example/#/inbox'], [['https://app.example/?utm_source=x#/settings', true]]],
+    ['a route the vault holds another of', ['https://app.example/#/inbox'], [['https://app.example/#/settings', 'new']]],
+    ['a route in another case', ['https://app.example/#/inbox'], [['https://app.example/#/Inbox', 'new']]],
+    ['a route of a page the vault holds', ['https://app.example/'], [['https://app.example/#/inbox', 'new']]],
+    ['a section of a page the vault holds', ['https://example.com/guide'], [['https://example.com/guide#install', 'stays']]],
+    ['a page the vault holds a section of', ['https://example.com/guide#install'], [['https://example.com/guide', 'stays']]],
+    ['the same route', ['https://app.example/#/inbox'], [['https://app.example/#/inbox', 'goes']]],
+    ['the same address twice, in one import', [], [['https://example.com/a', 'new'], ['https://example.com/a', 'goes']]],
+    ['the same query in another order', ['https://example.com/s?a=1&b=2'], [['https://example.com/s?b=2&a=1', 'goes']]],
+    ['an empty fragment', ['https://example.com/e'], [['https://example.com/e#', 'goes']]],
+    ['an empty route', ['https://app.example/'], [['https://app.example/#/', 'goes'], ['https://app.example/#!/', 'goes']]],
+    ['a tracking parameter the strip removes', ['https://example.com/t'], [['https://example.com/t?utm_source=news', 'goes']]],
+    ['a route with a tracking parameter', ['https://app.example/#/inbox'], [['https://app.example/?utm_source=x#/settings', 'new']]],
+    ['the same route with a tracking parameter', ['https://app.example/#/inbox'], [['https://app.example/?utm_source=x#/inbox', 'goes']]],
   ];
 
   for (const [name, held, chrome] of DUPLICATES) {
-    it(`leaves Chrome's copy where the vault has no copy of its address: ${name}`, async () => {
+    it(`imports a new page, and leaves in Chrome a duplicate whose address the vault lacks: ${name}`, async () => {
       const repo = await repository();
       for (const url of held) {
         await repo.apply([{ kind: 'add', input: { type: 'bookmark', url, title: 'Held' } }]);
@@ -351,10 +364,10 @@ describe('importNative', () => {
 
       const result = await importNative(repo, await readNativeTree(), ['30'], { stripTrackingParams: true });
 
-      expect(result.skipped).toBe(0);
-      expect(result.bookmarks + result.duplicates).toBe(chrome.length);
+      const count = (fate: Fate): number => chrome.filter(([, each]) => each === fate).length;
+      expect(result).toMatchObject({ skipped: 0, bookmarks: count('new'), duplicates: count('stays') + count('goes') });
       expect(result.skippedIds).toEqual(
-        chrome.flatMap(([, stays], index) => (stays ? [`30${String(index)}`] : [])),
+        chrome.flatMap(([, fate], index) => (fate === 'stays' ? [`30${String(index)}`] : [])),
       );
     }, 30_000);
   }

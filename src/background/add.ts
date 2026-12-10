@@ -18,10 +18,11 @@
  *    default**: every parameter in the list below is a campaign or click identifier that no site
  *    resolves a page by, and leaving them on makes the same article saved from two newsletters look
  *    like two different bookmarks.
- * 3. **Checked against what is already there** by `duplicateKeyOf` — same page, different fragment
- *    or query order, counts as the same page. A duplicate is not an error: the answer is "you
- *    already have this, want to open it?", which the caller gets as `status: 'duplicate'` — before
- *    the length is measured, so a page saved before the limit existed is still found.
+ * 3. **Checked against what is already there** by `duplicateKeyOf` — same page, different anchor
+ *    or query order, counts as the same page; another route (`#/…`, `#!…`) of a web app does not
+ *    (§3.5.1). A duplicate is not an error: the answer is "you already have this, want to open
+ *    it?", which the caller gets as `status: 'duplicate'` — before the length is measured, so a
+ *    page saved before the limit existed is still found.
  */
 
 import type { ItemSummary } from '../shared/messages.js';

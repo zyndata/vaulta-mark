@@ -136,7 +136,7 @@ function groupItem(
   onChange: () => void,
 ): HTMLElement {
   // The oldest copy's address, not the group's key: the key is a normal form with the campaign
-  // parameters and the fragment already taken off, and showing it would put an address on screen
+  // parameters and any anchor already taken off, and showing it would put an address on screen
   // that none of these bookmarks actually holds.
   const first = group.items[0];
   const address = first?.url ?? '';

@@ -498,6 +498,20 @@ describe('refreshing a preview', () => {
     expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({ state: 'ready' });
   });
 
+  it('does not take another route of a web app for the saved one', async () => {
+    // `#/…` names a page of a single-page app (§3.5.1): the tab has moved to another page.
+    openPage('https://app.example/#/inbox');
+    mock.captureResult = captured({ image: undefined, imageUrl: undefined, reason: 'no-image' });
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+
+    openPage('https://app.example/#/settings');
+    mock.injections.length = 0;
+    mock.captureResult = captured();
+    expect(await send({ type: 'REFRESH_THUMB', id })).toMatchObject({ state: 'none', capture: 'unread' });
+    expect(mock.injections).toEqual([]);
+  });
+
   it('recognises the page it saved without its tracking parameters', async () => {
     // Saved from `?utm_source=…&q=a%20b`, stored as `?q=a%20b` — tracking parameters stripped (on
     // by default). The popup offers the refresh because `lookupActiveTab` matches by the duplicate
@@ -858,6 +872,42 @@ describe('recognising the page in front of the popup', () => {
     mock.openTabs.length = 0;
     expect(await send({ type: 'LOOKUP_ACTIVE_TAB' })).toMatchObject({ type: 'ACTIVE_TAB', item: null });
     expect(mock.injections).toEqual([]);
+  });
+
+  /*
+   * A route — `#/…`, `#!…` — names a page of a single-page app, and a plain anchor a place on one
+   * page (§3.5.1). Asked by the popup on open, by the toolbar and the shortcut (`ADD_ACTIVE_TAB`) and
+   * by the context menu (`ADD_URL`): one key behind all of them.
+   */
+  it('tells two routes of one web app apart, and an anchor from neither', async () => {
+    openPage('https://app.example/#/inbox');
+    expect(await send({ type: 'ADD_ACTIVE_TAB' })).toMatchObject({ status: 'added' });
+
+    openPage('https://app.example/#/settings');
+    expect(await send({ type: 'LOOKUP_ACTIVE_TAB' })).toMatchObject({ type: 'ACTIVE_TAB', item: null });
+    expect(await send({ type: 'ADD_ACTIVE_TAB' })).toMatchObject({ status: 'added' });
+    expect(await send({ type: 'ADD_URL', url: 'https://app.example/#!/reports' })).toMatchObject({
+      status: 'added',
+    });
+    expect(Object.keys(await rows())).toHaveLength(3);
+
+    openPage('https://app.example/#/inbox');
+    const inbox = await send({ type: 'LOOKUP_ACTIVE_TAB' });
+    expect((inbox['item'] as Record<string, unknown>)['url']).toBe('https://app.example/#/inbox');
+
+    // The app's own root, and its empty route, are neither of them.
+    openPage('https://app.example/#/');
+    expect(await send({ type: 'LOOKUP_ACTIVE_TAB' })).toMatchObject({ item: null });
+
+    // A plain anchor is a place on a saved page.
+    openPage(PAGE);
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    openPage(`${PAGE}#comments`);
+    const anchored = await send({ type: 'LOOKUP_ACTIVE_TAB' });
+    expect((anchored['item'] as Record<string, unknown>)['url']).toBe(PAGE);
+    expect(await send({ type: 'ADD_ACTIVE_TAB' })).toMatchObject({ status: 'duplicate' });
+    expect(await send({ type: 'ADD_URL', url: `${PAGE}#install` })).toMatchObject({ status: 'duplicate' });
+    expect(Object.keys(await rows())).toHaveLength(4);
   });
 
   /*

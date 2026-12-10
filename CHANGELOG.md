@@ -438,6 +438,11 @@ below.
   wherever on the row it lands, and <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> there moves between
   folders as the arrows alone do. To arrange folders, open the folder they are in and use *My own
   order*.
+- **Two pages of one web app can both be saved.** When the part after `#` starts with `/` or `!`,
+  as in `app.example/#/inbox` and `app.example/#/settings`, it names a page of the app. The second
+  is no longer refused as already saved, the duplicates screen no longer offers one for removal, and
+  an import from Chrome's bookmarks brings in both. A plain anchor, as in `guide#install` and
+  `guide#usage`, is still one page.
 
 ## [1.2.3] - 2026-11-26
 

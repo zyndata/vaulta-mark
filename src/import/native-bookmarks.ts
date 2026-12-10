@@ -59,9 +59,9 @@ export interface NativeImportResult {
   readonly skipped: number;
   /**
    * The Chrome ids of those, and of every duplicate whose address the vault does not hold — the
-   * same page by the key, which drops the fragment, but another route of it — in tree order. The
-   * vault has no copy of them, so the deletion of the originals that follows must leave them in
-   * Chrome (§11.1).
+   * same page by the key, which drops a fragment that is not a route, but another fragment of it,
+   * which an app may route by (`#inbox`) — in tree order. The vault has no copy of them, so the
+   * deletion of the originals that follows must leave them in Chrome (§11.1).
    */
   readonly skippedIds: readonly string[];
 }
@@ -312,7 +312,8 @@ export async function importNative(
       if (existing.has(key)) {
         duplicates += 1;
         // The same page by the key, but the vault holds another fragment of it: for an app that
-        // routes by the fragment, another page. Chrome's copy is the only one there is (§11.1).
+        // routes by one that is not a route to the key (`#inbox`), another page. Chrome's copy is
+        // the only one there is (§11.1).
         if (!held.has(address)) skippedIds.push(node.id);
         continue;
       }
