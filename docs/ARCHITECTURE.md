@@ -4191,10 +4191,13 @@ because its size is not known before it arrives, which comes to about fourteen m
 or an icon, at most 64 KB, keeps the minute when it is downloaded. The token endpoint's request and
 the revocation's (§13.2) get the minute too. A request past its deadline is `Offline`, as a dropped
 connection is: a failed sync, tried again at the next trigger. So is an answer whose body stops
-arriving part way, for either reason — only one that arrives whole and is not JSON is
-`UnexpectedResponse`. Before this, a request Drive was never going to answer held its sync for good,
-and with it everything that waits for the sync in flight to end: a migration (§6.6), a conflict
-answer (§6.5), a destroy (§5.1) and an adoption of the synced vault (§6.5.1).
+arriving part way, for either reason, a refusal's included: its reason is in its body, and read by
+its status alone a cut-off `403` would ask for a new sign-in, a cut-off `404` would be no remote and
+a cut-off `5xx` would be backed off as congestion. An answer that arrives whole and is not JSON is
+no lost connection: it is `UnexpectedResponse`, or for a refusal what its status says. Before this,
+a request Drive was never going to answer held its sync for good, and with it everything that waits
+for the sync in flight to end: a migration (§6.6), a conflict answer (§6.5), a destroy (§5.1) and an
+adoption of the synced vault (§6.5.1).
 
 **An absent remote is created again; an unreadable one is waited for.** What tells them apart is
 whether there is a file at all. A vault file that is there and cannot be read — cut short in upload,
