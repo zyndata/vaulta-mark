@@ -4350,10 +4350,15 @@ bomb only after `createImageBitmap` has decoded it: a 48 KB PNG declaring 20,000
 first, by the bytes, because the decoder goes by the bytes too (§10.1). Measured 2026-12-10 in
 Chromium 159 against real encoder output, every format above but JPEG XL (no encoder at hand; its
 size header is read as ISO/IEC 18181-1 lays it out) at 640 × 480 and 300 × 700: the size the
-header check reads is the size Chrome decoded. Two of the bombs it now refuses unread were measured
-the same day: a 95-byte GIF declaring a 20,000² screen around a 10 × 10 frame decoded to 20,000² in
-0.5 s — Chrome sizes a GIF to the larger of its screen and its first frame, and the check does the
-same — and a 64-byte run-length BMP decoded to 10,001². What the check does **not** promise:
+header check reads is the size Chrome decoded. An AVIF image sequence has a second container size
+besides its first frame's item in `meta`, and Chrome decodes a sequence from its track, at the size
+in the track header (`moov` → `trak` → `tkhd`), never at the item's: a 4 KB libavif sequence whose
+item was rewritten to 64² still decoded to 12,000² in 0.5 s, and one whose track header was
+rewritten instead was refused. So the check reads both, and the larger counts. Two of the bombs it
+now refuses unread were measured the same day: a 95-byte GIF declaring a 20,000² screen around a
+10 × 10 frame decoded to 20,000² in 0.5 s — Chrome sizes a GIF to the larger of its screen and its
+first frame, and the check does the same — and a 64-byte run-length BMP decoded to 10,001². What the
+check does **not** promise:
 
 - **A header it cannot read is decoded as before**: an unrecognised format, a truncated header, a
   JPEG with no frame header, a box with a 64-bit size. ICO is one of these on purpose: Chrome
