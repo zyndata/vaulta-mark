@@ -768,7 +768,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
-| `vm.thumbsOnDrive` | `{ itemId: digest }`: for each picture, base64url of the SHA-256 of the sealed bytes Drive last answered for it — an upload Drive accepted, or a download Drive served. Written by the Drive provider and by nothing else, and only for a request made on the Drive connection still on record (`vm.drive`, §13.3); an item's entry goes before its Drive file is deleted, or at the housekeeping sweep once the item has left the vault, whether this computer still holds the picture or not (§14.6), and the whole record when the Drive copy is deleted or the connection forgotten. Read by two things, both short of room: a repair at unlock (§5.4.2) and a save of the vault (§5.1), which take the cached pictures it proves Drive holds before any other. Local only, never synced | no (the ids `vm.thumbsLru` already holds; a digest of ciphertext) |
+| `vm.thumbsOnDrive` | `{ itemId: digest }`: for each picture, base64url of the SHA-256 of the sealed bytes Drive last answered for it — an upload Drive accepted, or a download Drive served. Written by the Drive provider and by nothing else, and only for a request made on the Drive connection still on record (`vm.drive`, §13.3); an item's entry goes before its Drive file is deleted, or at the housekeeping sweep once the item has left the vault, whether this computer still holds the picture or not (§14.6), and the whole record when the Drive copy is deleted, the connection forgotten or the folder found gone (§13.6). Read by two things, both short of room: a repair at unlock (§5.4.2) and a save of the vault (§5.1), which take the cached pictures it proves Drive holds before any other. Local only, never synced | no (the ids `vm.thumbsLru` already holds; a digest of ciphertext) |
 | `vm.icons.<name>` | sealed favicon bytes, one per host; `name` is keyed (§10.1) | yes (`k_thumbs`) |
 | `vm.iconsLru` | `{ name: lastShownMs }` | no (the names are HMACs) |
 | `vm.iconsOnDrive` | `{ name: digest }`: the same as `vm.thumbsOnDrive`, for the stored favicons (§10.1) | no (the names are HMACs; a digest of ciphertext) |
@@ -3981,12 +3981,13 @@ by nothing else: when Drive accepts an upload or serves a download, the SHA-256 
 goes into `vm.thumbsOnDrive` or `vm.iconsOnDrive` under the item id or keyed name (§5.1); before a
 file is deleted its entry goes; an entry whose item, or host, has left the vault goes at the
 housekeeping sweep that finds it gone, whether or not its file is deleted then (§14.6); and both
-records go when the Drive copy is deleted or the connection is forgotten.
+records go when the Drive copy is deleted, the connection is forgotten, or the folder is found gone
+or in the bin (§13.6).
 
 **A note is written only on the connection its request was made on.** Each heavy-tier request takes
 a counter as it sets out, and every removal of the records or of `vm.drive` — a disconnect, deleting
-the Drive copy, a destroy, an adoption over this vault — moves it on; a note that finds it moved, or
-finds no connection on record, is not written. The notes, the forgetting of entries and those
+the Drive copy, a destroy, an adoption over this vault, a folder found gone — moves it on; a note
+that finds it moved, or finds no connection on record, is not written. The notes, the forgetting of entries and those
 removals take turns in the worker, so none of them lands between another's read and its write. An
 upload still in flight when Drive is disconnected therefore leaves no note behind it, even once
 Drive is connected again — to another account, or after the Drive copy was deleted — where a note
@@ -4033,7 +4034,7 @@ brought.
 
 ```
 GET https://www.googleapis.com/drive/v3/files/{fileId}
-    ?fields=modifiedTime,version,md5Checksum,appProperties
+    ?fields=modifiedTime,version,md5Checksum,appProperties,trashed
 ```
 
 ~300 bytes of response, no payload download, no decryption. `appProperties.vmRev` is authoritative;
@@ -4064,8 +4065,10 @@ merge engine is idempotent, so a spurious retry is harmless.
 
 Exponential backoff with full jitter on `403 rateLimitExceeded`/`userRateLimitExceeded` and on all
 `5xx`, honouring `Retry-After`. Base 1 s, cap 60 s, 6 attempts. `401` → one token refresh + retry.
-`404` on the vault file → treat as "no remote yet" and offer to create or to re-link an existing file
-via a picker. Offline → queue locally; the UI says "offline — your changes are saved on this device".
+`404` on the vault file → "no remote yet", and the next push creates one (below). There is no picker
+to re-link another file: under `drive.file` the only files in scope are this extension's own, and the
+search by name finds one wherever it is. Offline → queue locally; the UI says "offline — your changes
+are saved on this device".
 Any other refusal (a `400`, a `409`), and an answer that is not JSON — the page a proxy or a captive
 portal puts in Drive's place — is `UnexpectedResponse`: a request that failed, reported as a failed
 sync and tried again at the next trigger. A download is never JSON, so there the same page is told
@@ -4078,6 +4081,37 @@ computer's unfinished upload (§6.3), so a computer with no other computer at al
 finished sending its changes. Reported as an unreadable copy, which is what `CorruptRemote` now says
 on Drive, it would be wrong the other way: the copy is fine, the request failed, and after a day the
 copy would have been offered for replacing.
+
+**An absent remote is created again; an unreadable one is waited for.** What tells them apart is
+whether there is a file at all. A vault file that is there and cannot be read — cut short in upload,
+mangled by a tool — is `CorruptRemote`, and the engine writes nothing over it (§6.3). A vault file or
+folder that is *not* there — deleted, or moved to the bin, by the user in Drive or on purpose by
+another computer's *Also delete the copy in my Drive* or *Destroy this vault* — is no remote at all,
+and this computer's next push creates it again, in a new folder if the folder went too. That is the
+intended outcome, not a race lost: the other computer stopped using that copy, and this one did not.
+Nothing is waited on, because there is nothing to wait for.
+
+The folder's id is cached in `vm.drive`, so that a peek is one request, and the cache is checked only
+when the vault file is not where it was — the cached file id answers `404` or names a file in the bin,
+or the search inside the cached folder finds nothing. Then one metadata read asks whether the folder
+itself is still there and not in the bin. Drive keeps a binned file readable, and writable, by id,
+which is why `trashed` is part of every metadata read: a computer that went on syncing into a binned
+folder while another had started a new one would fork the vault in silence. A folder found gone or
+binned takes the cached ids of its subfolders with it, and the notes of what Drive holds under them
+(§13.3), which describe files no longer there; and the vault file is searched for again by name
+anywhere. A copy another computer created in a new folder is found that way — and when it is another
+vault's, it is reported as `VAULT_MISMATCH` with that error's two answers (§6.3) rather than gone
+past. Found nowhere, the next push makes a new folder.
+
+A create can still find its folder gone: deleted between that check and the upload, or a picture's
+or an icon's subfolder deleted on its own, which no check looks at. Drive refuses a create into a
+folder that is not there with a `404`, and that is answered the same way, once: the folder ids and
+the notes are forgotten and the create goes again, into a folder found or made afresh. A picture or
+an icon uploaded that way leaves no note: the request that sent it set out before the notes were
+forgotten (§13.3), and a missing note is the side to be wrong on. A second `404` is reported.
+Before this, nothing looked at a cached folder id again: a computer that had one created into a
+deleted folder, and was refused, on every sync for good — "Syncing failed. It will be retried." —
+and one whose folder was in the bin kept syncing into the bin.
 
 ---
 
