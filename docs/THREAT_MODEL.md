@@ -138,7 +138,7 @@ fail if the claim stopped being true.
 
 | # | Claim | Traced to |
 | --- | --- | --- |
-| C1 | The KDF is PBKDF2-HMAC-SHA256 at 600,000 iterations, and a file claiming another algorithm is refused rather than trusted | `src/crypto/kdf.ts`; `parseHeader` in `src/storage/local.ts` and `src/io/vault-file.ts` check `kdf.alg` against `KDF_ALGORITHM` — a Phase-11 fix, the cast at the bottom of that function had been asserting something nothing verified |
+| C1 | The KDF is PBKDF2-HMAC-SHA256 at 600,000 iterations, and a file claiming another algorithm, or an iteration count outside 100,000–10,000,000, is refused rather than trusted | `src/crypto/kdf.ts` (`MIN_KDF_ITERATIONS`, `MAX_KDF_ITERATIONS`, ARCHITECTURE §4.2); `parseHeader` in `src/storage/local.ts` and `src/io/vault-file.ts` check `kdf.alg` against `KDF_ALGORITHM` — a Phase-11 fix, the cast at the bottom of that function had been asserting something nothing verified |
 | C2 | Every ciphertext is AES-256-GCM with a fresh 96-bit random IV | `src/crypto/envelope.ts`; `test/unit/crypto/envelope.test.ts` |
 | C3 | Crypto primitives match published vectors, not merely themselves | `test/fixtures/{kdf,hkdf,gcm}-vectors.json`, asserted in `test/unit/crypto/*.test.ts` — known-answer tests, not round-trips |
 | C4 | Every sealed payload is bound to its purpose and schema version, so a bucket cannot be replayed as a header or as a conflict record | `AadPurpose` in `src/crypto/envelope.ts`; `test/unit/storage/codec.test.ts` |
@@ -191,7 +191,7 @@ fail if the claim stopped being true.
 | --- | --- | --- |
 | H1 | Open Graph metadata from a page is treated as hostile | `src/thumbs/validate.ts`; `test/unit/thumbs/validate.test.ts` is a hostile-input table, not a happy path |
 | H2 | Image bytes are re-encoded rather than stored, which is also what removes EXIF | `src/thumbs/process.ts`; `test/e2e/thumbs.spec.ts` splices a real APP1 segment into a 4000×3000 JPEG and proves it does not survive — against an input the same test proves carried it |
-| H3 | Imported files are parsed defensively, and an unrelated JSON file fails as *not ours* rather than as corrupt | `src/io/vault-file.ts` — recognition is positive on the backup (`magic`) and structural on the container, never "whatever is left" |
+| H3 | Imported files are parsed defensively: an unrelated JSON file fails as *not ours* rather than as corrupt, and a file holding an item of the wrong shape is refused before anything is written | `src/io/vault-file.ts` — recognition is positive on the backup (`magic`) and structural on the container, never "whatever is left"; `migrate(…, strict)` in `src/vault/migrate.ts` (ARCHITECTURE §3.3, §11.1), with hostile-input tables in `test/unit/io/import-encrypted.test.ts` and `test/unit/vault/migrate.test.ts` |
 | H4 | A URL typed into the detail pane goes through the same gate as one saved from a page | `vaultableUrl` in `organize.editItem` — the edit box is a second door into the vault. The stored address sent back unchanged is not a new one coming in, and is not put to the gate again (ARCHITECTURE §3.5) |
 | H5 | Every wire message is parsed before dispatch; an unknown shape is refused | `parseRequest`/`parseResponse` in `src/shared/messages.ts`; `test/unit/shared/messages.test.ts` |
 | H6 | History deletion filters by registrable domain first, because `chrome.history.search` matches substrings | `src/history/domain.ts` with the full public-suffix list, both sections; `test/unit/background/history.test.ts` asserts the exact `deleteUrl` list against a profile seeded with look-alikes |

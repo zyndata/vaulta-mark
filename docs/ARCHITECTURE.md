@@ -345,9 +345,23 @@ in sequence. Rules:
 - Migration runs over the **whole item set**, not per bucket: a step may need to see an item's
   siblings (v1 → v2 does), and a bucket holds a hash-scattered slice rather than a subtree.
 - `migrate()` is the one place a decrypted payload becomes typed `VaultItem`s, so it also validates
-  every item's required fields. That is not defending against an attacker — the bytes authenticated
-  before they got there — it is defending against a migration step that forgets a field, which would
-  otherwise surface three layers up with no clue where it came from.
+  every item. A required field that is missing or of the wrong type refuses the payload: that guards
+  against a migration step that forgets a field, which would otherwise surface three layers up with
+  no clue where it came from. An **optional** field of the wrong shape is dropped instead — `tags`
+  that is not an array of strings, a `note` that is not a string, a `deleted` that is not `true`, an
+  `openedAt`, `openCount` or `deletedAt` that is not a number, an `og` or a `thumb` not shaped as
+  §3.2 says — and an `order` that is not a key §3.4 could have produced becomes `a0`.
+
+  Authentication does not make the bytes ours. A `.vmv` opens under a password its author chose, so
+  it proves only that whoever made the file knew that password, and an import (§11.1) can bring in
+  an item no build of VaultaMark wrote. One such item — `tags: 5` — broke the tag list, search and
+  every later merge on every computer that held it, and an unusable `order` at the top level broke
+  every add there; a check at the import alone does not reach a vault that already holds one, or a
+  computer that receives it by sync from one that does. Dropping rather than refusing keeps such a
+  vault unlockable. Every computer drops the same fields from the same bytes, so merges still agree.
+  **A well-formed item comes out as the very object that went in**, so reading never changes a byte
+  of a vault any build wrote; what was dropped reaches storage with the next change to its bucket.
+  An import is stricter, and refuses the file (§11.1).
 
 **v1 → v2** (the one shipped migration): v1 lacked `tags`, `note`, `og`, `thumb`, and used integer
 `order`. The step converts integer order to fractional indices, per parent. The new optional fields
@@ -600,11 +614,30 @@ offers an in-place upgrade (re-derive KEK with the new count, re-wrap the DEK) �
 but the format supports it from v2.
 
 **Parameters we refuse to read.** `deriveKek` throws `CorruptVaultError` for an unrecognised `alg`,
-a salt that is not exactly 32 bytes, or an iteration count below `MIN_KDF_ITERATIONS` (100,000). The
-last one is not defending against a rewritten header — lowering the count there does not help an
-attacker, since the DEK was wrapped under the original KEK and would simply fail to unwrap. It
-defends against an *imported* vault built by something else with an indefensibly cheap KDF, which
-would otherwise leave the user weakly protected while every screen said "unlocked".
+a salt that is not exactly 32 bytes, or an iteration count below `MIN_KDF_ITERATIONS` (100,000) or
+above `MAX_KDF_ITERATIONS` (10,000,000). The floor is not defending against a rewritten header —
+lowering the count there does not help an attacker, since the DEK was wrapped under the original KEK
+and would simply fail to unwrap. It defends against an *imported* vault built by something else
+with an indefensibly cheap KDF, which would otherwise leave the user weakly protected while every
+screen said "unlocked".
+
+The ceiling defends against the opposite: a count from an imported file is a number its author
+chose, and the derivation is the password check, so nothing can stop it once it starts. PBKDF2 runs
+for as long as it is told to, and Chrome queues every other PBKDF2 of the extension behind it —
+unlock, a backup, a password change, another import — and keeps it running after the worker that
+asked for it is gone (measured 2026-12-07, Chromium 159). 4,294,967,295 iterations took about seven
+minutes on a fast machine and would take hours on a slow one, which outlasts the auto-lock and
+leaves the vault unable to unlock until it ends or Chrome restarts. Ten million is about sixteen
+times the default: six to twelve seconds at the table's 350–700 ms for 600,000. `parseVmv` and
+the container check in `io/vault-file.ts` apply both bounds too, so a file is refused before a
+password is asked for.
+
+**Every shipped build writes 600,000**, so neither bound refuses a vault, a backup or a sync header
+any of them wrote. **A future default above ten million would be refused** by every build that
+carries this ceiling — its vaults would not unlock there and its backups would not import. Raising
+the default past the ceiling is therefore a format break in all but name: the ceiling has to rise
+in a release before the one that writes the new count, and the change is versioned as RELEASE.md
+§4 versions a crypto parameter change.
 
 **On Argon2id:** memory-hard KDFs are meaningfully better against offline cracking. We are not
 adopting one for 1.0 because the only practical route in MV3 is a WASM build, which requires adding
@@ -3445,9 +3478,9 @@ Recognition is **positive on the backup and structural on the container** — `m
 backup, otherwise a `v`/`header`/`buckets` shape means container, and anything else is neither.
 Deliberately not "whatever is left is a container": an unrelated JSON file has to fail as *not a
 VaultaMark file*, not as a vault that needs recovering. The container path re-applies the two guards
-`parseVmv` applies and `parseHeader` did not — a floor under the KDF iteration count here, and the
-KDF algorithm now checked in `parseHeader` itself, since `VaultHeader.kdf.alg` is a literal type that
-a cast was asserting without anything having checked it.
+`parseVmv` applies and `parseHeader` did not — a floor and a ceiling on the KDF iteration count here
+(§4.2), and the KDF algorithm now checked in `parseHeader` itself, since `VaultHeader.kdf.alg` is a
+literal type that a cast was asserting without anything having checked it.
 
 A container carries no `createdBy` and no creation date — it is the live vault, not a snapshot taken
 at a moment — so the preview reports `header.updatedAt` as "last changed" and says which of the two
@@ -3491,6 +3524,18 @@ a vault sealed under a password, not a page's say-so, and what it holds was save
 doors or before they existed. A restore that refused a bookmark the add button would refuse today
 would lose it with nowhere to say so. It arrives as it was, and an edit may keep or shorten its
 address but not lengthen it (§3.5). The same is true of a sync merge, for the same reason.
+
+**What a file's items are checked for is their shape.** Opening the file proves only that whoever
+made it knew its password, not that VaultaMark wrote it (§3.3). So every item has to pass §3.3's
+check with nothing dropped or replaced, and have an id that is not empty, not `root` and not its own
+parent. One that does not refuses the whole file, before anything is written, with
+`CorruptVaultError` naming the item's position in the file — never its title or address, which are
+what a diagnostic must not carry. Refused here rather than tidied as at unlock: an unlock has no
+other copy to fall back on, an import has not written anything yet, and a backup or sync file
+VaultaMark wrote passes — one that does not was built or edited by something else, or written by an
+earlier version from a vault that had already taken in such a file. Each mode then keeps every item
+in sight: a merge brings an item whose folder is missing, deleted, a bookmark, or inside the item
+itself back to the top level (§6.4), and so does a replace.
 
 **There is no plaintext export.** A Netscape bookmark-file export was specified here and built in
 Phase 8 behind a typed `EXPORT UNENCRYPTED` gate; it was removed afterwards on the maintainer's call.
