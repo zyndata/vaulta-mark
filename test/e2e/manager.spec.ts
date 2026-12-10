@@ -52,6 +52,48 @@ async function openPage(path: string): Promise<Page> {
   return page;
 }
 
+/**
+ * Open a page that keeps count of its own requests to the worker: how many are still in flight, and
+ * what each `MOVE_ITEMS` answered.
+ *
+ * A click that navigates, sorts or moves something reloads the manager, and the reload repaints its
+ * rows a round trip later. A drag measured while that repaint is on its way finds its row replaced
+ * between being found and being measured — "drag needs two visible elements". Nothing in flight
+ * means every repaint asked for so far has landed.
+ */
+async function openCountingPage(path: string): Promise<Page> {
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const runtime = chrome.runtime as unknown as { sendMessage: (m: unknown) => Promise<unknown> };
+    const original = runtime.sendMessage.bind(runtime);
+    const spy = globalThis as unknown as { __vmMoves: unknown[]; __vmInFlight: number };
+    spy.__vmMoves = [];
+    spy.__vmInFlight = 0;
+    runtime.sendMessage = async (message: unknown) => {
+      spy.__vmInFlight++;
+      try {
+        const reply = await original(message);
+        if ((message as { type?: unknown }).type === 'MOVE_ITEMS') {
+          spy.__vmMoves.push((reply as { count?: unknown }).count);
+        }
+        return reply;
+      } finally {
+        spy.__vmInFlight--;
+      }
+    };
+  });
+  await page.goto(`chrome-extension://${extensionId}/${path}`);
+  return page;
+}
+
+/** The `MOVE_ITEMS` counts so far, once a counting page has nothing in flight; `null` until then. */
+async function movesOnceIdle(page: Page): Promise<unknown[] | null> {
+  return await page.evaluate(() => {
+    const spy = globalThis as unknown as { __vmMoves: unknown[]; __vmInFlight: number };
+    return spy.__vmInFlight === 0 ? spy.__vmMoves : null;
+  });
+}
+
 /** A row in the main list. Rows are options in a listbox — see `manager/list.ts`. */
 function row(page: Page, title: string) {
   return page.locator('.vm-row').filter({ hasText: title });
@@ -644,33 +686,9 @@ test('says nothing when a drop moved nothing', async () => {
   await ask(seed, { type: 'DELETE_ITEMS', ids: [ids[1]] });
   await seed.close();
 
-  const page = await context.newPage();
-  await page.addInitScript(() => {
-    const runtime = chrome.runtime as unknown as { sendMessage: (m: unknown) => Promise<unknown> };
-    const original = runtime.sendMessage.bind(runtime);
-    const spy = globalThis as unknown as { __vmMoves: unknown[]; __vmInFlight: number };
-    spy.__vmMoves = [];
-    spy.__vmInFlight = 0;
-    runtime.sendMessage = async (message: unknown) => {
-      spy.__vmInFlight++;
-      try {
-        const reply = await original(message);
-        if ((message as { type?: unknown }).type === 'MOVE_ITEMS') {
-          spy.__vmMoves.push((reply as { count?: unknown }).count);
-        }
-        return reply;
-      } finally {
-        spy.__vmInFlight--;
-      }
-    };
-  });
-  await page.goto(`chrome-extension://${extensionId}/manager.html`);
+  const page = await openCountingPage('manager.html');
   /** The `MOVE_ITEMS` counts so far, once the manager has nothing left in flight. */
-  const settledMoves = async (): Promise<unknown[] | null> =>
-    await page.evaluate(() => {
-      const spy = globalThis as unknown as { __vmMoves: unknown[]; __vmInFlight: number };
-      return spy.__vmInFlight === 0 ? spy.__vmMoves : null;
-    });
+  const settledMoves = async (): Promise<unknown[] | null> => await movesOnceIdle(page);
   const status = page.locator('#vm-status');
 
   await page.getByRole('treeitem', { name: /Already there/ }).click();
@@ -981,7 +999,7 @@ test('drags a folder onto another folder in the sidebar, and deletes one with th
   // The sidebar used to be a drop *target* only: a bookmark could be dragged into a folder, but a
   // folder could not be dragged anywhere, and the tree's keyboard did five arrow keys and nothing
   // else. Both are asserted here, because both are what "the same as the middle panel" means.
-  const page = await openPage('manager.html');
+  const page = await openCountingPage('manager.html');
 
   for (const name of ['Outer nest', 'Inner nest', 'Doomed folder']) {
     await page.getByRole('button', { name: 'New folder' }).click();
@@ -1001,6 +1019,10 @@ test('drags a folder onto another folder in the sidebar, and deletes one with th
 
   const outer = treeItem('Outer nest');
   const inner = treeItem('Inner nest');
+
+  // The last "All bookmarks" click reloads the tree, and a drag measured while that repaint is on
+  // its way finds its row replaced. Nothing in flight means it has landed.
+  await expect.poll(async () => await movesOnceIdle(page)).not.toBeNull();
 
   // The row is the draggable element, not the `li`: an expanded folder's `li` contains its
   // children's rows, so the handle has to be the row or a grab on a child would drag the parent.
