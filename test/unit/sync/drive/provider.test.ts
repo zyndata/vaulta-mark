@@ -11,8 +11,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { toBase64Url, utf8Decode, type Bytes } from '../../../../src/crypto/codec.js';
 import { sha256 } from '../../../../src/crypto/hash.js';
 import { VaultRepository } from '../../../../src/storage/repo.js';
-import { DriveApi, NotFound } from '../../../../src/sync/drive/api.js';
+import { DriveApi, FILE_MIME, FOLDER_MIME, NotFound } from '../../../../src/sync/drive/api.js';
 import { DriveAuth } from '../../../../src/sync/drive/auth.js';
+import { encodeVault } from '../../../../src/sync/drive/container.js';
 import {
   DRIVE_FOLDER_NAME,
   DriveSyncProvider,
@@ -688,6 +689,29 @@ describe('a folder that is gone', () => {
     return (await chrome.storage.local.get(key))[key];
   }
 
+  /** A file put in Drive behind this computer's back — by another computer, or by the user. */
+  function plant(
+    id: string,
+    name: string,
+    parents: string[],
+    mimeType: string,
+    content = new Uint8Array(),
+    appProperties: Record<string, string> = {},
+  ): void {
+    const modifiedTime = new Date(clock).toISOString();
+    drive.files.set(id, {
+      id,
+      name,
+      mimeType,
+      parents,
+      appProperties,
+      content,
+      modifiedTime,
+      version: 1,
+      trashed: false,
+    });
+  }
+
   /** A provider whose Drive runs `after` once, as soon as a request to `path` has answered. */
   function interrupted(path: string, after: () => void): DriveSyncProvider {
     let pending: (() => void) | null = after;
@@ -796,6 +820,33 @@ describe('a folder that is gone', () => {
     expect((await racing.pushLight(await snapshot(2), null)).vaultRev).toBe(2);
     expect(folder().id).not.toBe(gone);
     expect(drive.byName(VAULT_FILE_NAME)?.parents).toEqual([folder().id]);
+  });
+
+  it('is not given a second vault file when another computer made a new one in that gap', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    await subject.deleteLight();
+    const gone = folder().id;
+    const theirs = encodeVault(await snapshot(7));
+    // The check of the folder finds it there. As that answer comes in, another computer deletes the
+    // folder and makes a new one, with its own vault file in it.
+    const racing = interrupted(`files/${gone}?`, () => {
+      drive.remove(gone);
+      plant('their-folder', DRIVE_FOLDER_NAME, [], FOLDER_MIME);
+      plant('their-file', VAULT_FILE_NAME, ['their-folder'], FILE_MIME, theirs, { vmRev: '7' });
+    });
+
+    const refused = await racing.pushLight(await snapshot(2), null).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(PreconditionFailed);
+    expect((refused as PreconditionFailed).current?.vaultRev).toBe(7);
+    // One copy, which the next sync merges: two would each be synced into by the computer that
+    // made it, apart for good.
+    const files = [...drive.files.values()].filter((file) => file.name === VAULT_FILE_NAME);
+    expect(files.map((file) => file.id)).toEqual(['their-file']);
+    expect((await subject.peek())?.vaultRev).toBe(7);
   });
 
   it.each([

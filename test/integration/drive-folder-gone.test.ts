@@ -74,22 +74,22 @@ async function makeDevice(name: string, of: Vault = ours): Promise<Device> {
   return device;
 }
 
-function provider(): DriveSyncProvider {
+function provider(fetch: typeof drive.fetch = drive.fetch): DriveSyncProvider {
   const now = (): number => clock.now();
-  const auth = new DriveAuth({ clientId: 'test-client', fetch: drive.fetch, now });
+  const auth = new DriveAuth({ clientId: 'test-client', fetch, now });
   return new DriveSyncProvider({
     auth,
-    api: new DriveApi({ auth, fetch: drive.fetch, sleep: () => Promise.resolve() }),
+    api: new DriveApi({ auth, fetch, sleep: () => Promise.resolve() }),
     now,
   });
 }
 
-async function sync(device: Device): Promise<SyncStatus> {
+async function sync(device: Device, fetch?: typeof drive.fetch): Promise<SyncStatus> {
   use(device);
   resetSync();
   configureSync({
     repository: () => Promise.resolve(device.repo),
-    provider: () => provider(),
+    provider: () => provider(fetch),
     now: () => clock.now(),
   });
   return await syncNow();
@@ -182,6 +182,59 @@ describe('a Drive folder another computer deleted', () => {
     await add(stranger, 's');
     await settle(stranger);
 
+    expect((await sync(alice)).error).toBe('VAULT_MISMATCH');
+    expect(ids(alice)).toEqual(['a']);
+  });
+});
+
+describe('a Drive folder deleted while this computer is creating the vault file', () => {
+  /**
+   * Alice's Drive, in which only the vault file has gone — by the user, say — so her cached folder
+   * id still names a folder. She checks it at the peek and again before her upload; as the second
+   * answer comes in, `by` deletes the copy in Drive and uploads its own vault, into a new folder.
+   * Her create then finds her folder gone, and the folder found afresh is `by`'s.
+   */
+  function racing(by: Device): typeof drive.fetch {
+    const file = drive.byName(VAULT_FILE_NAME);
+    if (file === undefined) throw new Error('no vault file');
+    drive.remove(file.id);
+    const folder = drive.byName(DRIVE_FOLDER_NAME)?.id ?? '';
+    let checks = 0;
+    return async (input, init) => {
+      const response = await drive.fetch(input, init);
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes(`files/${folder}?`) && ++checks === 2) {
+        use(by);
+        const theirs = provider();
+        await theirs.deleteRemote();
+        const sealed = await by.repo.sealSnapshot(by.repo.items(), by.repo.header().vaultRev);
+        await theirs.pushLight(sealed, null);
+        use(alice);
+      }
+      return response;
+    };
+  }
+
+  it('is not given a second vault file, and what is there is merged', async () => {
+    const status = await sync(alice, racing(bob));
+    expect(live(VAULT_FILE_NAME)).toBe(1);
+    expect(status.error).toBe('PRECONDITION_FAILED');
+
+    await add(alice, 'fromAlice');
+    await add(bob, 'fromBob');
+    await settle(alice, bob);
+    const all = ['a', 'fromAlice', 'fromBob'];
+    expect(ids(alice)).toEqual(all);
+    expect(ids(bob)).toEqual(all);
+    expect(live(VAULT_FILE_NAME)).toBe(1);
+  });
+
+  it('sees another vault put in its place as another vault', async () => {
+    const stranger = await makeDevice('stranger', another);
+    await add(stranger, 's');
+
+    expect((await sync(alice, racing(stranger))).error).toBe('PRECONDITION_FAILED');
+    expect(live(VAULT_FILE_NAME)).toBe(1);
     expect((await sync(alice)).error).toBe('VAULT_MISMATCH');
     expect(ids(alice)).toEqual(['a']);
   });

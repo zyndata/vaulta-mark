@@ -193,12 +193,17 @@ export class DriveSyncProvider implements SyncProvider {
     );
     const written =
       current === null
-        ? await this.#create(() => this.#folderId(), {
-            name: VAULT_FILE_NAME,
-            mimeType: FILE_MIME,
-            appProperties,
-            media,
-          })
+        ? await this.#create(
+            () => this.#folderId(),
+            { name: VAULT_FILE_NAME, mimeType: FILE_MIME, appProperties, media },
+            // The folder went while this was creating, and whoever deleted it may have made a new
+            // one with their file in it already: a second file beside it would fork the vault in
+            // silence (§13.6). The precondition is asked again, against wherever a file now is.
+            async () => {
+              const found = await this.#vaultFile();
+              if (found !== null) throw new PreconditionFailed(stampOf(found, this.#now()));
+            },
+          )
         : await this.#api.upload(current.id, {
             appProperties,
             media,
@@ -393,9 +398,14 @@ export class DriveSyncProvider implements SyncProvider {
   /**
    * Create a file in the folder `parent` finds — once more, in one found or made afresh, when Drive
    * answers that folder is not there (§13.6). Deleted since its id was cached, it would otherwise
-   * refuse every create for good. A second refusal is the caller's.
+   * refuse every create for good. `before` runs ahead of that second create, and a second refusal
+   * is the caller's.
    */
-  async #create(parent: () => Promise<string>, request: UploadRequest): Promise<DriveFile> {
+  async #create(
+    parent: () => Promise<string>,
+    request: UploadRequest,
+    before?: () => Promise<void>,
+  ): Promise<DriveFile> {
     const create = async (): Promise<DriveFile> =>
       await this.#api.upload(null, { ...request, parents: [await parent()] });
     try {
@@ -403,6 +413,7 @@ export class DriveSyncProvider implements SyncProvider {
     } catch (error) {
       if (!(error instanceof NotFound)) throw error;
       await this.#forgetFolders();
+      await before?.();
       return await create();
     }
   }
