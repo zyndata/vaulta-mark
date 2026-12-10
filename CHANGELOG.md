@@ -22,122 +22,89 @@ below.
 - **The toolbar menu's search marks what it found, and says where it is.** Matching words are
   highlighted in the titles, as in the manager, and a bookmark that is in a folder shows the folder
   after its address — the search covers the whole vault from either tab.
-- **A synced copy that stays unfinished or unreadable for a day can be replaced.** When the computer
-  that was sending changes was reset or is no longer used, or the copy in Google Drive was damaged,
-  sync waited for good. Once the synced copy has stayed so, unchanged, for a day, Settings → Sync
-  offers to replace it with this computer's copy, after a second press that says what is lost:
-  whatever the unfinished upload carried, and anything that is only in the synced copy. It also says
-  plainly that a copy that cannot be read cannot be checked against your vault, so it may belong to
-  another vault, and that replacing it deletes it whichever vault it belongs to.
 
 ### Security
 
-- **The panic shortcut closes VaultaMark's pages, as it always said it would.**
-  <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> locked the vault at once, but VaultaMark's tabs
-  stayed open on screen: the manager saying that the vault had just been locked, the setup guide on
-  the step it was on. Now every VaultaMark tab closes, after the vault has locked. A window that held
-  nothing else gets a new tab instead of closing, so the shortcut never closes Chrome. Locking any
-  other way leaves the tabs where they were: the manager shows that the vault is locked, the setup
-  guide stays on its step (see the next entry), and the guided prompt for opening in incognito,
-  which shows nothing from your vault, stays as it is.
-- **Locking takes your vaulted sites off the setup guide.** After its history check, the setup
-  guide lists the sites in your vault that Chrome's history still holds, and that list stayed on
-  screen when the vault locked. Any lock now puts the history step back to where it starts, and
-  closes the question it was asking.
-- **A lock closes any dialog that was open.** Locking after the idle timeout, with the panic
-  shortcut, with *Lock now* or on switching away left an open dialog on screen over the locked page:
-  a bookmark's QR code that anyone could scan, the list of your folders, or a confirmation naming a
-  bookmark. Dialogs in the manager and the toolbar menu now close with the lock, as if you had
-  cancelled them. The one-time question about preview pictures goes away too, and is asked again
-  next time rather than counted as a "no".
-- **Locking while the vault is being destroyed no longer leaves it half destroyed.** If the vault
-  locked while its synced copy was being removed, the synced copy was deleted but the vault on this
-  computer was kept, and the manager said only that the vault was locked. The destroy now finishes;
-  one that arrives after the vault has already locked changes nothing and says so.
-- **Destroying the vault while a change is being saved or a sync is running erases everything.**
-  A bookmark being saved at that moment, or a sync still sending, could write part of the vault
-  back after the destroy: on this computer, a damaged vault that would neither unlock nor let a new
-  one be created; in Chrome sync, the copy the destroy had just removed, so this computer offered to
-  bring back the vault it had just destroyed. The destroy now lets both finish first, then removes
-  what they wrote — also when the panic shortcut is pressed while it runs, which locks without
-  waiting for the save. A preview picture or a site icon being stored at that moment, just captured
-  from the page or still arriving from Google Drive, was written back too, encrypted, onto a
-  computer just told it held no vault; it is now dropped.
-- **Locking forgets which of your sites have no stored icon.** VaultaMark keeps in memory the sites
-  it found no stored icon for, so that drawing a list again does not look them up again. The list
-  lasted until Chrome next stopped VaultaMark in the background, which an open VaultaMark page puts
-  off, so the names of sites in your vault could stay in memory after the vault had locked. A lock
-  now empties it. So do destroying the vault and "Use the synced vault on this computer", after
-  which the icons the next vault had stored for those sites stayed hidden. A site still being looked
-  up when the vault locks or is replaced is not added to the list afterwards.
 - **A new master password stays changed on every computer.** If another computer synced before this
   one had sent the change, or had made more edits offline, sync put the old password back: the new
   one was refused as wrong, and the old one — perhaps the reason for changing it — opened the vault
   again everywhere, the synced copy included. Moving the vault between Chrome sync and Google Drive
   could do the same with the copy left behind. The change is now kept, and it goes to your other
-  computers right away instead of waiting for the next edit.
-- **A computer whose password change lost to another one's says so.** When the master password is
-  changed on two computers before either has synced, the change that reaches the synced copy first
-  is the one kept everywhere. The other computer's own new password then stopped working with
-  nothing but "That password is not right." Now, whenever a wrong password is typed on that
-  computer — to unlock, to change the password, or to export — it says that the master password
-  was changed on another computer and to use the new password, until a right password is typed. Your other computers never say it, and nothing about it
-  is synced.
-- **Locking is not undone by anything that happens while the lock is still running.** A lock
-  clears the key last, after cleaning vaulted sites from history and saving pending changes —
-  which can take seconds. Anything that arrived in that time, such as an open manager asking for
-  an icon, could reopen the vault in memory, and a settings change or a keep-alive could write the
-  key back. Nothing reads the session as open while a lock is under way now. Nor does the check for
-  changes from your other computers leave its timestamp behind after a lock that landed while it ran,
-  nor a bookmark opened in a normal window leave its site behind in memory, to be cleared from
-  history, when the vault locked while the window was opening. A sync that was still running when
-  the vault locked no longer puts a Google Drive access token, or its count of Chrome sync writes,
-  back into memory after the lock has cleared it — nor does a bookmark being added when the vault
-  locked, as its icon and preview go up to Google Drive.
+  computers right away instead of waiting for the next edit. If the password is changed on two
+  computers before either has synced, the change that reaches the synced copy first is kept
+  everywhere, and the other computer answers a wrong password with "That password is not right. The
+  master password was changed on another computer — use the new password." until the right one is
+  typed.
+- **Locking is not undone by anything that happens while the lock is still running.** A lock can
+  take seconds, as it clears vaulted sites from history and saves pending changes. Anything that
+  arrived meanwhile — an open manager asking for an icon, a settings change, a sync, a bookmark
+  being added or opened — could reopen the vault in memory, or put back the key, a Google Drive
+  access token or a site waiting to be cleared from history after the lock had cleared them. None of
+  them can now.
 - **A lock that arrives while the vault is being unlocked holds.** Pressing the panic shortcut, or
   any other lock, while VaultaMark was still checking the password left the vault open once the
   check finished, although every open page already showed it locked. The unlock now gives way, and
   the vault stays locked.
+- **Destroying the vault erases all of it, whatever else is under way.** If the vault locked while
+  its synced copy was being removed, that copy was deleted but the vault on this computer was kept.
+  A bookmark being saved or a sync still sending could write part of the vault back after the
+  destroy: on this computer, a damaged vault that would neither unlock nor let a new one be created;
+  in Chrome sync, the copy just removed, so this computer offered to bring back the vault it had
+  just destroyed. A destroy now finishes once it has started, lets those writes land and then erases
+  them, also when the panic shortcut is pressed meanwhile; a preview or site icon still arriving is
+  dropped. A destroy asked for after the vault has locked erases nothing, and says "The vault was
+  locked before it could be destroyed. Nothing has been erased, here or from sync."
+- **A crafted bookmark can no longer break your vault.** A backup opens with a password its maker
+  chose, so a crafted one could carry a bookmark whose tags or other details are not in the form
+  VaultaMark writes them. On every computer that had it, the tag list and search stopped working,
+  adding at the top level could fail, and sync failed on the computer that had to combine it, even
+  after it was deleted. Such details are now left out when the vault is read, so a vault that
+  already holds one works again by itself; a bookmark or folder with no usable identity is left out
+  whole, since deleting one could delete everything at the top level. Restoring a file that holds
+  such a bookmark is refused as damaged before anything changes — also a backup an earlier version
+  made from a vault that already held one; a new backup made after updating restores. And *Replace
+  this vault entirely* no longer hides bookmarks a file puts in a folder it does not have: they
+  arrive at the top level, as with *Merge into this vault*.
+- **A crafted backup can no longer keep your vault from unlocking.** A file can say how hard its
+  password is to check, and nothing set an upper limit: a file asking for billions of rounds kept
+  VaultaMark checking for minutes or hours, and until it was done the vault could not be unlocked,
+  backed up or given a new password. A file asking for more than ten million rounds is now refused
+  as damaged at once. Every version of VaultaMark has used 600,000, so no vault or backup it made is
+  affected.
+- **Addresses longer than 2,048 characters are not saved.** A page decides how long the address of a
+  link on it is, and one long enough could fill Chrome sync with a single bookmark, so that sync
+  failed on that computer until the bookmark was found and edited. Such an address is now refused.
+  The toolbar menu, the manager's add form and a bookmark's details say "This address is too long to
+  be saved. Use a shorter address if you can."; the right-click menu and the keyboard shortcut show
+  the toolbar's red `!`, with that sentence as the button's tooltip while it shows. A bookmark you
+  already have with a longer address keeps it and can still be edited, as long as its address does
+  not get longer, and restoring a backup brings such addresses back as they were. A copy from
+  Chrome's bookmarks skips a longer one and counts it.
 - **A page can no longer stop Chrome sync through the title of a link you save from it.** *Add link
   to VaultaMark* names the bookmark after the text selected on the page, and the page decides what
-  that is: it could select a huge amount of text and hide the highlight, and the bookmark came out
-  too big for Chrome sync, which then failed on that computer until the bookmark was found and
-  renamed. The selected text is now cleaned of invisible characters and line breaks, and when it is
-  longer than 300 characters it is not used: the bookmark is named after the site instead, as for a
-  page without a title. Titles you type, and titles in an import, are never shortened.
-- **Addresses longer than 2,048 characters are not saved.** A page decides how long the address of
-  a link on it is, and one long enough could fill Chrome sync with a single bookmark, so that sync
-  failed on that computer until the bookmark was found and edited. Such an address is now refused.
-  The toolbar menu, the manager's add form and a bookmark's address box say it is too long and
-  suggest saving the site's shorter link, if it has one; the right-click menu and the keyboard
-  shortcut show the toolbar's red `!`, and while it shows, the button's tooltip says the address is
-  too long. A bookmark you already have with a longer address keeps it, can still be edited, and
-  its address can be shortened but not lengthened; on its page, the toolbar menu still knows it is
-  saved and still offers to refresh its preview. Restoring a backup brings its addresses back as
-  they were. An import from Chrome's bookmarks skips a longer one and counts it with the others it
-  skipped.
-- **A crafted backup can no longer keep your vault from unlocking.** A file can say how hard its
-  password is to check, and nothing set an upper limit: a file made to ask for billions of rounds
-  kept VaultaMark checking for minutes or hours, and until that ended the vault could not be
-  unlocked, backed up or given a new password. A file asking for more than ten million rounds is
-  now refused as damaged at once, without checking its password. Every version of VaultaMark has
-  used 600,000, so no vault or backup it made is affected.
-- **A crafted bookmark that an earlier import let in no longer breaks your vault.** A file could
-  carry a bookmark whose tags or other details were not in the form VaultaMark writes them. On every
-  computer that had it, the tag list and search stopped working, adding at the top level could
-  fail, and sync failed on whichever computer had to combine it, even after it was deleted. Such
-  details are now left out when the vault is read, so everything works again by itself. A crafted
-  bookmark or folder with no usable identity is left out whole: deleting one could delete
-  everything at the top level.
-- **Restoring refuses a file whose bookmarks are not in the form VaultaMark writes them.** Such a
-  file is reported as damaged before anything in your vault changes. Backups and sync files
-  VaultaMark made restore as before, unless an earlier version made one from a vault that an earlier
-  import had already let such a bookmark into. And a replace no longer hides bookmarks the file put
-  in a folder it does not have: they arrive at the top level, as a merge already did.
-- **The undo of a replace no longer keeps your old vault after its 24 hours.** The encrypted copy
-  kept for *Undo the import* was deleted only when the Import/Export screen was opened again, so
-  one nobody went back for stayed on this computer for good. It is now deleted within twelve hours
-  of expiring while Chrome runs, whether the vault is locked or not.
+  that is: a huge selection with its highlight hidden made the bookmark too big for Chrome sync,
+  which then failed on that computer until the bookmark was renamed. The selected text is now
+  cleaned of invisible characters and line breaks, and past 300 characters it is not used: the
+  bookmark is named after the site instead, as for a page without a title. Titles you type, and
+  titles in an import, are never shortened.
+- **The panic shortcut closes VaultaMark's pages, as it always said it would.**
+  <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> locked the vault at once, but VaultaMark's tabs, the
+  manager and the setup guide among them, stayed open on screen. Now every VaultaMark tab closes
+  once the vault has locked. A window that held nothing else gets a new tab instead, so the shortcut
+  never closes Chrome. Locking any other way leaves the tabs open.
+- **A lock closes any open dialog, and takes your sites off the setup guide.** Locking left an open
+  dialog on screen over the locked page: a bookmark's QR code that anyone could scan, the list of
+  your folders, or a confirmation naming a bookmark. The setup guide's history step went on listing
+  the sites in your vault that Chrome's history still holds. Any lock now closes the dialogs in the
+  manager and the toolbar menu, as if you had cancelled them, and puts the history step back to
+  where it starts. The one-time question about preview pictures is asked again next time rather than
+  counted as a "no".
+- **Locking forgets which of your sites have no stored icon.** VaultaMark keeps in memory the sites
+  it found no stored icon for, and the list lasted until Chrome next stopped VaultaMark in the
+  background, which an open VaultaMark page puts off: the names of sites in your vault could stay in
+  memory after the vault had locked. A lock now empties it. So do destroying the vault and *Use the
+  synced vault on this computer*, after which the icons the next vault had stored for those sites
+  stayed hidden.
 - **A page's picture that claims to be huge is refused before it is opened.** A file of a few bytes
   can claim to be tens of thousands of pixels wide, and VaultaMark refused it only after Chrome had
   unpacked it, at a cost of up to a second and over a gigabyte of memory. The size a preview picture
@@ -149,240 +116,179 @@ below.
   the middle of combining the two vaults when the change was sent, it could send its own copy over
   it without having seen it, and the next sync dropped the change on both: a new bookmark was
   deleted, an edit was undone or a deleted bookmark came back, with no conflict and no error. That
-  computer now sees it has been overtaken, says "Another device wrote first" and syncs again.
-- **Unlocking brings in what your other computers changed.** Nothing checked for their changes at
-  the moment the vault opened — the check meant to run when the browser starts always found the
-  vault still locked — so they arrived only with the next edit here, or after pressing *Sync now*.
-  Unlocking now syncs straight away.
-- **Changing a setting on another computer no longer keeps this one unlocked for longer.** Every
-  setting that arrived by sync — even a new sort order — restarted this computer's idle timer, so a
-  vault left unlocked here stayed open for another full timeout each time something was changed
-  elsewhere. A shorter timeout chosen on another computer still applies here at once.
-- **"Clear this site from my history afterwards" is kept when Chrome closes before the vault
-  locks.** The list of sites waiting to be cleared lived in memory only, so closing Chrome, an
-  extension update, or a panic lock lost it without a word, and the site stayed in your history.
-  The list is now also kept on this computer, encrypted like your bookmarks and never synced, and
-  whatever the vault did not get to clear at a lock is cleared just after the next unlock. The note
-  under the checkbox says when each of those happens, the "Lock the vault now" shortcut included.
-- **Changes another computer has not finished sending are waited for, not overwritten.** Chrome
-  sync delivers a computer's changes piece by piece, and while only part of them had arrived — or
-  for good, if that computer was closed half way through — this one called the synced copy a
-  different vault; on Google Drive, a copy cut short in upload was replaced with this computer's
-  own, which undid the other computer's last changes everywhere. Sync now says another device has
-  not finished sending its changes — on Google Drive, where a copy cannot be caught half way, that
-  the synced copy cannot be read — writes nothing, and picks them up once they are complete; the
-  computer that was interrupted finishes sending on its next sync. Nor does a computer send its own
-  changes on top of the unfinished copy any more, which on Chrome sync left the two unable to sync
-  with each other until a bookmark in the unfinished part happened to be edited again. Moving the
-  vault between Chrome sync and Google Drive while such a copy is there called it a different vault
-  too, and offered to replace it with this computer's, or said only that the move did not work; the
-  move now says another device has not finished sending its changes — or, on Google Drive, that the
-  copy there cannot be read — and leaves that copy alone. A different vault's copy caught half way
-  on Chrome sync, which this computer used to send its own copy over, is left alone as well: called
-  a different vault when what has arrived of it shows that, and otherwise waited for like any
-  unfinished copy, by sync and by a move alike. Until the rest of it arrives, Settings offers only to
-  overwrite it, and says why using it on this computer is not offered yet.
-- **Overwriting the synced copy with this vault checks it first.** The choice offered when the
-  synced copy turns out to be a different vault acted on what the page had shown, however long ago,
-  so a copy sorted out on another computer since was deleted all the same. It now syncs first, and
-  deletes nothing if the copy is no longer a different vault.
-- **Settings → Sync shows what sync finds while it is open.** The sync error, and the choices that
-  go with it, were drawn only as Settings opened — and once the extension had been asleep, not even
-  then — so they could be missing until Settings was opened again after a sync, *Sync now*
-  included. They now appear, and go away, as each sync finds them.
+  computer now sees it has been overtaken, says "Another device wrote first. Merging and trying
+  again." and syncs again.
+- **Changes another computer has not finished sending are waited for, not overwritten.** Chrome sync
+  delivers a computer's changes piece by piece. While only part of them had arrived — or for good,
+  if that computer stopped half way — this one called the synced copy a different vault; on Google
+  Drive, a copy cut short in upload was replaced with this computer's own, undoing the other
+  computer's last changes everywhere. Now nothing is written over such a copy, by a sync or by a
+  move between Chrome sync and Google Drive. On Chrome sync, sync says another device has not
+  finished sending its changes and picks them up once they are complete, and the interrupted
+  computer finishes sending on its next sync; on Google Drive it says "The synced copy cannot be
+  read, so nothing was written to it." Another vault's copy caught half way is waited for too, or
+  called a different vault once enough of it has arrived to show that, and using it on this computer
+  is offered only once it is complete. If a copy stays unfinished or unreadable, unchanged, for a
+  day — the computer sending it was reset or is no longer used, or the file was damaged — Settings →
+  Sync offers to replace it with this computer's copy, after a second press that says what is lost.
 - **A request Google Drive turns down no longer gets the copy in Drive replaced.** When Drive
   refused to send the vault file, or something on the network answered in its place, the answer was
   taken for a damaged copy and this computer's own was uploaded over it, undoing what your other
   computers had sent since this one last synced. Sync now says it failed, writes nothing, and tries
   again.
-- **A hiccup at Google no longer signs Google Drive out.** Where Chrome itself is not signed in to
-  Google, Drive sync keeps a sign-in of its own, and any answer from Google other than a fresh one —
-  a server error for a minute, a request to slow down, or a Wi-Fi sign-in page answering in Google's
-  place — threw that sign-in away: sync said it needed you to sign in again, and nothing would make
-  it work short of disconnecting Drive. Now only Google saying the access is gone does that. Anything
-  else is a failed sync, tried again with the same sign-in.
-- **"Sync needs you to sign in again" can be answered.** Once Google Drive was connected, nothing
-  asked Google for access again, so after access was withdrawn from your Google account, refused by
-  Google, or lost by using another computer's vault on this one, sync said it needed a sign-in and
-  offered no way to do it: the only way out was to switch back to Chrome sync and connect Drive
-  again, and a vault too big for Chrome sync could not switch back at all. Settings → Sync now shows
-  **Sign in to Google again** in the Google Drive part while sync needs it; your vault stays on
-  Drive. Keep the vault unlocked until Google's window closes: if it locks before then, the sign-in
-  does not count, and once you unlock, the button is still there to try again. The message, which
-  the manager's toolbar shows too, now says where the button is: "Google Drive needs you to sign in
-  again — open Settings → Sync."
-- **Switching back to Chrome sync when it holds a different vault says so.** The refusal said the
-  different vault was in your Drive folder, and offered the two choices meant for that case. But on
-  the way back the other vault is in Chrome sync, and both choices acted on Drive, where the copy is
-  your own vault's: one connected Drive again and said the synced copy had been replaced, the other
-  swapped the vault on this computer for its own copy in Drive, losing anything that had not reached
-  Drive yet. It now says the different vault is in Chrome sync, that your vault still syncs through
-  Google Drive and that nothing was changed, and offers neither choice.
 - **Connecting Google Drive on a second computer keeps what the first one did there.** The second
   computer uploaded its own copy over the vault it found in Drive, so bookmarks added or changed on
   the first computer after it moved to Drive disappeared from both. The two are now merged, and a
   bookmark the two computers changed differently is shown as a conflict for you to settle — also for
   a computer coming back to Drive after a spell on Chrome sync, and when another computer syncs
   during the move. Moving back to Chrome sync while another computer still uses it is fixed the same
-  way.
-- **A move between Chrome sync and Drive that cannot finish says what happened.** Moving back to
-  Chrome sync when the two vaults together are too big for it now changes nothing and gives the
-  numbers, instead of "That did not work" after bringing in the other computer's bookmarks anyway;
-  the size check is exact now, so a vault with long notes that compress well is no longer refused
-  when it would fit. A move that fails after merging no longer says that nothing changed.
+  way: if the two vaults together would not fit there, the move changes nothing and gives the
+  numbers, and a move that fails after merging says that what it merged stays. The size check is
+  exact now, so a vault whose notes compress well is no longer refused when it would fit.
 - **A new, empty vault on another computer can no longer wipe this one through sync.** If another
   computer replaced the synced copy with a vault of its own before adding anything to it, this
   computer read that as its own vault emptied: it deleted every bookmark not changed since the last
   sync, and could stop accepting its own password. It now reports two different vaults and offers
   the usual two choices. Connecting Google Drive turns down such a folder the same way.
-- **Undoing a delete no longer asks your other computers about an edit nobody made.** If the undo
-  reached a computer after the delete already had, sync showed an "edited on one device, deleted on
-  the other" conflict there and kept the bookmark deleted until someone answered. Now the bookmark
-  simply comes back everywhere.
+- **Switching back to Chrome sync when it holds a different vault says so.** The refusal said the
+  different vault was in your Drive folder and offered the two choices meant for that case, but both
+  acted on Drive, where the copy is your own vault's: one said the synced copy had been replaced
+  when Chrome sync was untouched, the other swapped the vault on this computer for its copy in
+  Drive, losing anything that had not reached Drive yet. It now says "Chrome sync already holds a
+  different vault, so nothing was moved. Your vault still syncs through Google Drive." and offers
+  neither choice.
+- **Overwriting the synced copy with this vault checks it first.** *Overwrite the synced copy with
+  this vault* acted on what the page had shown, however long ago, so a copy sorted out on another
+  computer since was deleted all the same. It now syncs first, and deletes nothing if the copy is no
+  longer a different vault.
+- **Closing Chrome while a change is being saved can no longer make the vault impossible to open,
+  and a vault this already damaged is repaired.** A change was saved in two steps, and stopping
+  between them made every later unlock refuse the vault as damaged, with no way to restore or remove
+  it from inside the extension. It is saved in one step now: either the change is kept, or the vault
+  is exactly as it was. A vault already damaged this way is rebuilt from what was saved when you
+  unlock it with your password, after a copy of the damaged parts is set aside on this computer, and
+  then syncs like any other change; the toolbar menu says so, and says when some bookmarks or
+  folders may be missing. A vault damaged in a way that cannot be repaired is left exactly as it
+  was, with a message that says what still works. If Chrome's storage for VaultaMark is too full for
+  the repair, a vault on Google Drive makes room by removing preview pictures and site icons kept on
+  this computer, those already saved in your Drive first, and the toolbar menu says so; on Chrome
+  sync nothing is removed, and the unlock says the repair could not be saved.
+- **Changes made as the extension wakes up are kept, and the vault still opens afterwards.** Chrome
+  puts the extension to sleep after half a minute without use, and two requests that woke it at once
+  — opening a bookmark while the manager loaded previews — could each open their own copy of the
+  vault. A change saved through one of them could be lost, or leave the vault describing its own
+  storage wrongly, so that the next unlock refused it as damaged.
+- **Changing the master password while the vault is busy cannot make it impossible to open.** A
+  change saved during the few seconds the new password is being processed could leave the vault
+  describing its own storage wrongly, and the next unlock would refuse it as damaged.
+- **A bookmark added while the vault is syncing or importing is kept and synced.** An add that
+  landed while sync was installing a merged vault was saved on this device but not sent to the
+  others until something else changed; one that landed during an import could disappear altogether,
+  although it had been reported as added. An import that replaces the vault now also puts such a
+  bookmark into its undo.
+- **"Use the synced vault on this computer" can no longer leave a vault that will not open.** While
+  it ran, an open VaultaMark page, the vault's own upkeep or a sync still under way could write part
+  of the vault being replaced over the synced one, or put that vault's key back in place of the
+  synced vault's: the vault on this computer then would not open, or VaultaMark reported errors
+  until it was locked. The vault being replaced is now closed, and any save or sync still under way
+  finishes, before anything is erased.
 - **A sync conflict no longer erases changes your other computer makes while it waits.** While a
   conflict on a bookmark waited for your answer, every sync sent the other computer's version as it
-  was when the conflict was found, undoing any note, move or rename made there since, and "Keep
-  theirs" offered that old version. The conflict now follows the other computer's changes, and it
+  was when the conflict was found, undoing any note, move or rename made there since, and *Keep the
+  other one* offered that old version. The conflict now follows the other computer's changes, and it
   closes on its own once the two agree on everything they disagreed about.
 - **Merging in a backup no longer replaces a sync conflict on the same bookmark.** The import's own
   question took the conflict's place, and this computer's version was then sent over the other's
   without anyone choosing. The sync conflict now stays until you answer it; import the file again
   afterwards to see its version of that bookmark.
 - **Answering a sync conflict during a sync sticks.** If this computer was syncing at that moment,
-  the conflict could come back, *Keep both* could then add a second copy, and *Keep this device's*
+  the conflict could come back, *Keep both* could then add a second copy, and *Keep this device’s*
   could stay here until something else changed. The answer now waits for that sync to finish.
-- **Changes made as the extension wakes up are kept, and the vault still opens afterwards.** Chrome
-  puts the extension to sleep after half a minute without use, and two requests that woke it at once
-  — opening a bookmark while the manager loaded previews — could each open their own copy of the
-  vault. A change saved through one of them could be lost, or leave the vault describing its own
-  storage wrongly, so that the next unlock refused it as damaged.
-- **Closing Chrome while a change is being saved can no longer make the vault impossible to open.**
-  A change was saved in two steps, and stopping between them made every later unlock refuse the
-  vault as damaged, with no way to restore or remove it from inside the extension. It is saved in
-  one step now: either the change is kept, or the vault is exactly as it was.
-- **A vault that such an interrupted save already made impossible to open is repaired when you
-  unlock it.** Unlocking with your password now rebuilds the vault from what was saved, after
-  keeping a copy of the damaged parts on this computer, and then syncs it like any other change. The
-  toolbar menu says so, and says when some bookmarks or folders may be missing — at the next unlock
-  if the vault was locked, or Chrome closed, before the repairing unlock could. Nothing is repaired
-  on a wrong password, and a vault damaged in a way that cannot be repaired is left exactly as it
-  was, with a message that says what still works. If Chrome's storage for VaultaMark is too full for
-  the repair and the vault syncs through Google Drive, it makes room by removing preview pictures
-  and site icons kept on this computer — first those this computer has seen saved in your Drive,
-  then the rest; in each, every preview before any icon, and the ones viewed longest ago first —
-  only as many as the repair needs, with a little to spare, and tries once more. Nothing else is
-  removed for it, and the toolbar menu says, beside the repair, that some were removed. What is
-  saved in your Drive is downloaded again when it is next shown. A vault damaged by an earlier
-  version has no record of what was saved there, so a preview or icon that version had not yet
-  uploaded can be lost: *Refresh preview and icon* on that page captures it again. On Chrome sync
-  nothing is removed, and the unlock says the repair could not be saved.
-- **A large vault on Google Drive keeps saving when Chrome's storage for VaultaMark is full.**
+- **Undoing a delete no longer asks your other computers about an edit nobody made.** If the undo
+  reached a computer after the delete already had, sync showed an "edited on one device, deleted on
+  the other" conflict there and kept the bookmark deleted until someone answered. Now the bookmark
+  simply comes back everywhere.
+- **A large vault on Google Drive keeps working when Chrome's storage for VaultaMark fills up.**
   Preview pictures and site icons kept on this computer could take 9 of its 10 MB, and past a few
-  thousand bookmarks every change failed to save and was lost when the vault locked. They now keep
-  less as the vault grows, and a change that still finds no room removes enough of them to be
-  saved and to leave room for what follows it, syncing first. Those in your Drive come back when
-  next shown. On Chrome sync nothing is removed to save a change.
-- **Syncing with Google Drive no longer fails again and again when Chrome's storage for VaultaMark
-  is nearly full.** A sync now makes its room the way saving a change does.
-- **A page you add keeps its preview and site icon when Chrome's storage for VaultaMark is nearly
-  full.** They were not kept, nor saved to your Drive. Older ones kept on this computer now make
-  room for them.
-- **A preview or site icon from Google Drive is shown even when Chrome's storage for VaultaMark is
-  full.** It was downloaded and then not shown at all, because this computer could not keep a copy.
-- **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is
-  already in your vault", with *Refresh preview and icon* beside it, was meant to appear as soon as
-  the menu opened, and only ever showed up after *Add this page*. Deleting that page from the list
-  underneath takes the message down, and *Undo* brings it back. The refresh is offered only where
-  previews are kept: on Chrome sync without pictures kept on this computer it could not do anything.
-- **Connecting or disconnecting Google Drive shows each step as it happens.** The status line stayed
-  on "Asking Google for permission…" for the whole copy and check of your vault, and on "Getting
-  ready…" when disconnecting.
-- **Destroying the vault says what happened to its synced copy.** The message saying whether the
-  copy in sync was deleted, kept as you asked, or could not be reached never appeared. It now shows
-  at the bottom of the manager, and "could not be reached" stays on screen until something else
-  replaces it.
-- **"Delete the originals from Chrome" empties a ticked Bookmarks bar or Other bookmarks.** Ticking
-  one of Chrome's own folders, or every bookmark in it, deleted nothing and reported one failure, so
-  those addresses kept appearing as suggestions while you typed. Everything inside the folder is
-  removed now, the folder itself stays, and the confirmation counts only what will be deleted.
-- **"Delete the originals from Chrome" keeps what the import skipped.** A bookmark the import could
-  not copy — a bookmarklet, a Chrome page, a local file, an address too long to save — was deleted
-  with the rest when you ticked it or its folder, and was then in neither Chrome nor the vault.
-  Pressing the button now unticks such bookmarks, and the folders holding them, and the
-  confirmation says how many stay in Chrome. The same goes for a bookmark counted as a duplicate
-  whose address differs from the saved one after the `#`, such as a second mail label or another
-  page of the same web app. The manager remembers what an import skipped only while it stays open:
-  once it is reloaded or opened again, it deletes what is ticked, so import again before deleting.
-- **A bookmark added while the vault is syncing or importing is kept and synced.** An add that
-  landed while sync was installing a merged vault was saved on this device but not sent to the
-  others until something else changed; one that landed during an import could disappear
-  altogether, although it had been reported as added. An import that replaces the vault now also
-  puts such a bookmark into its undo.
-- **Changing the master password while the vault is busy cannot make it impossible to open.** A
-  change saved during the few seconds the new password is being processed could leave the vault
-  describing its own storage wrongly, and the next unlock would refuse it as damaged.
-- **"Refresh preview and icon" works on pages saved with tracking parameters.** A page saved from
-  an address carrying `utm_…` parameters is stored without them, and the refresh then decided the
-  page in front of it was a different one and quietly changed nothing.
-- **Refreshing an icon on another computer no longer deletes it from every computer.** With Google
-  Drive connected, *Refresh preview and icon* in the manager, on a computer whose Chrome had never
-  visited the site, removed the site's icon from Drive, so every computer lost it. A refresh now
-  only replaces an icon with a real one — the page's own, or the one Chrome has — and keeps the
-  icon it has when neither offers one.
-- **Refreshing a preview says what actually happened.** *Refresh preview and icon* in the toolbar
-  menu answered "This page offered no preview picture." whenever no new picture came of it — also
-  when the page did offer one and it could not be downloaded or used, when Google Drive could not
-  be reached, and when Chrome did not let VaultaMark read the page at all. It now says which, and
-  says nothing about the icon of a page it could not read.
-- **A preview refresh that cannot fetch the picture keeps the one you had.** When the page's
-  preview picture could not be downloaded — a slow or busy server, a network error — or was one
-  VaultaMark does not keep, *Refresh preview and icon* deleted the stored preview, on this computer
-  and, with Google Drive, on every other. The old preview now stays; only a page that no longer has
-  a preview picture at all loses it.
-- **A refresh that removes a preview, or changes only its words, shows up at once.** The manager
-  kept showing the eye of a preview the toolbar menu had just removed, and your other computers
-  heard of the change only with the next unrelated one. Such a refresh now updates open pages and
-  syncs, as any other edit does.
-- **Your other computers show a refreshed preview, not the one they saw before.** After a preview
-  was refreshed, or a bookmark's address changed and its new page captured, every other computer
-  that had already shown the old preview kept showing it, for as long as it stayed in that
-  computer's storage. A preview is now shown only while it is the picture the bookmark records;
-  otherwise the new one is fetched from Google Drive, and while Drive does not have it yet the
-  preview says the picture is not on this computer.
-- **A preview that is not on this computer no longer says it is in Google Drive.** With Chrome
-  sync, a preview picture kept on one computer only showed "Preview stored in Drive." on your other
-  computers, and on that one once its storage had let the picture go, though it was in Drive
-  nowhere. It now says "The preview picture is not on this computer.", which is also what it says
-  with Google Drive after a refresh whose new picture has not reached Drive yet.
-- **A preview whose picture has not reached Google Drive says the picture is not on this
-  computer.** When a new bookmark's preview picture had not been uploaded to Drive yet, or its
-  upload had failed, its preview on your other computers said nothing about the picture: it showed
-  only the page's title and summary, or "No preview available." for a page with neither. It now
-  says "The preview picture is not on this computer.", and shows the picture once it is on Drive.
-- **A preview pinned with a quick click stays open.** Clicking a bookmark's eye within a moment of
-  pointing at it opened the preview, swapped it for one that was not pinned, and closed that when
-  the pointer moved away. In the manager, <kbd>P</kbd> pressed just after the pointer crossed
-  another bookmark showed that bookmark's preview instead, until the pointer moved on. A preview
-  pinned either way now stays.
-- **A preview refreshed while it was being opened keeps the new picture.** With Google Drive, a
-  preview opened from Drive — a hover, or the manager's details — at the moment it was refreshed on
-  the same computer could put the picture before back over the new one, which this computer then
-  went on showing. A preview opened during a refresh now leaves the stored pictures as they are.
-- **A preview removed on another computer no longer takes space on this one.** Its picture, once
-  shown here, could not be shown again, yet stayed in this computer's storage until the room was
-  needed. The tidy-up VaultaMark runs every twelve hours with the vault unlocked now deletes it
-  here; nothing is deleted from Google Drive.
-- **"Delete this page from history" deletes that page and no other.** For a bookmark whose address
-  ends without a `?…` part, such as a forum's front page or a site's home page, the warning that the
-  page is still in history and the button beside it counted every visit to an address behind it
-  that had one — each topic of the forum, each search on the site — and the button deleted them
-  all. The other way round, a page named by its `?…` part, such as `product.php?id=5`, was never
-  found in history after a visit from a link with tracking parameters on it. And on a site that
-  writes its addresses in an older regional encoding instead of UTF-8, as some older Polish shops
-  and forums do, two different searches or products were taken for one page, and the button
-  deleted both. Both sides are now compared without their tracking parameters, and otherwise
-  exactly. A visit whose address carried some other addition, such as `?ref=…`, now counts as a
-  different page there; removing the site's history in Settings → Privacy still reaches it.
+  thousand bookmarks every change failed to save, sync stopped, and the change was lost when the
+  vault locked. They now keep less as the vault grows, and a change that still finds no room removes
+  enough of them, those already saved in your Drive first; those come back when next shown. On
+  Chrome sync nothing is removed to save a change. A page you add now keeps its preview and icon
+  when the storage is nearly full, and a preview or icon downloaded from Google Drive is shown even
+  when there is no room to keep it.
+- ***Undo the import* undoes only the last import, and goes away when it ends.** After *Replace this
+  vault entirely*, a later merge or copy from Chrome's bookmarks left the undo on offer, and using
+  it took that later import away too, with everything done since. Any later import now ends the
+  undo, and the two places that offer a replace say so: "for 24 hours or until the next import".
+  Pressed once the undo had ended, it said "The vault data on this device is damaged. Restore a
+  backup to recover it." although nothing was damaged; it now says "This import can no longer be
+  undone.", and an open *Import & export* screen takes the offer down by itself when the undo ends.
+  The encrypted copy of your old vault kept for the undo was deleted only when that screen was
+  opened again, so one nobody went back for stayed on this computer for good. It is now deleted
+  within twelve hours of expiring while Chrome runs, whether the vault is locked or not.
+- **Copying from Chrome's bookmarks and then deleting the originals no longer loses what was not
+  copied.** *Delete the originals from Chrome* deleted a bookmark the copy had skipped — a
+  bookmarklet, a Chrome page, a local file, an address too long to save — along with the rest, so it
+  was then in neither Chrome nor the vault. Such bookmarks, and the folders holding them, now stay
+  in Chrome, and so does one counted as already saved whose address differs from the saved one only
+  in its anchor, such as a second mail label; the confirmation says how many stay. The message after
+  the copy counts each reason apart, where it gave one number for all: already in the vault,
+  different only in the anchor, and addresses that cannot be saved. Ticking the Bookmarks bar or
+  Other bookmarks now empties it, where it deleted nothing and reported a failure, and the
+  confirmation counts only what will be deleted. The manager remembers what a copy skipped only
+  while it stays open: once it is reloaded, copy again before deleting.
+- **Sync with Google Drive no longer stops for good when the VaultaMark folder is deleted or
+  binned.** When the folder was deleted — by you, or by another computer's *Also delete the copy in
+  my Drive* or *Destroy this vault* — the computer that had made it said "Syncing failed. It will be
+  retried." at every sync, and with the folder in the bin, computers that knew it went on syncing
+  into the bin. Now the folder is made again, and a copy another computer made in its place is
+  merged — or, if it is another vault, reported as one. Previews and site icons get a new folder too
+  when only theirs was deleted or put in the bin.
+- **A hiccup at Google no longer signs Google Drive out.** Where Chrome itself is not signed in to
+  Google, Drive sync keeps a sign-in of its own, and any answer from Google other than a fresh one —
+  a server error for a minute, a request to slow down, or a Wi-Fi sign-in page answering in Google's
+  place — threw that sign-in away: sync said it needed you to sign in again, and nothing would make
+  it work short of disconnecting Drive. Now only Google saying the access is gone does that.
+  Anything else is a failed sync, tried again with the same sign-in.
+- **When Google Drive needs you to sign in again, you can.** Once Drive was connected, nothing asked
+  Google for access again, so after access was withdrawn from your Google account, refused by
+  Google, or lost by using another computer's vault on this one, sync said it needed a sign-in and
+  offered no way to do it: the only way out was to switch back to Chrome sync and connect Drive
+  again, and a vault too big for Chrome sync could not switch back at all. Settings → Sync now shows
+  **Sign in to Google again** while sync needs it, and your vault stays on Drive; keep the vault
+  unlocked until Google's window closes, or the sign-in does not count. The message, which the
+  manager's toolbar shows too, now says where the button is: "Google Drive needs you to sign in
+  again — open Settings → Sync."
+- **Sync no longer waits for good on a Google Drive request that is never answered.** A request now
+  gives up after a minute, or longer for a large upload or download, and sync tries again as it does
+  when the connection drops. Until then, moving between Chrome sync and Drive, answering a conflict,
+  destroying the vault and using the synced vault on this computer all waited behind it. A
+  connection lost while Google was refusing a request is treated the same way, where it could ask
+  you to sign in again.
+- **Unlocking brings in what your other computers changed.** Nothing checked for their changes at
+  the moment the vault opened — the check meant to run when the browser starts always found the
+  vault still locked — so they arrived only with the next edit here, or after pressing *Sync now*.
+  Unlocking now syncs straight away.
+- **"Clear this site from my history afterwards" is kept when Chrome closes before the vault
+  locks.** The list of sites waiting to be cleared lived in memory only, so closing Chrome, an
+  extension update or the panic shortcut lost it without a word, and the site stayed in your
+  history. The list is now also kept on this computer, encrypted like your bookmarks and never
+  synced, and whatever a lock did not get to clear is cleared just after the next unlock. The note
+  under the checkbox now says so: "Needs history access. The site is cleared when the vault locks,
+  at the latest after the next unlock."
+- **"Delete this page from history" deletes that page and no other.** For a page whose address has
+  no `?…` part, such as a forum's front page, the button — and the warning that the page is still in
+  history — counted every visit to an address behind it that had one, each topic of the forum, and
+  deleted them all. On a site that writes its addresses in an older regional encoding instead of
+  UTF-8, as some older Polish shops and forums do, two different searches or products were taken for
+  one page. And a page named by its `?…` part, such as `product.php?id=5`, was never found in
+  history after a visit from a link with tracking parameters. Both sides are now compared without
+  their tracking parameters, and otherwise exactly: a visit whose address carried some other
+  addition, such as `?ref=…`, counts as a different page, and removing the site's history in
+  Settings → Privacy still reaches it.
+- **"Clear this site's history" works for addresses with a port**, such as a NAS at
+  `192.168.1.10:5000` or a development server. The port made the site's name one that no history
+  entry could match, so those visits stayed in history.
 - **Removing tracking parameters leaves the rest of an address as it was.** With *Remove tracking
   parameters when saving* on, every page saved had all of its other parameters rewritten too: `:`
   became `%3A` and `?edit` became `?edit=`, a forum that separates its parameters with `;` got a
@@ -391,21 +297,71 @@ below.
   an address that has none is saved exactly as it was. The offer to clean the addresses you had
   already saved no longer counts bookmarks that carry no tracking parameter, and the clean-up takes
   out the tracking parameters and nothing else.
-- **"Clear this site's history" works for addresses with a port**, such as a NAS at
-  `192.168.1.10:5000` or a development server. The port made the site's name one that no history
-  entry could match, so those visits stayed in history.
+- **Saving a note or a title no longer changes the address or drops the preview.** With *Remove
+  tracking parameters when saving* switched on after a bookmark was saved, and the offer to clean
+  saved bookmarks declined, any save in the bookmark's details took the tracking parameters off its
+  address anyway — and, the address having changed, threw away its preview. An address you did not
+  edit is now left exactly as it was. The same save also no longer fails for a restored or synced
+  bookmark whose address VaultaMark would not save today.
+- **An unsaved edit in a bookmark's details is no longer lost.** Any change to the vault while you
+  were typing — a bookmark added from the toolbar menu, a sync, an edit in another window — refilled
+  the details from the vault, so a half-written note was gone, and *Save changes* then stored the
+  old one. What you type now stays, with the cursor where it was, while the bookmark is still in the
+  list; a field you have not touched shows the change made elsewhere.
+- ***Refresh preview and icon* keeps what you had when it cannot get something better, and says what
+  happened.** When the page's preview picture could not be downloaded or used — a slow or busy
+  server, a network error, a kind of picture VaultaMark does not keep — the refresh deleted the
+  stored preview, on this computer and, with Google Drive, on every other. In the manager, on a
+  computer whose Chrome had never visited the site, it also removed the site's icon from Drive, so
+  every computer lost it. Now only a page that no longer offers a preview picture loses it, and an
+  icon is only ever replaced by a real one. The toolbar menu answered "This page offered no preview
+  picture." whenever no new picture came of it; it now says which of these happened, also when
+  Google Drive could not be reached or Chrome did not let VaultaMark read the page. A refresh that
+  removes a preview, or changes only its words, now shows in open pages and syncs at once, and the
+  refresh works on pages saved from an address with `utm_…` parameters, where it quietly changed
+  nothing.
+- **A preview shows the picture the bookmark has now, or says the picture is not on this computer.**
+  After a preview was refreshed, or a bookmark's address changed and its new page was captured,
+  every other computer that had already shown the old picture went on showing it; with Google Drive,
+  a preview opened at the moment it was refreshed could bring the old picture back on the same
+  computer too. With Chrome sync, a preview picture kept on one computer only showed "Preview stored
+  in Drive." on your other computers, though it was in Drive nowhere; with Google Drive, a new
+  bookmark's picture not yet uploaded, or whose upload failed, showed only the page's title and
+  summary, or "No preview available." A preview is now shown only while it is the picture the
+  bookmark records, a newer one is fetched from Google Drive, and while there is none to show, the
+  preview says "The preview picture is not on this computer."
+- **A preview removed on another computer no longer takes space on this one.** This computer kept
+  its copy of the picture, never to be shown again, until the room was needed. The tidy-up
+  VaultaMark runs every twelve hours with the vault unlocked now deletes it here; nothing is deleted
+  from Google Drive.
+- **Changing a setting on another computer no longer keeps this one unlocked for longer.** Every
+  setting that arrived by sync — even a new sort order — restarted this computer's idle timer, so a
+  vault left unlocked here stayed open for another full timeout each time something was changed
+  elsewhere. A shorter timeout chosen on another computer still applies here at once.
 - **"Lock when this window loses focus" stays with the window you unlocked in.** Changing any
-  setting — the theme, the idle timeout, the toolbar menu's tab — from another Chrome window used to
-  move the vault to that window, so going back to the first one locked it. Only switching the
-  setting on picks the window now.
-- **Adding a page when the vault locks during the add no longer reports a failure.** The page was
-  saved, but the toolbar showed the lock badge, and with Drive sync the page's icon was never sent
-  to your other devices.
+  setting, such as the theme or the idle timeout, from another Chrome window moved the vault to that
+  window, so going back to the first one locked it. Only switching the setting on picks the window
+  now.
 - **Unlocking is no longer undone by VaultaMark's own background work.** If the periodic upkeep, a
   sync, a request from an open page or the auto-lock timer arrived in the moment between your
   password being accepted and the vault being opened, the vault was closed again and the unlock
-  failed saying the vault was locked, although nothing had locked it. That moment is left alone
-  now. A lock that really arrives in it still wins, and the vault stays locked.
+  failed saying the vault was locked, although nothing had locked it. That moment is left alone now.
+- **Adding a page when the vault locks during the add no longer reports a failure.** The page was
+  saved, but the toolbar showed the lock badge, and with Drive sync the page's icon was never sent
+  to your other devices.
+- **Settings → Sync shows what sync finds while it is open.** The sync error, and the choices that
+  go with it, were drawn only as Settings opened — and once the extension had been asleep, not even
+  then — so they could be missing until Settings was opened again after a sync, *Sync now* included.
+  They now appear, and go away, as each sync finds them.
+- **Opening the toolbar menu on a page you have already saved says so straight away.** "This page is
+  already in your vault.", with *Refresh preview and icon* beside it, was meant to appear as soon as
+  the menu opened, and only ever showed up after *Add this page*. Deleting that page from the list
+  underneath takes the message down, and *Undo* brings it back. The refresh is offered only where
+  previews are kept: on Chrome sync without pictures kept on this computer it could not do anything.
+- **The message after an import counts bookmarks.** A merge counted the backup's folders and deleted
+  bookmarks as imported bookmarks, more than the preview said the file held, and restoring the
+  vault's own backup said "Imported 0 bookmarks." A merge now says how many bookmarks it added, and
+  a replace how many it restored.
 - **A bookmark can be moved to the top of the bookmarks in a folder that has subfolders.** In *My
   own order* a folder lists its subfolders first, and moving a bookmark into the first place below
   them — with <kbd>Alt</kbd>+<kbd>↑</kbd> or by dragging — sent it to the bottom instead, or left it
@@ -414,32 +370,38 @@ below.
   could ever be shown there.
 - **Dropping something where it already is no longer says it moved.** Dragging a bookmark into the
   folder it was already last in, or back onto its own place in the list, changed nothing, and the
-  manager confirmed it all the same: "Moved 0 items.", or "Moved." once a bookmark beside it had
-  been deleted or a subfolder made among the bookmarks, when it was also saved and synced as a
-  change. It now says nothing and saves nothing, and a move with the keyboard counts what actually
-  moved rather than what was selected.
-- **"Use the synced vault on this computer" keeps this computer's own settings.** It put the
-  toolbar button's look and name, the manager's column widths, the toolbar menu's tab, "Keep preview
-  pictures on this device only" and the setup guide's progress back to how they start, along with
-  every preference the synced vault had no value of its own for, such as the idle timeout. They now
-  stay as they were, and the synced vault's own preferences are laid over them, as when another
-  computer joins it.
-- **"Use the synced vault on this computer" can no longer leave a vault that will not open.** While
-  it ran, an open VaultaMark page, the vault's own upkeep or a sync still under way could write part
-  of the vault being replaced back over the synced one, or put that vault's key back in place of the
-  synced vault's: the vault on this computer then would not open, or VaultaMark reported errors
-  until it was locked. The vault being replaced is now closed before anything is erased, and a sync
-  or a save still under way finishes first — a save too when the panic shortcut was pressed
-  meanwhile, which locks without waiting for it. One that fails once the password is accepted — a
-  full disk, say — leaves VaultaMark locked, as a lock does, rather than with the synced vault open
-  and every open page still showing the bookmarks it replaced.
+  manager confirmed it all the same — "Moved 0 items.", or "Moved." with a change saved and synced
+  for nothing. It now says nothing and saves nothing, and a move with the keyboard counts what
+  actually moved rather than what was selected.
+- **"Use the synced vault on this computer" keeps this computer's own settings.** It put the toolbar
+  button's look and name, the manager's column widths, *Keep preview pictures on this device only*
+  and the setup guide's progress back to how they start, along with every preference the synced
+  vault had no value of its own for, such as the idle timeout. They now stay as they were, and the
+  synced vault's own preferences are laid over them, as when another computer joins it.
 - **Destroying the vault stops the focus check.** With "Lock when this window loses focus" on,
   destroying the vault left that check running, waking VaultaMark every 30 seconds on a computer
   with no vault left, until a new vault was created. It now stops with the destroy, and a computer
   it was left running on stops it the next time it runs.
-- **At 95 % Settings no longer says Chrome sync is full.** The red notice under the sync storage
-  bar said storage was full and new bookmarks stayed on this device, but they still synced. It now
-  says storage is almost full, and suggests deleting some bookmarks or connecting Google Drive.
+- **The keyboard stays where it was in the manager.** After →, ← or Enter on a folder, the next
+  arrow key did nothing: the folder list was drawn again and the keyboard was dropped. *Select all*,
+  the folder path and the sort order did the same, and so did any change arriving meanwhile, such as
+  a sync. The keyboard now stays on the folder or button you were on, and moves to the list when
+  that button has nothing left to do.
+- **A preview pinned with a quick click stays open.** Clicking a bookmark's eye within a moment of
+  pointing at it opened the preview, swapped it for one that was not pinned, and closed that when
+  the pointer moved away. In the manager, <kbd>P</kbd> pressed just after the pointer crossed
+  another bookmark showed that bookmark's preview instead, until the pointer moved on. A preview
+  pinned either way now stays.
+- **Connecting or disconnecting Google Drive shows each step as it happens.** The status line stayed
+  on "Asking Google for permission…" for the whole copy and check of your vault, and on "Getting
+  ready…" when disconnecting.
+- **Destroying the vault says what happened to its synced copy.** The message saying whether the
+  copy in sync was deleted, kept as you asked, or could not be reached never appeared. It now shows
+  at the bottom of the manager, and "could not be reached" stays on screen until something else
+  replaces it.
+- **At 95 % Settings no longer says Chrome sync is full.** The red notice under the sync storage bar
+  said storage was full and new bookmarks stayed on this device, but they still synced. It now says
+  "Chrome sync storage is almost full. Delete some bookmarks or connect Google Drive."
 - **A screen reader reads the Polish interface as Polish.** The quick menu and the manager told it
   they were in English whatever language they were shown in, so Polish was read out with English
   pronunciation. They now name the language they are shown in.
@@ -449,82 +411,28 @@ below.
 - **The history check no longer says "None of the 1 sites".** When it finds nothing, a vault with
   one site is now told that site has nothing in Chrome's history, and an empty vault that it has no
   sites to check. In Polish too.
-- **Saving a note or a title no longer changes the address or drops the preview.** With "Remove
-  tracking parameters when saving" switched on after a bookmark was saved, and the offer to clean
-  saved bookmarks declined, any save in the bookmark's details took the tracking parameters off its
-  address anyway — and, the address having changed, threw away its preview. An address you did not
-  edit is now left exactly as it was. The same save also no longer fails for a restored or synced
-  bookmark whose address VaultaMark would not save today.
-- **The keyboard stays where it was in the manager.** After →, ← or Enter on a folder, the next
-  arrow key did nothing: the folder list was drawn again and the keyboard was dropped. *Select all*,
-  the folder path and the sort order did the same, and so did any change arriving meanwhile, such
-  as a sync. The keyboard now stays on the folder or button you were on, and moves to the list when
-  that button has nothing left to do.
-- **An unsaved edit in a bookmark's details is no longer lost.** Any change to the vault while you
-  were typing — a bookmark added from the toolbar menu, a sync, an edit in another window — refilled
-  the details from the vault, so a half-written note was gone, and *Save* then stored the old one.
-  What you type now stays, with the cursor where it was, while the bookmark is still in the list; a
-  field you have not touched shows the change made elsewhere. If the change takes the bookmark out
-  of the list, the keyboard stays on the details, so the next keys do nothing to another bookmark.
-- **Sync with Google Drive no longer stops for good when the VaultaMark folder is deleted or
-  binned.** When the folder was deleted, by you or by another computer's *Also delete the copy in my
-  Drive* or *Destroy this vault*, the computer that had created it said "Syncing failed. It will be
-  retried." at every sync. With the folder in the bin, computers that knew it kept syncing into the
-  bin, apart from any computer that had started a new folder. Now the folder is made again, and a
-  copy another computer made in its place is merged — or, if it is another vault, reported as one.
-  Previews and site icons are saved again too when only their own folder in Drive was deleted, and
-  no longer go into the bin when only their own folder was put there.
-- **Sync no longer waits for good on a Google Drive request that is never answered.** A request now
-  gives up after a minute, or longer while it moves the vault, and sync tries again as it does when
-  the connection drops. Until then, moving between Chrome sync and Drive, answering a conflict,
-  destroying the vault and using the synced vault on this computer all waited behind it.
-- **A connection lost while Google Drive refuses a request no longer asks you to sign in again.**
-  Sync now treats it as offline and tries again.
-- ***Undo the import* undoes only the last import.** After a restore that replaced the vault, a
-  later merge or a copy from Chrome's bookmarks left the replace's undo on offer, and using it took
-  that later import away too, with everything done since. Any later import now ends the undo, and
-  the two places that offer a replace say so: "for 24 hours or until the next import", where they
-  promised 24 hours.
-- ***Undo the import* no longer says the vault is damaged when the undo has ended.** Pressed on a
-  screen still offering it after its 24 hours, after an import in another tab ended it, or after its
-  saved copy was lost from Chrome's storage, it said "The vault data on this device is damaged.
-  Restore a backup to recover it." Nothing was damaged. It now says the import can no longer be
-  undone, and the offer goes away. Mostly it goes before anyone presses it: an open Import/Export
-  screen now takes the offer down by itself when an import in another tab or the end of its 24 hours
-  ends the undo.
-- **The message after an import counts bookmarks.** A merge counted the backup's folders and
-  deleted bookmarks as imported bookmarks, more than the preview said the file held, and restoring
-  the vault's own backup said "Imported 0 bookmarks." A merge now says how many bookmarks it added,
-  and a replace how many it restored.
-- **Copying from Chrome's bookmarks counts what it did not copy by reason.** The message after the
-  copy said "N were skipped as duplicates or unsupported addresses", one number for several things,
-  while *Delete the originals from Chrome* then counted only the bookmarks kept back in Chrome, so
-  the two numbers could differ. It now says, each only when there are some, how many were already in
-  the vault, how many differ from a saved bookmark only in the anchor (as `guide#install` beside
-  `guide`) and stay in Chrome, and how many addresses cannot be saved. The last two are the ones
-  the deletion keeps.
 
 ### Changed
 
-- **Folders and tags in the manager's sidebar are named by what they show.** A screen reader now
-  hears "Kitchen, 2 bookmarks" rather than "Kitchen (2)", and a tag reads as its name and count
-  — "dinner, 1 bookmark" — with "Show bookmarks tagged dinner" as its description. Voice control
-  can reach both by the words on screen.
-- **Folders are no longer rearranged in the manager's sidebar, where they never visibly moved.**
-  The sidebar lists folders A to Z. <kbd>Alt</kbd>+<kbd>↑</kbd> or <kbd>Alt</kbd>+<kbd>↓</kbd> on a
+- **Two pages of one web app can both be saved.** When the part after `#` starts with `/` or `!`, as
+  in `app.example/#/inbox` and `app.example/#/settings`, it names a page of the app. The second is
+  no longer refused as already saved, the duplicates screen no longer offers one for removal, and a
+  copy from Chrome's bookmarks brings in both. *Delete this page from history* on one of them leaves
+  the other pages' visits alone, the app's front page included. A plain anchor, as in
+  `guide#install` and `guide#usage`, is still one page, and the duplicates screen's note on what it
+  ignores now says "anchors like #top" instead of "the part after #".
+- **Folders are no longer rearranged in the manager's sidebar, where they never visibly moved.** The
+  sidebar lists folders A to Z. <kbd>Alt</kbd>+<kbd>↑</kbd> or <kbd>Alt</kbd>+<kbd>↓</kbd> on a
   folder there, or dropping a folder just above or below another, changed the folder's place in *My
   own order* while the sidebar stayed exactly as it was: the change showed up only in the list,
   where nobody had asked for it. A folder dropped on another folder in the sidebar now goes into it,
   wherever on the row it lands, and <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> there moves between
   folders as the arrows alone do. To arrange folders, open the folder they are in and use *My own
   order*.
-- **Two pages of one web app can both be saved.** When the part after `#` starts with `/` or `!`,
-  as in `app.example/#/inbox` and `app.example/#/settings`, it names a page of the app. The second
-  is no longer refused as already saved, the duplicates screen no longer offers one for removal, and
-  an import from Chrome's bookmarks brings in both. *Delete this page from history* on one of them
-  no longer deletes the other's visits or the app's front page. A plain anchor, as in
-  `guide#install` and `guide#usage`, is still one page, and the duplicates screen's note on what it
-  ignores now says anchors like `#top` instead of everything after `#`.
+- **Folders and tags in the manager's sidebar are named by what they show.** A screen reader now
+  hears "Kitchen, 2 bookmarks" rather than "Kitchen (2)", and a tag reads as its name and count —
+  "dinner, 1 bookmark" — with "Show bookmarks tagged dinner" as its description. Voice control can
+  reach both by the words on screen.
 
 ## [1.2.3] - 2026-11-26
 
