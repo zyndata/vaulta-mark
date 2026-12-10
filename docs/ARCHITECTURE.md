@@ -4803,7 +4803,9 @@ its script has run.
 
 axe does not catch this. `html-has-lang` and `html-lang-valid` ask only whether a `lang` is there
 and well-formed, so the Polish axe pass was green over a root that said `en`.
-`test/e2e/locale-fit.spec.ts` reads the attribute itself.
+`test/e2e/locale-fit.spec.ts` reads the attribute itself, on the popup and the manager in Polish;
+`test/unit/ui/document-language.test.ts` covers both entry scripts in browsers whose language we do
+not ship, which Chrome renders in English.
 
 ---
 

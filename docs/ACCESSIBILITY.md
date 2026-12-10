@@ -16,7 +16,7 @@ pointer can perform and a keyboard cannot.** Dragging is a shortcut throughout, 
 | Zero critical or serious axe violations, on every document | `test/e2e/a11y.ts`, called from `manager.spec.ts`, `popup.spec.ts` and `onboarding.spec.ts` |
 | 4.5:1 contrast in light **and** dark | The same run — `color-contrast` is in the WCAG 2 AA tag set and is deliberately not excluded |
 | Every user-facing string is translatable | `scripts/verify-strings.mjs` (INV-10) |
-| Every document declares the language it is shown in | `test/e2e/locale-fit.spec.ts`, in Polish — axe checks only that a `lang` is there (ARCHITECTURE §18.6) |
+| Every document declares the language it is shown in | `test/unit/ui/document-language.test.ts`, for the popup and the manager in browsers we do and do not ship a language for; `test/e2e/locale-fit.spec.ts` reads both in a real Chromium in Polish — axe checks only that a `lang` is there (ARCHITECTURE §18.6) |
 | `prefers-reduced-motion` is honoured everywhere | Every `transition` and `animation` in `src/**/*.css` has a `@media (prefers-reduced-motion: reduce)` rule; the hover preview checks it in script (`src/ui/thumb.ts`) |
 | Focus rings are never clipped | `test/e2e/focus-ring.spec.ts`, which **measures** rather than reads the CSS |
 
