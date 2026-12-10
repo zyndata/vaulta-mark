@@ -137,6 +137,10 @@ below.
   kept for *Undo the import* was deleted only when the Import/Export screen was opened again, so
   one nobody went back for stayed on this computer for good. It is now deleted within twelve hours
   of expiring while Chrome runs, whether the vault is locked or not.
+- **A page's picture that claims to be huge is refused before it is opened.** A file of a few bytes
+  can claim to be tens of thousands of pixels wide, and VaultaMark refused it only after Chrome had
+  unpacked it, at a cost of up to a second and over a gigabyte of memory. The size a preview picture
+  or site icon claims is now checked first.
 
 ### Fixed
 

@@ -72,10 +72,15 @@ const CHROME_ICON = bytes(646, 9);
 /** What the page itself serves at `/favicon.ico`. */
 const PAGE_ICON = bytes(2_734, 17);
 
+/**
+ * A PNG signature and an IHDR saying 32 × 32 — the header the worker reads before any decode
+ * (§14.2) — then noise that only the stand-in decoder sees. Noise in the IHDR itself would declare
+ * a size in the hundreds of millions of pixels, and be refused as one.
+ */
 function bytes(length: number, seed: number): Bytes {
   const out = new Uint8Array(length);
-  out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  for (let i = 8; i < length; i++) out[i] = (i * seed) % 251;
+  for (let i = 24; i < length; i++) out[i] = (i * seed) % 251;
+  out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 32, 0, 0, 0, 32]);
   return out;
 }
 

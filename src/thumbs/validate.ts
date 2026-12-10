@@ -29,7 +29,7 @@ export type RejectReason =
   | 'too-large'
   /** `createImageBitmap` would not decode it. */
   | 'undecodable'
-  /** Past {@link MAX_DIMENSION} on either axis — a decompression bomb. */
+  /** Past {@link MAX_DIMENSION} on either axis, as declared or as decoded — a decompression bomb. */
   | 'dimensions'
   /** Past {@link MAX_ASPECT_RATIO}. A 4000×40 banner is furniture, not a preview. */
   | 'aspect'
@@ -57,7 +57,20 @@ export class ThumbRejected extends Error {
 /** Hard ceiling on what we will pull off a page, declared or actual (§14.2). */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
-/** Decompression-bomb guard: a 10,000 × 10,000 RGBA bitmap is already 400 MB decoded. */
+/**
+ * The longest edge we will decode, on either axis: a size policy against decompression bombs,
+ * checked twice (§14.2).
+ *
+ * First on the size the file's header declares, before anything decodes it (`sniff.ts`, called
+ * by `process.ts`) — which is what keeps a 48 KB PNG declaring 20,000² from costing 1.55 GB before
+ * it is refused. Then on the decoded bitmap ({@link validateDimensions}), the authoritative check:
+ * a header that cannot be read is decoded as before and judged there. A size stated only inside a
+ * compressed stream — an AVIF's AV1 data — is seen by neither, and Chrome's own decoder limit is
+ * the bound for that one.
+ *
+ * It is not a memory budget. A legal 10,000 × 10,000 image is 400 MB as RGBA and peaked at about
+ * 1.2 GB in the extension process on its way to a thumbnail (measured 2026-12-07).
+ */
 export const MAX_DIMENSION = 10_000;
 
 /** Beyond this an image is a rule, a banner or a tracking pixel stretched — not a preview. */
@@ -252,8 +265,9 @@ export function validateDimensions(width: number, height: number): void {
 /**
  * Everything that can be checked before a decode, in the order §14.2 lists it.
  *
- * One entry point so a caller cannot perform three of the four checks; the decode-time ones
- * ({@link validateDimensions}) belong to `process.ts`, which is the module that has a bitmap.
+ * One entry point so a caller cannot perform three of the four checks. The size checks belong to
+ * `process.ts`, which owns the decoder: the header's size is read in front of the decode, and
+ * {@link validateDimensions} needs the bitmap and runs after it.
  */
 export function validateCandidate(candidate: {
   readonly url: string;

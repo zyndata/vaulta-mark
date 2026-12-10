@@ -16,7 +16,8 @@
  */
 
 import type { Bytes } from '../crypto/codec.js';
-import { ThumbRejected, validateDimensions } from './validate.js';
+import { declaredEdge } from './sniff.js';
+import { MAX_DIMENSION, ThumbRejected, validateDimensions } from './validate.js';
 
 /** Longest edge of a stored thumbnail. A row preview at 2× and a card at 1× both fit inside it. */
 export const THUMB_MAX_EDGE = 320;
@@ -131,13 +132,7 @@ export async function processThumb(
   contentType: string,
   ops: ImageOps = platformImageOps(),
 ): Promise<Thumbnail> {
-  let image: DecodedImage;
-  try {
-    image = await ops.decode(bytes, contentType);
-  } catch (cause) {
-    throw new ThumbRejected('undecodable', { cause });
-  }
-
+  const image = await decode(bytes, contentType, ops);
   try {
     validateDimensions(image.width, image.height);
     return await encodeWithin(image, {
@@ -176,13 +171,7 @@ export async function processIcon(
   contentType: string,
   ops: ImageOps = platformImageOps(),
 ): Promise<Thumbnail> {
-  let image: DecodedImage;
-  try {
-    image = await ops.decode(bytes, contentType);
-  } catch (cause) {
-    throw new ThumbRejected('undecodable', { cause });
-  }
-
+  const image = await decode(bytes, contentType, ops);
   try {
     validateDimensions(image.width, image.height);
     return await encodeWithin(image, {
@@ -193,6 +182,24 @@ export async function processIcon(
     });
   } finally {
     image.close();
+  }
+}
+
+/**
+ * The decode both pipelines share, behind the header check (§14.2).
+ *
+ * A file whose header declares a bomb is refused here, before the decoder can allocate what it
+ * asks for — that allocation is the cost the dimension limit exists to avoid, and the check on the
+ * decoded bitmap comes too late to prevent it. Whatever the decoder then refuses becomes
+ * `undecodable` rather than escaping as the platform's own error.
+ */
+async function decode(bytes: Bytes, contentType: string, ops: ImageOps): Promise<DecodedImage> {
+  // A header that cannot be read answers 0 and goes on to the decoder, as before.
+  if (declaredEdge(bytes) > MAX_DIMENSION) throw new ThumbRejected('dimensions');
+  try {
+    return await ops.decode(bytes, contentType);
+  } catch (cause) {
+    throw new ThumbRejected('undecodable', { cause });
   }
 }
 

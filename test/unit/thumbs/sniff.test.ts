@@ -1,0 +1,352 @@
+/**
+ * The header check before the decode (ARCHITECTURE §14.2, "Header dimensions"), as a hostile-input
+ * table.
+ *
+ * Every row is bytes a page could serve as its preview picture or its icon. `declaredEdge` answers
+ * the longest edge the header declares, or 0 when it cannot read one — and 0 means "unknown", not
+ * "small": the caller sends an unknown header on to the decoder, as before. So the property that
+ * matters most is the one at the bottom: a header the check cannot read in full is never answered
+ * with a guess.
+ *
+ * The builders in `test/helpers/image-headers.ts` write each format from its specification. The
+ * first table also carries the opening bytes of real encoder output (libpng, libjpeg, libwebp and
+ * libavif, through Pillow 12.2), and Chromium 159 decoded each of those files to the size the check
+ * reads (2026-12-10).
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import { declaredEdge } from '../../../src/thumbs/sniff.js';
+import {
+  GIF_EXTENSIONS,
+  JFIF,
+  avif,
+  bmp,
+  bmpCore,
+  box,
+  bytes,
+  gif,
+  ico,
+  ispe,
+  jpeg,
+  jxl,
+  jxlContainer,
+  largeBox,
+  png,
+  segment,
+  sof,
+  u32be,
+  unbase64,
+  webpExtended,
+  webpLossless,
+  webpLossy,
+} from '../../helpers/image-headers.js';
+
+type Row = readonly [label: string, bytes: Uint8Array, edge: number];
+
+describe('what a header declares', () => {
+  const ROWS: readonly Row[] = [
+    ['PNG, landscape', png(640, 480), 640],
+    ['PNG, portrait', png(300, 700), 700],
+    ['GIF, the frame filling the screen', gif(640, 480), 640],
+    ['GIF, portrait', gif(300, 700), 700],
+    [
+      'GIF, behind a colour table and three extension blocks',
+      gif(300, 700, { width: 300, height: 700 }, { colourTableBits: 8, extensions: GIF_EXTENSIONS }),
+      700,
+    ],
+    ['JPEG, baseline after JFIF and a table', jpeg(JFIF, sof(640, 480)), 640],
+    ['JPEG, progressive', jpeg(JFIF, sof(300, 700, 0xc2)), 700],
+    ['JPEG, arithmetic-coded', jpeg(sof(300, 700, 0xc9)), 700],
+    [
+      'JPEG, after an EXIF segment and a Huffman table',
+      jpeg(JFIF, segment(0xe1, [...bytes('Exif\0\0'), ...new Array<number>(40).fill(7)]), segment(0xc4, [0, 1, 2, 3]), sof(300, 700)),
+      700,
+    ],
+    ['BMP, bottom-up', bmp(640, 480), 640],
+    ['BMP, top-down (a negative height)', bmp(300, -700), 700],
+    ['BMP, the OS/2 core header', bmpCore(300, 700), 700],
+    ['WebP, lossy', webpLossy(640, 480), 640],
+    ['WebP, lossy, with the scale bits set', webpLossy(300, 700, 3), 700],
+    ['WebP, lossless', webpLossless(300, 700), 700],
+    ['WebP, extended', webpExtended(640, 480), 640],
+    ['AVIF', avif(ispe(300, 700)), 700],
+    ['AVIF, every item measured — the largest one counts', avif(ispe(300, 700), ispe(1200, 80)), 1200],
+    ['JPEG XL, a small size (multiples of 8)', bytes(jxl(64, 256)), 256],
+    ['JPEG XL, explicit sizes', bytes(jxl(1000, 700)), 1000],
+    ['JPEG XL, height only, ratio 2:1', bytes(jxl(0, 300, 7)), 600],
+    ['JPEG XL, height only, ratio 16:9', bytes(jxl(0, 1080, 5)), 1920],
+    ['JPEG XL, height only, ratio 12:10, rounded down', bytes(jxl(0, 333, 2)), 399],
+    ['JPEG XL, read by hand: FF 0A FA 7F 01 is 4,096 × 4,096', bytes(0xff, 0x0a, 0xfa, 0x7f, 0x01, 0, 0), 4096],
+    ['JPEG XL, in its container', jxlContainer(box('jxlc', jxl(640, 480))), 640],
+    ['JPEG XL, in its container, in parts', jxlContainer(box('jxlp', u32be(0), jxl(300, 700)), box('jxlp', u32be(0x80000001), [1, 2, 3])), 700],
+
+    // The first bytes of real files, cut where the size has been read.
+    ['libpng, 300 × 700', unbase64('iVBORw0KGgoAAAANSUhEUgAAASwAAAK8'), 700],
+    [
+      'libjpeg, 300 × 700',
+      unbase64(
+        '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAK8ASwDASIAAhEBAxEB',
+      ),
+      700,
+    ],
+    ['libwebp, lossy', unbase64('UklGRi5oAABXRUJQVlA4ICJoAAAQUAGdASosAbwC'), 700],
+    ['libwebp, lossless', unbase64('UklGRq4AAABXRUJQVlA4TKEAAAAvK8GuAA=='), 700],
+    ['libwebp, with alpha', unbase64('UklGRjZqAABXRUJQVlA4WAoAAAAQAAAAKwEAuwIA'), 700],
+    ['libwebp, animated', unbase64('UklGRqoWAQBXRUJQVlA4WAoAAAASAAAAKwEAuwIA'), 700],
+    ['Pillow BMP', unbase64('Qk0mnQkAAAAAADYAAAAoAAAALAEAALwCAAA='), 700],
+    [
+      'libavif, everything before the image data',
+      unbase64(
+        'AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAO2gAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAABLAAAArwAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAQwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoME',
+      ),
+      700,
+    ],
+  ];
+
+  it.each(ROWS)('%s', (_label, input, edge) => {
+    expect(declaredEdge(input)).toBe(edge);
+  });
+});
+
+/** Headers declaring a bomb over a body of a few bytes. Also the truncation table's subjects. */
+const BOMBS: readonly Row[] = [
+  ['a PNG declaring 20,000² with no image data', png(20_000, 20_000), 20_000],
+  // Chromium 159 decoded this 95-byte shape to 20,000² in half a second (2026-12-10).
+  ['a GIF screen of 20,000² around a 10 × 10 frame', gif(20_000, 20_000, { width: 10, height: 10 }), 20_000],
+  // Chrome grows a GIF's bitmap to its first frame (measured: screen 10², frame at 30,20 → 40 × 30).
+  ['a GIF frame placed far outside a 10 × 10 screen', gif(10, 10, { x: 30_000, y: 0, width: 10, height: 10 }), 30_010],
+  ['a GIF frame wider than its screen', gif(10, 10, { width: 12_000, height: 10 }, { extensions: GIF_EXTENSIONS }), 12_000],
+  ['a 64-byte run-length BMP declaring 10,001²', bmp(10_001, 10_001), 10_001],
+  ['a JPEG frame header of 10,001 after its tables', jpeg(JFIF, sof(10_001, 300)), 10_001],
+  ['a WebP canvas of 20,000² around a 16-pixel lossless frame', webpExtended(20_000, 20_000, [...webpLossless(16, 16).slice(12)]), 20_000],
+  ['an AVIF item declaring 20,000²', avif(ispe(20_000, 20_000)), 20_000],
+  ['a JPEG XL codestream declaring 20,000²', bytes(jxl(20_000, 20_000)), 20_000],
+  ['a JPEG XL container declaring 20,000²', jxlContainer(box('jxlc', jxl(20_000, 20_000))), 20_000],
+];
+
+describe('a header that declares more than its body could hold', () => {
+  it.each(BOMBS)('%s', (_label, input, edge) => {
+    expect(declaredEdge(input)).toBe(edge);
+  });
+});
+
+describe('a zero size', () => {
+  // Not refused here: a decoder refuses it, at no cost, and the reason stays "undecodable".
+  it.each<Row>([
+    ['PNG, 0 × 0', png(0, 0), 0],
+    ['PNG, either axis is read', png(0, 20_000), 20_000],
+    // Measured: Chrome decoded a 0 × 0 screen around a 10 × 10 frame to 10 × 10.
+    ['GIF, a 0 × 0 screen around a 10 × 10 frame', gif(0, 0, { width: 10, height: 10 }), 10],
+    ['JPEG, a height of 0 (to be defined later by DNL)', jpeg(sof(300, 0)), 300],
+    ['BMP, 0 × 0', bmp(0, 0), 0],
+    ['WebP, lossy 0 × 0', webpLossy(0, 0), 0],
+    ['AVIF, 0 × 0', avif(ispe(0, 0)), 0],
+  ])('%s', (_label, input, edge) => {
+    expect(declaredEdge(input)).toBe(edge);
+  });
+});
+
+describe('the largest sizes each format can state', () => {
+  it.each<Row>([
+    ['PNG, 2³² − 1', png(0xffff_ffff, 1), 0xffff_ffff],
+    ['BMP, the most negative height there is', bmp(1, -(2 ** 31)), 2 ** 31],
+    ['GIF, 65,535 placed at 65,535', gif(1, 1, { x: 65_535, y: 0, width: 65_535, height: 1 }), 131_070],
+    ['JPEG, 65,535', jpeg(sof(65_535, 65_535)), 65_535],
+    ['WebP, lossy: 14 bits', webpLossy(16_383, 16_383), 16_383],
+    ['WebP, lossless: 14 bits plus one', webpLossless(16_384, 16_384), 16_384],
+    ['WebP, extended: 24 bits plus one', webpExtended(2 ** 24, 2 ** 24), 2 ** 24],
+    ['AVIF, 2³² − 1', avif(ispe(0xffff_ffff, 0xffff_ffff)), 0xffff_ffff],
+    ['JPEG XL, 30 bits plus one', bytes(jxl(1, 2 ** 30)), 2 ** 30],
+    ['JPEG XL, that height at 2:1', bytes(jxl(0, 2 ** 30, 7)), 2 ** 31],
+    ['ISOBMFF, a last box that runs to the end of the file', bytes(box('ftyp', 'avif', u32be(0)), [0, 0, 0, 0], 'meta', [0, 0, 0, 0], box('iprp', box('ipco', ispe(1, 20_000)))), 20_000],
+  ])('%s', (_label, input, edge) => {
+    expect(declaredEdge(input)).toBe(edge);
+  });
+});
+
+describe('look-alikes and polyglots', () => {
+  it('reads a GIF as a GIF, whatever is appended after its trailer — Chrome goes by the first bytes', () => {
+    const polyglot = bytes(gif(10, 10), png(20_000, 20_000));
+    expect(declaredEdge(polyglot)).toBe(10);
+  });
+
+  it('steps over a JPEG segment by its length, so a frame header inside one is never read', () => {
+    // An EXIF thumbnail is a whole JPEG inside APP1, frame header and all, and a planted PNG bomb is
+    // just bytes. libjpeg skips the segment by its length; so does the check.
+    const inner = [...jpeg(sof(20_000, 20_000))];
+    const planted = [...png(20_000, 20_000)];
+    const input = jpeg(JFIF, segment(0xe1, [...bytes('Exif\0\0'), ...inner, ...planted]), sof(640, 480));
+    expect(declaredEdge(input)).toBe(640);
+  });
+
+  it.each<Row>([
+    // libjpeg skips stray bytes before a marker with a warning, not an error, and decodes on. A check
+    // that gave up there would hand the bomb behind them to the decoder unread.
+    ['junk bytes between two segments', jpeg(JFIF, [1, 2, 3, 0x7f], sof(20_000, 20_000)), 20_000],
+    ['fill bytes before a marker', jpeg(JFIF, [0xff, 0xff, 0xff], sof(20_000, 20_000)), 20_000],
+    ['a stuffed zero (FF 00), which is not a marker', jpeg([0xff, 0x00], sof(20_000, 20_000)), 20_000],
+    ['restart and TEM markers, which carry no length', jpeg([0xff, 0xd0, 0xff, 0xd7, 0xff, 0x01], sof(20_000, 20_000)), 20_000],
+    // libjpeg reads a length under 2 in an APPn segment as "nothing more to skip".
+    ['an APP segment whose length is 0', jpeg([0xff, 0xe0, 0, 0], sof(20_000, 20_000)), 20_000],
+    ['an APP segment whose length is 1', jpeg([0xff, 0xe0, 0, 1], sof(20_000, 20_000)), 20_000],
+  ])('finds the JPEG frame header past %s', (_label, input, edge) => {
+    expect(declaredEdge(input)).toBe(edge);
+  });
+
+  it.each([
+    ['DHT (C4)', 0xc4],
+    ['JPG (C8)', 0xc8],
+    ['DAC (CC)', 0xcc],
+  ])('does not mistake %s for a frame header', (_label, marker) => {
+    const input = jpeg(segment(marker, [0x4e, 0x20, 0x4e, 0x20, 0x4e, 0x20, 0x4e, 0x20]), sof(640, 480));
+    expect(declaredEdge(input)).toBe(640);
+  });
+
+  it('answers 0 for a JPEG with no frame header at all', () => {
+    expect(declaredEdge(jpeg(JFIF))).toBe(0);
+  });
+
+  it('answers 0 for a JPEG whose body never has another marker, however long', () => {
+    const input = new Uint8Array(5 * 1024 * 1024);
+    input.set([0xff, 0xd8]);
+    expect(declaredEdge(input)).toBe(0);
+  });
+
+  it('answers 0 for a RIFF file that is not WebP', () => {
+    expect(declaredEdge(bytes('RIFF', [0, 0, 1, 0], 'AVI LIST', new Array<number>(32).fill(0x40)))).toBe(0);
+  });
+
+  it('answers 0 for a WebP with a chunk it does not know', () => {
+    expect(declaredEdge(bytes('RIFF', [30, 0, 0, 0], 'WEBPVP9 ', new Array<number>(30).fill(0xff)))).toBe(0);
+  });
+
+  it('answers 0 for an ICO, which goes to the decoder', () => {
+    // Chromium refuses an ICO whose frame disagrees with its directory entry, and an entry cannot
+    // say more than 256 — measured with a PNG frame and a BMP frame on 2026-12-10.
+    expect(declaredEdge(ico(png(20_000, 20_000)))).toBe(0);
+  });
+
+  it('keeps what it read before an ISOBMFF box that claims more than the file holds', () => {
+    const input = bytes(box('ftyp', 'avif', u32be(0)), box('meta', [0, 0, 0, 0], box('iprp', box('ipco', ispe(300, 700)))), u32be(0x7fff_ffff), 'mdat', [1, 2, 3]);
+    expect(declaredEdge(input)).toBe(700);
+  });
+
+  it('stops at an ISOBMFF box shorter than its own header', () => {
+    const input = bytes(box('ftyp', 'avif', u32be(0)), u32be(4), 'meta', box('iprp', box('ipco', ispe(20_000, 20_000))));
+    expect(declaredEdge(input)).toBe(0);
+  });
+
+  it('stops at an ISOBMFF box with a 64-bit size: unknown, and decoded as before', () => {
+    // No real image needs one under a 5 MB cap, and reading it would cost the worker bytes. The
+    // decoder still judges the file, and the check on its bitmap after it.
+    const input = bytes(box('ftyp', 'avif', u32be(0)), largeBox('meta', [0, 0, 0, 0], box('iprp', box('ipco', ispe(20_000, 1)))));
+    expect(declaredEdge(input)).toBe(0);
+  });
+
+  it('finds every item size in `meta` however deeply its boxes nest them', () => {
+    const nested = box('meta', [0, 0, 0, 0], box('iprp', box('ipco', ispe(300, 700), box('free', ispe(1, 20_000)))));
+    expect(declaredEdge(bytes(box('ftyp', 'avif', u32be(0)), nested))).toBe(20_000);
+  });
+
+  it('reads no size from outside `meta`, where the image data could spell one by chance', () => {
+    const input = bytes(box('ftyp', 'avif', u32be(0)), box('meta', [0, 0, 0, 0], box('iprp', box('ipco', ispe(300, 700)))), box('mdat', ispe(20_000, 20_000)));
+    expect(declaredEdge(input)).toBe(700);
+  });
+
+  it('walks a file in no format it knows without refusing it', () => {
+    // A first "box size" that is nonsense, or boxes with nothing in them.
+    expect(declaredEdge(bytes([0, 0, 0, 16], 'free', [1, 2, 3, 4, 5, 6, 7, 8], [0, 0, 0, 8], 'skip'))).toBe(0);
+    expect(declaredEdge(bytes('MZ', new Array<number>(64).fill(0x90)))).toBe(0);
+  });
+
+  it('answers 0 for a JPEG XL part too short to hold the size, rather than read the next box', () => {
+    const input = jxlContainer(box('jxlp', u32be(0), [0xff, 0x0a]), box('jxlp', u32be(0x80000001), jxl(20_000, 20_000).slice(2)));
+    expect(declaredEdge(input)).toBe(0);
+  });
+
+  it.each([
+    ['nothing at all', bytes()],
+    ['three bytes', bytes(0x89, 'PN')],
+    ['an SVG', bytes('<svg xmlns="http://www.w3.org/2000/svg" width="20000" height="20000"/>')],
+    ['an HTML error page', bytes('<!doctype html><title>404</title>')],
+  ])('answers 0 for %s', (_label, input) => {
+    expect(declaredEdge(input)).toBe(0);
+  });
+
+  it('reads the bytes it was given, not the buffer around them', () => {
+    const buffer = new Uint8Array(200);
+    buffer.set(png(20_000, 20_000), 0);
+    buffer.set(png(640, 480), 100);
+    expect(declaredEdge(buffer.subarray(100, 124))).toBe(640);
+  });
+});
+
+describe('a truncated header is unknown, never a guess', () => {
+  it.each(BOMBS)('every cut of %s answers 0 or the whole answer', (_label, input, edge) => {
+    for (let length = 0; length < input.length; length++) {
+      expect([0, edge]).toContain(declaredEdge(input.subarray(0, length)));
+    }
+  });
+
+  it.each<readonly [string, Uint8Array, number]>([
+    ['PNG', png(20_000, 20_000), 24],
+    ['GIF', gif(20_000, 20_000, { width: 10, height: 10 }), 22],
+    ['BMP', bmp(10_001, 10_001), 26],
+    ['WebP, lossy', webpLossy(16_000, 16_000), 30],
+    ['WebP, lossless', webpLossless(16_000, 16_000), 25],
+    ['WebP, extended', webpExtended(20_000, 20_000), 30],
+    ['JPEG XL', bytes(jxl(20_000, 20_000)), 8],
+  ])('%s: the size is read only once its last byte is there', (_label, input, need) => {
+    expect(declaredEdge(input.subarray(0, need - 1))).toBe(0);
+    expect(declaredEdge(input.subarray(0, need))).toBeGreaterThan(10_000);
+  });
+});
+
+describe('never throws, whatever follows a signature', () => {
+  /** A small seeded generator, so a failure here can be replayed. */
+  function random(seed: number): () => number {
+    let state = seed;
+    return () => {
+      state = (state * 1_103_515_245 + 12_345) % 2 ** 31;
+      return state / 2 ** 31;
+    };
+  }
+
+  const SIGNATURES: readonly Uint8Array[] = [
+    bytes(0x89, 'PNG'),
+    bytes('GIF89a'),
+    bytes(0xff, 0xd8),
+    bytes('BM'),
+    bytes('RIFF', [0, 0, 0, 0], 'WEBPVP8 '),
+    bytes('RIFF', [0, 0, 0, 0], 'WEBPVP8L'),
+    bytes('RIFF', [0, 0, 0, 0], 'WEBPVP8X'),
+    bytes(0xff, 0x0a),
+    bytes([0, 0, 0, 24], 'ftyp'),
+    bytes([0, 0, 0, 12], 'JXL '),
+  ];
+
+  it.each(SIGNATURES.map((signature, index) => [index, signature] as const))(
+    'signature %i, followed by noise',
+    (index, signature) => {
+      const next = random(index + 1);
+      for (let round = 0; round < 400; round++) {
+        const noise = Array.from({ length: Math.floor(next() * 120) }, () => Math.floor(next() * 256));
+        const edge = declaredEdge(bytes(signature, noise));
+        expect(Number.isFinite(edge) && edge >= 0).toBe(true);
+      }
+    },
+  );
+
+  it('real headers with bytes flipped', () => {
+    const next = random(99);
+    for (const [, input] of BOMBS) {
+      for (let round = 0; round < 200; round++) {
+        const copy = Uint8Array.from(input);
+        copy[Math.floor(next() * copy.length)] = Math.floor(next() * 256);
+        const edge = declaredEdge(copy);
+        expect(Number.isFinite(edge) && edge >= 0).toBe(true);
+      }
+    }
+  });
+});
