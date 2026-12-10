@@ -395,7 +395,11 @@ written case for a runtime dependency. This is not that case.
   is matched by its name as `URLSearchParams` decodes it, so `utm%5Fsource` goes too. Switching the
   setting on offers, once and only when there is something to offer, to apply the same strip to
   what is already saved (`organize.countTracked` / `organize.stripTracked`, `ui/tracking.ts`);
-  nothing is ever rewritten without that being answered. Two bookmarks that collapse to the same
+  nothing is ever rewritten without that being answered. That includes a save in the detail pane,
+  which sends the address back with every save: an address sent back as it is stored (or as it
+  normalizes to the stored one) is not an address edit, so it is not stripped, and not put to the
+  allowlist or the length limit below either — those are questions about an address coming in
+  (`organize.editItem`). Two bookmarks that collapse to the same
   address stay two bookmarks — a clean-up of addresses is not a licence to delete one of them;
   removing one is the separate, asked-for operation in §3.5.1. A URL `URL` cannot parse is kept
   verbatim: this is a bookmark manager, not a validator, and a user should get back exactly what
@@ -4392,8 +4396,9 @@ bookmark's URL in the detail pane clears `thumb` and `og` in the same batch as t
 revision, one thing for the merge to see — and drops the bytes afterwards. A preview is a statement
 about a page, not a decoration of a row: keeping it would leave a card describing something the
 bookmark no longer opens, and nothing in the manager can dislodge it, because the manager cannot
-inject (§14.5). A save that leaves the normalized URL unchanged (a retitle through the same form)
-clears nothing.
+inject (§14.5). A save that leaves the address as it is stored clears nothing — a retitle or a
+note through the same form, which sends the stored address back, is not an address edit, however
+the tracking strip would rewrite that address today (§3.5).
 
 **A cached picture is shown only while it is the picture the record names.** The record and the
 bytes travel separately — the record inside the vault, the bytes through Drive into each computer's
