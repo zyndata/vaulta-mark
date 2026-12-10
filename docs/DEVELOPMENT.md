@@ -301,10 +301,10 @@ Then build, load `dist/` unpacked, and:
    sync — the refresh token is sealed under the vault key, so this must work only after unlocking.
 7. **Take it back.** Revoke VaultaMark from
    `myaccount.google.com` → *Data & privacy* → *Third-party apps*, then press *Sync now*. The status
-   must say sync needs you to sign in again, not fail silently, and the Drive section must show
-   *Sign in to Google again*. Press it: Google's consent screen opens, and once it is accepted the
-   error and the button go and *Sync now* works — with the vault still on Drive. Repeat it on the
-   other sign-in route of step 6.
+   must say Google Drive needs you to sign in again — on the toolbar too, with where to go — not
+   fail silently, and the Drive section must show *Sign in to Google again*. Press it: Google's
+   consent screen opens, and once it is accepted the error and the button go and *Sync now* works —
+   with the vault still on Drive. Repeat it on the other sign-in route of step 6.
 
 Write the result up in the commit message, as Phase 7's two-profile pass was.
 

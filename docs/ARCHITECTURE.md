@@ -3989,12 +3989,12 @@ locked is **dropped** rather than written down in the clear.
 **A refresh token is thrown away only when Google says the grant is gone.** That is a `400` or a
 `401` from the token endpoint carrying `invalid_grant`, `invalid_client` or `unauthorized_client`:
 access withdrawn on the account page, a grant that aged out, a client that no longer exists. Then
-the sealed token goes, and the status says sync needs the user to sign in again. Every other answer
-keeps it, and is a failed sync tried again at the next trigger with the same token: a `5xx`, a `429`
-or a `408` is the endpoint busy or failing, `RateLimited` (honouring `Retry-After`) as it is from
-the Drive API (§13.6); an answer that is not JSON — a proxy's or a captive portal's page in Google's
-place — is `Offline`, like no network at all; any other refusal is `UnexpectedResponse`. A `200`
-with no access token in it is still a refusal. The rule used to be "anything but a token back means
+the sealed token goes, and the status says Google Drive needs the user to sign in again. Every
+other answer keeps it, and is a failed sync tried again at the next trigger with the same token: a
+`5xx`, a `429` or a `408` is the endpoint busy or failing, `RateLimited` (honouring `Retry-After`)
+as it is from the Drive API (§13.6); an answer that is not JSON — a proxy's or a captive portal's
+page in Google's place — is `Offline`, like no network at all; any other refusal is
+`UnexpectedResponse`. A `200` with no access token in it is still a refusal. The rule used to be "anything but a token back means
 the grant is gone", so one bad minute at Google's end dropped a good token for good, and a profile
 on this route needed a new consent screen to sync again.
 
@@ -4003,6 +4003,9 @@ without the person — access withdrawn on the account page, a refresh token Goo
 optional `identity` permission taken back, or a vault adopted on the PKCE route (§6.5.1), whose
 refresh token was sealed under the departed vault's key — leaves sync reporting `AUTH_REQUIRED`, and
 for as long as it does, Settings → Sync shows **Sign in to Google again** in the Drive section. The
+error's sentence is on the manager's toolbar too, where no such button is, so it names the place:
+"Google Drive needs you to sign in again — open Settings → Sync", as a vault mismatch's does for its
+two choices (§6.3). Only Drive raises `AUTH_REQUIRED`; the Chrome tier has no sign-in of its own. The
 press asks for the optional permissions first, in the click, because Chrome grants them only to a
 page during a gesture and they may have been taken back along with Google's grant. Then
 `REAUTHORIZE_DRIVE`: with the vault unlocked and Drive the provider in force, the worker drops the
