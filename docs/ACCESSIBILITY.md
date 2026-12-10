@@ -158,7 +158,9 @@ and has a button that opens that page:
 
 Two of these have no window to report into, so they report on the **toolbar badge**. That is a
 deliberate constraint rather than an oversight: `chrome.notifications` is a permission, and INV-9
-says the permission set does not grow for a convenience.
+says the permission set does not grow for a convenience. One refusal also says why in words: while
+the badge shows `!` for an address too long to save, the button's tooltip is the sentence the add
+form would have shown.
 
 ---
 

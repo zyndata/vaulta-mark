@@ -458,7 +458,9 @@ written case for a runtime dependency. This is not that case.
   the address — a dashboard with every filter in its query — and the refusal says to save the
   site's shorter link instead, wherever there is a page to say it on: the popup, the manager's add
   form, the detail pane. The two context-menu entries and the keyboard shortcut have only the
-  toolbar badge, and show its `!` as for every address they refuse (`addFromGesture`).
+  toolbar button: they show its `!` as for every address they refuse (`addFromGesture`), and for
+  this refusal alone the button's tooltip is the same sentence, `errorUrlTooLong`, for as long as
+  the `!` shows (§16.3).
 
   Where it applies is one rule: **an address coming into a vault for the first time is held to
   it, and an address a vault already holds is carried as it is.** So it applies at every door
@@ -4779,6 +4781,19 @@ it would be spending that budget on a picture.
 The empty `toolbarTitle` is restored as `chrome.i18n.getMessage('actionTitle')` — the same string out
 of the same `_locales` file the manifest names — not as a copy kept in the module, and not as
 `setTitle('')`, which would leave the button with no tooltip at all.
+
+**One refusal stands in for the chosen tooltip.** An address too long to save, refused from the
+keyboard shortcut or the context menu, has no page to say why on (§3.5), so while its `!` shows
+(`background/badge.ts`) the tooltip is `errorUrlTooLong`. No other badge touches the tooltip. The
+sentence is *held* in `appearance.ts` rather than written over the title, and both call sites above
+put a held sentence on the button in place of the chosen tooltip: the wake's deferred apply lands
+250 ms into a cold start, and a refusal from a cold worker is usually quicker than that. The
+sentence goes up after its glyph and comes down before it — the badge's timer, `clearBadge` at
+browser start and a later badge of another kind all put the chosen tooltip back first, through the
+same apply, so never as a stale copy or as `''` — and a teardown in between can leave a `!` without
+its sentence, never the sentence without its `!`. The hold is module state and dies with the
+worker, which is the same safe direction: the next wake re-applies the chosen tooltip, and only the
+glyph can be left behind.
 
 ---
 

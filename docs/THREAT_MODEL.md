@@ -106,7 +106,9 @@ paragraph exists so that nobody, here or in the product, mistakes that for conce
 **Variable**, from Settings → Toolbar appearance:
 
 - the icon on the toolbar button — one of four, applied with `chrome.action.setIcon`;
-- the tooltip on it — free text, applied with `chrome.action.setTitle`.
+- the tooltip on it — free text, applied with `chrome.action.setTitle`. While the shortcut or the
+  context menu shows its `!` for an address too long to save, the tooltip says so instead
+  (ARCHITECTURE §16.3): a fixed sentence that carries no address, title or host.
 
 **Fixed, and not fixable:**
 
