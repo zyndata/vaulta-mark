@@ -171,8 +171,10 @@ below.
   folders may be missing. A vault damaged in a way that cannot be repaired is left exactly as it
   was, with a message that says what still works. If Chrome's storage for VaultaMark is too full for
   the repair, a vault on Google Drive makes room by removing preview pictures and site icons kept on
-  this computer, those already saved in your Drive first, and the toolbar menu says so; on Chrome
-  sync nothing is removed, and the unlock says the repair could not be saved.
+  this computer, and the toolbar menu says so. Those saved in your Drive come back when shown; one
+  an earlier version had not yet uploaded is lost until *Refresh preview and icon* on that page
+  captures it again. On Chrome sync nothing is removed, and the unlock says the repair could not be
+  saved.
 - **Changes made as the extension wakes up are kept, and the vault still opens afterwards.** Chrome
   puts the extension to sleep after half a minute without use, and two requests that woke it at once
   — opening a bookmark while the manager loaded previews — could each open their own copy of the
@@ -191,7 +193,9 @@ below.
   of the vault being replaced over the synced one, or put that vault's key back in place of the
   synced vault's: the vault on this computer then would not open, or VaultaMark reported errors
   until it was locked. The vault being replaced is now closed, and any save or sync still under way
-  finishes, before anything is erased.
+  finishes, before anything is erased. If it fails once the password is accepted, on a full disk
+  say, VaultaMark is left locked, rather than with the synced vault open and every open page still
+  showing the bookmarks it replaced.
 - **A sync conflict no longer erases changes your other computer makes while it waits.** While a
   conflict on a bookmark waited for your answer, every sync sent the other computer's version as it
   was when the conflict was found, undoing any note, move or rename made there since, and *Keep the
@@ -212,10 +216,10 @@ below.
   Preview pictures and site icons kept on this computer could take 9 of its 10 MB, and past a few
   thousand bookmarks every change failed to save, sync stopped, and the change was lost when the
   vault locked. They now keep less as the vault grows, and a change that still finds no room removes
-  enough of them, those already saved in your Drive first; those come back when next shown. On
-  Chrome sync nothing is removed to save a change. A page you add now keeps its preview and icon
-  when the storage is nearly full, and a preview or icon downloaded from Google Drive is shown even
-  when there is no room to keep it.
+  enough of them. Those saved in your Drive come back when next shown; for one that never reached
+  it, use *Refresh preview and icon*. On Chrome sync nothing is removed to save a change. A page you
+  add now keeps its preview and icon when the storage is nearly full, and a preview or icon
+  downloaded from Google Drive is shown even when there is no room to keep it.
 - ***Undo the import* undoes only the last import, and goes away when it ends.** After *Replace this
   vault entirely*, a later merge or copy from Chrome's bookmarks left the undo on offer, and using
   it took that later import away too, with everything done since. Any later import now ends the
@@ -234,9 +238,9 @@ below.
   in its anchor, such as a second mail label; the confirmation says how many stay. The message after
   the copy counts each reason apart, where it gave one number for all: already in the vault,
   different only in the anchor, and addresses that cannot be saved. Ticking the Bookmarks bar or
-  Other bookmarks now empties it, where it deleted nothing and reported a failure, and the
-  confirmation counts only what will be deleted. The manager remembers what a copy skipped only
-  while it stays open: once it is reloaded, copy again before deleting.
+  Other bookmarks now deletes what is in it apart from what stays, where it deleted nothing and
+  reported a failure, and the confirmation counts only what will be deleted. The manager remembers
+  what a copy skipped only while it stays open: once it is reloaded, copy again before deleting.
 - **Sync with Google Drive no longer stops for good when the VaultaMark folder is deleted or
   binned.** When the folder was deleted — by you, or by another computer's *Also delete the copy in
   my Drive* or *Destroy this vault* — the computer that had made it said "Syncing failed. It will be
@@ -269,13 +273,14 @@ below.
   the moment the vault opened — the check meant to run when the browser starts always found the
   vault still locked — so they arrived only with the next edit here, or after pressing *Sync now*.
   Unlocking now syncs straight away.
-- **"Clear this site from my history afterwards" is kept when Chrome closes before the vault
-  locks.** The list of sites waiting to be cleared lived in memory only, so closing Chrome, an
-  extension update or the panic shortcut lost it without a word, and the site stayed in your
-  history. The list is now also kept on this computer, encrypted like your bookmarks and never
-  synced, and whatever a lock did not get to clear is cleared just after the next unlock. The note
-  under the checkbox now says so: "Needs history access. The site is cleared when the vault locks,
-  at the latest after the next unlock."
+- **"Clear this site from my history afterwards" no longer leaves the site in your history.** The
+  list of sites waiting to be cleared lived in memory only, so closing Chrome, an extension update
+  or the panic shortcut lost it without a word. The list is now also kept on this computer,
+  encrypted like your bookmarks and never synced, and whatever a lock did not get to clear is
+  cleared just after the next unlock. The note under the checkbox now says so: "Needs history
+  access. The site is cleared when the vault locks, at the latest after the next unlock." A site
+  whose address has a port, such as a NAS at `192.168.1.10:5000` or a development server, was never
+  cleared at all; it is now.
 - **"Delete this page from history" deletes that page and no other.** For a page whose address has
   no `?…` part, such as a forum's front page, the button — and the warning that the page is still in
   history — counted every visit to an address behind it that had one, each topic of the forum, and
@@ -286,9 +291,6 @@ below.
   their tracking parameters, and otherwise exactly: a visit whose address carried some other
   addition, such as `?ref=…`, counts as a different page, and removing the site's history in
   Settings → Privacy still reaches it.
-- **"Clear this site's history" works for addresses with a port**, such as a NAS at
-  `192.168.1.10:5000` or a development server. The port made the site's name one that no history
-  entry could match, so those visits stayed in history.
 - **Removing tracking parameters leaves the rest of an address as it was.** With *Remove tracking
   parameters when saving* on, every page saved had all of its other parameters rewritten too: `:`
   became `%3A` and `?edit` became `?edit=`, a forum that separates its parameters with `;` got a
