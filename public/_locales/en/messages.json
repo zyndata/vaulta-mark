@@ -650,8 +650,8 @@
     "description": "Checkbox that queues a history cleanup for the site being opened."
   },
   "incognitoFallbackClearHistoryHint": {
-    "message": "Cleared the next time the vault locks, if you have allowed history access. If Chrome closes or VaultaMark is updated before then, or the vault is locked with the “Lock the vault now” shortcut, the site is cleared just after the next unlock instead. The list stays on this computer, encrypted like your bookmarks, and is never synced.",
-    "description": "Explanation under the clear-history checkbox. The queue is drained by cleanOnLock in background/history.ts, and its encrypted copy in storage.local by drainAfterUnlock after the next unlock when a session ended without that drain: Chrome closed, the extension updated, or the panic lock (the cmdLock shortcut, named here by its text on chrome://extensions/shortcuts), which skips it on purpose. Before Phase 9 there was nothing to drain it and this string said so; until the encrypted copy it said memory only, and Chrome closing dropped the list. Both stopped being true and stayed on screen."
+    "message": "Needs history access. The site is cleared when the vault locks, at the latest after the next unlock.",
+    "description": "Explanation under the clear-history checkbox. The queue is drained by cleanOnLock in background/history.ts, and its encrypted copy in storage.local by drainAfterUnlock after the next unlock when a session ended without that drain: Chrome closed, the extension updated, or the panic lock (the cmdLock shortcut, named here by its text on chrome://extensions/shortcuts), which skips it on purpose — hence \"at the latest after the next unlock\". Before Phase 9 there was nothing to drain it and this string said so; until the encrypted copy it said memory only, and Chrome closing dropped the list. Both stopped being true and stayed on screen, so this one names no mechanism: shortened by the maintainer on 2026-12-10."
   },
   "incognitoFallbackButton": {
     "message": "Open in a normal window",
@@ -3469,7 +3469,7 @@
     "description": "Button in the Drive part of the sync settings, shown while sync needs a sign-in (syncErrorAuthRequired). Asks Google for access again; the vault stays on Drive."
   },
   "syncDriveSignInFailed": {
-    "message": "Google did not grant access, so sync still needs you to sign in.",
+    "message": "Google did not grant access. Sign in again to sync.",
     "description": "Shown when signing in to Google again was refused, or its window was closed. Nothing else changed: the vault stays on Drive."
   },
   "syncDriveSignedIn": {
@@ -3617,8 +3617,8 @@
     "description": "Migration failed: the target holds another vault."
   },
   "syncMigrateFailedMismatchChrome": {
-    "message": "There is already a different vault in Chrome sync, so your vault has not moved: it still syncs through Google Drive. Not a different password, necessarily — a vault created a second time is a new vault whatever it was given to open it. The two cannot be merged, and nothing was changed.",
-    "description": "Moving back to Chrome sync failed: Chrome sync holds another vault. Nothing was changed and the vault still syncs through Google Drive. No choice follows it, so it must not point below. The same refusal on the way to Drive is syncMigrateFailedMismatch; word the two alike."
+    "message": "Chrome sync already holds a different vault, so nothing was moved. Your vault still syncs through Google Drive.",
+    "description": "Moving back to Chrome sync failed: Chrome sync holds another vault. Nothing was changed and the vault still syncs through Google Drive. No choice follows it, so it must not point below. The same refusal on the way to Drive is syncMigrateFailedMismatch, which explains more because a choice follows it; this one was shortened by the maintainer on 2026-12-10."
   },
   "syncMigrateFailedTooLarge_one": {
     "message": "This vault no longer fits in Chrome sync: it holds 1 bookmark and about $FITS$ would fit. Export a backup and remove some, or stay on Drive.",
