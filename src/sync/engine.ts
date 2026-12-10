@@ -184,6 +184,8 @@ let deps: EngineDeps | null = null;
 let inFlight: Promise<SyncStatus> | null = null;
 /** Set when a trigger arrives during a sync: the run in flight cannot include what it did not see. */
 let rerun = false;
+/** Whether one of those triggers asked to be forced: the re-run is the run that answers it. */
+let rerunForce = false;
 /** Settles when the provider migration that has the engine to itself is over. See {@link holdSync}. */
 let held: Promise<void> | null = null;
 let debounce: ReturnType<typeof setTimeout> | null = null;
@@ -212,6 +214,7 @@ export function resetSync(): void {
   deps = null;
   inFlight = null;
   rerun = false;
+  rerunForce = false;
   held = null;
   phase = 'idle';
   lastError = null;
@@ -306,13 +309,16 @@ export async function probe(force = false): Promise<void> {
  *
  * Single-flight: concurrent triggers coalesce into one run, and a trigger that arrives *during* a
  * run schedules exactly one more afterwards — the run in flight peeked before that change existed
- * and cannot be assumed to have carried it. None starts while a migration holds the engine
- * ({@link holdSync}); it waits, and runs once that is over.
+ * and cannot be assumed to have carried it. That one is forced when a trigger that joined asked to
+ * be, and only then: the run in flight has already answered its own caller, and on Chrome sync its
+ * push is itself a trigger. None starts while a migration holds the engine ({@link holdSync}); it
+ * waits, and runs once that is over.
  */
 export async function syncNow(options: SyncOptions = {}): Promise<SyncStatus> {
   while (held !== null) await held;
   if (inFlight !== null) {
     rerun = true;
+    rerunForce ||= options.force === true;
     return await inFlight;
   }
   const run = (async () => {
@@ -325,8 +331,10 @@ export async function syncNow(options: SyncOptions = {}): Promise<SyncStatus> {
   inFlight = run;
   const result = await run;
   if (rerun) {
+    const force = rerunForce;
     rerun = false;
-    return await syncNow(options);
+    rerunForce = false;
+    return await syncNow({ force });
   }
   return result;
 }

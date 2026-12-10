@@ -175,6 +175,62 @@ describe('single-flight', () => {
     await syncNow();
     expect(provider.peeks).toBe(2);
   });
+
+  /**
+   * A provider whose remote is the one this device last pushed, so that only a forced run pushes,
+   * and whose next peek waits until `release` is called.
+   */
+  async function unmovedAndHeld(): Promise<{
+    provider: ReturnType<typeof stubProvider>;
+    release: () => void;
+  }> {
+    let remote: RemoteStamp | null = null;
+    let gate: Promise<void> | null = null;
+    const provider = stubProvider({
+      peek: async () => {
+        provider.peeks += 1;
+        if (gate !== null) await gate;
+        return remote;
+      },
+    });
+    useProvider(provider);
+    await syncNow();
+    remote = { vaultRev: 1, contentHash: 'hash', modifiedAt: 0 };
+    expect((await readBaseMeta())?.remoteHash).toBe(remote.contentHash);
+    let release = (): void => undefined;
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    provider.pushes = 0;
+    return { provider, release };
+  }
+
+  it('forces the re-run when a forced trigger joined the run in flight', async () => {
+    const { provider, release } = await unmovedAndHeld();
+
+    // Settling a conflict as "keep mine" moves nothing a run can see, so its forced sync is the
+    // only thing that carries it. Joining a plain run must not turn it into a plain one.
+    const running = syncNow();
+    const forced = syncNow({ force: true });
+    release();
+    await Promise.all([running, forced]);
+
+    expect(provider.pushes).toBe(1);
+  });
+
+  it('does not force the re-run for a forced run that a plain trigger joined', async () => {
+    const { provider, release } = await unmovedAndHeld();
+
+    // The forced run pushes for its own caller. On Chrome sync that push is itself a trigger, so a
+    // re-run that inherited the force would push again, and be joined by its own push again.
+    const forced = syncNow({ force: true });
+    const plain = syncNow();
+    release();
+    await Promise.all([forced, plain]);
+
+    expect(provider.pushes).toBe(1);
+    expect(provider.peeks).toBe(3);
+  });
 });
 
 describe('holdSync', () => {

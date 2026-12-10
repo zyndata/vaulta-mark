@@ -218,6 +218,8 @@ below.
   question took the conflict's place, and this computer's version was then sent over the other's
   without anyone choosing. The sync conflict now stays until you answer it; import the file again
   afterwards to see its version of that bookmark.
+- **"Keep this device's" reaches your other computers when chosen during a sync.** If this computer
+  was syncing at that moment, the answer stayed here until something else changed.
 - **Changes made as the extension wakes up are kept, and the vault still opens afterwards.** Chrome
   puts the extension to sleep after half a minute without use, and two requests that woke it at once
   — opening a bookmark while the manager loaded previews — could each open their own copy of the
