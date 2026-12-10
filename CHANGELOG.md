@@ -254,19 +254,19 @@ below.
   one step now: either the change is kept, or the vault is exactly as it was.
 - **A vault that such an interrupted save already made impossible to open is repaired when you
   unlock it.** Unlocking with your password now rebuilds the vault from what was saved, after
-  keeping a copy of the damaged parts on this computer, and then syncs it like any other change.
-  The toolbar menu says so, and says when some bookmarks or folders may be missing — at the next
-  unlock if the vault was locked, or Chrome closed, before the repairing unlock could. Nothing is
-  repaired on a wrong password, and a vault damaged in a way that cannot be repaired is left exactly
-  as it was, with a message that says what still works. If Chrome's storage for VaultaMark is too
-  full for the repair and the vault syncs through Google Drive, it makes room by removing preview
-  pictures and site icons kept on this computer — first those this computer has seen saved in your
-  Drive, then the ones viewed longest ago, and only as many as the repair needs, with a little to
-  spare — and tries once more. Nothing else is removed for it. What is saved in your Drive is
-  downloaded again when it is next shown. A vault damaged by an earlier version has no record of
-  what was saved there, so a preview or icon that version had not yet uploaded can be lost:
-  *Refresh preview and icon* on that page captures it again. On Chrome sync nothing is removed, and
-  the unlock says the repair could not be saved.
+  keeping a copy of the damaged parts on this computer, and then syncs it like any other change. The
+  toolbar menu says so, and says when some bookmarks or folders may be missing — at the next unlock
+  if the vault was locked, or Chrome closed, before the repairing unlock could. Nothing is repaired
+  on a wrong password, and a vault damaged in a way that cannot be repaired is left exactly as it
+  was, with a message that says what still works. If Chrome's storage for VaultaMark is too full for
+  the repair and the vault syncs through Google Drive, it makes room by removing preview pictures
+  and site icons kept on this computer — first those this computer has seen saved in your Drive,
+  then the rest; in each, every preview before any icon, and the ones viewed longest ago first —
+  only as many as the repair needs, with a little to spare, and tries once more. Nothing else is
+  removed for it. What is saved in your Drive is downloaded again when it is next shown. A vault
+  damaged by an earlier version has no record of what was saved there, so a preview or icon that
+  version had not yet uploaded can be lost: *Refresh preview and icon* on that page captures it
+  again. On Chrome sync nothing is removed, and the unlock says the repair could not be saved.
 - **A large vault on Google Drive keeps saving when Chrome's storage for VaultaMark is full.**
   Preview pictures and site icons kept on this computer could take 9 of its 10 MB, and past a few
   thousand bookmarks every change failed to save and was lost when the vault locked. They now keep
