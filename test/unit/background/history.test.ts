@@ -45,6 +45,17 @@ async function send(message: unknown): Promise<Record<string, unknown>> {
   return (await mock.sendMessage(message)) as Record<string, unknown>;
 }
 
+/**
+ * Drain the worker before its browser goes, for the reason `organize.test.ts` gives: the
+ * repository's coalesced write, the sync debounce and the probe 3 s after a start outlive
+ * `terminateWorker()`, and fire into whichever test's storage mock exists when they come due.
+ */
+async function drainWorker(): Promise<void> {
+  const session = await import('../../../src/background/session.js');
+  await (await session.currentRepository())?.flush();
+  (await import('../../../src/sync/engine.js')).resetSync();
+}
+
 /** The vault holds three sites. Everything else the profile has visited is somebody else's. */
 const VAULTED: readonly (readonly [string, string])[] = [
   ['https://news.bbc.co.uk/weather', 'Weather'],
@@ -61,8 +72,13 @@ beforeAll(async () => {
     const items = (await send({ type: 'LIST_ITEMS' }))['items'] as unknown[];
     expect(items).toHaveLength(VAULTED.length);
   });
+  // The worker that made the seed was left running: its probe and its debounce came due in the
+  // last tests of this file, and synced the seed vault into theirs.
+  await drainWorker();
   seededLocal = mock.storage.local.snapshot();
   seededSession = mock.storage.session.snapshot();
+  mock.terminateWorker();
+  uninstallChromeMock();
 });
 
 afterAll(() => {
@@ -80,7 +96,8 @@ beforeEach(async () => {
   await startWorker();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await drainWorker();
   uninstallChromeMock();
   vi.unstubAllGlobals();
 });
