@@ -1,13 +1,14 @@
 /**
- * A repaint of the manager leaves the keyboard where it was.
+ * A repaint of the manager leaves the keyboard, and what is being typed, where they were.
  *
- * The sidebar and the toolbar are rebuilt wholesale (`app.ts`), on the user's own navigation and on
- * every `VAULT_CHANGED` — an add from the toolbar menu, a sync, an edit in another window. A rebuilt
- * element is a new element, and the focus of a removed one goes to `<body>`: after → in the folder
- * tree the next ↓ went nowhere.
+ * The sidebar, the toolbar and the detail pane are rebuilt wholesale (`app.ts`), on the user's own
+ * navigation and on every `VAULT_CHANGED` — an add from the toolbar menu, a sync, an edit in another
+ * window. A rebuilt element is a new element, and the focus of a removed one goes to `<body>`: after
+ * → in the folder tree the next ↓ went nowhere. And the detail pane was refilled from the vault
+ * over a note half-typed into it, which Save then wrote back as it had been.
  *
  * Driven end to end — the real worker over `test/mocks/chrome.ts`, the real manager in jsdom —
- * because the defect was in the wiring between them: what is repainted, when, and from what.
+ * because the defects were in the wiring between them: what is repainted, when, and from what.
  * `src/manager/**` is excluded from the coverage gates; this is here for the reason `dnd.test.ts` is.
  */
 
@@ -36,6 +37,10 @@ async function send(message: unknown): Promise<Record<string, unknown>> {
 async function addBookmark(url: string, title: string): Promise<string> {
   const response = await send({ type: 'ADD_URL', url, title });
   return (response['item'] as { id: string }).id;
+}
+
+async function stored(id: string): Promise<Record<string, unknown>> {
+  return (await send({ type: 'GET_ITEM', id }))['item'] as Record<string, unknown>;
 }
 
 async function addFolder(title: string, parentId?: string): Promise<string> {
@@ -205,5 +210,113 @@ describe('the toolbar keeps the keyboard', () => {
     clear.click();
     // Nothing is selected, so "Clear selection" is disabled: the keyboard goes back to the list.
     expect(active().getAttribute('role')).toBe('listbox');
+  });
+});
+
+/* ------------------------------------------------------------------ the detail pane */
+
+describe('the detail pane keeps what is typed into it', () => {
+  async function select(id: string): Promise<void> {
+    await until(() => document.querySelector(`[role="option"][id="${id}"]`) !== null, 'the row');
+    const list = document.querySelector<HTMLElement>('[role="listbox"]')!;
+    list.focus();
+    key(list, 'ArrowDown');
+    await until(() => field('title') !== null, 'the detail pane');
+  }
+
+  /** The pane's title, address or note box — by place, as a person would find it. */
+  function field(name: 'title' | 'url' | 'note'): HTMLInputElement | HTMLTextAreaElement | null {
+    if (name === 'note') return document.querySelector('.vm-detail-form textarea');
+    const boxes = document.querySelectorAll<HTMLInputElement>('.vm-detail-form input[type="text"]');
+    return boxes[name === 'title' ? 0 : 1] ?? null;
+  }
+
+  function type(target: HTMLInputElement | HTMLTextAreaElement, text: string, caret: number): void {
+    target.focus();
+    target.value = text;
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    target.setSelectionRange(caret, caret);
+  }
+
+  async function save(): Promise<void> {
+    const form = document.querySelector<HTMLFormElement>('.vm-detail form')!;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    // The pane reports the save through the live region once the reload is done.
+    await until(() => document.querySelector('#vm-status')?.textContent === 'detailSaved', 'the save');
+  }
+
+  it('through a bookmark added from the toolbar menu meanwhile', async () => {
+    const id = await addBookmark('https://example.com/one', 'One');
+    await mount();
+    await select(id);
+
+    const note = field('note')!;
+    type(note, 'a long half-written paragraph', 6);
+
+    await addBookmark('https://example.org/two', 'Two');
+    await until(() => document.querySelectorAll('[role="option"]').length === 2, 'the add');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // Nothing this pane shows changed, so it was not drawn again at all.
+    expect(field('note')).toBe(note);
+    expect(note.value).toBe('a long half-written paragraph');
+    expect(active()).toBe(note);
+    expect(note.selectionStart).toBe(6);
+
+    await save();
+    expect((await stored(id))['note']).toBe('a long half-written paragraph');
+  });
+
+  it('through an edit of another of its fields made elsewhere, which it shows', async () => {
+    const id = await addBookmark('https://example.com/one', 'One');
+    await mount();
+    await select(id);
+
+    type(field('note')!, 'typed here', 5);
+    // A tag made a chip, and another still being typed when the change arrives.
+    const tags = document.querySelector<HTMLInputElement>('.vm-detail-form .vm-chip-input')!;
+    type(tags, 'reading', 7);
+    key(tags, 'Enter');
+    type(tags, 'half', 2);
+    const before = field('note')!;
+
+    // Another manager window renames the same bookmark.
+    await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Renamed elsewhere' } });
+    await until(() => !before.isConnected, 'the repaint');
+
+    expect(field('title')!.value).toBe('Renamed elsewhere');
+    expect(field('note')!.value).toBe('typed here');
+    const chips = [...document.querySelectorAll('.vm-detail-form .vm-chip')].map(
+      (chip) => chip.firstChild?.textContent,
+    );
+    expect(chips).toEqual(['reading']);
+    const box = document.querySelector<HTMLInputElement>('.vm-detail-form .vm-chip-input')!;
+    expect(box.value).toBe('half');
+    expect(active()).toBe(box);
+    expect(box.selectionStart).toBe(2);
+
+    // Reaching for Save takes the focus out of the box, which makes the typed tag a chip.
+    box.blur();
+    await save();
+    expect(await stored(id)).toMatchObject({
+      title: 'Renamed elsewhere',
+      note: 'typed here',
+      tags: ['reading', 'half'],
+    });
+  });
+
+  it('until it is saved, and then shows what the vault made of it', async () => {
+    const id = await addBookmark('https://example.com/one', 'One');
+    await mount();
+    await select(id);
+
+    type(field('title')!, '  Spaced out  ', 3);
+    type(field('url')!, 'https://example.com/one?utm_source=mail', 4);
+    await save();
+
+    // Trimmed, and the campaign tag stripped on the way in (the strip is on by default).
+    expect(await stored(id)).toMatchObject({ title: 'Spaced out', url: 'https://example.com/one' });
+    expect(field('title')!.value).toBe('Spaced out');
+    expect(field('url')!.value).toBe('https://example.com/one');
   });
 });

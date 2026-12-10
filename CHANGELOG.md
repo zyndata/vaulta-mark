@@ -417,6 +417,11 @@ below.
   menu or a sync while you were in the folder list, and pressing *Select all*, a folder path button
   or the sort order. The keyboard now stays on the folder or button you were on, and goes to the
   list when that button has nothing left to do.
+- **An unsaved edit in a bookmark's details is no longer lost.** Any change to the vault while you
+  were typing — a bookmark added from the toolbar menu, a sync, an edit in another window — refilled
+  the details from the vault, so a half-written note was gone, and *Save* then stored the old one.
+  What you type now stays until you save it, with the cursor where it was; a field you have not
+  touched shows the change made elsewhere.
 
 ### Changed
 

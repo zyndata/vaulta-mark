@@ -5,6 +5,13 @@
  * pane that saved as you typed would be pleasant right up to the first time someone selected the
  * wrong row and started typing over a note — and there is no version history to get it back from.
  *
+ * So what is typed and not yet saved outlives a repaint it did not ask for. The pane is rebuilt
+ * whenever the bookmark changes — in another window, by a sync, by a preview refresh — and a
+ * rebuild used to refill every field from the vault, over a note half-written into it, which Save
+ * then wrote back as it had been. The pane being replaced hands over what was typed into it
+ * (`editsIn`), and the new one lays that over the item field by field: a field the user changed
+ * keeps their text, the caret with it, and a field they left alone shows the change.
+ *
  * The tag input is a chip field rather than a comma-separated string, because tags are normalized
  * on the way in (lowercased, whitespace collapsed, deduped) and a text box would show the user
  * something different from what was stored the moment they pressed Save.
@@ -72,6 +79,26 @@ export interface DetailDeps {
   readonly inHistory: boolean;
   /** Delete this one page's history entries. Confirms and reports; the pane only offers it. */
   readonly forgetHistory: (item: ItemDetail) => void;
+  /** What was typed into the pane this one replaces and not saved, if it showed the same item. */
+  readonly edits?: Edits | undefined;
+}
+
+/** What was typed into a pane and not saved: each field that differs from the item it showed. */
+export interface Edits {
+  readonly id: string;
+  readonly title?: string;
+  readonly url?: string;
+  readonly note?: string;
+  readonly tags?: readonly string[];
+  /** A tag typed into the chip box and not yet made a chip. */
+  readonly tag: string;
+}
+
+const editReaders = new WeakMap<Element, () => Edits>();
+
+/** The unsaved edits in `pane`, if `detailPane` built it. */
+export function editsIn(pane: Element | null): Edits | undefined {
+  return pane === null ? undefined : editReaders.get(pane)?.();
 }
 
 export function detailPane(deps: DetailDeps): HTMLElement {
@@ -93,16 +120,24 @@ export function detailPane(deps: DetailDeps): HTMLElement {
 
   const item = deps.item;
   const isFolder = item.type === 'folder';
+  const kept = deps.edits?.id === item.id ? deps.edits : undefined;
 
-  const title = h('input', { type: 'text', value: item.title, autocomplete: 'off' });
+  // Named so a repaint can find the one the keyboard was in (`renderKeepingFocus`).
+  const title = h('input', {
+    type: 'text',
+    name: 'title',
+    value: kept?.title ?? item.title,
+    autocomplete: 'off',
+  });
   const url = h('input', {
     type: 'text',
-    value: item.url ?? '',
+    name: 'url',
+    value: kept?.url ?? item.url ?? '',
     autocomplete: 'off',
     spellcheck: 'false',
   });
-  const note = h('textarea', { rows: 6, maxlength: MAX_NOTE_LENGTH });
-  note.value = item.note;
+  const note = h('textarea', { name: 'note', rows: 6, maxlength: MAX_NOTE_LENGTH });
+  note.value = kept?.note ?? item.note;
 
   const counter = h('p', { class: 'vm-hint vm-small vm-muted' });
   const updateCounter = (): void => {
@@ -114,8 +149,20 @@ export function detailPane(deps: DetailDeps): HTMLElement {
   note.addEventListener('input', updateCounter);
   updateCounter();
 
-  const tags = tagField(item.tags);
+  const tags = tagField(kept?.tags ?? item.tags, kept?.tag);
   const save = h('button', { class: 'vm-button', type: 'submit' }, msg('detailSave'));
+
+  editReaders.set(aside, () => {
+    const chips = tags.value();
+    return {
+      id: item.id,
+      ...(title.value === item.title ? {} : { title: title.value }),
+      ...(url.value === (item.url ?? '') ? {} : { url: url.value }),
+      ...(note.value === item.note ? {} : { note: note.value }),
+      ...(chips.join('\n') === item.tags.join('\n') ? {} : { tags: chips }),
+      tag: tags.typed(),
+    };
+  });
 
   const form = h(
     'form',
@@ -320,6 +367,8 @@ function field(labelKey: string, control: HTMLElement, extra?: HTMLElement): HTM
 interface TagField {
   readonly element: HTMLElement;
   value(): string[];
+  /** What is in the box and not yet a chip. */
+  typed(): string;
 }
 
 /**
@@ -330,13 +379,14 @@ interface TagField {
  * the model — the field only trims and drops duplicates, so what is shown here is what will be
  * stored, without re-implementing the rules in a second place.
  */
-function tagField(initial: readonly string[]): TagField {
+function tagField(initial: readonly string[], typed = ''): TagField {
   let tags = [...initial];
 
   const chips = h('span', { class: 'vm-chips' });
   const input = h('input', {
     type: 'text',
     class: 'vm-chip-input',
+    value: typed,
     autocomplete: 'off',
     spellcheck: 'false',
     placeholder: msg('detailTagsPlaceholder'),
@@ -396,5 +446,6 @@ function tagField(initial: readonly string[]): TagField {
   return {
     element: h('span', { class: 'vm-tag-field' }, chips, input),
     value: () => [...tags],
+    typed: () => input.value,
   };
 }

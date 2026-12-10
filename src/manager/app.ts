@@ -47,7 +47,7 @@ import {
 import { plural } from '../ui/plural.js';
 import { qrPanel } from '../ui/qr.js';
 import { ThumbPopover, type ThumbData } from '../ui/thumb.js';
-import { detailPane } from './detail.js';
+import { detailPane, editsIn } from './detail.js';
 import { duplicatesScreen } from './duplicates.js';
 import { ioScreen, paintProgress } from './io.js';
 import { BookmarkList } from './list.js';
@@ -567,9 +567,27 @@ export function mountManager(
     );
   }
 
-  function paintDetail(): void {
-    render(
+  /** What the detail pane on screen was drawn from. */
+  let detailDrawn = '';
+
+  /**
+   * Draw the detail pane, unless it would come out the same.
+   *
+   * Most `VAULT_CHANGED`s are about some other bookmark — one added from the toolbar menu, a sync —
+   * and rebuilding for them threw away the field being typed in and fetched the preview again. A
+   * pane that is rebuilt hands its unsaved edits to the new one (`editsIn`), except `fresh`, after
+   * this window's own Save: the pane then shows what the vault made of it, tracking parameters off
+   * and spaces trimmed, not what was typed.
+   */
+  function paintDetail(fresh = false): void {
+    const inHistory = state.detail !== null && state.inHistory.has(state.detail.id);
+    const capturing = capturesPreviews(settings);
+    const drawn = JSON.stringify([state.detail, state.selection.size, inHistory, capturing]);
+    if (drawn === detailDrawn && !fresh) return;
+    detailDrawn = drawn;
+    renderKeepingFocus(
       detailSlot,
+      () => list.element,
       detailPane({
         item: state.detail,
         selectionCount: state.selection.size,
@@ -578,7 +596,7 @@ export function mountManager(
         refreshPreview: (item) => {
           void refreshPreview(item);
         },
-        capturing: capturesPreviews(settings),
+        capturing,
         open: (id) => {
           void openItem(id);
         },
@@ -591,10 +609,11 @@ export function mountManager(
         deleteFolder: (item) => {
           void deleteFolder(item);
         },
-        inHistory: state.detail !== null && state.inHistory.has(state.detail.id),
+        inHistory,
         forgetHistory: (item) => {
           void forgetHistory(item);
         },
+        edits: fresh ? undefined : editsIn(detailSlot.firstElementChild),
       }),
     );
   }
@@ -975,12 +994,13 @@ export function mountManager(
     paintDetail();
   }
 
-  async function reloadAll(): Promise<void> {
+  /** `fresh`: draw the detail pane from the vault alone, edits and all (see `paintDetail`). */
+  async function reloadAll(fresh = false): Promise<void> {
     await refreshAll(state);
     await refreshDetail(state);
     paintSidebar();
     paintList();
-    paintDetail();
+    paintDetail(fresh);
   }
 
   /**
@@ -1235,7 +1255,9 @@ export function mountManager(
     list.setSelection(state.selection, state.cursor);
     paintCount();
     paintActions();
-    void refreshDetail(state).then(paintDetail);
+    void refreshDetail(state).then(() => {
+      paintDetail();
+    });
   }
 
   function moveCursor(delta: number): void {
@@ -1376,7 +1398,7 @@ export function mountManager(
       warn(response.code);
       return;
     }
-    await reloadAll();
+    await reloadAll(true);
     say(msg('detailSaved'));
   }
 
