@@ -17,7 +17,7 @@ import { VMV_MAGIC, exportVault, serializeVmv, type VmvFile } from '../../../src
 import { applyImport, openVmv, parseVmv, previewOf } from '../../../src/io/import-encrypted.js';
 import { restoreRollback } from '../../../src/io/rollback.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
-import { SCHEMA_VERSION } from '../../../src/vault/types.js';
+import { ROOT_ID, SCHEMA_VERSION, type VaultItem } from '../../../src/vault/types.js';
 import { T0, bookmark, deleted, folder, itemMap } from '../../helpers/items.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
@@ -141,6 +141,29 @@ describe('openVmv', () => {
     expect(items.get('b1')?.parentId).toBe('f1');
   }, 30_000);
 
+  it.each([
+    ['tags that are a number', { tags: 5 }],
+    ['an unusable order key', { order: '~' }],
+    ["the root's id", { id: 'root' }],
+  ])(
+    'refuses a file holding an item with %s, before anything is written, naming only its position',
+    async (_label, change) => {
+      // Sealed under a password the file's author chose: the payload opens, and is still not ours.
+      // The whole file goes (ARCHITECTURE §11.1) — the other items are no reason to keep this one.
+      const crafted = { ...bookmark('evil', { title: 'Private title' }), ...change };
+      const file = await exportVault(
+        [folder('f1'), crafted as unknown as VaultItem],
+        PASSWORD,
+        { version: '1.0.0', now: () => T0 },
+      );
+      const opened = openVmv(parseVmv(serializeVmv(file)), PASSWORD);
+      await expect(opened).rejects.toThrow(CorruptVaultError);
+      await expect(opened).rejects.toThrow(/item 1 /);
+      await expect(opened).rejects.not.toThrow(/Private title|example\.com/);
+    },
+    30_000,
+  );
+
   it('reports a wrong password as a wrong password', async () => {
     await expect(openVmv(await sample(), 'not the password')).rejects.toThrow(WrongPasswordError);
   }, 30_000);
@@ -260,6 +283,36 @@ describe('applyImport, with the vault in use', () => {
     const titles = repo.getAll().map((item) => item.title);
     expect(titles).toContain('Added meanwhile');
     expect(titles).toContain('Bookmark from-the-file');
+  }, 30_000);
+
+  it('brings an item no folder can reach back to the top level in a replace, as a merge does', async () => {
+    // A file can name a folder it does not hold, a bookmark as a folder, or two folders inside each
+    // other. Installed as it is, each of those is an item nobody can find in any listing.
+    await applyImport(
+      repo,
+      itemMap(
+        bookmark('lost', { parentId: 'not-in-the-file' }),
+        bookmark('host'),
+        bookmark('under-a-bookmark', { parentId: 'host' }),
+        folder('a', { parentId: 'b' }),
+        folder('b', { parentId: 'a' }),
+        folder('kept'),
+        bookmark('filed', { parentId: 'kept' }),
+      ),
+      'replace',
+      { now: () => T0 },
+    );
+    const reached = (id: string) => {
+      let item = repo.getItem(id);
+      for (let depth = 0; item !== undefined && depth < 10; depth++) {
+        if (item.parentId === ROOT_ID) return true;
+        item = repo.getItem(item.parentId);
+      }
+      return false;
+    };
+    for (const id of ['lost', 'under-a-bookmark', 'a', 'b', 'filed']) expect(reached(id), id).toBe(true);
+    expect(repo.getItem('filed')?.parentId).toBe('kept');
+    expect(repo.getItem('lost')?.parentId).toBe(ROOT_ID);
   }, 30_000);
 
   it('puts a bookmark added while a replace is being applied into its undo', async () => {

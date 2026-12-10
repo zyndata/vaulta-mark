@@ -461,8 +461,10 @@ function tombstoned(item: VaultItem, local: VaultItem, remote: VaultItem): Vault
  * Neither is a conflict — nobody disagreed about anything — but both leave live items that no
  * folder listing can reach, and an item nobody can find is lost as surely as one that was dropped.
  * They come back to the top level, where they are visible and can be filed again.
+ *
+ * Exported for a replace import, which takes a file's tree as the file has it (ARCHITECTURE §11.1).
  */
-function reattachOrphans(merged: Map<string, VaultItem>): void {
+export function reattachOrphans(merged: Map<string, VaultItem>): void {
   for (const [id, item] of merged) {
     if (isDeleted(item) || item.parentId === ROOT_ID) continue;
     if (reachesRoot(merged, item)) continue;

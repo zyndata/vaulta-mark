@@ -72,8 +72,16 @@ export const MIGRATIONS: readonly MigrationStep[] = [v1ToV2];
  *
  * Throws `UnsupportedSchemaError` for a newer vault and `CorruptVaultError` when there is no path —
  * a version we once knew and dropped, or a header claiming something that was never a version.
+ *
+ * `strict` is how an import reads a file (ARCHITECTURE §11.1): an item {@link asVaultItem} would
+ * have to tidy refuses the whole file instead, naming the item's position and nothing it holds.
  */
-export function migrate(raw: unknown, from: number, to: number = SCHEMA_VERSION): BucketPayload {
+export function migrate(
+  raw: unknown,
+  from: number,
+  to: number = SCHEMA_VERSION,
+  strict = false,
+): BucketPayload {
   if (!Number.isSafeInteger(from) || from < 1) {
     throw new CorruptVaultError(`Vault declares an invalid schema version ${String(from)}.`);
   }
@@ -89,7 +97,7 @@ export function migrate(raw: unknown, from: number, to: number = SCHEMA_VERSION)
     payload = step.run(payload);
     version = step.to;
   }
-  return { items: payload.items.map(asVaultItem) };
+  return { items: payload.items.map((item, index) => asVaultItem(item, index, strict)) };
 }
 
 /** Whether `migrate` would change anything — i.e. whether unlock has to mark the vault dirty. */
@@ -162,9 +170,11 @@ const OPTIONAL_FIELDS: readonly (readonly [string, (value: unknown) => boolean])
  * the same way, so merges still agree; and a well-formed item is returned as the very object it came
  * in as, so reading never changes a byte of a vault any build wrote.
  *
- * Errors name the item's position in the payload, never anything it holds.
+ * `strict` (an import, §11.1) refuses whatever would be tidied, and an id no build mints — empty,
+ * the root's, or the item's own parent — because there the user still has the file and nothing has
+ * been written. Errors name the item's position in the payload, never anything it holds.
  */
-function asVaultItem(raw: Record<string, unknown>, index: number): VaultItem {
+function asVaultItem(raw: Record<string, unknown>, index: number, strict: boolean): VaultItem {
   const fail = (what: string): never => {
     throw new CorruptVaultError(`Vault item ${index} has ${what}.`);
   };
@@ -178,12 +188,17 @@ function asVaultItem(raw: Record<string, unknown>, index: number): VaultItem {
   }
   if (type === 'bookmark' && !isString(raw['url'])) fail('no string "url"');
 
+  const id = raw['id'];
+  if (strict && (id === '' || id === ROOT_ID || id === raw['parentId'])) fail('an unusable "id"');
   let item = raw;
-  const tidied = (): Record<string, unknown> => (item = item === raw ? { ...raw } : item);
+  const tidied = (field: string): Record<string, unknown> => {
+    if (strict) fail(`an unusable "${field}"`);
+    return (item = item === raw ? { ...raw } : item);
+  };
   for (const [field, valid] of OPTIONAL_FIELDS) {
-    if (raw[field] !== undefined && !valid(raw[field])) Reflect.deleteProperty(tidied(), field);
+    if (raw[field] !== undefined && !valid(raw[field])) Reflect.deleteProperty(tidied(field), field);
   }
-  if (!isOrderKey(raw['order'] as string)) tidied()['order'] = FIRST_ORDER;
+  if (!isOrderKey(raw['order'] as string)) tidied('order')['order'] = FIRST_ORDER;
   // Checked field by field above; there is no narrowing a type predicate could do here that this has
   // not already done.
   return item as unknown as VaultItem;

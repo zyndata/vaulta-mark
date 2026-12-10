@@ -125,6 +125,11 @@ below.
   computer that had it, the tag list and search stopped working, adding at the top level could
   fail, and sync failed on whichever computer had to combine it, even after it was deleted. Such
   details are now left out when the vault is read, so everything works again by itself.
+- **Restoring refuses a file whose bookmarks are not in the form VaultaMark writes them.** Such a
+  file is reported as damaged before anything in your vault changes. Backups and sync files
+  VaultaMark made restore as before, unless one was made from a vault that an earlier import had
+  already let such a bookmark into. And a replace no longer hides bookmarks the file put in a folder
+  it does not have: they arrive at the top level, as a merge already did.
 
 ### Fixed
 

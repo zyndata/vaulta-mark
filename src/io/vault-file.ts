@@ -154,7 +154,8 @@ async function openContainer(vault: EncryptedVault, password: string): Promise<I
       }
       raw.push(...(await openBucket(itemsKey, hmacKey, meta.i, bytes, meta.tag)).items);
     }
-    return toItemMap(migrate({ items: raw }, header.schemaVersion).items);
+    // Strictly, as for a backup: opening proves only that the file's author knew its password.
+    return toItemMap(migrate({ items: raw }, header.schemaVersion, SCHEMA_VERSION, true).items);
   } finally {
     zero(dek);
   }

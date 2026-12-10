@@ -27,7 +27,7 @@ import { exportVault, serializeVmv } from '../../../src/io/export-encrypted.js';
 import { openVaultFile, parseVaultFile, previewOfFile } from '../../../src/io/vault-file.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { encodeVault } from '../../../src/sync/drive/container.js';
-import { SCHEMA_VERSION } from '../../../src/vault/types.js';
+import { SCHEMA_VERSION, type VaultItem } from '../../../src/vault/types.js';
 import { T0, bookmark, folder, itemMap, liveIds } from '../../helpers/items.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
@@ -203,6 +203,23 @@ describe('opening a sync container', () => {
     await expect(openVaultFile(parsed, 'not the master password')).rejects.toThrow(
       WrongPasswordError,
     );
+  }, 30_000);
+
+  it('refuses a sync file holding an item of the wrong shape, naming only its position', async () => {
+    // A container another build — or an earlier version's import of a crafted file — sealed with
+    // such an item still opens under the password; the import refuses it as a whole (§11.1).
+    const repo = new VaultRepository({ now: () => T0, coalesceMs: 60_000 });
+    await repo.create(PASSWORD);
+    const crafted = { ...bookmark('evil', { title: 'Private title' }), tags: 5 };
+    await repo.replaceAll(itemMap(crafted as unknown as VaultItem), repo.header());
+    await repo.flush();
+    const text = new TextDecoder().decode(encodeVault(await repo.exportEncrypted()));
+    await repo.lock({ flush: false });
+
+    const opened = openVaultFile(parseVaultFile(text), PASSWORD);
+    await expect(opened).rejects.toThrow(CorruptVaultError);
+    await expect(opened).rejects.toThrow(/item 0 /);
+    await expect(opened).rejects.not.toThrow(/Private title|example\.com/);
   }, 30_000);
 
   it('answers a bucket sealed under another key as damage, not as a typo', async () => {

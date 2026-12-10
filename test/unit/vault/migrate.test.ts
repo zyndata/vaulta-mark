@@ -252,3 +252,66 @@ describe('migrate, given an item of the wrong shape', () => {
     expect(listChildren(result.items, ROOT_ID).map((item) => item.id)).toEqual(['evil', 'new']);
   });
 });
+
+/**
+ * The same table, read strictly, as an import reads a file (ARCHITECTURE §11.1): nothing has been
+ * written yet and the user still has the file, so what unlock would tidy refuses the file instead.
+ */
+describe('migrate, strictly, as an import reads a file', () => {
+  const GOOD = {
+    id: 'evil',
+    type: 'bookmark',
+    parentId: ROOT_ID,
+    title: 'A secret title',
+    url: 'https://secret.example/',
+    order: 'a0',
+    createdAt: 1,
+    updatedAt: 1,
+    rev: 1,
+  };
+  const strictly = (item: Record<string, unknown>) => () =>
+    migrate({ items: [{ ...GOOD, id: 'first' }, item] }, 2, SCHEMA_VERSION, true);
+
+  it.each([
+    ['tags that are a number', { tags: 5 }],
+    ['tags holding a number', { tags: ['news', 5] }],
+    ['a note that is a number', { note: 42 }],
+    ['deleted that is false', { deleted: false }],
+    ['deletedAt that is a string', { deletedAt: 'then' }],
+    ['openedAt that is a string', { openedAt: 'then' }],
+    ['openCount that is a string', { openCount: '5' }],
+    ['og that is null', { og: null }],
+    ['og with a numeric description', { og: { description: 5 } }],
+    ['thumb that is null', { thumb: null }],
+    ['thumb from an unknown source', { thumb: { sha256: 'a', w: 1, h: 1, bytes: 1, at: 1, src: 'x' } }],
+    ['an unusable order key', { order: '~' }],
+    ['an empty id', { id: '' }],
+    ["the root's id", { id: ROOT_ID }],
+    ['an id that is its own parent', { id: 'loop', parentId: 'loop' }],
+    ['an unknown type', { type: 'https://secret.example/' }],
+    ['a title that is not a string', { title: 5 }],
+  ])('refuses an item with %s, naming its position and nothing it holds', (_label, change) => {
+    let error: unknown;
+    try {
+      strictly({ ...GOOD, ...change })();
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(CorruptVaultError);
+    const message = (error as Error).message;
+    expect(message).toContain('item 1 ');
+    expect(message).not.toContain('secret');
+  });
+
+  it('accepts what a vault writes, unchanged', () => {
+    const items = [
+      { ...GOOD, tags: ['a'], note: 'n', openCount: 1, openedAt: 1, og: { title: 't' } },
+      { ...GOOD, id: 'f', type: 'folder', url: undefined },
+      { ...GOOD, id: 'child', parentId: 'f', deleted: true, deletedAt: 2 },
+    ];
+    const out = migrate({ items }, 2, SCHEMA_VERSION, true).items;
+    items.forEach((item, index) => {
+      expect(out[index]).toBe(item);
+    });
+  });
+});

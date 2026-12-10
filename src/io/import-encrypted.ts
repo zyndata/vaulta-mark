@@ -17,7 +17,8 @@
  *    password?". `WrongPasswordError`.
  * 4. **The payload.** Only reachable with the right key, so a failure here is damage rather than a
  *    typo. `CorruptVaultError`.
- * 5. **The items.** `migrate()` validates every field of every item, as it does for a bucket.
+ * 5. **The items.** `migrate()` validates every field of every item, as it does for a bucket — but
+ *    strictly: an item an unlock would tidy refuses the file, naming its position and nothing else.
  *
  * Applying is separate from reading, and both import modes leave the vault in a state the user can
  * get out of. **Merge** runs the Phase-7 engine against an empty base, so an id present on both
@@ -34,7 +35,7 @@ import { subkey, unwrapDek } from '../crypto/keys.js';
 import { zero } from '../crypto/wipe.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { saveConflicts, loadConflicts } from '../sync/base.js';
-import { foldConflicts, merge } from '../sync/merge.js';
+import { foldConflicts, merge, reattachOrphans } from '../sync/merge.js';
 import { migrate } from '../vault/migrate.js';
 import { toItemMap } from '../vault/model.js';
 import {
@@ -173,8 +174,9 @@ export function parseVmv(text: string): VmvFile {
  * Decrypt the payload and validate every item in it.
  *
  * The returned items have been through `migrate()`, so an export written by an older schema arrives
- * as items this build understands — and one written with a field missing is rejected here rather
- * than three layers up.
+ * as items this build understands — and one written with a field missing, or of the wrong shape, is
+ * rejected here rather than three layers up. Strictly: the payload opening proves only that its
+ * author knew the file's password, and nothing has been written yet (ARCHITECTURE §11.1).
  */
 export async function openVmv(file: VmvFile, password: string): Promise<ItemMap> {
   const kek = await deriveKek(password, fromBase64Url(file.kdf.salt), {
@@ -187,7 +189,7 @@ export async function openVmv(file: VmvFile, password: string): Promise<ItemMap>
   try {
     const itemsKey = await subkey(exportKey, 'items');
     const plaintext = await openPayload(itemsKey, file);
-    return toItemMap(migrate(plaintext, file.schemaVersion).items);
+    return toItemMap(migrate(plaintext, file.schemaVersion, SCHEMA_VERSION, true).items);
   } finally {
     zero(exportKey);
   }
@@ -301,12 +303,16 @@ export async function applyImport(
       local = latest;
     }
     const header = repo.header();
-    const changes = countChanges(local, imported);
-    await repo.replaceAll(imported, { ...header, vaultRev: header.vaultRev + 1 });
+    // What a merge does to an item no folder can reach (§6.4), done to the file as a replace takes
+    // it: a parent the file does not hold, a bookmark, or a loop would hide it from every listing.
+    const replacing = new Map(imported);
+    reattachOrphans(replacing);
+    const changes = countChanges(local, replacing);
+    await repo.replaceAll(replacing, { ...header, vaultRev: header.vaultRev + 1 });
     options.onProgress?.(imported.size, imported.size);
     return {
       mode,
-      total: liveCount(imported),
+      total: liveCount(replacing),
       ...changes,
       conflicts: 0,
       rollback: true,
