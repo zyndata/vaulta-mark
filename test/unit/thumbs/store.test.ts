@@ -289,7 +289,8 @@ describe('the Drive tier', () => {
 
   it('answers `remote` for a first picture Drive never received, because the record names it', async () => {
     // A first capture whose push failed leaves Drive no file at all. The record still names a
-    // picture, and the row shows its eye: "no preview" beside it contradicted the row (§14.1, §14.5).
+    // picture, and `none` left the card silent about it: the page's words alone, or "no preview"
+    // beside the row's eye on a page with no words (§14.1, §14.5).
     const drive = fakeDrive();
     const unreachable: SyncProvider = {
       ...drive,

@@ -4560,12 +4560,15 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
   computer nor this one after eviction has a Drive to point at; and on Drive a refreshed record can
   name a picture Drive does not hold yet, or never will after a push that failed (§14.1), while Drive
   still holds the one before it — and a first picture whose push failed or has not run leaves Drive
-  no file for the item at all. That last one answered `none` until 2026-12, so the card said there
-  was no preview beside the eye that said there was one. A record that names a picture is now
-  answered `remote` when Drive has no file for it; `none` is left for an item whose record names no
-  picture, and for a Drive file this vault cannot open. Telling the `remote` paths apart would take a
-  provenance field in `ThumbMeta` — a vault format change for one sentence — so the page shows the
-  one sentence that is true on all of them, whatever the provider.
+  no file for the item at all. That last one answered `none` until 2026-12, and a `none` card says
+  nothing of a picture: it showed the page's own words alone — the common case, since a page with an
+  `og:image` nearly always publishes an `og:title` and the capture keeps the words whatever becomes
+  of the picture — or, on a page with no words, that there was no preview, beside the eye that said
+  there was one. A record that names a picture is now answered `remote` when Drive has no file for
+  it, and the note appears with the words or without them; `none` is left for an item whose record
+  names no picture, and for a Drive file this vault cannot open. Telling the `remote` paths apart
+  would take a provenance field in `ThumbMeta` — a vault format change for one sentence — so the page
+  shows the one sentence that is true on all of them, whatever the provider.
 
 ### 14.6 Cache management
 

@@ -351,9 +351,10 @@ below.
   computers, and on that one once its storage had let the picture go, though it was in Drive
   nowhere. It now says "The preview picture is not on this computer.", which is also what it says
   with Google Drive after a refresh whose new picture has not reached Drive yet.
-- **A preview that has not reached Google Drive no longer says there is none.** When a new
-  bookmark's preview picture had not been uploaded to Drive yet, or its upload had failed, your
-  other computers showed the bookmark's eye, and its preview said "No preview available." It now
+- **A preview whose picture has not reached Google Drive says the picture is not on this
+  computer.** When a new bookmark's preview picture had not been uploaded to Drive yet, or its
+  upload had failed, its preview on your other computers said nothing about the picture: it showed
+  only the page's title and summary, or "No preview available." for a page with neither. It now
   says "The preview picture is not on this computer.", and shows the picture once it is on Drive.
 - **A preview pinned with a quick click stays open.** Clicking a bookmark's eye within a moment of
   pointing at it opened the preview, swapped it for one that was not pinned, and closed that when
