@@ -962,4 +962,25 @@ describe('a capture whose record is not written (§14.1)', () => {
     expect(await lru()).not.toHaveProperty(id);
     expect(provider.thumbs.has(id)).toBe(false);
   });
+
+  it('on an add, still sends the icon to Drive last, and never the picture', async () => {
+    // The add path queues every push and runs them after everything else (`items.addActiveTab`),
+    // the icon's before the picture's. A picture whose record was refused is dropped from that
+    // queue; an icon names no record (§10.1), and goes.
+    const uploads: Upload[] = [];
+    const defer = (upload: Upload): void => {
+      uploads.push(upload);
+    };
+    cache.set(PAGE, CHROME_ICON);
+    const id = await addBookmark();
+    expect(await captureOnAdd(repo, PAGE, defer)).toBe('stored');
+    refuseThePictureRecord();
+
+    expect((await capture(repo, id, { defer })).thumb).toBe('refused');
+    await runUploads(uploads);
+
+    expect(provider.icons.size).toBe(1);
+    expect(provider.thumbs.has(id)).toBe(false);
+    expect(await cached(id)).toBeUndefined();
+  });
 });
