@@ -3650,7 +3650,7 @@
     "message": "Uruchamia to samo czyszczenie automatycznie, bez pytania, za każdym razem, gdy sejf się blokuje. Usuwa prawdziwą historię przeglądania witryn z Twojego sejfu — łącznie z wizytami, które nie miały nic wspólnego z VaultaMark."
   },
   "settingsQuickClose": {
-    "message": "Szybkie zamknięcie (Ctrl+Shift+X)"
+    "message": "Szybkie zamknięcie"
   },
   "settingsQuickCloseHint": {
     "message": "Zamyka bieżącą kartę i usuwa historię tej witryny jednym skrótem. Usuwa prawdziwą historię przeglądania witryny, nie tylko wpisy związane z VaultaMark, i robi to bez względu na to, czy witryna jest w Twoim sejfie."

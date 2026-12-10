@@ -400,6 +400,9 @@ below.
 - **A screen reader reads the Polish interface as Polish.** The quick menu and the manager told it
   they were in English whatever language they were shown in, so Polish was read out with English
   pronunciation. They now name the language they are shown in.
+- **Quick-close in Settings no longer names a key it may not have.** The switch said Ctrl+Shift+X,
+  which is wrong on a Mac, after the shortcut was changed, or when another extension holds it. Its
+  key is the one listed under *Keyboard shortcuts*.
 
 ### Changed
 

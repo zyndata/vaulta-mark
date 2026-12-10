@@ -3378,8 +3378,8 @@
     "description": "Settings toggle hint."
   },
   "settingsQuickClose": {
-    "message": "Quick-close (Ctrl+Shift+X)",
-    "description": "Settings toggle label."
+    "message": "Quick-close",
+    "description": "Settings toggle label. Names no key: the binding is Chrome's, it differs on macOS and can be changed, and Settings lists the real one under Keyboard shortcuts."
   },
   "settingsQuickCloseHint": {
     "message": "Closes the current tab and deletes that site's history in one keystroke. This deletes the site's real browsing history, not only entries related to VaultaMark, and it does so whether or not the site is in your vault.",
