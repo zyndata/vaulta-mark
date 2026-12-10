@@ -485,7 +485,9 @@ below.
   screen still offering it after its 24 hours, after an import in another tab ended it, or after its
   saved copy was lost from Chrome's storage, it said "The vault data on this device is damaged.
   Restore a backup to recover it." Nothing was damaged. It now says the import can no longer be
-  undone, and the offer goes away.
+  undone, and the offer goes away. Mostly it goes before anyone presses it: an open Import/Export
+  screen now takes the offer down by itself when an import in another tab or the end of its 24 hours
+  ends the undo.
 - **The message after an import counts bookmarks.** A merge counted the backup's folders and
   deleted bookmarks as imported bookmarks, more than the preview said the file held, and restoring
   the vault's own backup said "Imported 0 bookmarks." A merge now says how many bookmarks it added,

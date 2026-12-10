@@ -1,13 +1,14 @@
 /**
  * The offer to undo a replace, pressed after the undo it offers is gone (ARCHITECTURE §11.1).
  *
- * The offer is painted when the Import/Export screen opens and after an import run from it, and
- * nothing else repaints it. So it stays on a screen that cannot know: an import in another manager
- * tab gives the undo up, and so does the end of its day while the screen is open. The worker
- * answers such a press with `VAULT_STATE` (`test/unit/background/io.test.ts` proves that over the
- * real router); this is the page's half. It used to put `errorText` on whatever came back — which,
- * when the worker still answered `CORRUPT_VAULT`, was "The vault data on this device is damaged.
- * Restore a backup to recover it." — and left the offer up to be pressed again.
+ * The screen asks again on every `VAULT_CHANGED` and when the offer's time is up
+ * (`io-undo-live.test.ts`), but an offer can still be pressed after its undo is gone: a copy from
+ * Chrome that adds nothing gives the undo up with no `VAULT_CHANGED` to repaint on, and a press can
+ * race the repaint. The worker answers such a press with `VAULT_STATE`
+ * (`test/unit/background/io.test.ts` proves that over the real router); this is the page's half. It
+ * used to put `errorText` on whatever came back — which, when the worker still answered
+ * `CORRUPT_VAULT`, was "The vault data on this device is damaged. Restore a backup to recover it."
+ * — and left the offer up to be pressed again.
  *
  * The worker is stood in for by a listener, so the offer and the answer can be exactly what each
  * case needs.

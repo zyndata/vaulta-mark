@@ -49,7 +49,7 @@ import { qrPanel } from '../ui/qr.js';
 import { ThumbPopover, type ThumbData } from '../ui/thumb.js';
 import { detailPane, editsIn } from './detail.js';
 import { duplicatesScreen } from './duplicates.js';
-import { ioScreen, paintProgress } from './io.js';
+import { ioScreen, paintProgress, refreshUndo } from './io.js';
 import { BookmarkList } from './list.js';
 import { settingsScreen } from './settings.js';
 import { sidebar, tagQuery } from './sidebar.js';
@@ -1866,6 +1866,8 @@ export function mountManager(
       // usually the page the tab was sitting on — so this is exactly when the warning has to appear
       // without the window being reopened.
       void refreshHistory();
+      // An import in another tab ends the undo this screen may be offering (§11.1).
+      if (screen === 'io') refreshUndo(ioSlot);
       return;
     }
     if (message.type === 'SYNC_CHANGED') {

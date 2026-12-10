@@ -80,7 +80,26 @@ export function ioScreen(deps: IoScreenDeps): HTMLElement {
 
   const io: Io = { ...deps, busy: busyRunner(progress), undo: h('div', { class: 'vm-io-undo' }) };
   append(root, backupSection(io), restoreSection(io), nativeSection(io));
+  undoPainters.set(root, async () => {
+    await paintUndo(io);
+  });
   return root;
+}
+
+/** Each screen's way to repaint its undo offer, for {@link refreshUndo}. */
+const undoPainters = new WeakMap<HTMLElement, () => Promise<void>>();
+
+/**
+ * Ask again whether the undo of a replace is on offer, on the screen inside `slot`, if there is one.
+ *
+ * The undo is the worker's to end, and it ends it without a word to this screen: an import in
+ * another tab gives it up. So the page calls this on every `VAULT_CHANGED` while the screen is up,
+ * and an offer that has gone comes down before anyone presses it. One `GET_ROLLBACK` reads one
+ * plaintext key and walks nothing (§11.1).
+ */
+export function refreshUndo(slot: HTMLElement): void {
+  const screen = slot.querySelector<HTMLElement>('.vm-io');
+  if (screen !== null) void undoPainters.get(screen)?.();
 }
 
 /**
@@ -511,13 +530,36 @@ async function liveBookmarkCount(): Promise<number> {
   return tree.type === 'ERROR' ? 0 : tree.total;
 }
 
+/** What each undo slot shows: `''` for nothing, else the offer's end. */
+const undoDrawn = new WeakMap<HTMLElement, string>();
+/** The repaint each undo slot has waiting for its offer's end. */
+const undoTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
 /** The 24-hour undo, shown only while there is one. */
 async function paintUndo(deps: Io): Promise<void> {
   const slot = deps.undo;
   const state = await send({ type: 'GET_ROLLBACK' });
-  if (state.type === 'ERROR' || !state.available) {
+  const offered = state.type !== 'ERROR' && state.available;
+  const drawn = offered ? String(state.expiresAt) : '';
+  // Asked again on every vault change while the screen is up, so the answer is mostly the one on
+  // screen already — and drawing it again would take the focus off a button someone is on.
+  if (undoDrawn.get(slot) === drawn) return;
+  undoDrawn.set(slot, drawn);
+  clearTimeout(undoTimers.get(slot));
+  if (!offered) {
     render(slot);
     return;
+  }
+  if (state.expiresAt !== null) {
+    // Nothing tells this screen when the day is up, so it asks again then — a second late, to be
+    // asking once the worker's clock has passed it too.
+    const wait = Math.max(0, state.expiresAt - Date.now()) + 1000;
+    undoTimers.set(
+      slot,
+      setTimeout(() => {
+        if (slot.isConnected) void paintUndo(deps);
+      }, wait),
+    );
   }
   render(
     slot,
@@ -542,9 +584,9 @@ async function paintUndo(deps: Io): Promise<void> {
           if (!confirmed) return;
           const response = await deps.busy(async () => await send({ type: 'ROLLBACK_IMPORT' }));
           if (response.type === 'ERROR') {
-            // Nothing repaints this offer but this screen, so it can outlive its undo: an import in
-            // another tab gives the undo up, and so does its day ending with the screen open. Ask
-            // again, so a gone offer comes down and one a failed write left in place stays (§11.1).
+            // The offer can still outlive its undo — a copy from Chrome that adds nothing ends it
+            // with no `VAULT_CHANGED` to repaint on. Ask again, so a gone offer comes down and one
+            // a failed write left in place stays (§11.1).
             await paintUndo(deps);
             deps.say(
               response.code === 'VAULT_STATE' ? msg('ioUndoGone') : errorText(response.code),
