@@ -266,4 +266,67 @@ describe('the too-long refusal', () => {
     // and the one direction allowed. The sentence may not.
     expect(mock.actionTitle()).toBe('Notes');
   });
+
+  /**
+   * A worker torn down while the sentence was up, and the one that takes over.
+   *
+   * Chrome keeps the badge and the tooltip; the hold, the timers and the modules go with the worker.
+   */
+  async function restartWithSentenceUp(): Promise<{
+    appearance: typeof import('../../../src/background/appearance.js');
+    badge: typeof import('../../../src/background/badge.js');
+  }> {
+    await storeSettings({ toolbarTitle: 'Notes' });
+    await flashBadge('tooLong');
+    // Not vacuous: both are up when the worker goes.
+    expect(mock.badgeText()).toBe('!');
+    expect(mock.actionTitle()).toBe(TOO_LONG);
+
+    vi.clearAllTimers();
+    mock.terminateWorker();
+    vi.resetModules();
+    return {
+      appearance: await import('../../../src/background/appearance.js'),
+      badge: await import('../../../src/background/badge.js'),
+    };
+  }
+
+  it.each(['added', 'duplicate', 'locked', 'refused'] as const)(
+    'goes before the next badge, %s, in a worker that did not put it up',
+    async (kind) => {
+      const { appearance, badge } = await restartWithSentenceUp();
+      const states = watchToolbar();
+
+      // The gesture that woke the worker answers before the wake's deferred apply, whose quarter
+      // of a second is exactly the window this is about.
+      appearance.scheduleToolbarAppearance();
+      await badge.flashBadge(kind);
+      expect(mock.actionTitle()).toBe('Notes');
+
+      await vi.advanceTimersByTimeAsync(BADGE_MS);
+      expect(states.filter((state) => state.title === TOO_LONG && state.badge !== '!')).toEqual([]);
+      expect(states.at(-1)).toEqual({ badge: '', title: 'Notes' });
+    },
+  );
+
+  it('goes before the glyph when a worker that did not put it up clears the badge', async () => {
+    const { badge } = await restartWithSentenceUp();
+    const states = watchToolbar();
+
+    await badge.clearBadge();
+    expect(states.filter((state) => state.title === TOO_LONG && state.badge !== '!')).toEqual([]);
+    expect(states.at(-1)).toEqual({ badge: '', title: 'Notes' });
+  });
+
+  it('costs a restarted worker no second apply once its wake has put the tooltip back', async () => {
+    const { appearance, badge } = await restartWithSentenceUp();
+    appearance.scheduleToolbarAppearance();
+    await vi.advanceTimersByTimeAsync(APPEARANCE_DELAY_MS);
+    expect(mock.actionTitle()).toBe('Notes');
+
+    const setTitle = vi.spyOn(chrome.action, 'setTitle');
+    await badge.flashBadge('added');
+    await vi.advanceTimersByTimeAsync(BADGE_MS);
+    expect(setTitle).not.toHaveBeenCalled();
+  });
 });

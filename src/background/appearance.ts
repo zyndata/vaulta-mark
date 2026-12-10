@@ -36,9 +36,12 @@ let timer: ReturnType<typeof setTimeout> | null = null;
  * A sentence standing in for the chosen tooltip while a badge needs it (`badge.ts`, §16.3), or null.
  *
  * Module state, so it dies with the worker — the safe direction: the next wake re-applies the chosen
- * tooltip, and only the glyph it explained can be left behind.
+ * tooltip, and only the glyph it explained can be left behind. Chrome keeps the title, though, so
+ * until this worker has put one on the button it is `undefined`, "not known", and the first
+ * {@link holdToolbarTitle}`(null)` applies rather than trusting that nothing is up — the gesture that
+ * woke the worker usually comes before the wake's apply does.
  */
-let held: string | null = null;
+let held: string | null | undefined;
 
 /**
  * Put the chosen icon and tooltip on the toolbar button.
@@ -59,6 +62,7 @@ export async function applyToolbarAppearance(settings?: VaultSettings): Promise<
       held ??
       (current.toolbarTitle === '' ? chrome.i18n.getMessage('actionTitle') : current.toolbarTitle),
   });
+  held ??= null;
 }
 
 /**
