@@ -22,7 +22,16 @@ import { fromBase64Url, toBase64Url, type Bytes } from '../crypto/codec.js';
 import { sha256 } from '../crypto/hash.js';
 import type { CaptureRequest, CaptureResult } from '../content/og.js';
 import type { PreviewCapture, ThumbResponse } from '../shared/messages.js';
-import { forgetOnDrive, listOnDrive, listThumbIds, readSettings } from '../storage/local.js';
+import {
+  deleteThumbs,
+  forgetOnDrive,
+  listOnDrive,
+  listThumbIds,
+  readSettings,
+  readThumb,
+  vaultEpoch,
+  writeThumb,
+} from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { currentProvider } from '../sync/engine.js';
 import type { SyncProvider } from '../sync/provider.js';
@@ -267,8 +276,15 @@ async function captureLocally(
     // From before the bytes reach the cache until the record names them, so a view in between
     // does not drop them as a picture its record does not name (§14.6).
     const written = writingPicture();
+    // What the cache holds for this item, put back if the record is not written, and the push,
+    // held until it is: a picture no record names must not replace the one that is (§14.1).
+    let before: Bytes | null | undefined;
+    const pushes: Upload[] = [];
     try {
-      const { sealedBytes } = await saveThumb(deps, itemId, thumb.bytes, defer);
+      before = await readThumb(itemId);
+      const { sealedBytes } = await saveThumb(deps, itemId, thumb.bytes, (push) => {
+        pushes.push(push);
+      });
       await repo.apply([
         {
           kind: 'update',
@@ -285,9 +301,20 @@ async function captureLocally(
           },
         },
       ]);
+    } catch (error) {
+      // Not for a vault erased meanwhile: the erase took both, and must find nothing written after.
+      if (before !== undefined && deps.cipher.epoch === vaultEpoch()) {
+        await (
+          before === null
+            ? deleteThumbs([itemId])
+            : writeThumb(itemId, before, deps.cipher.epoch)
+        ).catch(() => undefined);
+      }
+      throw error;
     } finally {
       written();
     }
+    for (const push of pushes) defer(push);
     wrote = true;
     await repo.flush();
     return { thumb: 'stored', icon: iconOutcome, wrote };

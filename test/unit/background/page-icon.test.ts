@@ -49,6 +49,7 @@ import {
 } from '../../../src/background/favicons.js';
 import { capture, get, refresh } from '../../../src/background/thumbs.js';
 import { parseResponse } from '../../../src/shared/messages.js';
+import { VaultLockedError } from '../../../src/vault/errors.js';
 import type { Bookmark, ItemMap, ThumbMeta } from '../../../src/vault/types.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -870,5 +871,90 @@ describe('a view that overlaps a capture on this computer (§14.6)', () => {
 
     expect(await cached(id)).toBe(refreshed);
     expect(await get(repo, id)).toMatchObject({ state: 'ready' });
+  });
+});
+
+/* ------------------------------------------------------- a capture whose record is not written */
+
+/**
+ * The picture reaches the cache before its record does. A record refused after it — the vault
+ * locked during the capture — left the cache holding a picture no record names, and the push then
+ * sent it to Drive over the one the record does name: a refresh that failed took the old preview
+ * with it on every computer (§14.1).
+ */
+describe('a capture whose record is not written (§14.1)', () => {
+  function key(id: string): string {
+    return `${LOCAL_KEYS.thumbPrefix}${id}`;
+  }
+
+  async function cached(id: string): Promise<unknown> {
+    return (await chrome.storage.local.get(key(id)))[key(id)];
+  }
+
+  async function lru(): Promise<Record<string, number>> {
+    const stored = await chrome.storage.local.get(LOCAL_KEYS.thumbsLru);
+    return (stored[LOCAL_KEYS.thumbsLru] ?? {}) as Record<string, number>;
+  }
+
+  /** The vault refuses the picture's record, as a lock that lands during the capture makes it. */
+  function refuseThePictureRecord(): void {
+    const apply = repo.apply.bind(repo);
+    vi.spyOn(repo, 'apply').mockImplementation(async (ops) => {
+      if (ops.some((op) => op.kind === 'update' && op.patch.thumb !== undefined)) {
+        throw new VaultLockedError('recording the preview');
+      }
+      return apply(ops);
+    });
+  }
+
+  it('keeps the preview it had, here and on Drive, when a refresh cannot record the new one', async () => {
+    const { id } = await addLikeTheProductDoes();
+    const before = await cached(id);
+    const onDrive = provider.thumbs.get(id);
+    expect(before).toBeTypeOf('string');
+    expect(onDrive).toBeDefined();
+    const putThumb = vi.spyOn(provider, 'putThumb');
+
+    refuseThePictureRecord();
+    encodedFill = 7;
+    expect(await refresh(repo, id)).toMatchObject({ state: 'ready', capture: 'refused' });
+
+    expect(await cached(id)).toBe(before);
+    expect(putThumb).not.toHaveBeenCalled();
+    expect(provider.thumbs.get(id)).toEqual(onDrive);
+    // Drive's copy was spared too: a computer with nothing cached is shown the preview from there.
+    await chrome.storage.local.remove(key(id));
+    expect(await get(repo, id)).toMatchObject({ state: 'ready' });
+  });
+
+  it('keeps the preview it had on the Chrome tier, where the cache is the one copy', async () => {
+    provider = chromeTier();
+    configureSync({ repository: () => Promise.resolve(repo), provider: () => provider });
+    await chrome.storage.local.set({ [LOCAL_KEYS.settings]: { localThumbnails: true } });
+    const { id } = await addLikeTheProductDoes();
+    const before = await cached(id);
+    expect(before).toBeTypeOf('string');
+
+    refuseThePictureRecord();
+    encodedFill = 7;
+    expect(await refresh(repo, id)).toMatchObject({ state: 'ready', capture: 'refused' });
+    expect(await cached(id)).toBe(before);
+  });
+
+  it('leaves nothing cached and pushes nothing when there was no preview before', async () => {
+    const id = await addBookmark();
+    refuseThePictureRecord();
+    const uploads: Upload[] = [];
+    const report = await capture(repo, id, {
+      defer: (upload) => {
+        uploads.push(upload);
+      },
+    });
+
+    expect(report.thumb).toBe('refused');
+    expect(uploads).toEqual([]);
+    expect(await cached(id)).toBeUndefined();
+    expect(await lru()).not.toHaveProperty(id);
+    expect(provider.thumbs.has(id)).toBe(false);
   });
 });
