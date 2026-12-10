@@ -29,7 +29,7 @@
 import { fromBase64Url, gunzip, unpad, utf8Decode, type Bytes } from '../crypto/codec.js';
 import { open } from '../crypto/envelope.js';
 import { CorruptVaultError, UnsupportedSchemaError } from '../crypto/errors.js';
-import { KDF_ALGORITHM, MIN_KDF_ITERATIONS, deriveKek } from '../crypto/kdf.js';
+import { KDF_ALGORITHM, deriveKek, usableIterations } from '../crypto/kdf.js';
 import { subkey, unwrapDek } from '../crypto/keys.js';
 import { zero } from '../crypto/wipe.js';
 import type { VaultRepository } from '../storage/repo.js';
@@ -141,8 +141,11 @@ export function parseVmv(text: string): VmvFile {
     throw new CorruptVaultError('Export file uses an unsupported key-derivation algorithm.');
   }
   const iterations = kdf['iterations'];
-  if (!Number.isSafeInteger(iterations) || (iterations as number) < MIN_KDF_ITERATIONS) {
-    throw new CorruptVaultError('Export file declares too few key-derivation iterations.');
+  // Both bounds, here as well as in `deriveKek`, so the file is refused before a password is asked
+  // for rather than after: the ceiling is what keeps a crafted count from holding every derivation
+  // of the extension for hours (§4.2).
+  if (!usableIterations(iterations)) {
+    throw new CorruptVaultError('Export file declares an unusable number of KDF iterations.');
   }
   const salt = asBase64UrlString(kdf['salt'], 'Export file has no usable KDF salt.');
 

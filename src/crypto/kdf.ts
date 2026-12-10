@@ -41,6 +41,27 @@ export const RECOMMENDED_KDF_PARAMS: KdfParams = {
  */
 export const MIN_KDF_ITERATIONS = 100_000;
 
+/**
+ * Iteration ceiling we are willing to *read* (ARCHITECTURE §4.2).
+ *
+ * The count in an imported file is a number its author chose, and the derivation is the password
+ * check, so nothing can stop it once it has started. Chrome queues every other PBKDF2 of the
+ * extension behind it — unlock, export, a password change — and keeps it running after the worker
+ * that asked is gone, so 2^32 - 1 iterations held all of them for minutes to hours. Ten million is
+ * about sixteen times the default. Every shipped build writes 600,000; a future default above this
+ * would be refused by every build that carries it, so the ceiling has to move first.
+ */
+export const MAX_KDF_ITERATIONS = 10_000_000;
+
+/** Whether a header's iteration count is one we will derive against: an integer within the bounds. */
+export function usableIterations(value: unknown): boolean {
+  return (
+    Number.isSafeInteger(value) &&
+    (value as number) >= MIN_KDF_ITERATIONS &&
+    (value as number) <= MAX_KDF_ITERATIONS
+  );
+}
+
 /** Salt length, in bytes. Random per vault, stored in the header. */
 export const KDF_SALT_BYTES = 32;
 
@@ -107,9 +128,9 @@ function assertUsableParams(params: KdfParams, salt: Bytes): void {
   if (alg !== KDF_ALGORITHM) {
     throw new CorruptVaultError(`Unsupported key-derivation algorithm ${alg}.`);
   }
-  if (!Number.isSafeInteger(params.iterations) || params.iterations < MIN_KDF_ITERATIONS) {
+  if (!usableIterations(params.iterations)) {
     throw new CorruptVaultError(
-      `Vault declares ${String(params.iterations)} KDF iterations, below the ${MIN_KDF_ITERATIONS} floor.`,
+      `Vault declares ${String(params.iterations)} KDF iterations, outside ${MIN_KDF_ITERATIONS}-${MAX_KDF_ITERATIONS}.`,
     );
   }
   if (salt.length !== KDF_SALT_BYTES) {

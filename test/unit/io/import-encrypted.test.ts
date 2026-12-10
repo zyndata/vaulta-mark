@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { CorruptVaultError, UnsupportedSchemaError, WrongPasswordError } from '../../../src/crypto/errors.js';
-import { MIN_KDF_ITERATIONS } from '../../../src/crypto/kdf.js';
+import { MAX_KDF_ITERATIONS, MIN_KDF_ITERATIONS } from '../../../src/crypto/kdf.js';
 import { VMV_MAGIC, exportVault, serializeVmv, type VmvFile } from '../../../src/io/export-encrypted.js';
 import { applyImport, openVmv, parseVmv, previewOf } from '../../../src/io/import-encrypted.js';
 import { restoreRollback } from '../../../src/io/rollback.js';
@@ -78,6 +78,21 @@ describe('parseVmv', () => {
       'too few iterations',
       (file: Record<string, unknown>) =>
         ((file['kdf'] as Record<string, unknown>)['iterations'] = MIN_KDF_ITERATIONS - 1),
+    ],
+    [
+      'too many iterations',
+      (file: Record<string, unknown>) =>
+        ((file['kdf'] as Record<string, unknown>)['iterations'] = MAX_KDF_ITERATIONS + 1),
+    ],
+    [
+      '2^31 - 1 iterations',
+      (file: Record<string, unknown>) =>
+        ((file['kdf'] as Record<string, unknown>)['iterations'] = 2 ** 31 - 1),
+    ],
+    [
+      '2^32 - 1 iterations',
+      (file: Record<string, unknown>) =>
+        ((file['kdf'] as Record<string, unknown>)['iterations'] = 2 ** 32 - 1),
     ],
     [
       'a salt that is not base64url',

@@ -25,13 +25,13 @@
  *
  * **Everything here is hostile input**, on the same terms as `import-encrypted.ts`: it arrived from a
  * filesystem. The container path re-applies the two guards `parseVmv` applies and `parseHeader` does
- * not — the KDF algorithm, and a floor under the iteration count — because a header that came off
+ * not — the KDF algorithm, and bounds on the iteration count — because a header that came off
  * Drive was written by us and one that came off a disk was written by anybody.
  */
 
 import { fromBase64Url, utf8 } from '../crypto/codec.js';
 import { CorruptVaultError, UnsupportedSchemaError } from '../crypto/errors.js';
-import { MIN_KDF_ITERATIONS, deriveKek } from '../crypto/kdf.js';
+import { deriveKek, usableIterations } from '../crypto/kdf.js';
 import { subkey, unwrapDek } from '../crypto/keys.js';
 import { zero } from '../crypto/wipe.js';
 import { openBucket } from '../storage/codec.js';
@@ -106,10 +106,11 @@ function parseContainer(text: string): EncryptedVault {
     throw new UnsupportedSchemaError(header.schemaVersion, SCHEMA_VERSION);
   }
   // The algorithm is checked by `parseHeader` itself, which is where a header's own claim about
-  // itself belongs. The iteration floor is not: a header we wrote can be trusted to have used the
-  // configured count, and one that came off a disk is a number an attacker chose.
-  if (!Number.isSafeInteger(header.kdf.iterations) || header.kdf.iterations < MIN_KDF_ITERATIONS) {
-    throw new CorruptVaultError('This vault file declares too few key-derivation iterations.');
+  // itself belongs. The iteration bounds are not: a header we wrote can be trusted to have used the
+  // configured count, and one that came off a disk is a number an attacker chose — too low to
+  // protect anything, or high enough to hold every derivation of the extension for hours (§4.2).
+  if (!usableIterations(header.kdf.iterations)) {
+    throw new CorruptVaultError('This vault file declares an unusable number of KDF iterations.');
   }
   // Proves the salt is base64url now, rather than inside the KDF a second and a half from here.
   fromBase64Url(header.kdf.salt);
