@@ -629,8 +629,8 @@ asked for it is gone (measured 2026-12-07, Chromium 159). 4,294,967,295 iteratio
 minutes on a fast machine and would take hours on a slow one, which outlasts the auto-lock and
 leaves the vault unable to unlock until it ends or Chrome restarts. Ten million is about sixteen
 times the default: six to twelve seconds at the table's 350–700 ms for 600,000. `parseVmv` and
-the container check in `io/vault-file.ts` apply both bounds too, so a file is refused before a
-password is asked for.
+the container check in `io/vault-file.ts` apply both bounds too, so a file is refused with its
+other structural faults, before any derivation starts.
 
 **Every shipped build writes 600,000**, so neither bound refuses a vault, a backup or a sync header
 any of them wrote. **A future default above ten million would be refused** by every build that

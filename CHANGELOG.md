@@ -118,8 +118,8 @@ below.
   password is to check, and nothing set an upper limit: a file made to ask for billions of rounds
   kept VaultaMark checking for minutes or hours, and until that ended the vault could not be
   unlocked, backed up or given a new password. A file asking for more than ten million rounds is
-  now refused as damaged before its password is asked for. Every version of VaultaMark has used
-  600,000, so no vault or backup it made is affected.
+  now refused as damaged at once, without checking its password. Every version of VaultaMark has
+  used 600,000, so no vault or backup it made is affected.
 - **A crafted bookmark that an earlier import let in no longer breaks your vault.** A file could
   carry a bookmark whose tags or other details were not in the form VaultaMark writes them. On every
   computer that had it, the tag list and search stopped working, adding at the top level could

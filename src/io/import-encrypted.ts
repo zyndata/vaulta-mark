@@ -142,9 +142,9 @@ export function parseVmv(text: string): VmvFile {
     throw new CorruptVaultError('Export file uses an unsupported key-derivation algorithm.');
   }
   const iterations = kdf['iterations'];
-  // Both bounds, here as well as in `deriveKek`, so the file is refused before a password is asked
-  // for rather than after: the ceiling is what keeps a crafted count from holding every derivation
-  // of the extension for hours (§4.2).
+  // Both bounds, here as well as in `deriveKek`, so the file is refused with its other structural
+  // faults, before any derivation starts: the ceiling is what keeps a crafted count from holding
+  // every derivation of the extension for hours (§4.2).
   if (!usableIterations(iterations)) {
     throw new CorruptVaultError('Export file declares an unusable number of KDF iterations.');
   }
