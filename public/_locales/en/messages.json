@@ -1942,8 +1942,8 @@
     "description": "Sync error: no network."
   },
   "syncErrorAuthRequired": {
-    "message": "Sync needs you to sign in again.",
-    "description": "Sync error: the backend needs re-authorization."
+    "message": "Google Drive needs you to sign in again — open Settings → Sync.",
+    "description": "Sync error: Google Drive (the only sync backend with a sign-in) needs the user to sign in to Google again. Also shown on the manager's toolbar, so it says where the 'Sign in to Google again' button is: 'Settings → Sync' must match settingsHeading and syncSectionHeading."
   },
   "syncErrorCorruptRemote": {
     "message": "The synced copy cannot be read, so nothing was written to it.",

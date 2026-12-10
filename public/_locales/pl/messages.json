@@ -2007,7 +2007,7 @@
     "message": "Brak połączenia. Twoje zakładki są bezpieczne na tym urządzeniu i zsynchronizują się, gdy wrócisz do sieci."
   },
   "syncErrorAuthRequired": {
-    "message": "Synchronizacja wymaga ponownego zalogowania."
+    "message": "Dysk Google wymaga ponownego zalogowania — otwórz Ustawienia → Synchronizacja."
   },
   "syncErrorCorruptRemote": {
     "message": "Nie można odczytać zsynchronizowanej kopii, więc nic do niej nie zapisano."

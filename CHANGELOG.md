@@ -207,7 +207,9 @@ below.
   again, and a vault too big for Chrome sync could not switch back at all. Settings → Sync now shows
   **Sign in to Google again** in the Google Drive part while sync needs it; your vault stays on
   Drive. Keep the vault unlocked until Google's window closes: if it locks before then, the sign-in
-  does not count, and once you unlock, the button is still there to try again.
+  does not count, and once you unlock, the button is still there to try again. The message, which
+  the manager's toolbar shows too, now says where the button is: "Google Drive needs you to sign in
+  again — open Settings → Sync."
 - **Switching back to Chrome sync when it holds a different vault says so.** The refusal said the
   different vault was in your Drive folder, and offered the two choices meant for that case. But on
   the way back the other vault is in Chrome sync, and both choices acted on Drive, where the copy is
