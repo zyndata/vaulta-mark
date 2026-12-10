@@ -39,7 +39,7 @@ import {
 import { configureSync, resetSync, syncNow } from '../../../../src/sync/engine.js';
 import { CorruptRemote, PreconditionFailed } from '../../../../src/sync/provider.js';
 import type { EncryptedVault, VaultHeader } from '../../../../src/vault/types.js';
-import { DriveMock } from '../../../mocks/drive.js';
+import { DriveMock, type MockDriveFile } from '../../../mocks/drive.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -664,6 +664,106 @@ describe('connecting and disconnecting', () => {
     // And the next push creates the file again, in the same folder.
     await subject.pushLight(await snapshot(2), null);
     expect(drive.byName(VAULT_FILE_NAME)?.parents).toEqual([drive.byName(DRIVE_FOLDER_NAME)?.id]);
+  });
+});
+
+/*
+ * §13.6: a vault file or folder that is not there — deleted, or in the bin, by the user or by
+ * another computer's delete or destroy — is no remote at all, and is created again. The folder id
+ * is cached, so it is checked whenever the vault file is not where it was.
+ */
+describe('a folder that is gone', () => {
+  const thumb = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+  const icon = new Uint8Array([4, 5, 6]);
+
+  function folder(): MockDriveFile {
+    const found = drive.byName(DRIVE_FOLDER_NAME);
+    if (found === undefined) throw new Error('no folder');
+    return found;
+  }
+
+  async function held(key: string): Promise<unknown> {
+    return (await chrome.storage.local.get(key))[key];
+  }
+
+  it('is created again when it was deleted, rather than failing every push', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    const gone = folder().id;
+    drive.remove(gone);
+
+    expect(await subject.peek()).toBeNull();
+    expect(await readDriveRecord()).toMatchObject({
+      fileId: null,
+      folderId: null,
+      thumbsFolderId: null,
+      iconsFolderId: null,
+    });
+
+    expect((await subject.pushLight(await snapshot(2), null)).vaultRev).toBe(2);
+    expect(folder().id).not.toBe(gone);
+    expect(drive.byName(VAULT_FILE_NAME)?.parents).toEqual([folder().id]);
+  });
+
+  it('is left alone in the bin, and a new one made beside it', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    const binned = folder();
+    binned.trashed = true;
+
+    // Drive still serves the binned file by id. Syncing on into it would fork the vault from any
+    // computer that had started a new folder.
+    expect(await subject.peek()).toBeNull();
+    await subject.pushLight(await snapshot(2), null);
+    expect(folder().id).not.toBe(binned.id);
+    expect(drive.byName(VAULT_FILE_NAME)?.parents).toEqual([folder().id]);
+    expect(drive.byName(VAULT_FILE_NAME)?.appProperties['vmRev']).toBe('2');
+  });
+
+  it('finds the copy another computer made in a new folder', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    const mine = await readDriveRecord();
+    drive.remove(folder().id);
+    // Another computer, with its own `vm.drive`: it finds nothing, and makes a new folder.
+    await forget();
+    await provider().pushLight(await snapshot(7), null);
+    await writeDriveRecord(mine);
+
+    expect((await subject.peek())?.vaultRev).toBe(7);
+    expect((await readDriveRecord()).fileId).toBe(drive.byName(VAULT_FILE_NAME)?.id);
+    // And pictures go into that folder, not a third one.
+    await subject.putThumb('item-1', thumb);
+    const folders = [...drive.files.values()].filter((file) => file.name === DRIVE_FOLDER_NAME);
+    expect(folders).toHaveLength(1);
+    expect(drive.byName(THUMBS_FOLDER_NAME)?.parents).toEqual([folder().id]);
+  });
+
+  it('is kept when only the vault file is in the bin, and the file made again in it', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    const kept = folder().id;
+    const binned = drive.byName(VAULT_FILE_NAME);
+    if (binned === undefined) throw new Error('no vault file');
+    binned.trashed = true;
+
+    expect(await subject.peek()).toBeNull();
+    await subject.pushLight(await snapshot(2), null);
+    expect(folder().id).toBe(kept);
+    expect(drive.byName(VAULT_FILE_NAME)?.id).not.toBe(binned.id);
+    expect(drive.byName(VAULT_FILE_NAME)?.parents).toEqual([kept]);
+  });
+
+  it('takes with it what this computer noted Drive held there', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    await subject.putThumb('item-1', thumb);
+    await subject.putIcon('keyed-host', icon);
+    drive.remove(folder().id);
+
+    await subject.peek();
+    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
+    expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
   });
 });
 

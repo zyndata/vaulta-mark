@@ -47,8 +47,11 @@ export const BACKOFF_BASE_MS = 1_000;
 export const BACKOFF_CAP_MS = 60_000;
 export const MAX_ATTEMPTS = 6;
 
-/** The metadata projection every read asks for. Four values, ~300 bytes (§13.4). */
-export const STAMP_FIELDS = 'id,modifiedTime,version,md5Checksum,appProperties,webViewLink';
+/**
+ * The metadata projection every read asks for, ~300 bytes (§13.4). `trashed` because Drive still
+ * serves a file in the bin by id, and one synced into there is a fork nobody sees (§13.6).
+ */
+export const STAMP_FIELDS = 'id,modifiedTime,version,md5Checksum,appProperties,webViewLink,trashed';
 
 export interface DriveFile {
   readonly id: string;
@@ -59,6 +62,8 @@ export interface DriveFile {
   readonly md5Checksum?: string;
   readonly appProperties?: Readonly<Record<string, string>>;
   readonly webViewLink?: string;
+  /** In the bin — put there itself, or inside a folder that was. */
+  readonly trashed?: boolean;
   /** Not part of the resource: the `ETag` response header, when Drive sent one. */
   readonly etag?: string;
 }

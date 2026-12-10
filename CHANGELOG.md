@@ -423,6 +423,12 @@ below.
   What you type now stays, with the cursor where it was, while the bookmark is still in the list; a
   field you have not touched shows the change made elsewhere. If the change takes the bookmark out
   of the list, the keyboard stays on the details, so the next keys do nothing to another bookmark.
+- **Sync with Google Drive no longer stops for good when the VaultaMark folder is deleted or
+  binned.** When the folder was deleted, by you or by another computer's *Also delete the copy in my
+  Drive* or *Destroy this vault*, the computer that had created it said "Syncing failed. It will be
+  retried." at every sync. With the folder in the bin, computers that knew it kept syncing into the
+  bin, apart from any computer that had started a new folder. Now the folder is made again, and a
+  copy another computer made in its place is merged — or, if it is another vault, reported as one.
 
 ### Changed
 

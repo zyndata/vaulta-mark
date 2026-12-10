@@ -12,6 +12,10 @@
  *   assertion rather than a comment.
  * - **`appProperties` round-trip**, because the revision lives there and nowhere else.
  * - **`If-Match` answers `412`**, so the compare-and-swap path is exercised.
+ * - **The bin is Drive's bin.** A file in it — put there itself, or inside a folder that was — is
+ *   left out of a search that says `trashed = false`, and still served by id with `trashed: true`.
+ * - **A create into a folder that is not there answers `404`**, as Drive does: the provider caches
+ *   its folder ids, and a mock that took any parent would hide a cache gone stale.
  * - **A checksum that changes with the contents.** Not MD5 — a 32-bit FNV-1a in hex. Nothing in
  *   VaultaMark computes an MD5 to compare against; the field is only ever used as "did this
  *   change?", and implementing a real MD5 in a mock would be a hundred lines proving nothing.
@@ -102,7 +106,23 @@ export class DriveMock {
   }
 
   byName(name: string): MockDriveFile | undefined {
-    return [...this.files.values()].find((file) => file.name === name && !file.trashed);
+    return [...this.files.values()].find((file) => file.name === name && !this.isTrashed(file));
+  }
+
+  /** In the bin: put there itself, or inside a folder that was — which is how Drive reports it. */
+  isTrashed(file: MockDriveFile): boolean {
+    return (
+      file.trashed ||
+      file.parents.some((id) => {
+        const parent = this.files.get(id);
+        return parent !== undefined && this.isTrashed(parent);
+      })
+    );
+  }
+
+  /** Delete a file, or a folder with everything in it, as another computer or the user would. */
+  remove(id: string): void {
+    this.#delete(id);
   }
 
   readonly fetch: typeof fetch = async (input, init) => {
@@ -202,20 +222,22 @@ export class DriveMock {
     const mime = /mimeType = '([^']*)'/u.exec(query)?.[1];
     const parent = /'([^']*)' in parents/u.exec(query)?.[1];
 
+    const live = query.includes('trashed = false');
     const matches = [...this.files.values()].filter((file) => {
-      if (file.trashed) return false;
+      if (live && this.isTrashed(file)) return false;
       if (name !== undefined && file.name !== unescapeQuery(name)) return false;
       if (mime !== undefined && file.mimeType !== mime) return false;
       if (parent !== undefined && !file.parents.includes(parent)) return false;
       return true;
     });
     matches.sort((a, b) => b.modifiedTime.localeCompare(a.modifiedTime));
-    return json({ files: matches.map((file) => project(file, parsed)) });
+    return json({ files: matches.map((file) => project(file, parsed, this.isTrashed(file))) });
   }
 
+  /** Drive serves a file in the bin by id like any other, and says it is there. */
   #get(parsed: URL, id: string): Response {
     const file = this.files.get(id);
-    if (file === undefined || file.trashed) {
+    if (file === undefined) {
       return json({ error: { message: 'File not found', errors: [{ reason: 'notFound' }] } }, 404);
     }
     if (parsed.searchParams.get('alt') === 'media') {
@@ -225,7 +247,7 @@ export class DriveMock {
         headers: { 'Content-Type': file.mimeType },
       });
     }
-    return json(project(file, parsed), 200, { ETag: etagOf(file) });
+    return json(project(file, parsed, this.isTrashed(file)), 200, { ETag: etagOf(file) });
   }
 
   /**
@@ -265,6 +287,15 @@ export class DriveMock {
       metadata = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>;
     }
 
+    const parents = (metadata['parents'] as string[] | undefined) ?? [];
+    const missing = id === null ? parents.find((parent) => !this.files.has(parent)) : undefined;
+    if (missing !== undefined) {
+      return json(
+        { error: { message: `File not found: ${missing}.`, errors: [{ reason: 'notFound' }] } },
+        404,
+      );
+    }
+
     const truncate = this.truncateNextUpload;
     this.truncateNextUpload = false;
     if (truncate && content !== null) content = content.slice(0, Math.floor(content.length / 2));
@@ -274,7 +305,7 @@ export class DriveMock {
         id: `file-${String(this.#nextId++)}`,
         name: text(metadata['name']) ?? 'untitled',
         mimeType: text(metadata['mimeType']) ?? 'application/octet-stream',
-        parents: (metadata['parents'] as string[] | undefined) ?? [],
+        parents,
         appProperties: (metadata['appProperties'] as Record<string, string> | undefined) ?? {},
         content: content ?? new Uint8Array(),
         modifiedTime: new Date(this.#now()).toISOString(),
@@ -283,7 +314,7 @@ export class DriveMock {
       };
       this.files.set(file.id, file);
       if (truncate) throw new TypeError('the connection dropped mid-upload');
-      return json(project(file, parsed), 200, { ETag: etagOf(file) });
+      return json(project(file, parsed, this.isTrashed(file)), 200, { ETag: etagOf(file) });
     }
 
     const existing = this.files.get(id);
@@ -303,7 +334,8 @@ export class DriveMock {
     existing.version += 1;
     existing.modifiedTime = new Date(this.#now()).toISOString();
     if (truncate) throw new TypeError('the connection dropped mid-upload');
-    return json(project(existing, parsed), 200, { ETag: etagOf(existing) });
+    const body = project(existing, parsed, this.isTrashed(existing));
+    return json(body, 200, { ETag: etagOf(existing) });
   }
 
   #takeFailure(): QueuedFailure | undefined {
@@ -324,7 +356,7 @@ export class DriveMock {
  * The point of the whole exercise: a `peek()` that forgot `fields=` would get `content` here, and
  * the test that asserts a probe downloads nothing would pass anyway.
  */
-function project(file: MockDriveFile, parsed: URL): Record<string, unknown> {
+function project(file: MockDriveFile, parsed: URL, trashed: boolean): Record<string, unknown> {
   const raw = parsed.searchParams.get('fields');
   const wanted =
     raw === null
@@ -346,6 +378,7 @@ function project(file: MockDriveFile, parsed: URL): Record<string, unknown> {
     md5Checksum: checksum(file.content),
     webViewLink: `https://drive.google.com/file/d/${file.id}/view`,
     size: String(file.content.length),
+    trashed,
   };
   if (wanted === null) return full;
   return Object.fromEntries(Object.entries(full).filter(([key]) => wanted.has(key)));

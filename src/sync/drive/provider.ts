@@ -353,19 +353,30 @@ export class DriveSyncProvider implements SyncProvider {
   /**
    * The vault file, by cached id where we have one.
    *
-   * The cached id is checked rather than trusted: a user can delete the file from Drive, and the id
-   * we remember then names something that is not there. A `null` from the metadata read falls
-   * through to a search by name, and a search that finds nothing means "no remote yet" — which is
-   * the same state a fresh install is in, and is handled by creating one.
+   * The cached id is checked rather than trusted: a user can delete the file from Drive, or bin it,
+   * and the id we remember then names something that is not there, or that Drive still serves from
+   * the bin. Either falls through to a search by name, and a search that finds nothing means "no
+   * remote yet" — which is the same state a fresh install is in, and is handled by creating one.
+   *
+   * The cached folder is checked only then, in one request (§13.6): gone or binned, it is forgotten
+   * and the file searched for anywhere — another computer may have made a new folder, and its file,
+   * when it is another vault's, has to be found to be seen as one.
    */
   async #vaultFile(): Promise<DriveFile | null> {
     const record = await readDriveRecord();
     if (record.fileId !== null) {
       const known = await this.#api.metadata(record.fileId);
-      if (known !== null) return known;
+      if (known !== null && known.trashed !== true) return known;
       await patchDriveRecord({ fileId: null });
     }
-    const found = await this.#search(VAULT_FILE_NAME, record.folderId);
+    let found = await this.#search(VAULT_FILE_NAME, record.folderId);
+    if (found === null && record.folderId !== null) {
+      const folder = await this.#api.metadata(record.folderId, 'id,trashed');
+      if (folder === null || folder.trashed === true) {
+        await this.#forgetFolders();
+        found = await this.#search(VAULT_FILE_NAME, null);
+      }
+    }
     if (found !== null) {
       await patchDriveRecord({
         fileId: found.id,
@@ -373,6 +384,15 @@ export class DriveSyncProvider implements SyncProvider {
       });
     }
     return found;
+  }
+
+  /**
+   * The cached folder is gone (§13.6). Its subfolders went with it, and so did what this computer
+   * noted Drive held in them (§13.3) — forgotten first, so no note in flight lands after.
+   */
+  async #forgetFolders(): Promise<void> {
+    await clearOnDrive();
+    await patchDriveRecord({ folderId: null, thumbsFolderId: null, iconsFolderId: null });
   }
 
   async #thumbFile(itemId: string): Promise<DriveFile | null> {
