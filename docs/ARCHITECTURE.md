@@ -1532,7 +1532,9 @@ there, but builds the provider for its icon (§10.1) and for its preview (§14.1
 to each, after the bookmark is in — and a lock that cleans history (§12.2) reads that same
 repository before closing it, so the add goes on under the lock, takes its check then, and seals
 what it is to push. Its uploads reach Drive after the lock's `clear()`; a check that read "a lock
-under way" as shut only until that lock ended would let each of them put a token back.
+under way" as shut only until that lock ended would let each of them put a token back. The session
+record's own writers and the quick menu's folder (§19) take it the same way: a read of the record
+issued during a lock, and answered after that lock's `clear()`, writes nothing back.
 
 The exception is why the check asks "has a lock begun since this work started, or was one under
 way?" and not "is the vault unlocked?": on a profile with no vault yet, finding the synced one to
@@ -3176,7 +3178,8 @@ URL and readable as it is (INV-6). So a lock forgets every note, as it forgets e
 the vault must not outlive the lock in memory (INV-7), and the worker dying was the only thing that
 used to forget them — rarely, with a manager open. A destroy and an adoption over the vault forget
 them too, because under another vault a note is simply wrong: it hid that vault's stored icons until
-the worker next died.
+the worker next died. A lookup still waiting on the store when the lock, the destroy or the adoption
+runs notes nothing afterwards: it takes the session's lock check (§5.5) when it starts.
 
 An upgrade never overwrites. A stored icon is replaced only by moment 3, because "Chrome's cache
 changed" is not evidence that the site's icon did — that cache is evicted, re-populated and resized
