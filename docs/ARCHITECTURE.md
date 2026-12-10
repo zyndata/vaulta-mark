@@ -168,8 +168,9 @@ Notes:
   none, with a button that opens `chrome://extensions/shortcuts` — the only place a binding can be
   changed, since the API can declare and read but not set. On that address being openable at all,
   see the correction under §9. For the same reason no other sentence in the interface names a
-  key: what a command is bound to is said in that list and nowhere else, so nothing can disagree
-  with it.
+  command's key: what a command is bound to is said in that list and nowhere else, so nothing can
+  disagree with it. Keys that work inside our own pages — the list's *j* and *k*, *Enter* in the
+  tag field — are not Chrome's to rebind, and are named where they work.
 - `oauth2` is added in Phase 10 (Drive) with the single `drive.file` scope.
 - Chrome 116+ is the floor: `CompressionStream` (Chrome 80), `OffscreenCanvas.convertToBlob` with
   WebP (Chrome 94+), `chrome.storage.session` (Chrome 102), `chrome.runtime.getContexts`
