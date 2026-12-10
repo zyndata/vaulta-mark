@@ -183,6 +183,16 @@ function lockIntervened(generation: number): boolean {
 }
 
 /**
+ * The generation for a writer of this area to check against later. Read while a lock is under way,
+ * one no generation equals: that lock is still running when this work began, and a read of the
+ * record answered after its `clear()` must not find "no lock since" (§5.5). Not for an unlock, a
+ * create or an adoption — one begun while an idle lock finishes is meant to succeed.
+ */
+function writerGeneration(): number {
+  return locking > 0 ? Number.NaN : lockGeneration;
+}
+
+/**
  * Work that needs the open vault, run on the way into a lock.
  *
  * Injected from the service-worker entry rather than imported, for the same reason the sync engine's
@@ -485,7 +495,7 @@ async function adoptVaultSettings(repo: VaultRepository): Promise<void> {
 export async function settingsArrived(): Promise<void> {
   const settings = await readSettings();
   applyIdleDetection(settings);
-  const generation = lockGeneration;
+  const generation = writerGeneration();
   const record = await readRecord();
   // A lock in the gap would be undone by writing the record back — the DEK with it.
   if (record !== null && !lockIntervened(generation)) {
@@ -718,7 +728,7 @@ export async function focusHolder(): Promise<number | null> {
  * toolbar popup covered every window, or because the setting was switched on mid-session.
  */
 export async function rememberFocusHolder(windowId: number): Promise<void> {
-  const generation = lockGeneration;
+  const generation = writerGeneration();
   const record = await readRecord();
   if (record === null || record.focusWindowId === windowId) return;
   if (lockIntervened(generation)) return;
@@ -731,7 +741,7 @@ export async function rememberFocusHolder(windowId: number): Promise<void> {
  * Returns the new deadline, or `null` if the vault is locked — a touch never unlocks anything.
  */
 export async function touch(): Promise<number | null> {
-  const generation = lockGeneration;
+  const generation = writerGeneration();
   const record = await readRecord();
   if (record === null) return null;
   const now = Date.now();
@@ -774,14 +784,13 @@ export const POPUP_FOLDER_KEY = 'vm.popupFolder';
  * providers under a lock whose history cleanup still has the vault open, and uploads after it.
  */
 export function sessionWriteGuard(): () => boolean {
-  const generation = lockGeneration;
-  const during = locking > 0;
-  return () => !during && !lockIntervened(generation);
+  const generation = writerGeneration();
+  return () => !lockIntervened(generation);
 }
 
 /** Which lock the caller is reading under, for {@link rememberPopupFolder}. */
 export function currentLockGeneration(): number {
-  return lockGeneration;
+  return writerGeneration();
 }
 
 /** The folder the quick menu last showed in this unlocked session, if it showed one. */
@@ -1011,7 +1020,7 @@ export async function updateSettings(patch: SettingsPatch): Promise<VaultSetting
     if (await repo.setSyncedSettings(stamped)) scheduleSync();
   }
 
-  const generation = lockGeneration;
+  const generation = writerGeneration();
   const record = await readRecord();
   if (record !== null && !lockIntervened(generation)) {
     const now = Date.now();

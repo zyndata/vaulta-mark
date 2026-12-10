@@ -723,6 +723,93 @@ describe('lock — INV-7', () => {
       // Work that begins after the lock is not this lock's to stop (the no-vault adoption, §5.5).
       expect(session.sessionWriteGuard()()).toBe(true);
     }, 30_000);
+
+    /*
+     * The session record's own writers read the record, then check for a lock in the tick of the
+     * write. A read issued now is answered with the record as it stands — still there, the lock's
+     * `clear()` has not run — and if that answer is late enough to arrive after the lock is over,
+     * "has a lock begun since?" must not read as "no" for a value taken while one was running.
+     */
+    function holdRecordRead(): { readonly issued: Promise<void>; readonly answer: () => void } {
+      const area = chrome.storage.session as unknown as {
+        get: (keys: unknown) => Promise<Record<string, unknown>>;
+      };
+      const get = area.get.bind(area);
+      let answer!: () => void;
+      const gate = new Promise<void>((resolve) => (answer = resolve));
+      let issue!: () => void;
+      const issued = new Promise<void>((resolve) => (issue = resolve));
+      const spy = vi.spyOn(area, 'get').mockImplementation(async (keys) => {
+        if (keys !== session.SESSION_KEY) return await get(keys);
+        spy.mockRestore();
+        const stood = await get(keys);
+        issue();
+        await gate;
+        return stood;
+      });
+      return { issued, answer };
+    }
+
+    async function afterTheLock(read: { readonly answer: () => void }): Promise<void> {
+      release();
+      await locking;
+      expect(mock.storage.session.snapshot()).toEqual({});
+      read.answer();
+    }
+
+    it('does not extend the session from a touch whose read is answered after it', async () => {
+      const read = holdRecordRead();
+      const touched = session.touch();
+      await read.issued;
+      await afterTheLock(read);
+
+      await expect(touched).resolves.toBeNull();
+      expect(mock.storage.session.snapshot()).toEqual({});
+    }, 30_000);
+
+    it('does not rewrite the record from a settings change whose read is answered after it', async () => {
+      const read = holdRecordRead();
+      const changed = session.updateSettings({ idleTimeoutMinutes: 1 });
+      await read.issued;
+      await afterTheLock(read);
+
+      await changed;
+      expect(mock.storage.session.snapshot()).toEqual({});
+      expect(mock.alarms.has(AUTOLOCK_ALARM)).toBe(false);
+    }, 30_000);
+
+    it('does not shorten the session for synced settings whose read is answered after it', async () => {
+      await chrome.storage.local.set({
+        [LOCAL_KEYS.settings]: { ...(await readSettings()), idleTimeoutMinutes: 1 },
+      });
+      const read = holdRecordRead();
+      const arrived = session.settingsArrived();
+      await read.issued;
+      await afterTheLock(read);
+
+      await arrived;
+      expect(mock.storage.session.snapshot()).toEqual({});
+      expect(mock.alarms.has(AUTOLOCK_ALARM)).toBe(false);
+    }, 30_000);
+
+    it('does not bind the session to a window when the read is answered after it', async () => {
+      const read = holdRecordRead();
+      const remembered = session.rememberFocusHolder(7);
+      await read.issued;
+      await afterTheLock(read);
+
+      await remembered;
+      expect(mock.storage.session.snapshot()).toEqual({});
+    }, 30_000);
+
+    it("does not remember the quick menu's folder under a generation read during it", async () => {
+      const generation = session.currentLockGeneration();
+      release();
+      await locking;
+
+      await session.rememberPopupFolder('a-folder', generation);
+      expect(mock.storage.session.snapshot()).toEqual({});
+    }, 30_000);
   });
 
   it("does not remember the quick menu's folder for a vault that locked after it was read", async () => {
