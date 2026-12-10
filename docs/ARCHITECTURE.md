@@ -4106,9 +4106,15 @@ past. Found nowhere, the next push makes a new folder.
 A create can still find its folder gone: deleted between that check and the upload, or a picture's
 or an icon's subfolder deleted on its own, which no check looks at. Drive refuses a create into a
 folder that is not there with a `404`, and that is answered the same way, once: the folder ids and
-the notes are forgotten and the create goes again, into a folder found or made afresh. A picture or
-an icon uploaded that way leaves no note: the request that sent it set out before the notes were
-forgotten (§13.3), and a missing note is the side to be wrong on. A second `404` is reported.
+the notes are forgotten and the create goes again, into a folder found or made afresh. For the vault
+file the search by name anywhere comes first, as above, because whoever deleted the folder may
+already have made a new one with its own vault file in it. A second file created beside that one
+would fork the vault in silence — each computer keeps the id of its own file and syncs only that —
+so a copy found there refuses the push with `PreconditionFailed` and that copy's stamp, as a write
+that got there first; the next sync merges it, or reports it as another vault's. Only when there is
+none is the file created. A picture or an icon uploaded that way leaves no note: the request that
+sent it set out before the notes were forgotten (§13.3), and a missing note is the side to be wrong
+on. A second `404` is reported.
 Before this, nothing looked at a cached folder id again: a computer that had one created into a
 deleted folder, and was refused, on every sync for good — "Syncing failed. It will be retried." —
 and one whose folder was in the bin kept syncing into the bin.
