@@ -4668,6 +4668,10 @@ same picture captured again on the other computer. And it removes nothing if a c
 computer started, finished or was still writing since it read the records (*A view that overlaps a
 capture*, below): a capture's picture reaches the cache before its record does.
 
+**A lock ends a housekeeping run where it is.** The sweeps wait — on Drive, and on a sync in flight —
+and a lock during a wait takes the key they work with. The run stops there without an error, the
+icon sweep (§10.1) with it, and the alarm's next firing sweeps again.
+
 **They are also dropped when the bookmark stops pointing at the page they came from.** Editing a
 bookmark's URL in the detail pane clears `thumb` and `og` in the same batch as the edit — one
 revision, one thing for the merge to see — and drops the bytes afterwards. A preview is a statement
