@@ -1655,6 +1655,13 @@ Every transition is restartable: the service worker can die at any point and the
 re-derives the correct state from `vm.baseMeta`, the local buckets, and a fresh `peek()`. Nothing is
 remembered in a module variable that matters.
 
+**A forced trigger that lands mid-run forces the re-run it earns.** A forced sync pushes when nothing
+looks to have moved, which is how a resolution that changed no bookmark leaves the device (§6.5).
+Joining a run in flight used to turn it into a plain one, and the re-run found nothing to send. The
+force goes to the re-run only when a trigger that joined asked for it: the run in flight has already
+answered its own caller, and on Chrome sync its push is itself a trigger, so a re-run that inherited
+its force would push again and be joined by that push.
+
 **The order of writes is the part that survives a crash.** The merged vault is written locally first,
 because it is the one copy nobody else can reconstruct. Conflicts are persisted next, before anything
 is pushed, so a crash cannot lose the record of a disagreement while pushing the resolution of it.
@@ -2254,6 +2261,15 @@ record; the item then rejoins the outbound view and is pushed.
 thing that moved is the record that was keeping it out of the outbound view. The sync that follows a
 resolution is therefore forced rather than conditional, or the engine would see an unchanged
 `vaultRev`, conclude there was nothing to send, and leave the resolution on one device.
+
+**A resolution has the engine to itself** (`holdSync`, as a migration does, §6.6): the records are
+read, the mutations applied and the answered records dropped once the sync in flight is over, and a
+sync asked for meanwhile waits. That run read the records before the answer. With a moved remote its
+merge measured the answered item again, found the two sides still apart and wrote the record back,
+so the conflict returned and *keep both* could add a second copy. With nothing to merge it pushed
+the other side under the old record and recorded that in the base. The forced sync is asked for once
+the hold is released: a run that starts first reads the records without the answered ones, and the
+forced sync that joins it forces the re-run (§6.3).
 
 **Only the device that discovered the divergence is prompted.** The other one sees its own version
 still on the remote and has nothing to decide. Resolving on both sides is possible — if each device
