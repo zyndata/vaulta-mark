@@ -71,6 +71,8 @@ let sent: string[][];
 let imported: string[][];
 /** Everything the screen announced, as `say` received it. */
 let said: { text: string; kind: string | undefined }[];
+/** How many bookmarks the next `IMPORT_NATIVE` answers were already in the vault. */
+let duplicatesNext: number;
 
 /** jsdom's `<dialog>` is inert. Enough of one to open it and close it — see `dialog.test.ts`. */
 function shimDialog(): void {
@@ -101,6 +103,7 @@ beforeEach(() => {
   sent = [];
   imported = [];
   said = [];
+  duplicatesNext = 0;
   // The page remembers what an import skipped for as long as it is open; each test is a new page.
   vi.resetModules();
 
@@ -125,7 +128,7 @@ beforeEach(() => {
           type: 'NATIVE_IMPORT',
           bookmarks: 0,
           folders: 0,
-          duplicates: 0,
+          duplicates: duplicatesNext,
           skipped: skippedIds.length,
           skippedIds,
         };
@@ -174,8 +177,11 @@ function pressDelete(root: HTMLElement): void {
   press(root, 'ioNativeDeleteButton');
 }
 
-/** Copy what is ticked into the vault, and wait for the tree the screen paints afterwards. */
-async function importTicked(root: HTMLElement): Promise<void> {
+/**
+ * Copy what is ticked into the vault, wait for the tree the screen paints afterwards, and hand back
+ * what it said about the import.
+ */
+async function importTicked(root: HTMLElement): Promise<string[]> {
   const before = root.querySelector('.vm-native-tree');
   press(root, 'ioNativeImportButton');
   await vi.waitFor(() => {
@@ -183,7 +189,9 @@ async function importTicked(root: HTMLElement): Promise<void> {
     expect(after).not.toBeNull();
     expect(after).not.toBe(before);
   });
+  const lines = said.map(({ text }) => text);
   said.length = 0;
+  return lines;
 }
 
 function box(root: HTMLElement, id: string): HTMLInputElement {
@@ -426,5 +434,57 @@ describe('after an import that skipped something', () => {
     await confirm();
 
     expect(sent).toEqual([['10']]);
+  });
+});
+
+describe('the line said after an import', () => {
+  /*
+   * One sentence used to count the duplicates and the addresses the vault cannot save together, as
+   * "skipped", while the deletion that follows keeps back only what the vault has no copy of — so
+   * after one import the two numbers could differ. Each is its own sentence now, and a count of
+   * zero is not said at all.
+   */
+  beforeEach(() => {
+    const work = mock.bookmarkRoots[0]?.children?.[0]?.children?.[1];
+    if (work?.children === undefined) throw new Error('fixture has no "Work" folder');
+    work.children.push({ id: '112', title: 'Script', url: 'javascript:alert(1)' });
+  });
+
+  it('counts what was already in the vault apart from what cannot be saved', async () => {
+    duplicatesNext = 2;
+    const root = await screen();
+    tick(root, '1');
+
+    expect(await importTicked(root)).toEqual([
+      'ioNativeImportedBookmarks_other(0) ioNativeImportedFolders_other(0) ' +
+        'ioNativeImportedDuplicates_other(2) ioNativeImportedRefused_one(1)',
+    ]);
+
+    // The deletion keeps back the one the summary said cannot be saved — the same number.
+    tick(root, '1');
+    pressDelete(root);
+    await confirmation();
+    expect(confirmationBody()).toContain('ioNativeDeleteKept_one(1)');
+  });
+
+  it('says nothing of duplicates when there were none', async () => {
+    const root = await screen();
+    tick(root, '112');
+
+    expect(await importTicked(root)).toEqual([
+      'ioNativeImportedBookmarks_other(0) ioNativeImportedFolders_other(0) ' +
+        'ioNativeImportedRefused_one(1)',
+    ]);
+  });
+
+  it('says nothing of refused addresses when there were none', async () => {
+    duplicatesNext = 3;
+    const root = await screen();
+    tick(root, '10');
+
+    expect(await importTicked(root)).toEqual([
+      'ioNativeImportedBookmarks_other(0) ioNativeImportedFolders_other(0) ' +
+        'ioNativeImportedDuplicates_other(3)',
+    ]);
   });
 });

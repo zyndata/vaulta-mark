@@ -2987,37 +2987,73 @@
       }
     }
   },
-  "ioNativeImportedSkipped_one": {
-    "message": "1 pominięto jako duplikat albo nieobsługiwany adres.",
+  "ioNativeImportedDuplicates_one": {
+    "message": "1 zakładka już była w sejfie.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
         "content": "$1",
         "example": "4"
       }
     }
   },
-  "ioNativeImportedSkipped_few": {
-    "message": "$SKIPPED$ pominięto jako duplikaty albo nieobsługiwane adresy.",
+  "ioNativeImportedDuplicates_few": {
+    "message": "$DUPLICATES$ zakładki już były w sejfie.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
         "content": "$1",
         "example": "4"
       }
     }
   },
-  "ioNativeImportedSkipped_many": {
-    "message": "$SKIPPED$ pominięto jako duplikaty albo nieobsługiwane adresy.",
+  "ioNativeImportedDuplicates_many": {
+    "message": "$DUPLICATES$ zakładek już było w sejfie.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
         "content": "$1",
         "example": "4"
       }
     }
   },
-  "ioNativeImportedSkipped_other": {
-    "message": "$SKIPPED$ pominięto jako duplikaty albo nieobsługiwane adresy.",
+  "ioNativeImportedDuplicates_other": {
+    "message": "$DUPLICATES$ zakładki już było w sejfie.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_one": {
+    "message": "Nie da się zapisać 1 adresu.",
+    "placeholders": {
+      "refused": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_few": {
+    "message": "Nie da się zapisać $REFUSED$ adresów.",
+    "placeholders": {
+      "refused": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_many": {
+    "message": "Nie da się zapisać $REFUSED$ adresów.",
+    "placeholders": {
+      "refused": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_other": {
+    "message": "Nie da się zapisać $REFUSED$ adresu.",
+    "placeholders": {
+      "refused": {
         "content": "$1",
         "example": "4"
       }

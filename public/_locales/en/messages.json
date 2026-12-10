@@ -2823,21 +2823,41 @@
       }
     }
   },
-  "ioNativeImportedSkipped_one": {
-    "message": "1 was skipped as a duplicate or an unsupported address.",
-    "description": "After a native import: what was passed over. Omitted entirely when nothing was. Plural family (src/ui/plural.ts), the \"one\" form.",
+  "ioNativeImportedDuplicates_one": {
+    "message": "1 bookmark was already in the vault.",
+    "description": "After a native import: bookmarks it did not copy because the vault already held them. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
         "content": "$1",
         "example": "4"
       }
     }
   },
-  "ioNativeImportedSkipped_other": {
-    "message": "$SKIPPED$ were skipped as duplicates or unsupported addresses.",
-    "description": "After a native import: what was passed over. Omitted entirely when nothing was. Plural family (src/ui/plural.ts), the \"other\" form.",
+  "ioNativeImportedDuplicates_other": {
+    "message": "$DUPLICATES$ bookmarks were already in the vault.",
+    "description": "After a native import: bookmarks it did not copy because the vault already held them. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_one": {
+    "message": "1 address cannot be saved.",
+    "description": "After a native import: bookmarks it did not copy because the vault cannot save their address (a bookmarklet, a Chrome page, a file on this computer, or an address over the length limit). They stay in Chrome. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "refused": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_other": {
+    "message": "$REFUSED$ addresses cannot be saved.",
+    "description": "After a native import: bookmarks it did not copy because the vault cannot save their address (a bookmarklet, a Chrome page, a file on this computer, or an address over the length limit). They stay in Chrome. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "refused": {
         "content": "$1",
         "example": "4"
       }

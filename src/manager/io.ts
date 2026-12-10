@@ -752,16 +752,24 @@ async function runNativeImport(
   deps.onVaultChanged();
   // The copy gave up the undo of an earlier replace, so the offer above must not stay on screen.
   void paintUndo(deps);
-  const passedOver = response.duplicates + response.skipped;
   deps.say(
     [
       plural('ioNativeImportedBookmarks', response.bookmarks, [String(response.bookmarks)]),
       plural('ioNativeImportedFolders', response.folders, [String(response.folders)]),
-      // Omitted rather than said with a zero in it: "0 were skipped" is a sentence about nothing,
-      // and this line is read after an import that went entirely to plan more often than not.
-      ...(passedOver === 0
+      // Omitted rather than said with a zero in it: "0 were already in the vault" is a sentence
+      // about nothing, and this line is read after an import that went to plan more often than not.
+      // Two sentences, not one "skipped": the deletion that follows keeps back what cannot be
+      // saved and counts it on its own, and a duplicate is in the vault already.
+      ...(response.duplicates === 0
         ? []
-        : [plural('ioNativeImportedSkipped', passedOver, [String(passedOver)])]),
+        : [
+            plural('ioNativeImportedDuplicates', response.duplicates, [
+              String(response.duplicates),
+            ]),
+          ]),
+      ...(response.skipped === 0
+        ? []
+        : [plural('ioNativeImportedRefused', response.skipped, [String(response.skipped)])]),
     ].join(' '),
   );
   // Repainted so the *next* thing offered — deleting the originals — is asked for against a tree the
