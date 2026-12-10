@@ -26,7 +26,7 @@ import { DriveApi } from '../../src/sync/drive/api.js';
 import { DriveAuth } from '../../src/sync/drive/auth.js';
 import { DriveSyncProvider, VAULT_FILE_NAME } from '../../src/sync/drive/provider.js';
 import { configureSync, resetSync, syncNow } from '../../src/sync/engine.js';
-import { migrateProvider } from '../../src/sync/migration.js';
+import { migrateProvider, type MigrationDeps } from '../../src/sync/migration.js';
 import { WriteBudget, type BudgetStore } from '../../src/sync/rate.js';
 import {
   CorruptRemote,
@@ -125,9 +125,8 @@ describe('chrome → drive', () => {
 
   it('keeps it when the move does not happen', async () => {
     await writeWaitingOn({ providerId: 'chrome', stamp: 'stamp', since: 1, seen: 1 });
-    expect((await migrateProvider('drive', { repository: () => Promise.resolve(null) })).ok).toBe(
-      false,
-    );
+    const locked = { repository: () => Promise.resolve(null), provider: providers() };
+    expect((await migrateProvider('drive', locked)).ok).toBe(false);
     expect(await readWaitingOn()).toEqual({
       providerId: 'chrome',
       stamp: 'stamp',
@@ -379,7 +378,10 @@ describe('chrome → drive', () => {
   }, 30_000);
 
   it('refuses when the vault is locked', async () => {
-    const result = await migrateProvider('drive', { repository: () => Promise.resolve(null) });
+    const result = await migrateProvider('drive', {
+      repository: () => Promise.resolve(null),
+      provider: providers(),
+    });
     expect(result).toEqual({ ok: false, providerId: 'chrome', reason: 'locked' });
   });
 
@@ -609,4 +611,21 @@ describe('a password changed between two moves', () => {
     expect((await drives.pullLight())?.header.kdf.salt).toBe(salt);
     expect(Object.keys(titles()).sort()).toEqual(edit ? ['a', 'b'] : ['a']);
   }, 60_000);
+});
+
+/*
+ * §5.5: the providers a migration uses carry the session's lock check as its work began, and only
+ * the caller can take it — `src/sync/**` cannot see the session. A migration that built providers of
+ * its own built them with none, and a lock landing in it found a Drive token, or the count of Chrome
+ * sync writes, put back into the area the lock emptied. Nothing in the product reached that path;
+ * it is closed so that nothing can.
+ */
+describe('the providers a migration uses', () => {
+  it('are the caller’s: a migration has none of its own to fall back on', async () => {
+    // @ts-expect-error — `provider` is required.
+    const unguarded: MigrationDeps = { repository: () => Promise.resolve(repo) };
+    await add('a', 'Alpha');
+    await expect(migrateProvider('chrome', unguarded)).rejects.toThrow(TypeError);
+    expect(await chrome.storage.sync.get(null)).toEqual({});
+  });
 });

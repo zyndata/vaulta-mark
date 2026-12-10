@@ -42,8 +42,6 @@ import { BLOCK_RATIO, SYNC_QUOTA_BYTES, projectSyncUsage } from '../storage/quot
 import type { SyncedSettings } from '../vault/settings-sync.js';
 import { isDeleted, type EncryptedVault, type ItemMap, type VaultHeader } from '../vault/types.js';
 import { loadConflicts, saveBase } from './base.js';
-import { ChromeSyncProvider } from './chrome-provider.js';
-import { DriveSyncProvider } from './drive/provider.js';
 import { holdSync, mergeRemote, planMerge } from './engine.js';
 import { sameItems } from './merge.js';
 import {
@@ -115,8 +113,12 @@ export interface MigrationResult {
 
 export interface MigrationDeps {
   readonly repository: () => Promise<VaultRepository | null>;
-  /** Injected in tests; the real ones are built here so the caller need not know how. */
-  readonly provider?: (id: ProviderId) => SyncProvider;
+  /**
+   * The providers, built by the caller with the session's lock check as the work began (§5.5).
+   * Required: `src/sync/**` cannot see the session, so a provider built here would carry no check,
+   * and a lock landing mid-migration would find a Drive token or a write count put back.
+   */
+  readonly provider: (id: ProviderId) => SyncProvider;
   readonly onPhase?: (phase: MigrationPhase) => void;
   /**
    * Told when adopting the vault found in the target changed the local item set, so open pages
@@ -196,7 +198,7 @@ async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationR
   const repo = await deps.repository();
   if (repo === null) return { ok: false, providerId: from, reason: 'locked' };
 
-  const to = providerFor(target, deps);
+  const to = deps.provider(target);
   const items = repo.items();
   // Set once an adoption has written what it found here, and every failure after that says so.
   const adoption: Adoption = { merged: false };
@@ -248,7 +250,7 @@ async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationR
       // Best-effort: the vault is already safely in the new backend and verified there, so failing
       // to tidy the old one must not undo a migration that worked.
       try {
-        await providerFor(from, deps).disconnect();
+        await deps.provider(from).disconnect();
       } catch {
         /* the old copy stays; harmless, and the user can clear it from settings */
       }
@@ -551,16 +553,6 @@ function failureOf(error: unknown): MigrationFailure {
   // An adoption's push, refused by the provider's own check on what it leaves in place (§6.3).
   if (error instanceof RemoteUnfinished) return 'unfinished';
   return 'unknown';
-}
-
-function providerFor(id: ProviderId, deps: MigrationDeps): SyncProvider {
-  const custom = deps.provider;
-  if (custom !== undefined) return custom(id);
-  return id === 'drive'
-    ? new DriveSyncProvider({
-        cipher: async () => (await deps.repository())?.cipher() ?? null,
-      })
-    : new ChromeSyncProvider();
 }
 
 function now(deps: MigrationDeps): number {
