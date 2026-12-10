@@ -28,6 +28,7 @@ import {
   type ResponseMap,
 } from '../../../src/shared/messages.js';
 import { stubPublicSuffixAsset } from '../../helpers/psl.js';
+import { drainWorker } from '../../helpers/worker.js';
 import {
   installChromeMock,
   uninstallChromeMock,
@@ -341,9 +342,7 @@ beforeAll(async () => {
   folder = (await ask({ type: 'CREATE_FOLDER', title: 'Reading' }))['id'] as string;
   await ask({ type: 'TAG_ITEMS', ids: [bookmark], add: ['later'] });
 
-  const session = await import('../../../src/background/session.js');
-  await (await session.currentRepository())?.flush();
-  (await import('../../../src/sync/engine.js')).resetSync();
+  await drainWorker();
   seededLocal = structuredClone(mock.storage.local.snapshot());
   seededSession = structuredClone(mock.storage.session.snapshot());
   mock.terminateWorker();
@@ -364,11 +363,10 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // Drained before the browser goes, for the reason `organize.test.ts` gives: the repository's
-  // coalesced write and the sync debounce outlive the test that started them.
-  const session = await import('../../../src/background/session.js');
-  await (await session.currentRepository())?.flush();
-  (await import('../../../src/sync/engine.js')).resetSync();
+  // Drained before the browser goes: the repository's coalesced write, the sync debounce and a sync
+  // still running outlive the row that started them (`helpers/worker.ts`). Runs begun in one row
+  // were ending rows later, pushing into those rows' Chrome sync, whose own workers synced in turn.
+  await drainWorker();
   vi.unstubAllGlobals();
   uninstallChromeMock();
 });
