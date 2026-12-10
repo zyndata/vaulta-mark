@@ -2882,6 +2882,9 @@
   "ioUndoDone": {
     "message": "Sejf został przywrócony."
   },
+  "ioUndoGone": {
+    "message": "Tego importu nie da się już cofnąć."
+  },
   "ioNativeHeading": {
     "message": "Importuj z tej przeglądarki"
   },

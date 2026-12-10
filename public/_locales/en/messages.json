@@ -2739,6 +2739,10 @@
     "message": "The vault has been restored.",
     "description": "Announced after a successful undo."
   },
+  "ioUndoGone": {
+    "message": "This import can no longer be undone.",
+    "description": "Announced when Undo the import is pressed after the undo has ended: a later import, perhaps in another tab, or its 24 hours ran out while the screen was open. Nothing was changed."
+  },
   "ioNativeHeading": {
     "message": "Import from this browser",
     "description": "Heading of the native-bookmark section."

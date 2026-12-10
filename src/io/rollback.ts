@@ -18,6 +18,7 @@
 import { CorruptVaultError } from '../crypto/errors.js';
 import { clearRollback, readRollback, readRollbackMeta, writeRollback } from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
+import { VaultStateError } from '../vault/errors.js';
 import { migrate } from '../vault/migrate.js';
 import { toItemMap } from '../vault/model.js';
 import {
@@ -74,11 +75,15 @@ export async function rollbackOffer(now: number): Promise<RollbackOffer> {
  * The snapshot is dropped only after `replaceAll` has committed: a failure to write must leave the
  * undo available, because the alternative is a user who pressed *Undo*, saw an error, and now has
  * neither the old vault nor the way back to it.
+ *
+ * No snapshot on offer is a `VaultStateError`, not damage: a screen still showing the offer after an
+ * import in another tab gave it up, or after its day, presses it, and "the vault is damaged, restore
+ * a backup" would send that person to the very replace the undo guards against (§11.1).
  */
 export async function restoreRollback(repo: VaultRepository, now: number): Promise<number> {
   const offer = await rollbackOffer(now);
   if (!offer.available) {
-    throw new CorruptVaultError('There is no import to undo.');
+    throw new VaultStateError('There is no import to undo.');
   }
   const sealed = await readRollback();
   if (sealed === null) {

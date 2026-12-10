@@ -49,7 +49,10 @@ export class VaultLockedError extends VaultError {
   }
 }
 
-/** `create()` on a device that already has a vault, or `unlock()` on one that has none. */
+/**
+ * `create()` on a device that already has a vault, `unlock()` on one that has none, or the undo of
+ * an import when there is no import left to undo.
+ */
 export class VaultStateError extends VaultError {}
 
 /** Why a URL cannot be vaulted. Each reason gets its own sentence in the UI. */

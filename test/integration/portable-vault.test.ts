@@ -23,6 +23,7 @@ import { loadConflicts } from '../../src/sync/base.js';
 import { outboundView } from '../../src/sync/merge.js';
 import { LOCAL_KEYS } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
+import { VaultStateError } from '../../src/vault/errors.js';
 import { canonicalJson } from '../../src/vault/model.js';
 import { ROLLBACK_TTL_MS, type ItemMap, type VaultItem } from '../../src/vault/types.js';
 import {
@@ -291,7 +292,8 @@ describe('replace mode', () => {
 
     await restoreRollback(repo, NOW);
     await expect(rollbackOffer(NOW)).resolves.toMatchObject({ available: false });
-    await expect(restoreRollback(repo, NOW)).rejects.toThrow(CorruptVaultError);
+    // No undo left is a state, not damage (§11.1).
+    await expect(restoreRollback(repo, NOW)).rejects.toThrow(VaultStateError);
   }, 60_000);
 
   it('gives up the undo at the next import, not taking that import away with it', async () => {
@@ -319,7 +321,7 @@ describe('replace mode', () => {
     const snapshot = mock.storage.local.snapshot();
     expect(snapshot[LOCAL_KEYS.rollback]).toBeUndefined();
     expect(snapshot[LOCAL_KEYS.rollbackMeta]).toBeUndefined();
-    await expect(restoreRollback(repo, NOW + 2_000)).rejects.toThrow(CorruptVaultError);
+    await expect(restoreRollback(repo, NOW + 2_000)).rejects.toThrow(VaultStateError);
     expect(repo.getAll().map((item) => item.title)).toEqual(['Added after the replace']);
   }, 60_000);
 

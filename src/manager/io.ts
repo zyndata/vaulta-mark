@@ -542,7 +542,14 @@ async function paintUndo(deps: Io): Promise<void> {
           if (!confirmed) return;
           const response = await deps.busy(async () => await send({ type: 'ROLLBACK_IMPORT' }));
           if (response.type === 'ERROR') {
-            deps.say(errorText(response.code), 'danger');
+            // Nothing repaints this offer but this screen, so it can outlive its undo: an import in
+            // another tab gives the undo up, and so does its day ending with the screen open. Ask
+            // again, so a gone offer comes down and one a failed write left in place stays (§11.1).
+            await paintUndo(deps);
+            deps.say(
+              response.code === 'VAULT_STATE' ? msg('ioUndoGone') : errorText(response.code),
+              'danger',
+            );
             return;
           }
           deps.onVaultChanged();

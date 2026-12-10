@@ -377,6 +377,49 @@ describe('the undo of a replace', () => {
     await session.housekeep();
     expect(await stored()).toEqual(['vm.rollback', 'vm.rollbackMeta']);
   }, 60_000);
+
+  /*
+   * An undo pressed after its snapshot is gone. The offer stays on a screen that does not know —
+   * another tab ran the import that gave it up, or the screen was left open past the day — and the
+   * press used to answer CORRUPT_VAULT, which a page puts as "The vault data on this device is
+   * damaged. Restore a backup to recover it.": false, and its advice is the very replace the undo
+   * exists to guard against. The vault is fine; there is no undo left, and the answer says that.
+   */
+  it.each([
+    [
+      'a merge',
+      async () => {
+        await replaceThenAge(60 * 60_000);
+        const file = await (emptyFile ??= exportVault([], PASSWORD, { version: '1.0.0' }).then(
+          serializeVmv,
+        ));
+        await mock.sendMessage({ type: 'IMPORT_VAULT', file, password: PASSWORD, mode: 'merge' });
+      },
+    ],
+    [
+      'a copy from Chrome',
+      async () => {
+        await replaceThenAge(60 * 60_000);
+        await mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] });
+      },
+    ],
+    [
+      'the end of its day',
+      async () => {
+        await replaceThenAge(-60_000);
+      },
+    ],
+  ])('pressed after %s, says there is nothing to undo and changes nothing', async (_, gone) => {
+    await gone();
+    const before = await mock.sendMessage({ type: 'GET_TREE' });
+
+    await expect(mock.sendMessage({ type: 'ROLLBACK_IMPORT' })).resolves.toEqual({
+      type: 'ERROR',
+      code: 'VAULT_STATE',
+    });
+    await expect(mock.sendMessage({ type: 'GET_TREE' })).resolves.toEqual(before);
+    expect(await stored()).toEqual([]);
+  }, 60_000);
 });
 
 describe('native bookmarks', () => {

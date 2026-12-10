@@ -1470,7 +1470,10 @@ export type ErrorCode =
   | 'UNSUPPORTED_SCHEMA'
   /** The operation needs an unlocked vault and the vault is locked. */
   | 'VAULT_LOCKED'
-  /** `CREATE_VAULT` on a profile that already has one, or `UNLOCK` on one that has none. */
+  /**
+   * `CREATE_VAULT` on a profile that already has one, `UNLOCK` on one that has none, or
+   * `ROLLBACK_IMPORT` with no undo left on offer.
+   */
   | 'VAULT_STATE'
   /** The vault has no item with that id — a stale list, or an undo of an already-purged delete. */
   | 'ITEM_NOT_FOUND'
