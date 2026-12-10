@@ -170,9 +170,11 @@ const OPTIONAL_FIELDS: readonly (readonly [string, (value: unknown) => boolean])
  * the same way, so merges still agree; and a well-formed item is returned as the very object it came
  * in as, so reading never changes a byte of a vault any build wrote.
  *
- * `strict` (an import, §11.1) refuses whatever would be tidied, and an id no build mints — empty,
- * the root's, or the item's own parent — because there the user still has the file and nothing has
- * been written. Errors name the item's position in the payload, never anything it holds.
+ * `strict` (an import, §11.1) refuses whatever would be tidied, and an id no build mints — empty, or
+ * the root's — because there the user still has the file and nothing has been written. Not an item
+ * that is its own parent: reading keeps one, so this build writes it into its own backups, and
+ * either import mode puts it at the top level. Errors name the item's position in the payload,
+ * never anything it holds.
  */
 function asVaultItem(raw: Record<string, unknown>, index: number, strict: boolean): VaultItem {
   const fail = (what: string): never => {
@@ -189,7 +191,7 @@ function asVaultItem(raw: Record<string, unknown>, index: number, strict: boolea
   if (type === 'bookmark' && !isString(raw['url'])) fail('no string "url"');
 
   const id = raw['id'];
-  if (strict && (id === '' || id === ROOT_ID || id === raw['parentId'])) fail('an unusable "id"');
+  if (strict && (id === '' || id === ROOT_ID)) fail('an unusable "id"');
   let item = raw;
   const tidied = (field: string): Record<string, unknown> => {
     if (strict) fail(`an unusable "${field}"`);

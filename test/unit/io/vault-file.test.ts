@@ -27,7 +27,7 @@ import { exportVault, serializeVmv } from '../../../src/io/export-encrypted.js';
 import { openVaultFile, parseVaultFile, previewOfFile } from '../../../src/io/vault-file.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { encodeVault } from '../../../src/sync/drive/container.js';
-import { SCHEMA_VERSION, type VaultItem } from '../../../src/vault/types.js';
+import { SCHEMA_VERSION, type ItemMap, type VaultItem } from '../../../src/vault/types.js';
 import { T0, bookmark, folder, itemMap, liveIds } from '../../helpers/items.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
@@ -234,6 +234,48 @@ describe('opening a sync container', () => {
     );
     await expect(openVaultFile(parsed, PASSWORD)).rejects.toThrow(CorruptVaultError);
   }, 30_000);
+});
+
+/**
+ * A backup or sync file this build wrote is one this build restores (ARCHITECTURE §11.1) — also from
+ * a vault that already holds an item an earlier version's import let in. Restoring is what a backup
+ * is for, and that vault unlocked and synced without complaint.
+ */
+describe('restoring what this build wrote', () => {
+  /** Both files this build writes from a vault an earlier version stored `items` into, as stored. */
+  async function writtenFrom(
+    ...items: VaultItem[]
+  ): Promise<{ held: ItemMap; files: readonly string[] }> {
+    const repo = new VaultRepository({ now: () => T0, coalesceMs: 60_000 });
+    await repo.create(PASSWORD);
+    await repo.replaceAll(itemMap(...items), repo.header());
+    await repo.lock();
+    // This build from here on: the unlock reads what the earlier version stored.
+    await repo.unlock(PASSWORD);
+    const backup = serializeVmv(
+      await exportVault(repo.getAll({ includeDeleted: true }), PASSWORD, {
+        version: '1.0.0',
+        now: () => T0,
+      }),
+    );
+    // What the next Drive push uploads: the engine seals the items it holds.
+    const sync = new TextDecoder().decode(encodeVault(await repo.sealSnapshot(repo.items())));
+    const held = repo.items();
+    await repo.lock({ flush: false });
+    return { held, files: [backup, sync] };
+  }
+
+  it('restores both from a vault holding an item that is its own parent', async () => {
+    const { files } = await writtenFrom(
+      bookmark('good'),
+      bookmark('loop', { parentId: 'loop' }),
+      folder('self', { parentId: 'self' }),
+    );
+    for (const text of files) {
+      const items = await openVaultFile(parseVaultFile(text), PASSWORD);
+      expect(liveIds(items)).toEqual(['good', 'loop', 'self']);
+    }
+  }, 60_000);
 });
 
 describe('previewing', () => {

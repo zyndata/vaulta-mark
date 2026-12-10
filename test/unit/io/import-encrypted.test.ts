@@ -315,6 +315,23 @@ describe('applyImport, with the vault in use', () => {
     expect(repo.getItem('lost')?.parentId).toBe(ROOT_ID);
   }, 30_000);
 
+  it.each(['merge', 'replace'] as const)(
+    'opens a backup holding items that are their own parent, and a %s puts them at the top level',
+    async (mode) => {
+      // What a vault an earlier version's import left one in writes into every backup it makes.
+      const file = await exportVault(
+        [bookmark('loop', { parentId: 'loop' }), folder('self', { parentId: 'self' })],
+        PASSWORD,
+        { version: '1.0.0', now: () => T0 },
+      );
+      const items = await openVmv(parseVmv(serializeVmv(file)), PASSWORD);
+      await applyImport(repo, items, mode, { now: () => T0 });
+      expect(repo.getItem('loop')?.parentId).toBe(ROOT_ID);
+      expect(repo.getItem('self')?.parentId).toBe(ROOT_ID);
+    },
+    30_000,
+  );
+
   it('puts a bookmark added while a replace is being applied into its undo', async () => {
     await Promise.all([
       applyImport(repo, itemMap(bookmark('from-the-file')), 'replace', { now: () => T0 }),

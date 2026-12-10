@@ -251,6 +251,13 @@ describe('migrate, given an item of the wrong shape', () => {
     );
     expect(listChildren(result.items, ROOT_ID).map((item) => item.id)).toEqual(['evil', 'new']);
   });
+
+  it('keeps an item that is its own parent, as the very object it was given', () => {
+    // Nothing a listing can reach, but nothing lost: a merge or an import brings it back to the top
+    // level (§6.4), so reading leaves it for them.
+    const loop = { ...GOOD, id: 'loop', parentId: 'loop' };
+    expect(migrate({ items: [loop] }, 2).items[0]).toBe(loop);
+  });
 });
 
 /**
@@ -287,7 +294,6 @@ describe('migrate, strictly, as an import reads a file', () => {
     ['an unusable order key', { order: '~' }],
     ['an empty id', { id: '' }],
     ["the root's id", { id: ROOT_ID }],
-    ['an id that is its own parent', { id: 'loop', parentId: 'loop' }],
     ['an unknown type', { type: 'https://secret.example/' }],
     ['a title that is not a string', { title: 5 }],
   ])('refuses an item with %s, naming its position and nothing it holds', (_label, change) => {
@@ -308,6 +314,19 @@ describe('migrate, strictly, as an import reads a file', () => {
       { ...GOOD, tags: ['a'], note: 'n', openCount: 1, openedAt: 1, og: { title: 't' } },
       { ...GOOD, id: 'f', type: 'folder', url: undefined },
       { ...GOOD, id: 'child', parentId: 'f', deleted: true, deletedAt: 2 },
+    ];
+    const out = migrate({ items }, 2, SCHEMA_VERSION, true).items;
+    items.forEach((item, index) => {
+      expect(out[index]).toBe(item);
+    });
+  });
+
+  it('accepts an item that is its own parent, which either import mode brings to the top level', () => {
+    // Reading keeps one, so a vault holding one writes it into every backup and sync file; refusing
+    // it here refused this build's own files, when the import already puts it somewhere it is seen.
+    const items = [
+      { ...GOOD, id: 'loop', parentId: 'loop' },
+      { ...GOOD, id: 'f', type: 'folder', url: undefined, parentId: 'f' },
     ];
     const out = migrate({ items }, 2, SCHEMA_VERSION, true).items;
     items.forEach((item, index) => {
