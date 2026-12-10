@@ -82,6 +82,15 @@ The window is four tab stops in order: the search box, the sidebar tree, the lis
 The sidebar and the list are **one stop each**, not one per row — that is what a roving tabindex and
 `aria-activedescendant` buy, and it is why Tab does not take forty presses to cross a vault.
 
+**A repaint does not move the keyboard.** The sidebar, the toolbar and the detail pane are drawn
+again whenever what they show changes — your own navigation, or a change made elsewhere: a bookmark
+added from the toolbar menu, a sync, an edit in another window. The control you were on is found
+again in what was drawn, by what it is rather than where it was: **→** on a folder leaves you on that
+folder, and the folder you are on is the tree's tab stop. A button that has nothing left to do once
+pressed — *Clear selection*, with nothing selected — hands the keyboard to the list. What is typed
+into the detail pane and not yet saved stays, caret and all; a field you have not touched shows the
+change made elsewhere.
+
 **In the list** (a multi-selectable `listbox`; its `aria-description` says most of this out loud):
 
 | Key | Does |
