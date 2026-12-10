@@ -3557,10 +3557,15 @@ Import modes:
   screen that offers the undo to ask would keep exactly the snapshots nobody went back for. While
   the browser runs, one outlives its 24 hours by twelve at most. A password change leaves it alone:
   the data key is the same, so the undo is too. An undo pressed after its snapshot is gone — an
-  import in another tab gave it up, or its day ended on a screen left open — changes nothing and
-  answers `VAULT_STATE`, not `CORRUPT_VAULT`: the vault is not damaged, there is only no undo left,
-  and *damaged, restore a backup* would send someone to the very replace the undo guards against.
-  The page takes the offer down and says the import can no longer be undone.
+  import in another tab gave it up, its day ended on a screen left open, or the sealed copy is
+  missing beside its note, which only storage lost outside the extension leaves — changes nothing
+  and answers `VAULT_STATE`, not `CORRUPT_VAULT`: the vault is not damaged, there is only no undo
+  left, and *damaged, restore a backup* would send someone to the very replace the undo guards
+  against. The page takes the offer down and says the import can no longer be undone. It seldom
+  gets that far: while the screen is open it asks again on every `VAULT_CHANGED` — one read of the
+  plaintext note, no walk of the vault — and once more when the offer's time is up, so an undo ended
+  in another tab or by the clock comes down by itself. A copy from Chrome that adds nothing ends it
+  without a `VAULT_CHANGED`, and only that one is still found out by pressing it.
 
 **Either mode takes a file's bookmarks as the file holds them.** The rules §3.5 applies at the doors
 — the scheme allowlist, the 2,048-character limit on an address — are not applied again: a `.vmv` is
