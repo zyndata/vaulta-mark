@@ -643,6 +643,44 @@ describe('resolving a conflict', () => {
     expect((await itemsOf()).map((item) => item.title)).toEqual(['Theirs', 'Theirs']);
   });
 
+  it('waits for a sync already running before it writes the answer', async () => {
+    const id = await addBookmark('https://example.com/one', 'Mine');
+    await plantConflict(id, { title: 'Theirs' });
+    const { syncNow } = await import('../../../src/sync/engine.js');
+    const base = await import('../../../src/sync/base.js');
+    const pending = async (): Promise<string[]> =>
+      (await base.loadConflicts((await repository()).cipher())).map((conflict) => conflict.id);
+
+    // A run held at its first read of the sync area: it has read the records already.
+    const original = mock.storage.sync.get;
+    let reach = (): void => undefined;
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mock.storage.sync.get = async (keys) => {
+      mock.storage.sync.get = original;
+      reach();
+      await gate;
+      return await original(keys);
+    };
+    const running = syncNow();
+    await reached;
+
+    // That run would write the record back, or push the other side under it (§6.5).
+    const answered = send({ type: 'RESOLVE_CONFLICTS', ids: [id], resolution: 'mine' });
+    for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await pending()).toEqual([id]);
+
+    release();
+    await running;
+    expect(await answered).toEqual({ type: 'COUNT', count: 1 });
+    expect(await pending()).toEqual([]);
+  });
+
   it('refuses an id that is not in conflict rather than reporting success', async () => {
     const response = await send({
       type: 'RESOLVE_CONFLICTS',

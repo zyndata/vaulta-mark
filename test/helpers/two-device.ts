@@ -47,9 +47,11 @@ import {
   probe,
   replaceRemote,
   resetSync,
+  settleConflicts,
   syncNow,
   type SyncStatus,
 } from '../../src/sync/engine.js';
+import type { Conflict } from '../../src/sync/merge.js';
 import { migrateProvider, type MigrationResult } from '../../src/sync/migration.js';
 import {
   CorruptRemote,
@@ -59,6 +61,7 @@ import {
   type SyncProvider,
 } from '../../src/sync/provider.js';
 import { PasswordChangedElsewhereError } from '../../src/vault/errors.js';
+import type { Mutation } from '../../src/vault/model.js';
 import { stampSettings } from '../../src/vault/settings-sync.js';
 import { DEFAULT_SETTINGS, ROOT_ID, type VaultHeader, type VaultSettings } from '../../src/vault/types.js';
 import {
@@ -221,6 +224,54 @@ async function syncMidway(device: Device, meanwhile: () => Promise<void>): Promi
   });
   configure(device, provider);
   return await syncNow();
+}
+
+/** A sync of one device, stopped part way. */
+interface HeldSync {
+  readonly run: Promise<SyncStatus>;
+  /** Settles once the run has reached the call it stops at. */
+  readonly reached: Promise<void>;
+  readonly release: () => void;
+}
+
+/**
+ * Start a sync of `device` that stops at its first call to `at`, before the call goes out, until
+ * released.
+ *
+ * Unlike {@link syncAround} the run in flight is not set aside: what this device does meanwhile
+ * meets it, as a second request to the same worker would.
+ */
+function syncHeld(device: Device, at: 'pullLight' | 'pushLight'): HeldSync {
+  useDevice(device);
+  const inner = backend.provider();
+  let reach = (): void => undefined;
+  const reached = new Promise<void>((resolve) => {
+    reach = resolve;
+  });
+  let release = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let pending = true;
+  const provider: SyncProvider = new Proxy(inner, {
+    get(target, key) {
+      const value: unknown = Reflect.get(target, key, target);
+      if (typeof value !== 'function') return value;
+      // Bound to the real provider, whose private fields a proxy receiver cannot reach.
+      const bound = (value as (...args: unknown[]) => unknown).bind(target);
+      if (key !== at) return bound;
+      return async (...args: unknown[]) => {
+        if (pending) {
+          pending = false;
+          reach();
+          await gate;
+        }
+        return await bound(...args);
+      };
+    },
+  });
+  configure(device, provider);
+  return { run: syncNow(), reached, release };
 }
 
 /** A note nothing compresses much, so that a few of them grow a bucket past one sync part. */
@@ -906,6 +957,100 @@ describe('two devices, one vault', () => {
     await sync(alice);
     await sync(bob);
     expect(backend.remoteFingerprint()).toBe(before);
+  }, 30_000);
+});
+
+/* ---------------------------------------------------------------- an answer during a sync */
+
+describe('a conflict answered while a sync is running (§6.5)', () => {
+  /** Alice and Bob gave 'a' different titles, and Bob found it: he holds the record. */
+  async function disagree(): Promise<void> {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await edit(alice, 'a', { title: 'Alice’s title' });
+    await edit(bob, 'a', { title: 'Bob’s title' });
+    await sync(alice);
+    await sync(bob);
+    expect(await conflictCount(bob)).toBe(1);
+  }
+
+  /**
+   * Bob answers while `held` is stopped, as `syncing.resolve` does: the answer, then a forced sync.
+   *
+   * The run goes on only after the answer has had every chance to land beside it — an answer that
+   * does not wait for the run is written well within those turns.
+   */
+  async function answerDuring(
+    held: HeldSync,
+    answer: (conflict: Conflict) => Mutation[],
+  ): Promise<void> {
+    await held.reached;
+    useDevice(bob);
+    const answering = (async () => {
+      await settleConflicts(bob.repo, ['a'], answer);
+      await syncNow({ force: true });
+    })();
+    for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+    held.release();
+    await Promise.all([held.run, answering]);
+  }
+
+  const keepMine = (): Mutation[] => [];
+
+  it('is not undone by the merge that was running, when Bob keeps his', async () => {
+    await disagree();
+    // Something for Bob's run to merge.
+    await add(alice, 'c', 'Unrelated');
+    await sync(alice);
+
+    await answerDuring(syncHeld(bob, 'pullLight'), keepMine);
+    expect(await conflictCount(bob)).toBe(0);
+
+    await settle([alice, bob]);
+    expect(await conflictCount(bob)).toBe(0);
+    expect(titles(alice)['a']).toBe('Bob’s title');
+    expect(liveIds(alice)).toEqual(['a', 'c']);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+
+  it('goes out without another change on Bob, when it lands while his push is under way', async () => {
+    await disagree();
+    // Something for Bob's run to push, with the remote where he left it.
+    await add(bob, 'c', 'Unrelated');
+
+    await answerDuring(syncHeld(bob, 'pushLight'), keepMine);
+    expect(await conflictCount(bob)).toBe(0);
+
+    await sync(alice);
+    expect(titles(alice)['a']).toBe('Bob’s title');
+    expect(liveIds(alice)).toEqual(['a', 'c']);
+  }, 30_000);
+
+  it('adds one copy for "keep both", and is not asked again', async () => {
+    await disagree();
+    await add(alice, 'c', 'Unrelated');
+    await sync(alice);
+
+    await answerDuring(syncHeld(bob, 'pullLight'), (conflict) => [
+      {
+        kind: 'add',
+        input: {
+          type: 'bookmark',
+          url: conflict.theirs.type === 'bookmark' ? conflict.theirs.url : 'https://example.com/',
+          title: `${conflict.theirs.title} (conflicted copy)`,
+        },
+      },
+    ]);
+    expect(await conflictCount(bob)).toBe(0);
+
+    await settle([alice, bob]);
+    expect(await conflictCount(bob)).toBe(0);
+    expect(Object.values(titles(bob)).sort()).toEqual([
+      'Alice’s title (conflicted copy)',
+      'Bob’s title',
+      'Unrelated',
+    ]);
+    expect(fingerprint(alice)).toEqual(fingerprint(bob));
   }, 30_000);
 });
 

@@ -39,11 +39,11 @@ import {
 import {
   canKeepBoth,
   fetchRemote,
-  forgetConflicts,
   holdSync,
   listConflicts,
   markAdopted,
   replaceRemote,
+  settleConflicts,
   status,
   syncNow,
   type ReplaceOffer,
@@ -449,30 +449,24 @@ function side(item: VaultItem, items: ItemMap): ConflictSide {
  * this device's version and the only thing that moved is the record that was holding it back from
  * being pushed. Without it the engine would look at an unchanged `vaultRev`, conclude there was
  * nothing to send, and leave the resolution sitting on one device.
+ *
+ * The answer is written with the engine held ({@link settleConflicts}), and the sync is asked for
+ * only after: from inside the hold it would wait for the hold, which is waiting for it.
  */
 export async function resolve(
   ids: readonly string[],
   resolution: ConflictResolution,
 ): Promise<number> {
   const repo = await requireVault();
-  const pending = await listConflicts(repo);
-  const chosen = pending.filter((conflict) => ids.includes(conflict.id));
-  if (chosen.length === 0) throw new ItemNotFoundError(ids[0] ?? '');
-
-  const mutations = chosen.flatMap((conflict) => resolutionMutations(conflict, resolution));
-  if (mutations.length > 0) {
-    await repo.apply(mutations);
-    await repo.flush();
-  }
-  await forgetConflicts(
-    repo,
-    chosen.map((conflict) => conflict.id),
+  const settled = await settleConflicts(repo, ids, (conflict) =>
+    resolutionMutations(conflict, resolution),
   );
+  if (settled === 0) throw new ItemNotFoundError(ids[0] ?? '');
 
   await session.touch();
   await broadcast({ type: 'VAULT_CHANGED' });
   await syncNow({ force: true });
-  return chosen.length;
+  return settled;
 }
 
 /**

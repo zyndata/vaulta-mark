@@ -47,6 +47,7 @@ import {
   sameSyncedSettings,
   type SyncedSettings,
 } from '../vault/settings-sync.js';
+import type { Mutation } from '../vault/model.js';
 import type { BaseMeta, EncryptedVault, ItemMap, VaultHeader } from '../vault/types.js';
 import { loadBase, loadConflicts, saveBase, saveConflicts } from './base.js';
 import { ChromeSyncProvider } from './chrome-provider.js';
@@ -1279,6 +1280,37 @@ export function canKeepBoth(conflict: Conflict): boolean {
 
 export async function listConflicts(repo: VaultRepository): Promise<Conflict[]> {
   return await loadConflicts(repo.cipher());
+}
+
+/**
+ * Answer conflicts: apply what `answer` makes of each record named, then drop those records.
+ * Returns how many were answered; the caller pushes the answer with a forced sync, once this is over.
+ *
+ * With the engine to itself (§6.5): a run already going read the records before the answer, and
+ * would write an answered one back — its merge finds the two sides still apart — or push the other
+ * side under it. So the records are read once that run is over, and none starts until they are
+ * written.
+ */
+export async function settleConflicts(
+  repo: VaultRepository,
+  ids: readonly string[],
+  answer: (conflict: Conflict) => Mutation[],
+): Promise<number> {
+  return await holdSync(async () => {
+    const chosen = (await listConflicts(repo)).filter((conflict) => ids.includes(conflict.id));
+    const mutations = chosen.flatMap(answer);
+    if (mutations.length > 0) {
+      await repo.apply(mutations);
+      await repo.flush();
+    }
+    if (chosen.length > 0) {
+      await forgetConflicts(
+        repo,
+        chosen.map((conflict) => conflict.id),
+      );
+    }
+    return chosen.length;
+  });
 }
 
 /** Drop conflict records by item id, leaving the rest pending. */
