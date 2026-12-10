@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { CorruptVaultError, UnsupportedSchemaError } from '../../../src/crypto/errors.js';
+import { merge } from '../../../src/sync/merge.js';
 import { MIGRATIONS, migrate, needsMigration } from '../../../src/vault/migrate.js';
-import { listChildren, toItemMap } from '../../../src/vault/model.js';
-import { compareOrder, isOrderKey } from '../../../src/vault/order.js';
+import { addItem, allTags, listChildren, toItemMap } from '../../../src/vault/model.js';
+import { FIRST_ORDER, compareOrder, isOrderKey } from '../../../src/vault/order.js';
+import { buildSearchIndex, search } from '../../../src/vault/search.js';
 import {
   ROOT_ID,
   SCHEMA_VERSION,
@@ -117,5 +119,136 @@ describe('migrate', () => {
 
   it('registers one step per version gap, in order', () => {
     expect(MIGRATIONS.map((step) => [step.from, step.to])).toEqual([[1, 2]]);
+  });
+});
+
+/**
+ * Items of the wrong shape, as a crafted `.vmv` can carry them past an older build's import and into
+ * a vault and its synced copy (ARCHITECTURE §3.3).
+ *
+ * Authentication proves only that whoever sealed the bytes knew the password, so this is a
+ * hostile-input table. Every row is read the way every computer reads it — unlock, a pull, the
+ * merge base, the repair at unlock — and the answer has to be the same item on all of them.
+ */
+describe('migrate, given an item of the wrong shape', () => {
+  const GOOD = {
+    id: 'evil',
+    type: 'bookmark',
+    parentId: ROOT_ID,
+    title: 'A bookmark',
+    url: 'https://example.com/',
+    order: 'a0',
+    createdAt: 1,
+    updatedAt: 1,
+    rev: 1,
+  };
+
+  const THUMB = { sha256: 'abc', w: 10, h: 10, bytes: 100, src: 'og', at: 1 };
+
+  it.each([
+    ['tags that are a number', 'tags', 5],
+    ['tags that are a string', 'tags', 'news'],
+    ['tags that are an object', 'tags', { 0: 'news', length: 1 }],
+    ['tags holding a number', 'tags', ['news', 5]],
+    ['tags holding null', 'tags', [null]],
+    ['tags that are null', 'tags', null],
+    ['a note that is a number', 'note', 42],
+    ['a note that is an array', 'note', ['a']],
+    ['a note that is null', 'note', null],
+    ['deleted that is false', 'deleted', false],
+    ['deleted that is a string', 'deleted', 'yes'],
+    ['deleted that is 1', 'deleted', 1],
+    ['deletedAt that is a string', 'deletedAt', '2026-01-01'],
+    ['openedAt that is a string', 'openedAt', 'yesterday'],
+    ['openCount that is a string', 'openCount', '5'],
+    ['openCount that is null', 'openCount', null],
+    ['og that is a string', 'og', 'title'],
+    ['og that is null', 'og', null],
+    ['og that is an array', 'og', ['t']],
+    ['og with a numeric title', 'og', { title: 5 }],
+    ['og with a description that is an object', 'og', { description: {} }],
+    ['thumb that is null', 'thumb', null],
+    ['thumb that is a number', 'thumb', 1],
+    ['thumb with no digest', 'thumb', { ...THUMB, sha256: undefined }],
+    ['thumb with a numeric digest', 'thumb', { ...THUMB, sha256: 7 }],
+    ['thumb with a width that is a string', 'thumb', { ...THUMB, w: '10' }],
+    ['thumb with no capture time', 'thumb', { ...THUMB, at: undefined }],
+    ['thumb from an unknown source', 'thumb', { ...THUMB, src: 'screenshot' }],
+    ['thumb with a Drive id that is a number', 'thumb', { ...THUMB, driveId: 9 }],
+  ])('drops %s, and keeps the rest of the item', (_label, field, value) => {
+    const [item] = migrate({ items: [{ ...GOOD, note: 'kept', [field]: value }] }, 2).items;
+    expect(item).toBeDefined();
+    expect(field in item!).toBe(false);
+    expect(item).toMatchObject({ id: 'evil', title: 'A bookmark', url: 'https://example.com/' });
+    if (field !== 'note') expect(noteOf(item!)).toBe('kept');
+  });
+
+  it.each([
+    ['a head that is no integer-part marker', '~'],
+    ['an empty key', ''],
+    ['a trailing zero', 'a00'],
+    ['a character outside base 62', 'a0-'],
+    ['an integer part longer than the key', 'b0'],
+    ['the reserved smallest integer', `A${'0'.repeat(26)}`],
+  ])('replaces an order key with %s by the first key', (_label, order) => {
+    const [item] = migrate({ items: [{ ...GOOD, order }] }, 2).items;
+    expect(item?.order).toBe(FIRST_ORDER);
+  });
+
+  it('hands a well-formed item back as the very object it was given', () => {
+    // Reading must never change a byte of a vault some build wrote: an item that is already right
+    // is not rebuilt, so its bucket's tag is untouched and nothing is pushed for it.
+    const full = {
+      ...GOOD,
+      note: 'n',
+      tags: ['a', 'b'],
+      openedAt: 2,
+      openCount: 3,
+      og: { title: 't', description: 'd' },
+      thumb: { ...THUMB, driveId: 'x' },
+    };
+    const bare = { ...GOOD, id: 'bare' };
+    const tombstone = { ...GOOD, id: 'gone', deleted: true, deletedAt: 5 };
+    const ogEmpty = { ...GOOD, id: 'og', og: {} };
+    const unknown = { ...GOOD, id: 'later', fieldFromANewerBuild: { anything: 1 } };
+    const folderItem = { ...GOOD, id: 'f', type: 'folder', url: undefined };
+    const raw = [full, bare, tombstone, ogEmpty, unknown, folderItem];
+    const items = migrate({ items: raw }, 2).items;
+    raw.forEach((item, index) => {
+      expect(items[index]).toBe(item);
+    });
+  });
+
+  it('gives every computer the same item from the same bytes', () => {
+    const raw = { ...GOOD, tags: 5, note: 3, order: '~' };
+    const one = migrate({ items: [structuredClone(raw)] }, 2).items[0];
+    const two = migrate({ items: [structuredClone(raw)] }, 2).items[0];
+    expect(one).toEqual(two);
+  });
+
+  it('leaves the tag list, search and a merge working over a vault holding one', () => {
+    const items = toItemMap(
+      migrate({ items: [{ ...GOOD, tags: 5 }, { ...GOOD, id: 'own', tags: ['news'] }] }, 2).items,
+    );
+    expect(allTags(items)).toEqual([{ tag: 'news', count: 1 }]);
+    expect(search(buildSearchIndex(items.values()), 'bookmark')).toHaveLength(2);
+
+    // The same item on the other computer, deleted there: a tombstone keeps every field, so the
+    // merge compares tags on both sides.
+    const remote = toItemMap(
+      migrate({ items: [{ ...GOOD, tags: 5, deleted: true, deletedAt: 9, updatedAt: 9 }] }, 2)
+        .items,
+    );
+    expect(() => merge(items, items, remote, { now: 10 })).not.toThrow();
+  });
+
+  it('leaves an add at the top level working beside an item whose order key is unusable', () => {
+    const items = toItemMap(migrate({ items: [{ ...GOOD, order: '~' }] }, 2).items);
+    const result = addItem(
+      items,
+      { type: 'bookmark', title: 'New', url: 'https://example.com/new' },
+      { now: 2, rev: 2, newId: () => 'new' },
+    );
+    expect(listChildren(result.items, ROOT_ID).map((item) => item.id)).toEqual(['evil', 'new']);
   });
 });

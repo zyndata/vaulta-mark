@@ -61,9 +61,15 @@ import {
   type SyncProvider,
 } from '../../src/sync/provider.js';
 import { PasswordChangedElsewhereError } from '../../src/vault/errors.js';
-import type { Mutation } from '../../src/vault/model.js';
+import { allTags, type Mutation } from '../../src/vault/model.js';
 import { stampSettings } from '../../src/vault/settings-sync.js';
-import { DEFAULT_SETTINGS, ROOT_ID, type VaultHeader, type VaultSettings } from '../../src/vault/types.js';
+import {
+  DEFAULT_SETTINGS,
+  ROOT_ID,
+  type VaultHeader,
+  type VaultItem,
+  type VaultSettings,
+} from '../../src/vault/types.js';
 import {
   createChromeMock,
   uninstallChromeMock,
@@ -958,6 +964,41 @@ describe('two devices, one vault', () => {
     await sync(bob);
     expect(backend.remoteFingerprint()).toBe(before);
   }, 30_000);
+
+  it('keeps syncing, and keeps both tag lists, over a bookmark of the wrong shape an older import let in', async () => {
+    // What an earlier version's import of a crafted file left behind (ARCHITECTURE §3.3): a bookmark
+    // whose tags are a number, in Alice's vault and pushed exactly as it was. Before reads tidied
+    // it, every computer holding it lost its tag list and search, and the one that had to merge it
+    // failed every sync from then on — a delete did not help, as the tombstone kept the tags.
+    await add(alice, 'own', 'Own');
+    useDevice(alice);
+    const crafted = { ...alice.repo.getItem('own'), id: 'evil', title: 'Crafted', tags: 5 };
+    await applyImport(alice.repo, new Map([['evil', crafted as unknown as VaultItem]]), 'merge', {
+      now: () => clock.now(),
+    });
+    await alice.repo.flush();
+    const phases: string[] = [(await sync(alice)).phase];
+
+    // Alice runs this build from here on: her next unlock reads what she stored.
+    alice = await unlockWith(alice, PASSWORD);
+    phases.push((await sync(bob)).phase);
+    for (const device of [alice, bob]) {
+      useDevice(device);
+      expect(allTags(device.repo.items()), device.name).toEqual([]);
+      expect(device.repo.search('crafted').map((hit) => hit.item.id), device.name).toEqual(['evil']);
+    }
+
+    await edit(bob, 'own', { title: 'Edited on Bob', tags: ['kept'] });
+    for (const device of [bob, alice, bob, alice]) phases.push((await sync(device)).phase);
+    expect(titles(alice)['own']).toBe('Edited on Bob');
+
+    await remove(alice, 'evil');
+    for (const device of [alice, bob, alice, bob]) phases.push((await sync(device)).phase);
+    expect(liveIds(bob)).toEqual(['own']);
+    useDevice(bob);
+    expect(allTags(bob.repo.items())).toEqual([{ tag: 'kept', count: 1 }]);
+    expect(phases.every((phase) => phase === 'idle'), phases.join(' ')).toBe(true);
+  }, 60_000);
 });
 
 /* ---------------------------------------------------------------- an answer during a sync */

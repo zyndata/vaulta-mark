@@ -120,6 +120,11 @@ below.
   unlocked, backed up or given a new password. A file asking for more than ten million rounds is
   now refused as damaged before its password is asked for. Every version of VaultaMark has used
   600,000, so no vault or backup it made is affected.
+- **A crafted bookmark that an earlier import let in no longer breaks your vault.** A file could
+  carry a bookmark whose tags or other details were not in the form VaultaMark writes them. On every
+  computer that had it, the tag list and search stopped working, adding at the top level could
+  fail, and sync failed on whichever computer had to combine it, even after it was deleted. Such
+  details are now left out when the vault is read, so everything works again by itself.
 
 ### Fixed
 

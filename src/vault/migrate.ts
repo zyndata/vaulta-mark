@@ -17,7 +17,7 @@
  */
 
 import { CorruptVaultError, UnsupportedSchemaError } from '../crypto/errors.js';
-import { ordersBetween } from './order.js';
+import { FIRST_ORDER, isOrderKey, ordersBetween } from './order.js';
 import { ROOT_ID, SCHEMA_VERSION, type BucketPayload, type VaultItem } from './types.js';
 
 /** The loose shape a migration works on: a payload whose items have not been validated yet. */
@@ -113,35 +113,80 @@ function asRawPayload(raw: unknown): RawPayload {
   return { items: items as Record<string, unknown>[] };
 }
 
+const isString = (value: unknown): boolean => typeof value === 'string';
+const isNumber = (value: unknown): boolean => typeof value === 'number';
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+/** Absent, or what `check` asks for. */
+const optional = (value: unknown, check: (value: unknown) => boolean): boolean =>
+  value === undefined || check(value);
+
+/** The optional fields of ARCHITECTURE §3.2, and the shape each must have to be kept. */
+const OPTIONAL_FIELDS: readonly (readonly [string, (value: unknown) => boolean])[] = [
+  ['deleted', (value) => value === true],
+  ['deletedAt', isNumber],
+  ['note', isString],
+  ['tags', (value) => Array.isArray(value) && value.every(isString)],
+  ['openedAt', isNumber],
+  ['openCount', isNumber],
+  [
+    'og',
+    (value) =>
+      isRecord(value) &&
+      optional(value['title'], isString) &&
+      optional(value['description'], isString),
+  ],
+  [
+    'thumb',
+    (value) =>
+      isRecord(value) &&
+      isString(value['sha256']) &&
+      ['w', 'h', 'bytes', 'at'].every((key) => isNumber(value[key])) &&
+      (value['src'] === 'og' || value['src'] === 'twitter') &&
+      optional(value['driveId'], isString),
+  ],
+];
+
 /**
- * The one place a decrypted payload becomes a typed `VaultItem`.
+ * The one place a decrypted payload becomes a typed `VaultItem` (ARCHITECTURE §3.3).
  *
- * The bytes are authenticated by the time they get here, so this is not defending against an
- * attacker — it is defending against *us*: a migration step that forgets a field, or a vault
- * written by a build with a bug, would otherwise propagate as a plausible-looking item that breaks
- * something three layers up with no clue as to where it came from.
+ * A required field that is missing or mistyped refuses the payload: that is a migration step that
+ * forgot a field, or a vault written by a build with a bug, and it must not propagate as a
+ * plausible-looking item that breaks something three layers up.
+ *
+ * The rest is **hostile input**, because authentication proves only that whoever sealed the bytes
+ * knew the password — a `.vmv` is sealed under one its author chose. An optional field of the wrong
+ * shape is dropped and an unusable `order` becomes the first key: one item with `tags: 5` broke the
+ * tag list, search and every later merge on every computer that held it, and a vault or a peer that
+ * already holds one is not reached by any check at the import. Every computer tidies the same bytes
+ * the same way, so merges still agree; and a well-formed item is returned as the very object it came
+ * in as, so reading never changes a byte of a vault any build wrote.
+ *
+ * Errors name the item's position in the payload, never anything it holds.
  */
-function asVaultItem(raw: Record<string, unknown>): VaultItem {
+function asVaultItem(raw: Record<string, unknown>, index: number): VaultItem {
+  const fail = (what: string): never => {
+    throw new CorruptVaultError(`Vault item ${index} has ${what}.`);
+  };
   const type = raw['type'];
-  if (type !== 'bookmark' && type !== 'folder') {
-    throw new CorruptVaultError(`Vault item has unknown type ${JSON.stringify(type)}.`);
-  }
+  if (type !== 'bookmark' && type !== 'folder') fail('an unknown type');
   for (const field of ['id', 'parentId', 'title', 'order'] as const) {
-    if (typeof raw[field] !== 'string') {
-      throw new CorruptVaultError(`Vault item is missing a string "${field}".`);
-    }
+    if (!isString(raw[field])) fail(`no string "${field}"`);
   }
   for (const field of ['createdAt', 'updatedAt', 'rev'] as const) {
-    if (typeof raw[field] !== 'number') {
-      throw new CorruptVaultError(`Vault item is missing a numeric "${field}".`);
-    }
+    if (!isNumber(raw[field])) fail(`no numeric "${field}"`);
   }
-  if (type === 'bookmark' && typeof raw['url'] !== 'string') {
-    throw new CorruptVaultError('Bookmark is missing a string "url".');
+  if (type === 'bookmark' && !isString(raw['url'])) fail('no string "url"');
+
+  let item = raw;
+  const tidied = (): Record<string, unknown> => (item = item === raw ? { ...raw } : item);
+  for (const [field, valid] of OPTIONAL_FIELDS) {
+    if (raw[field] !== undefined && !valid(raw[field])) Reflect.deleteProperty(tidied(), field);
   }
-  // Checked field by field immediately above; there is no narrowing a type predicate could do here
-  // that this has not already done.
-  return raw as unknown as VaultItem;
+  if (!isOrderKey(raw['order'] as string)) tidied()['order'] = FIRST_ORDER;
+  // Checked field by field above; there is no narrowing a type predicate could do here that this has
+  // not already done.
+  return item as unknown as VaultItem;
 }
 
 /** v1 ordering was an integer. Anything else sorts to the front, deterministically. */
