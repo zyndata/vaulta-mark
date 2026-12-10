@@ -132,6 +132,10 @@ below.
   VaultaMark made restore as before, unless an earlier version made one from a vault that an earlier
   import had already let such a bookmark into. And a replace no longer hides bookmarks the file put
   in a folder it does not have: they arrive at the top level, as a merge already did.
+- **The undo of a replace no longer keeps your old vault after its 24 hours.** The encrypted copy
+  kept for *Undo the import* was deleted only when the Import/Export screen was opened again, so
+  one nobody went back for stayed on this computer for good. It is now deleted within twelve hours
+  of expiring while Chrome runs, whether the vault is locked or not.
 
 ### Fixed
 

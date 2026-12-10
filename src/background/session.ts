@@ -21,6 +21,7 @@
 
 import { fromBase64Url, toBase64Url } from '../crypto/codec.js';
 import { zero } from '../crypto/wipe.js';
+import { expireRollback } from '../io/rollback.js';
 import {
   clearVault,
   readHeader,
@@ -900,7 +901,8 @@ export async function destroyVault<T>(beforeErase: () => Promise<T>): Promise<T>
 }
 
 /**
- * Periodic upkeep that needs the key: purge tombstones past the 90-day TTL (D20), then drop the
+ * Periodic upkeep. With or without the key: note the clock, and delete a replace-import undo whose
+ * 24 hours are over (§11.1). With it: purge tombstones past the 90-day TTL (D20), then drop the
  * thumbnails of items that are no longer there and the icons of hosts that are no longer anywhere
  * in the vault (§14.6, §10.1).
  *
@@ -909,8 +911,10 @@ export async function destroyVault<T>(beforeErase: () => Promise<T>): Promise<T>
  */
 export async function housekeep(): Promise<void> {
   // The alarm fires every twelve hours whether the vault is open or not, which makes it the one
-  // reading of the clock a vault locked for days still gets (§6.3).
+  // reading of the clock a vault locked for days still gets (§6.3) — and the one look at an undo
+  // nobody opened the Import/Export screen for again.
   await noteClock();
+  await expireRollback(Date.now());
   const repo = await currentRepository();
   if (repo === null) return;
   await repo.purge();

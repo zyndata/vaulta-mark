@@ -287,6 +287,57 @@ describe('importing', () => {
   }, 60_000);
 });
 
+describe('the undo of a replace', () => {
+  /*
+   * Only a look at the offer used to delete an expired snapshot, and only the Import/Export screen
+   * looks. An undo nobody went back for — the likeliest kind — stayed on disk for good: a sealed copy
+   * of the vault the replace removed, past its 24 hours and past the tombstone purge (§11.1).
+   */
+  const DAY = 24 * 60 * 60 * 1000;
+  let emptyFile: Promise<string> | null = null;
+
+  async function replaceThenAge(expiresIn: number): Promise<void> {
+    // The alarm is armed by `onInstalled`/`onStartup`, not by the first message.
+    mock.triggerInstalled('update');
+    await unlock();
+    emptyFile ??= exportVault([], PASSWORD, { version: '1.0.0' }).then(serializeVmv);
+    const file = await emptyFile;
+    await mock.sendMessage({ type: 'IMPORT_VAULT', file, password: PASSWORD, mode: 'replace' });
+    expect(await chrome.storage.local.get('vm.rollback')).not.toEqual({});
+    const now = Date.now();
+    await chrome.storage.local.set({
+      'vm.rollbackMeta': { createdAt: now + expiresIn - DAY, expiresAt: now + expiresIn },
+    });
+  }
+
+  const stored = async () =>
+    Object.keys(await chrome.storage.local.get(['vm.rollback', 'vm.rollbackMeta'])).sort();
+
+  it.each([
+    ['unlocked', false],
+    ['locked', true],
+  ])('is deleted by the housekeeping alarm once expired, with the vault %s', async (_, lock) => {
+    await replaceThenAge(-60_000);
+    if (lock) await mock.sendMessage({ type: 'LOCK' });
+    mock.triggerAlarm('vm.housekeeping');
+    await vi.waitFor(
+      async () => {
+        expect(await stored()).toEqual([]);
+      },
+      { timeout: 10_000 },
+    );
+  }, 60_000);
+
+  it('is kept by the housekeeping alarm while its day lasts', async () => {
+    await replaceThenAge(60 * 60_000);
+    await mock.sendMessage({ type: 'LOCK' });
+    // The same module instance the alarm reaches, so the run can be awaited to its end.
+    const session = await import('../../../src/background/session.js');
+    await session.housekeep();
+    expect(await stored()).toEqual(['vm.rollback', 'vm.rollbackMeta']);
+  }, 60_000);
+});
+
 describe('native bookmarks', () => {
   it('answers with the tree when the permission is granted', async () => {
     await unlock();

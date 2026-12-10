@@ -46,20 +46,26 @@ export async function saveRollback(
 }
 
 /**
- * Is there an undo waiting?
+ * Delete the snapshot if its day is over; answer with what is still on offer, or `null`.
  *
- * An expired snapshot is **deleted** here rather than merely hidden. Leaving a whole copy of a
- * previous vault on disk because nobody asked the right question is exactly the kind of forgotten
- * data this project does not keep.
+ * An expired snapshot is **deleted** rather than merely hidden. Leaving a whole copy of a previous
+ * vault on disk because nobody asked the right question is exactly the kind of forgotten data this
+ * project does not keep — which is why the housekeeping alarm asks it too, locked or not, and not
+ * only the screen that offers the undo. It reads the plaintext note alone, so it needs no key.
  */
-export async function rollbackOffer(now: number): Promise<RollbackOffer> {
+export async function expireRollback(now: number): Promise<RollbackMeta | null> {
   const meta = await readRollbackMeta();
-  if (meta === null) return { available: false, createdAt: null, expiresAt: null };
-  if (meta.expiresAt <= now) {
-    await clearRollback();
-    return { available: false, createdAt: null, expiresAt: null };
-  }
-  return { available: true, createdAt: meta.createdAt, expiresAt: meta.expiresAt };
+  if (meta === null || meta.expiresAt > now) return meta;
+  await clearRollback();
+  return null;
+}
+
+/** Is there an undo waiting? */
+export async function rollbackOffer(now: number): Promise<RollbackOffer> {
+  const meta = await expireRollback(now);
+  return meta === null
+    ? { available: false, createdAt: null, expiresAt: null }
+    : { available: true, createdAt: meta.createdAt, expiresAt: meta.expiresAt };
 }
 
 /**
