@@ -586,21 +586,20 @@ describe('the history queue, when the session ends before a lock drains it', () 
   });
 
   /*
-   * The hint under the checkbox is the promise these tests hold the worker to. The panic lock is
-   * the one *lock* that leaves the site for the next unlock, so the hint has to say so — by the
-   * name Chrome's shortcuts page gives that shortcut, in every language VaultaMark ships in.
+   * The hint under the checkbox is the promise these tests hold the worker to. A session can end
+   * without the lock's drain — Chrome closing, an update, the panic lock — and the site then waits
+   * for the next unlock, so the hint has to say that, in every language VaultaMark ships in. It
+   * named the panic lock until the maintainer shortened it to what holds for all three.
    */
-  it.each(['en', 'pl'])(
-    'is described by the hint under the checkbox, panic lock included (%s)',
-    (locale) => {
-      const messages = JSON.parse(
-        readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
-      ) as Record<string, { message: string } | undefined>;
-      const shortcut = messages['cmdLock']?.message;
-      expect(shortcut).toEqual(expect.any(String));
-      expect(messages['incognitoFallbackClearHistoryHint']?.message).toContain(shortcut);
-    },
-  );
+  it.each([
+    ['en', 'at the latest after the next unlock'],
+    ['pl', 'najpóźniej po następnym odblokowaniu'],
+  ])('is described by the hint under the checkbox (%s)', (locale, promise) => {
+    const messages = JSON.parse(
+      readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+    ) as Record<string, { message: string } | undefined>;
+    expect(messages['incognitoFallbackClearHistoryHint']?.message).toContain(promise);
+  });
 
   it('drains both copies at an ordinary lock, and leaves neither behind', async () => {
     seedHistory();
