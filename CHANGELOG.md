@@ -412,11 +412,11 @@ below.
   address anyway — and, the address having changed, threw away its preview. An address you did not
   edit is now left exactly as it was. The same save also no longer fails for a restored or synced
   bookmark whose address VaultaMark would not save today.
-- **The keyboard stays where it was in the manager.** Pressing → or ← on a folder, or Enter, left
-  the keyboard nowhere, so the next arrow key did nothing; so did a bookmark added from the toolbar
-  menu or a sync while you were in the folder list, and pressing *Select all*, a folder path button
-  or the sort order. The keyboard now stays on the folder or button you were on, and goes to the
-  list when that button has nothing left to do.
+- **The keyboard stays where it was in the manager.** After →, ← or Enter on a folder, the next
+  arrow key did nothing: the folder list was drawn again and the keyboard was dropped. *Select all*,
+  the folder path and the sort order did the same, and so did any change arriving meanwhile, such
+  as a sync. The keyboard now stays on the folder or button you were on, and moves to the list when
+  that button has nothing left to do.
 - **An unsaved edit in a bookmark's details is no longer lost.** Any change to the vault while you
   were typing — a bookmark added from the toolbar menu, a sync, an edit in another window — refilled
   the details from the vault, so a half-written note was gone, and *Save* then stored the old one.
