@@ -154,7 +154,7 @@ export class DriveSyncProvider implements SyncProvider {
   async pullLight(): Promise<EncryptedVault | null> {
     const file = await this.#vaultFile();
     if (file === null) return null;
-    const bytes = await this.#api.download(file.id);
+    const bytes = await this.#api.download(file.id, DRIVE_MAX_LIGHT_BYTES);
     if (bytes === null) return null;
     return decodeVault(bytes);
   }

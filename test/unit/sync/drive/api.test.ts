@@ -6,12 +6,13 @@
  * asserts directly.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { utf8, utf8Decode, type Bytes } from '../../../../src/crypto/codec.js';
 import {
   BACKOFF_CAP_MS,
   DriveApi,
+  FOLDER_MIME,
   MAX_ATTEMPTS,
   NotFound,
   STAMP_FIELDS,
@@ -26,6 +27,7 @@ import {
   RateLimited,
   UnexpectedResponse,
 } from '../../../../src/sync/provider.js';
+import { cutOff, fakeDeadlines, silentFetch, type Deadlines } from '../../../helpers/deadlines.js';
 import { DriveMock } from '../../../mocks/drive.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../../mocks/chrome.js';
 
@@ -263,5 +265,97 @@ describe('failures', () => {
 
   it('reports a 404 as its own thing, so callers can treat it as "not yet"', async () => {
     await expect(api().upload('missing', { media: utf8('x') })).rejects.toBeInstanceOf(NotFound);
+  });
+});
+
+/*
+ * §13.6: a request Drive never answers used to hold its sync for good, and with it whatever waits
+ * for the sync in flight — a migration, a conflict answer, a destroy, an adoption.
+ */
+describe('deadlines', () => {
+  let deadlines: Deadlines;
+
+  beforeEach(() => {
+    deadlines = fakeDeadlines();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function client(fetch: typeof globalThis.fetch): DriveApi {
+    return new DriveApi({
+      auth: new DriveAuth({ clientId: 'test-client', fetch: drive.fetch }),
+      fetch,
+      sleep: () => Promise.resolve(),
+    });
+  }
+
+  it('gives up a request that is never answered at a minute, as a dropped connection', async () => {
+    const sent: AbortSignal[] = [];
+    const pending = client(silentFetch(sent))
+      .account()
+      .catch((caught: unknown) => caught);
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    const [signal] = sent;
+    if (signal === undefined) throw new Error('nothing sent');
+    expect(deadlines.of(signal)).toBe(60_000);
+
+    deadlines.expire(signal);
+    expect(await pending).toBeInstanceOf(Offline);
+  });
+
+  it('gives a request that carries a file a second more for every 64 KB of it', async () => {
+    const asked: number[] = [];
+    const recording = client((input, init) => {
+      asked.push(deadlines.of(init?.signal) ?? -1);
+      return drive.fetch(input, init);
+    });
+
+    const file = await recording.upload(null, { name: 'x', media: new Uint8Array(200 * 1024) });
+    await recording.upload(null, { name: 'folder', mimeType: FOLDER_MIME });
+    await recording.metadata(file.id);
+    await recording.download(file.id);
+    // The vault file's size is not known before it arrives: its download is given the most the
+    // light tier may take on Drive.
+    await recording.download(file.id, 50 * 1024 * 1024);
+    expect(asked).toEqual([64_000, 60_000, 60_000, 60_000, 860_000]);
+  });
+
+  it('gives every attempt a deadline of its own', async () => {
+    const sent: AbortSignal[] = [];
+    drive.fail({ status: 503 });
+    await client((input, init) => {
+      if (init?.signal != null) sent.push(init.signal);
+      return drive.fetch(input, init);
+    }).account();
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).not.toBe(sent[1]);
+    expect(sent.map((signal) => deadlines.of(signal))).toEqual([60_000, 60_000]);
+  });
+
+  /*
+   * A body that stops arriving is not a page in Drive's place: nothing arrived to be read as one.
+   * Only an answer that came whole and is not JSON says something other than "no connection".
+   */
+  it.each([
+    ['the deadline passed', new DOMException('The operation timed out.', 'TimeoutError')],
+    ['the connection dropped', new TypeError('network error')],
+  ])('takes an answer cut off because %s for a dropped connection', async (_why, reason) => {
+    const listed: unknown = await client(() =>
+      Promise.resolve(cutOff(reason, { 'Content-Type': 'application/json' })),
+    )
+      .list("name = 'x'")
+      .catch((caught: unknown) => caught);
+    expect(listed).toBeInstanceOf(Offline);
+
+    const downloaded: unknown = await client(() =>
+      Promise.resolve(cutOff(reason, { 'Content-Type': 'application/octet-stream' })),
+    )
+      .download('file-1')
+      .catch((caught: unknown) => caught);
+    expect(downloaded).toBeInstanceOf(Offline);
   });
 });

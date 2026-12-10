@@ -28,6 +28,7 @@ import { toBase64Url, utf8, type Bytes } from '../../crypto/codec.js';
 import { sha256 } from '../../crypto/hash.js';
 import type { VaultCipher } from '../../storage/repo.js';
 import { AuthRequired, Offline, RateLimited, UnexpectedResponse } from '../provider.js';
+import { REQUEST_TIMEOUT_MS } from './api.js';
 import {
   clearAccessToken,
   openRefreshToken,
@@ -166,6 +167,7 @@ export class DriveAuth {
       try {
         await this.#fetch(`${REVOKE_ENDPOINT}?token=${encodeURIComponent(cached.token)}`, {
           method: 'POST',
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
       } catch {
         // Offline, or the token had already expired. Either way it is not ours any more.
@@ -323,11 +325,13 @@ export class DriveAuth {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       // Boxed, so JSON that is not an object (`null`, a string) reads as no token and no refusal.
       parsed = Object(await response.json()) as typeof parsed;
     } catch (cause) {
-      // No network, or a proxy's or a captive portal's page where Google's answer should be.
+      // No network, no answer by the deadline (§13.6), or a proxy's or a captive portal's page where
+      // Google's answer should be.
       throw new Offline('Could not reach the Google token endpoint.', { cause });
     }
     const { status } = response;

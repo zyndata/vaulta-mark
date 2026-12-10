@@ -6,7 +6,7 @@
  * because it is written not to look.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { toBase64Url, utf8Decode, type Bytes } from '../../../../src/crypto/codec.js';
 import { sha256 } from '../../../../src/crypto/hash.js';
@@ -16,6 +16,7 @@ import { DriveAuth } from '../../../../src/sync/drive/auth.js';
 import { encodeVault } from '../../../../src/sync/drive/container.js';
 import {
   DRIVE_FOLDER_NAME,
+  DRIVE_MAX_LIGHT_BYTES,
   DriveSyncProvider,
   ICONS_FOLDER_NAME,
   THUMBS_FOLDER_NAME,
@@ -44,6 +45,7 @@ import {
 import { configureSync, resetSync, syncNow } from '../../../../src/sync/engine.js';
 import { CorruptRemote, PreconditionFailed } from '../../../../src/sync/provider.js';
 import type { EncryptedVault, VaultHeader } from '../../../../src/vault/types.js';
+import { fakeDeadlines } from '../../../helpers/deadlines.js';
 import { notesOf } from '../../../helpers/on-drive.js';
 import { DriveMock, type MockDriveFile } from '../../../mocks/drive.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../../mocks/chrome.js';
@@ -913,6 +915,33 @@ describe('a folder that is gone', () => {
     });
     await expect(subject.putThumb('item-1', thumb)).rejects.toBeInstanceOf(NotFound);
     expect(creates).toBe(2);
+  });
+});
+
+describe('deadlines', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('gives the vault file’s download the most the light tier may take, and a picture’s or an icon’s the minute', async () => {
+    const subject = provider();
+    await subject.pushLight(await snapshot(1), null);
+    await subject.putThumb('item-1', new Uint8Array([1, 2, 3]));
+    await subject.putIcon('keyed-host', new Uint8Array([4, 5, 6]));
+
+    const deadlines = fakeDeadlines();
+    const asked: (number | undefined)[] = [];
+    const reading = provider((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('alt=media')) asked.push(deadlines.of(init?.signal));
+      return drive.fetch(input, init);
+    });
+    await reading.pullLight();
+    await reading.getThumb('item-1');
+    await reading.getIcon('keyed-host');
+    // 50 MB at 64 KB a second, on top of the minute: about fourteen minutes.
+    expect(DRIVE_MAX_LIGHT_BYTES).toBe(50 * 1024 * 1024);
+    expect(asked).toEqual([860_000, 60_000, 60_000]);
   });
 });
 

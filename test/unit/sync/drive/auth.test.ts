@@ -7,7 +7,7 @@
  * these tests off a 600,000-iteration KDF they are not about.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { utf8, utf8Decode, type Bytes } from '../../../../src/crypto/codec.js';
 import type { VaultCipher } from '../../../../src/storage/repo.js';
@@ -24,6 +24,7 @@ import {
   readDriveRecord,
   writeAccessToken,
 } from '../../../../src/sync/drive/record.js';
+import { fakeDeadlines, silentFetch, type Deadlines } from '../../../helpers/deadlines.js';
 import { DriveMock } from '../../../mocks/drive.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../../mocks/chrome.js';
 
@@ -378,6 +379,63 @@ describe('revoking', () => {
       now: () => now,
     });
     await offline.revoke();
+    expect(await readAccessToken()).toBeNull();
+  });
+});
+
+/* §13.6: the token endpoint's and the revocation's requests get the minute every request gets. */
+describe('deadlines', () => {
+  let deadlines: Deadlines;
+
+  beforeEach(() => {
+    deadlines = fakeDeadlines();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function first(sent: AbortSignal[]): Promise<AbortSignal> {
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    const [signal] = sent;
+    if (signal === undefined) throw new Error('nothing sent');
+    return signal;
+  }
+
+  it('gives a refresh a minute, and keeps the refresh token when it is never answered', async () => {
+    await patchDriveRecord({ mode: 'web', refreshToken: await sealed('web-refresh-token') });
+    const sent: AbortSignal[] = [];
+    const pending = new DriveAuth({
+      clientId: CLIENT_ID,
+      cipher: () => Promise.resolve(cipher),
+      fetch: silentFetch(sent),
+      now: () => now,
+    })
+      .token()
+      .catch((caught: unknown) => caught);
+
+    const signal = await first(sent);
+    expect(deadlines.of(signal)).toBe(60_000);
+    deadlines.expire(signal);
+    expect(await pending).toBeInstanceOf(Offline);
+    expect((await readDriveRecord()).refreshToken).not.toBeNull();
+  });
+
+  it('gives a revoke a minute, and forgets the token all the same when it is never answered', async () => {
+    await writeAccessToken({ token: 'chrome-identity-token', expiresAt: now + 3_600_000 });
+    const sent: AbortSignal[] = [];
+    const pending = new DriveAuth({
+      clientId: CLIENT_ID,
+      fetch: silentFetch(sent),
+      now: () => now,
+    }).revoke();
+
+    const signal = await first(sent);
+    expect(deadlines.of(signal)).toBe(60_000);
+    deadlines.expire(signal);
+    await pending;
     expect(await readAccessToken()).toBeNull();
   });
 });
