@@ -230,6 +230,8 @@ test('a merge that produces conflicts opens the screen that settles them', async
   await expect(doomed).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Import & export' }).click();
+  // The replace in the test above is still undoable — until this merge (§11.1).
+  await expect(page.getByRole('button', { name: 'Undo the import' })).toBeVisible();
   await page.getByLabel('Backup file').setInputFiles(file);
 
   const open = page.getByRole('dialog');
@@ -251,4 +253,19 @@ test('a merge that produces conflicts opens the screen that settles them', async
 
   await page.getByRole('button', { name: 'Keep this device’s', exact: true }).click();
   await expect(page.locator('.vm-row').filter({ hasText: 'Mushroom risotto' })).toBeVisible();
+
+  // The merge gave up the replace's undo: it offers the vault from before "the last import", and
+  // restoring the replace's snapshot now would take the merge away with it.
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        chrome.runtime
+          .sendMessage<{ type: string }, { available: boolean }>({ type: 'GET_ROLLBACK' })
+          .then((offer) => offer.available),
+      ),
+    )
+    .toBe(false);
+  await page.getByRole('button', { name: 'Import & export' }).click();
+  await expect(page.getByRole('button', { name: 'Allow reading bookmarks' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo the import' })).toHaveCount(0);
 });

@@ -24,7 +24,8 @@
  * get out of. **Merge** runs the Phase-7 engine against an empty base, so an id present on both
  * sides and differing becomes a conflict rather than an overwrite — nothing is ever discarded.
  * **Replace** takes a sealed snapshot of the current vault *before* it writes anything, so the
- * answer to "that was the wrong file" is one button for the next 24 hours.
+ * answer to "that was the wrong file" is one button for the next 24 hours, or until the next
+ * import.
  */
 
 import { fromBase64Url, gunzip, unpad, utf8Decode, type Bytes } from '../crypto/codec.js';
@@ -46,7 +47,7 @@ import {
   type VaultItem,
 } from '../vault/types.js';
 import { VMV_FORMAT_VERSION, VMV_MAGIC, exportAad, type VmvFile } from './export-encrypted.js';
-import { saveRollback } from './rollback.js';
+import { clearRollback, saveRollback } from './rollback.js';
 
 /** The two ways an import can meet a vault that already has things in it. */
 export type ImportMode =
@@ -332,6 +333,9 @@ export async function applyImport(
   const conflicts = foldConflicts(pending, result.conflicts);
 
   await repo.replaceAll(result.merged, { ...header, vaultRev: header.vaultRev + 1 });
+  // The undo of an earlier replace is given up the moment this commits: it offers the vault from
+  // before "the last import", and restoring that snapshot now would take this merge away with it.
+  await clearRollback();
   await saveConflicts(repo.cipher(), conflicts);
 
   return {

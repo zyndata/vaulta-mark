@@ -455,6 +455,9 @@ below.
   bin, apart from any computer that had started a new folder. Now the folder is made again, and a
   copy another computer made in its place is merged — or, if it is another vault, reported as one.
   Previews and site icons are saved again too when only their own folder in Drive was deleted.
+- ***Undo the import* undoes only the last import.** After a restore that replaced the vault, a
+  later merge or a copy from Chrome's bookmarks left the replace's undo on offer, and using it took
+  that later import away too, with everything done since. Any later import now ends the undo.
 
 ### Changed
 

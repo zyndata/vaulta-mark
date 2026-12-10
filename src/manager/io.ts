@@ -51,6 +51,11 @@ export interface IoScreenDeps {
 interface Io extends IoScreenDeps {
   /** Run something slow with the bar up. Nested calls keep one bar; see {@link busyRunner}. */
   readonly busy: <T>(run: () => Promise<T>) => Promise<T>;
+  /**
+   * Where the undo of a replace is offered. The screen's rather than the restore section's, because
+   * a copy from Chrome's bookmarks gives that undo up too (§11.1) and has to take the offer down.
+   */
+  readonly undo: HTMLElement;
 }
 
 /** Build the screen. Everything it needs it asks for; nothing is passed in but callbacks. */
@@ -72,7 +77,7 @@ export function ioScreen(deps: IoScreenDeps): HTMLElement {
     progress,
   );
 
-  const io: Io = { ...deps, busy: busyRunner(progress) };
+  const io: Io = { ...deps, busy: busyRunner(progress), undo: h('div', { class: 'vm-io-undo' }) };
   append(root, backupSection(io), restoreSection(io), nativeSection(io));
   return root;
 }
@@ -278,21 +283,20 @@ async function askExportPassword(): Promise<BackupFile | null> {
 
 function restoreSection(deps: Io): HTMLElement {
   const picker = h('input', { type: 'file', accept: '.vmv,application/json', class: 'vm-file' });
-  const undoSlot = h('div', { class: 'vm-io-undo' });
 
   picker.addEventListener('change', () => {
     const file = picker.files?.[0];
     picker.value = '';
     if (file === undefined) return;
-    void runRestore(deps, file, undoSlot);
+    void runRestore(deps, file);
   });
 
-  void paintUndo(deps, undoSlot);
+  void paintUndo(deps);
   return section(
     'ioRestoreHeading',
     'ioRestoreHint',
     h('label', { class: 'vm-field' }, h('span', null, msg('ioRestoreFileLabel')), picker),
-    undoSlot,
+    deps.undo,
   );
 }
 
@@ -303,7 +307,7 @@ function restoreSection(deps: Io): HTMLElement {
  * from outside the extension entirely, and "N bookmarks, M folders, from this date" is the only
  * chance anyone gets to notice they picked last year's backup.
  */
-async function runRestore(deps: Io, file: File, undoSlot: HTMLElement): Promise<void> {
+async function runRestore(deps: Io, file: File): Promise<void> {
   let text: string;
   try {
     text = await file.text();
@@ -337,7 +341,7 @@ async function runRestore(deps: Io, file: File, undoSlot: HTMLElement): Promise<
   }
 
   deps.onVaultChanged();
-  await paintUndo(deps, undoSlot);
+  await paintUndo(deps);
 
   // Straight to the screen that settles them, rather than a number on a page that cannot act on it.
   // The announcement still happens, because the live region is what a screen reader hears and the
@@ -492,7 +496,8 @@ async function liveBookmarkCount(): Promise<number> {
 }
 
 /** The 24-hour undo, shown only while there is one. */
-async function paintUndo(deps: Io, slot: HTMLElement): Promise<void> {
+async function paintUndo(deps: Io): Promise<void> {
+  const slot = deps.undo;
   const state = await send({ type: 'GET_ROLLBACK' });
   if (state.type === 'ERROR' || !state.available) {
     render(slot);
@@ -525,7 +530,7 @@ async function paintUndo(deps: Io, slot: HTMLElement): Promise<void> {
             return;
           }
           deps.onVaultChanged();
-          await paintUndo(deps, slot);
+          await paintUndo(deps);
           deps.say(msg('ioUndoDone'));
         })();
       }),
@@ -722,6 +727,8 @@ async function runNativeImport(
   for (const id of ids) notTaken.delete(id);
   for (const id of response.skippedIds) notTaken.add(id);
   deps.onVaultChanged();
+  // The copy gave up the undo of an earlier replace, so the offer above must not stay on screen.
+  void paintUndo(deps);
   const passedOver = response.duplicates + response.skipped;
   deps.say(
     [

@@ -37,7 +37,7 @@ import {
 import { exportFilename, exportVault, serializeVmv } from '../io/export-encrypted.js';
 import { applyImport, type ImportMode } from '../io/import-encrypted.js';
 import { openVaultFile, parseVaultFile, previewOfFile } from '../io/vault-file.js';
-import { restoreRollback, rollbackOffer } from '../io/rollback.js';
+import { clearRollback, restoreRollback, rollbackOffer } from '../io/rollback.js';
 import { requireVault } from './items.js';
 import * as session from './session.js';
 
@@ -135,7 +135,10 @@ export async function rollbackState(): Promise<RollbackResponse> {
   return { type: 'ROLLBACK', ...(await rollbackOffer(Date.now())) };
 }
 
-/** Undo the last replace-mode import. Returns how many items the vault holds afterwards. */
+/**
+ * Undo a replace-mode import, while it is still the last import. Returns how many items the vault
+ * holds afterwards.
+ */
 export async function undoImport(): Promise<number> {
   const repo = await requireVault();
   const restored = await restoreRollback(repo, Date.now());
@@ -188,6 +191,9 @@ export async function importFromNative(
       void broadcast({ type: 'IO_PROGRESS', job: 'native', done, total });
     },
   });
+  // Any import gives up the undo of an earlier replace, this one too — even when it found
+  // everything already there: the undo offers the vault from before "the last import" (§11.1).
+  await clearRollback();
 
   await session.touch();
   if (result.bookmarks > 0 || result.folders > 0) {

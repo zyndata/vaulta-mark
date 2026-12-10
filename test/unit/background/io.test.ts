@@ -328,6 +328,45 @@ describe('the undo of a replace', () => {
     );
   }, 60_000);
 
+  it('is given up by a copy from Chrome that comes after it', async () => {
+    // The undo offers the vault from before *the last* import; restoring the replace's snapshot now
+    // would take the copy away too.
+    await replaceThenAge(60 * 60_000);
+    await expect(mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] })).resolves.toMatchObject({
+      bookmarks: 1,
+    });
+    await expect(mock.sendMessage({ type: 'GET_ROLLBACK' })).resolves.toMatchObject({
+      available: false,
+    });
+    expect(await stored()).toEqual([]);
+  }, 60_000);
+
+  it('is given up by a copy from Chrome that finds everything already there', async () => {
+    // Still an import, and "the vault from before the last import" is still not the replace's.
+    mock.triggerInstalled('update');
+    await unlock();
+    await mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] });
+    const backup = (await mock.sendMessage({
+      type: 'EXPORT_VAULT',
+      password: PASSWORD,
+      mode: 'custom',
+    })) as { text: string };
+    await mock.sendMessage({
+      type: 'IMPORT_VAULT',
+      file: backup.text,
+      password: PASSWORD,
+      mode: 'replace',
+    });
+    expect(await stored()).toEqual(['vm.rollback', 'vm.rollbackMeta']);
+
+    await expect(mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] })).resolves.toMatchObject({
+      bookmarks: 0,
+      folders: 0,
+      duplicates: 1,
+    });
+    expect(await stored()).toEqual([]);
+  }, 60_000);
+
   it('is kept by the housekeeping alarm while its day lasts', async () => {
     await replaceThenAge(60 * 60_000);
     await mock.sendMessage({ type: 'LOCK' });

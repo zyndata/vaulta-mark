@@ -10,9 +10,9 @@
  *
  * - **Sealed.** The snapshot is a complete copy of the item set. INV-6 has no exception for
  *   "temporarily", and `storage.local` is precisely where a plaintext copy would sit unnoticed.
- * - **One-shot, and it expires.** Restoring consumes it, so there is no half-remembered undo two
- *   imports later, and an unused one is discarded after 24 hours rather than kept forever as a
- *   second copy of the vault nobody knows is there.
+ * - **One-shot, and it expires.** Restoring consumes it and the next import of any kind gives it
+ *   up, so there is no half-remembered undo two imports later, and an unused one is discarded after
+ *   24 hours rather than kept forever as a second copy of the vault nobody knows is there.
  */
 
 import { CorruptVaultError } from '../crypto/errors.js';
