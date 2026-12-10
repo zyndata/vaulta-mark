@@ -409,6 +409,16 @@ describe('the undo of a replace', () => {
         await replaceThenAge(-60_000);
       },
     ],
+    [
+      // Its note left without the copy it describes. Both are written in one `set` and removed in
+      // one `remove`, so only storage lost outside the extension gets here — and the vault is as
+      // fine as in the cases above: what is gone is the undo.
+      'the loss of its saved copy',
+      async () => {
+        await replaceThenAge(60 * 60_000);
+        await chrome.storage.local.remove('vm.rollback');
+      },
+    ],
   ])('pressed after %s, says there is nothing to undo and changes nothing', async (_, gone) => {
     await gone();
     const before = await mock.sendMessage({ type: 'GET_TREE' });

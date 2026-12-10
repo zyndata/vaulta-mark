@@ -15,7 +15,6 @@
  *   24 hours rather than kept forever as a second copy of the vault nobody knows is there.
  */
 
-import { CorruptVaultError } from '../crypto/errors.js';
 import { clearRollback, readRollback, readRollbackMeta, writeRollback } from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { VaultStateError } from '../vault/errors.js';
@@ -78,7 +77,9 @@ export async function rollbackOffer(now: number): Promise<RollbackOffer> {
  *
  * No snapshot on offer is a `VaultStateError`, not damage: a screen still showing the offer after an
  * import in another tab gave it up, or after its day, presses it, and "the vault is damaged, restore
- * a backup" would send that person to the very replace the undo guards against (§11.1).
+ * a backup" would send that person to the very replace the undo guards against (§11.1). A note left
+ * without the copy it describes is the same answer: the vault is as it was, and the undo is what is
+ * gone.
  */
 export async function restoreRollback(repo: VaultRepository, now: number): Promise<number> {
   const offer = await rollbackOffer(now);
@@ -88,7 +89,7 @@ export async function restoreRollback(repo: VaultRepository, now: number): Promi
   const sealed = await readRollback();
   if (sealed === null) {
     await clearRollback();
-    throw new CorruptVaultError('The saved copy of the previous vault is missing.');
+    throw new VaultStateError('The saved copy of the previous vault is missing.');
   }
 
   const payload = await repo.cipher().open('rollback', '', sealed);

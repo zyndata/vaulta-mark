@@ -482,9 +482,10 @@ below.
   the two places that offer a replace say so: "for 24 hours or until the next import", where they
   promised 24 hours.
 - ***Undo the import* no longer says the vault is damaged when the undo has ended.** Pressed on a
-  screen still offering it after its 24 hours, or after an import in another tab ended it, it said
-  "The vault data on this device is damaged. Restore a backup to recover it." Nothing was damaged.
-  It now says the import can no longer be undone, and the offer goes away.
+  screen still offering it after its 24 hours, after an import in another tab ended it, or after its
+  saved copy was lost from Chrome's storage, it said "The vault data on this device is damaged.
+  Restore a backup to recover it." Nothing was damaged. It now says the import can no longer be
+  undone, and the offer goes away.
 - **The message after an import counts bookmarks.** A merge counted the backup's folders and
   deleted bookmarks as imported bookmarks, more than the preview said the file held, and restoring
   the vault's own backup said "Imported 0 bookmarks." A merge now says how many bookmarks it added,
