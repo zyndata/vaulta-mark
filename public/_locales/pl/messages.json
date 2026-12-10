@@ -3426,7 +3426,37 @@
       }
     }
   },
-  "historyDryRunNothing": {
+  "historyDryRunNoSites": {
+    "message": "Nie ma czego usuwać. W Twoim sejfie nie ma witryn do sprawdzenia."
+  },
+  "historyDryRunNothing_one": {
+    "message": "Nie ma czego usuwać. Jedyna witryna w Twoim sejfie nie ma nic w historii Chrome.",
+    "placeholders": {
+      "domains": {
+        "content": "$1",
+        "example": "27"
+      }
+    }
+  },
+  "historyDryRunNothing_few": {
+    "message": "Nie ma czego usuwać. Żadna z $DOMAINS$ witryn w Twoim sejfie nie ma nic w historii Chrome.",
+    "placeholders": {
+      "domains": {
+        "content": "$1",
+        "example": "27"
+      }
+    }
+  },
+  "historyDryRunNothing_many": {
+    "message": "Nie ma czego usuwać. Żadna z $DOMAINS$ witryn w Twoim sejfie nie ma nic w historii Chrome.",
+    "placeholders": {
+      "domains": {
+        "content": "$1",
+        "example": "27"
+      }
+    }
+  },
+  "historyDryRunNothing_other": {
     "message": "Nie ma czego usuwać. Żadna z $DOMAINS$ witryn w Twoim sejfie nie ma nic w historii Chrome.",
     "placeholders": {
       "domains": {

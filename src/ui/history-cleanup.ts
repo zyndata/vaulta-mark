@@ -152,7 +152,11 @@ function paintPreview(
       h(
         'p',
         { class: 'vm-notice', role: 'status' },
-        msg('historyDryRunNothing', [String(preview.searched)]),
+        // No site to look for — onboarding offers this before anything is saved — is said without
+        // a count, as "none of the 0 sites" is a sentence nobody would write.
+        preview.searched === 0
+          ? msg('historyDryRunNoSites')
+          : plural('historyDryRunNothing', preview.searched, [String(preview.searched)]),
       ),
       button('historyCheckAgainButton', () => {
         paintIdle(root, deps, null);

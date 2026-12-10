@@ -403,6 +403,9 @@ below.
 - **Quick-close in Settings no longer names a key it may not have.** The switch said Ctrl+Shift+X,
   which is wrong on a Mac, after the shortcut was changed, or when another extension holds it. Its
   key is the one listed under *Keyboard shortcuts*.
+- **The history check no longer says "None of the 1 sites".** When it finds nothing, a vault with
+  one site is now told that site has nothing in Chrome's history, and an empty vault that it has no
+  sites to check. In Polish too.
 
 ### Changed
 

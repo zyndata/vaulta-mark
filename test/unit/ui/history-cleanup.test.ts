@@ -10,6 +10,8 @@
  * button to the deletion would still look right in a screenshot.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -153,8 +155,47 @@ describe('the dry run', () => {
     press(panel, 'historyCheckButton');
     await settle();
 
-    expect(has(panel, 'historyDryRunNothing')).toBe(true);
+    expect(has(panel, 'historyDryRunNothing_other')).toBe(true);
     expect(has(panel, 'historyClearButton')).toBe(false);
+  });
+
+  /*
+   * "Nothing to remove" counts the sites it looked at, so it is a counted sentence like the rest
+   * (ARCHITECTURE §18.2). Read from the real catalogues, because the mock answers with keys and the
+   * defect was in the words: "None of the 1 sites", "Żadna z 1 witryn". A vault with no site to
+   * look for — onboarding offers this panel before anything is saved — gets a sentence with no
+   * count at all.
+   */
+  it.each([
+    ['en', 0, 'Nothing to remove. Your vault has no sites to check.'],
+    ['en', 1, "Nothing to remove. The one site in your vault has nothing in Chrome's history."],
+    ['en', 3, "Nothing to remove. None of the 3 sites in your vault has anything in Chrome's history."],
+    ['pl', 0, 'Nie ma czego usuwać. W Twoim sejfie nie ma witryn do sprawdzenia.'],
+    ['pl', 1, 'Nie ma czego usuwać. Jedyna witryna w Twoim sejfie nie ma nic w historii Chrome.'],
+    ['pl', 2, 'Nie ma czego usuwać. Żadna z 2 witryn w Twoim sejfie nie ma nic w historii Chrome.'],
+    ['pl', 5, 'Nie ma czego usuwać. Żadna z 5 witryn w Twoim sejfie nie ma nic w historii Chrome.'],
+    ['pl', 22, 'Nie ma czego usuwać. Żadna z 22 witryn w Twoim sejfie nie ma nic w historii Chrome.'],
+  ])('says nothing was found in a sentence that agrees with the count (%s, %i)', async (
+    locale,
+    searched,
+    sentence,
+  ) => {
+    uninstallChromeMock();
+    const mock = installChromeMock({ uiLanguage: locale });
+    const messages = JSON.parse(
+      readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+    ) as Record<string, { message: string } | undefined>;
+    mock.chrome.i18n.getMessage = (key: string, substitutions?: string | (string | number)[]) => {
+      const values = typeof substitutions === 'string' ? [substitutions] : (substitutions ?? []);
+      return (messages[key]?.message ?? '').replace(/\$DOMAINS\$/gu, String(values[0] ?? ''));
+    };
+    const empty: CleanupPreview = { granted: true, searched, entries: 0, domains: [] };
+    const panel = historyCleanupPanel(deps({ preview: vi.fn(() => Promise.resolve(empty)) }));
+
+    press(panel, messages['historyCheckButton']?.message ?? '');
+    await settle();
+
+    expect(panel.querySelector('[role="status"]')?.textContent).toBe(sentence);
   });
 
   it('goes back to asking for the permission if it was revoked since mount', async () => {

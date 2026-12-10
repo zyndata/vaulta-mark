@@ -3209,9 +3209,23 @@
       }
     }
   },
-  "historyDryRunNothing": {
+  "historyDryRunNoSites": {
+    "message": "Nothing to remove. Your vault has no sites to check.",
+    "description": "The dry-run result when the vault holds no site to search history for, such as an empty vault during setup."
+  },
+  "historyDryRunNothing_one": {
+    "message": "Nothing to remove. The one site in your vault has nothing in Chrome's history.",
+    "description": "The dry-run result when nothing matched: how many sites were searched. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "domains": {
+        "content": "$1",
+        "example": "27"
+      }
+    }
+  },
+  "historyDryRunNothing_other": {
     "message": "Nothing to remove. None of the $DOMAINS$ sites in your vault has anything in Chrome's history.",
-    "description": "The dry-run result when nothing matched.",
+    "description": "The dry-run result when nothing matched: how many sites were searched. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "domains": {
         "content": "$1",
