@@ -4354,16 +4354,18 @@ header check reads is the size Chrome decoded. An AVIF image sequence has a seco
 besides its first frame's item in `meta`, and Chrome decodes a sequence from its track, at the size
 in the track header (`moov` → `trak` → `tkhd`), never at the item's: a 4 KB libavif sequence whose
 item was rewritten to 64² still decoded to 12,000² in 0.5 s, and one whose track header was
-rewritten instead was refused. So the check reads both, and the larger counts. Two of the bombs it
-now refuses unread were measured the same day: a 95-byte GIF declaring a 20,000² screen around a
-10 × 10 frame decoded to 20,000² in 0.5 s — Chrome sizes a GIF to the larger of its screen and its
-first frame, and the check does the same — and a 64-byte run-length BMP decoded to 10,001². What the
-check does **not** promise:
+rewritten instead was refused. So the check reads both, and the larger counts. A box may give its
+size in 64 bits, and the check reads that form too: no file under 5 MB needs it, but Chrome decodes
+it, and a 2 KB still whose `meta` was rewritten into one decoded to 12,000² in 0.4 s. Two of the
+bombs it now refuses unread were measured the same day: a 95-byte GIF declaring a 20,000² screen
+around a 10 × 10 frame decoded to 20,000² in 0.5 s — Chrome sizes a GIF to the larger of its screen
+and its first frame, and the check does the same — and a 64-byte run-length BMP decoded to 10,001².
+What the check does **not** promise:
 
 - **A header it cannot read is decoded as before**: an unrecognised format, a truncated header, a
-  JPEG with no frame header, a box with a 64-bit size. ICO is one of these on purpose: Chrome
-  refused every ICO whose frame disagreed with its directory entry (a PNG frame and a BMP frame,
-  measured), and a directory entry cannot say more than 256 px.
+  JPEG with no frame header. ICO is one of these on purpose: Chrome refused every ICO whose frame
+  disagreed with its directory entry (a PNG frame and a BMP frame, measured), and a directory entry
+  cannot say more than 256 px.
 - **It reads headers, never a compressed stream.** AVIF states its size twice, in the container and
   again in the AV1 stream inside it, and the check reads the container. A 4 KB AVIF declaring
   100 × 100 around a 16,384² stream took 0.35 s — the time of decoding the stream at its own size —
