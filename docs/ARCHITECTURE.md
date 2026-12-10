@@ -167,7 +167,9 @@ Notes:
   reads the real bindings back with `chrome.commands.getAll()` and shows *Not set* where there is
   none, with a button that opens `chrome://extensions/shortcuts` — the only place a binding can be
   changed, since the API can declare and read but not set. On that address being openable at all,
-  see the correction under §9.
+  see the correction under §9. For the same reason no other sentence in the interface names a
+  key: what a command is bound to is said in that list and nowhere else, so nothing can disagree
+  with it.
 - `oauth2` is added in Phase 10 (Drive) with the single `drive.file` scope.
 - Chrome 116+ is the floor: `CompressionStream` (Chrome 80), `OffscreenCanvas.convertToBlob` with
   WebP (Chrome 94+), `chrome.storage.session` (Chrome 102), `chrome.runtime.getContexts`
@@ -3631,7 +3633,9 @@ rather than imported, or `session.ts` and `items.ts` would cycle.
 
 Optional, **off by default**, `Ctrl+Shift+X`: close the active tab and delete that tab's domain's
 history entries. The settings copy states plainly that this deletes real browsing history for that
-domain, not merely VaultaMark-related entries.
+domain, not merely VaultaMark-related entries. It does not name the key: `Ctrl+Shift+X` is only the
+suggested one — `Command+Shift+X` on macOS, unbound where something else holds it, and anyone can
+change it — and the binding Chrome granted is listed under Settings → *Keyboard shortcuts* (§2).
 
 Deliberately **not** limited to vaulted domains — a version that only cleaned pages already in the
 vault would silently do nothing on exactly the page someone reached for it on. The history goes
