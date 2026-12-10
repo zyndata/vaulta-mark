@@ -4656,6 +4656,18 @@ item went while Drive was out of reach has had its bytes here removed already; n
 ever come back for their entries, which would stay until Drive was disconnected. Their files on
 Drive are left as they always were: the sweep deletes on Drive only what it finds stored here.
 
+**The same sweep removes a cached picture no record names.** An item still in the vault can have
+no `thumb` record while this cache holds its bytes: another computer cleared the record — a refresh
+of a page that no longer offers a picture, or an address edit (below) — and removed its own copy and
+Drive's file, but the sync that carries the cleared record here does not reach this cache. Such
+bytes are never shown (below), so the sweep removes them, with their LRU entry. This computer's copy
+only: nothing on Drive is deleted. A tombstone keeps its record, so the undo behind a delete keeps
+its picture. For this the sweep has the engine to itself (`holdSync`, §6.6) and reads the records
+once the sync in flight is over: a sync can be writing a record that names these very bytes — the
+same picture captured again on the other computer. And it removes nothing if a capture on this
+computer started, finished or was still writing since it read the records (*A view that overlaps a
+capture*, below): a capture's picture reaches the cache before its record does.
+
 **They are also dropped when the bookmark stops pointing at the page they came from.** Editing a
 bookmark's URL in the detail pane clears `thumb` and `og` in the same batch as the edit — one
 revision, one thing for the merge to see — and drops the bytes afterwards. A preview is a statement
@@ -4681,7 +4693,7 @@ slightly older picture of the same page. On the Chrome tier a cached picture the
 name is dropped the same way, and the answer is `remote`, as for any picture authored elsewhere.
 One hash over at most 40 KB per view, and no new data: every record ever written carries the
 digest. Bytes whose record was cleared on another computer are never shown — there is no record to
-show them against — and stay in the cache until the cap evicts them or the item leaves the vault.
+show them against — and the housekeeping sweep removes them (above).
 
 **A view that overlaps a capture on this computer drops nothing and caches nothing.** A capture
 writes the picture first and its record second (§14.1); a view reads the record first and the cache
