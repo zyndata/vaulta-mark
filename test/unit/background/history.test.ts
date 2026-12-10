@@ -22,6 +22,7 @@ import { resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stubPublicSuffixAsset } from '../../helpers/psl.js';
+import { drainWorker } from '../../helpers/worker.js';
 import {
   installChromeMock,
   uninstallChromeMock,
@@ -43,17 +44,6 @@ async function startWorker(): Promise<void> {
 
 async function send(message: unknown): Promise<Record<string, unknown>> {
   return (await mock.sendMessage(message)) as Record<string, unknown>;
-}
-
-/**
- * Drain the worker before its browser goes, for the reason `organize.test.ts` gives: the
- * repository's coalesced write, the sync debounce and the probe 3 s after a start outlive
- * `terminateWorker()`, and fire into whichever test's storage mock exists when they come due.
- */
-async function drainWorker(): Promise<void> {
-  const session = await import('../../../src/background/session.js');
-  await (await session.currentRepository())?.flush();
-  (await import('../../../src/sync/engine.js')).resetSync();
 }
 
 /** The vault holds three sites. Everything else the profile has visited is somebody else's. */

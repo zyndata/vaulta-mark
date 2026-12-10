@@ -23,6 +23,7 @@ import {
   type ChromeMock,
   type StorageSnapshot,
 } from '../../mocks/chrome.js';
+import { drainWorker } from '../../helpers/worker.js';
 
 const PASSWORD = 'a reasonably long master password';
 
@@ -173,20 +174,9 @@ async function addDuplicatePair(path: string): Promise<[string, string]> {
 
 /* ---------------------------------------------------------------- harness */
 
-/**
- * Drain the worker before tearing the browser down.
- *
- * The repository coalesces writes for 300 ms, the sync engine debounces for 3 s, and the worker
- * probes 3 s after it starts — and `terminateWorker()` clears listeners but not timers. So a worker
- * left running fires into whichever test's storage mock exists when its timer comes due. That is
- * the mechanism behind every "a bookmark from another test appeared in this list" failure this file
- * has ever produced.
- */
-async function drainWorker(): Promise<void> {
-  const session = await import('../../../src/background/session.js');
-  await (await session.currentRepository())?.flush();
-  (await import('../../../src/sync/engine.js')).resetSync();
-}
+// Every test drains its worker before the browser goes (`helpers/worker.ts`): a timer or a sync it
+// left running reached the next test's storage mock, which is the mechanism behind every "a
+// bookmark from another test appeared in this list" failure this file has ever produced.
 
 beforeAll(async () => {
   mock = installChromeMock();
