@@ -4785,6 +4785,21 @@ locales 40 % and 200 % longer than English. The 200 % case fails against the pre
 which is why the others are worth believing. The Polish run carries the axe pass as well: an
 accessible name is a translated string like any other.
 
+### 18.6 Each document says which language it is in
+
+Both HTML files ship `<html lang="en">`, and Chrome leaves it alone: with the browser in Polish the
+extension renders `_locales/pl` under a root that still says `en`, and nothing else in the tree
+carries a `lang`. A screen reader then reads Polish with English rules (WCAG 3.1.1). So each
+document's entry script — `popup.ts`, `manager.ts` — sets `document.documentElement.lang` to the
+locale §18.2 resolves, before it draws anything. That is the catalogue Chrome is rendering, not the
+browser's language: a German browser is reading our English, and a root that said `de` over it would
+be the same defect the other way round. The `en` in the HTML stays as what a document says before
+its script has run.
+
+axe does not catch this. `html-has-lang` and `html-lang-valid` ask only whether a `lang` is there
+and well-formed, so the Polish axe pass was green over a root that said `en`.
+`test/e2e/locale-fit.spec.ts` reads the attribute itself.
+
 ---
 
 ## 19. The quick menu's folders
