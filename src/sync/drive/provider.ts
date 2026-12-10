@@ -222,10 +222,10 @@ export class DriveSyncProvider implements SyncProvider {
 
   /*
    * Every request below that Drive answers with bytes — an upload it accepted, a download it served —
-   * is noted locally as the digest of those bytes (`vm.thumbsOnDrive`, `vm.iconsOnDrive`, §13.3),
-   * and an entry is forgotten before its file is deleted. That record is the only thing that lets a
-   * repair short of room tell a cached copy Drive can give back from one only this computer has
-   * (§5.4.2). Each request takes `onDriveEpoch()` before its first round trip, so that a disconnect
+   * is noted locally as the digest of those bytes, one key per entry (`vm.thumbsOnDrive.<itemId>`,
+   * `vm.iconsOnDrive.<name>`, §13.3), and an entry is forgotten before its file is deleted. That
+   * record is the only thing that lets a repair short of room tell a cached copy Drive can give back
+   * from one only this computer has (§5.4.2). Each request takes `onDriveEpoch()` before its first round trip, so that a disconnect
    * landing while it is out — a reconnection after it included — leaves no note behind it.
    */
 

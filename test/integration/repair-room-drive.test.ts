@@ -15,7 +15,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Bytes } from '../../src/crypto/codec.js';
-import { LOCAL_KEYS, REPAIR_ROOM_MARGIN, iconKey, thumbKey } from '../../src/storage/local.js';
+import {
+  LOCAL_KEYS,
+  REPAIR_ROOM_MARGIN,
+  clearOnDrive,
+  iconKey,
+  thumbKey,
+} from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import { DriveApi } from '../../src/sync/drive/api.js';
 import { DriveAuth } from '../../src/sync/drive/auth.js';
@@ -23,6 +29,7 @@ import { DriveSyncProvider } from '../../src/sync/drive/provider.js';
 import { loadIcon, saveIcon } from '../../src/thumbs/favicons.js';
 import { loadThumb, saveThumb } from '../../src/thumbs/store.js';
 import { withOldFlush } from '../helpers/old-flush.js';
+import { notedNames, notesOf } from '../helpers/on-drive.js';
 import {
   installChromeMock,
   itemBytes,
@@ -218,7 +225,7 @@ describe('a repair short of room on the Drive tier', () => {
     const ids = ['p1', 'p2', 'p3', 'p4', 'offline', 'p5'];
     const { repo, pictures, iconBytes, iconName } = await cache(ids, 'offline');
     // As 1.2.3 leaves them: it recorded nothing of what Drive accepted.
-    await mock.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+    await clearOnDrive();
     await tearAndFill(repo);
     const before = stored();
 
@@ -234,7 +241,7 @@ describe('a repair short of room on the Drive tier', () => {
     expect(after[iconKey(iconName)]).toBe(before[iconKey(iconName)]);
     expect(Object.keys(after[LOCAL_KEYS.thumbsLru] as object).sort()).toEqual(ids.slice(1).sort());
     expect(after[LOCAL_KEYS.iconsLru]).toEqual(before[LOCAL_KEYS.iconsLru]);
-    expect(after[LOCAL_KEYS.thumbsOnDrive]).toBeUndefined();
+    expect(notesOf(after, 'thumb')).toEqual({});
     expect(after[FILLER]).toBe(before[FILLER]);
     // Just enough: what the repair freed and did not write is its margin, not a picture's worth.
     const free = mock.storage.local.QUOTA_BYTES - (await mock.storage.local.getBytesInUse(null));
@@ -256,7 +263,7 @@ describe('a repair short of room on the Drive tier', () => {
     expect([...(loaded.bytes ?? [])]).toEqual([...pictures.get('p1')!]);
     expect(downloads()).toBe(count + 1);
     expect(stored()[thumbKey('p1')]).toBeTypeOf('string');
-    expect(Object.keys(stored()[LOCAL_KEYS.thumbsOnDrive] as object)).toEqual(['p1']);
+    expect(notedNames(stored(), 'thumb')).toEqual(['p1']);
 
     const icon = await loadIcon(
       { cipher: opened.iconCipher(), provider: provider(), now: () => NOW },
@@ -283,7 +290,8 @@ describe('a repair short of room on the Drive tier', () => {
       expect(after[thumbKey(id)], id).toBe(before[thumbKey(id)]);
     }
     // The records still say what Drive holds: removing this computer's copy changes none of it.
-    expect(after[LOCAL_KEYS.thumbsOnDrive]).toEqual(before[LOCAL_KEYS.thumbsOnDrive]);
+    expect(notesOf(after, 'thumb')).toEqual(notesOf(before, 'thumb'));
+    expect(notedNames(after, 'thumb')).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
 
     await mock.storage.local.remove(FILLER);
     const loaded = await loadThumb(
@@ -300,7 +308,7 @@ describe('a repair short of room on the Drive tier', () => {
     // room to spare — the measurement's own error, which is what the margin is for.
     const ids = ['p1', 'p2', 'p3', 'p4', 'offline', 'p5'];
     const { repo, iconName } = await cache(ids, 'offline');
-    await mock.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+    await clearOnDrive();
     await tear(repo);
     countLikeChrome();
     await fill((await repairNeeds()) - 1);

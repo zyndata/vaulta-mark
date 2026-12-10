@@ -46,13 +46,16 @@ export const LOCAL_KEYS = {
   settings: 'vm.settings',
   thumbPrefix: 'vm.thumbs.',
   thumbsLru: 'vm.thumbsLru',
-  /** What Drive is on record as holding for each picture (§5.1). Read by a repair short of room. */
-  thumbsOnDrive: 'vm.thumbsOnDrive',
+  /**
+   * What Drive is on record as holding for one picture, under its item id (§5.1): one key per entry,
+   * so a note writes its own. Read by a repair, or a save, short of room.
+   */
+  thumbsOnDrivePrefix: 'vm.thumbsOnDrive.',
   /** One host's favicon, under its keyed name — never under the host (§10.1). */
   iconPrefix: 'vm.icons.',
   iconsLru: 'vm.iconsLru',
-  /** The same as `thumbsOnDrive`, for the stored favicons. */
-  iconsOnDrive: 'vm.iconsOnDrive',
+  /** The same as `thumbsOnDrivePrefix`, for one stored favicon, under its keyed name. */
+  iconsOnDrivePrefix: 'vm.iconsOnDrive.',
   conflicts: 'vm.conflicts',
   /** The one-shot undo behind a replace-mode import. Sealed; expires after 24 hours (Phase 8). */
   rollback: 'vm.rollback',
@@ -717,9 +720,7 @@ export async function deleteThumbs(itemIds: readonly string[]): Promise<void> {
 
 /** Every item id this device holds thumbnail bytes for. */
 export async function listThumbIds(): Promise<string[]> {
-  return Object.keys(await area().get(null))
-    .filter((key) => key.startsWith(LOCAL_KEYS.thumbPrefix))
-    .map((key) => key.slice(LOCAL_KEYS.thumbPrefix.length));
+  return namesUnder(LOCAL_KEYS.thumbPrefix);
 }
 
 /** What the cached thumbnails are charging `storage.local`, by item id. */
@@ -807,9 +808,7 @@ export async function deleteIcons(names: readonly string[]): Promise<void> {
 
 /** Every keyed name this device holds favicon bytes for. */
 export async function listIconNames(): Promise<string[]> {
-  return Object.keys(await area().get(null))
-    .filter((key) => key.startsWith(LOCAL_KEYS.iconPrefix))
-    .map((key) => key.slice(LOCAL_KEYS.iconPrefix.length));
+  return namesUnder(LOCAL_KEYS.iconPrefix);
 }
 
 /** What the cached favicons are charging `storage.local`, by keyed name. */
@@ -838,13 +837,18 @@ export async function writeIconsLru(lru: Record<string, number>, epoch: number):
 export type CachedKind = 'thumb' | 'icon';
 
 const ON_DRIVE: Readonly<Record<CachedKind, string>> = {
-  thumb: LOCAL_KEYS.thumbsOnDrive,
-  icon: LOCAL_KEYS.iconsOnDrive,
+  thumb: LOCAL_KEYS.thumbsOnDrivePrefix,
+  icon: LOCAL_KEYS.iconsOnDrivePrefix,
 };
+
+/** Where what Drive is on record as holding for one picture or icon is kept: its own key (§5.1). */
+export function onDriveKey(kind: CachedKind, name: string): string {
+  return `${ON_DRIVE[kind]}${name}`;
+}
 
 /**
  * Every change to the two records, and every removal of the connection they describe, one at a
- * time (§13.3). A note reads `vm.drive` and the record and then writes the record; a disconnect
+ * time (§13.3). A note reads `vm.drive` and its entry and then writes the entry; a disconnect
  * landing between the read and the write would otherwise be undone by it, leaving an entry about a
  * connection that is gone.
  */
@@ -882,7 +886,8 @@ export function onDriveEpoch(): number {
  *
  * A digest of the bytes rather than a flag, because what a repair short of room has to know is
  * whether *the bytes stored here* are the ones Drive has — and a picture re-captured since its last
- * push is not. Of ciphertext, so it says nothing the sealed value beside it does not.
+ * push is not. Of ciphertext, so it says nothing the sealed value beside it does not. Under its own
+ * key, so a note writes one entry: a map rewritten whole grew with every note before it.
  *
  * Never throws: a note that does not land leaves that one entry unremovable, which is the side to
  * be wrong on, and the request it follows has already succeeded.
@@ -894,16 +899,13 @@ export async function noteOnDrive(
   since: number,
 ): Promise<void> {
   try {
-    const key = ON_DRIVE[kind];
+    const key = onDriveKey(kind, name);
     const digest = await digestOf(new Uint8Array(sealed));
     await onDriveTurn(async () => {
       if (onDriveEpochValue !== since) return;
       const stored = await area().get([LOCAL_KEYS.drive, key]);
-      if (stored[LOCAL_KEYS.drive] === undefined) return;
-      const held = readHeld(stored[key]);
-      if (held.get(name) === digest) return;
-      held.set(name, digest);
-      await area().set({ [key]: Object.fromEntries(held) });
+      if (stored[LOCAL_KEYS.drive] === undefined || stored[key] === digest) return;
+      await area().set({ [key]: digest });
     });
   } catch {
     /* see above */
@@ -911,20 +913,13 @@ export async function noteOnDrive(
 }
 
 /**
- * Forget entries, in one write: one before the file it describes is deleted from Drive, or every
+ * Forget entries, in one call: one before the file it describes is deleted from Drive, or every
  * entry whose item or host the housekeeping sweep found gone from the vault (§14.6). Throws when it
  * cannot: a delete then does not happen, and a record that still names a file Drive keeps is a true
  * one; a sweep leaves them to the next.
  */
 export async function forgetOnDrive(kind: CachedKind, ...names: readonly string[]): Promise<void> {
-  const key = ON_DRIVE[kind];
-  await onDriveTurn(async () => {
-    const held = readHeld((await area().get(key))[key]);
-    let forgot = false;
-    for (const name of names) if (held.delete(name)) forgot = true;
-    if (!forgot) return;
-    await area().set({ [key]: Object.fromEntries(held) });
-  });
+  await onDriveTurn(() => area().remove(names.map((name) => onDriveKey(kind, name))));
 }
 
 /**
@@ -932,8 +927,7 @@ export async function forgetOnDrive(kind: CachedKind, ...names: readonly string[
  * entries whose picture or icon this computer no longer holds (§14.6).
  */
 export async function listOnDrive(kind: CachedKind): Promise<string[]> {
-  const key = ON_DRIVE[kind];
-  return [...readHeld((await area().get(key))[key]).keys()];
+  return namesUnder(ON_DRIVE[kind]);
 }
 
 /**
@@ -944,17 +938,18 @@ export async function listOnDrive(kind: CachedKind): Promise<string[]> {
 export async function clearOnDrive(also: readonly string[] = []): Promise<void> {
   await onDriveTurn(async () => {
     onDriveEpochValue += 1;
-    await area().remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive, ...also]);
+    const keys = Object.keys(await area().get(null)).filter(
+      (key) => key.startsWith(ON_DRIVE.thumb) || key.startsWith(ON_DRIVE.icon),
+    );
+    await area().remove([...keys, ...also]);
   });
 }
 
-function readHeld(raw: unknown): Map<string, string> {
-  const held = new Map<string, string>();
-  if (raw === null || typeof raw !== 'object') return held;
-  for (const [name, digest] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof digest === 'string') held.set(name, digest);
-  }
-  return held;
+/** Every name stored under `prefix`, in one read of the whole area. */
+async function namesUnder(prefix: string): Promise<string[]> {
+  return Object.keys(await area().get(null))
+    .filter((key) => key.startsWith(prefix))
+    .map((key) => key.slice(prefix.length));
 }
 
 async function digestOf(bytes: Bytes): Promise<string> {
@@ -1173,22 +1168,21 @@ async function evictionOrder(stored: Record<string, unknown>): Promise<CacheEntr
   const rest: CacheEntry[] = [];
   for (const kind of ['thumb', 'icon'] as const) {
     const { prefix, lru } = CACHES[kind];
-    const held = readHeld(stored[ON_DRIVE[kind]]);
     const names = Object.keys(stored)
       .filter((key) => key.startsWith(prefix))
       .map((key) => key.slice(prefix.length));
     for (const name of oldestViewedFirst(names, parseLru(stored[lru]))) {
       const key = `${prefix}${name}`;
-      const entry = { kind, name, key };
-      ((await heldByDrive(stored[key], held.get(name))) ? proven : rest).push(entry);
+      const held = await heldByDrive(stored[key], stored[onDriveKey(kind, name)]);
+      (held ? proven : rest).push({ kind, name, key });
     }
   }
   return [...proven, ...rest];
 }
 
-/** Whether a stored value is, byte for byte, what a record says Drive holds. */
-async function heldByDrive(value: unknown, digest: string | undefined): Promise<boolean> {
-  if (digest === undefined || typeof value !== 'string') return false;
+/** Whether a stored value is, byte for byte, what its entry says Drive holds. */
+async function heldByDrive(value: unknown, digest: unknown): Promise<boolean> {
+  if (typeof digest !== 'string' || typeof value !== 'string') return false;
   try {
     return (await digestOf(fromBase64Url(value))) === digest;
   } catch {

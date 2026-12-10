@@ -26,6 +26,7 @@ import {
   LOCAL_KEYS,
   REPAIR_ROOM_MARGIN,
   bucketKey,
+  clearOnDrive,
   iconKey,
   noteOnDrive,
   onDriveEpoch,
@@ -878,7 +879,7 @@ describe('a repair short of room (§5.4.2)', () => {
     // repaired: at that unlock both records are empty.
     await tear(rename, 1);
     await cache('drive');
-    await mock.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+    await clearOnDrive();
     await fill();
     const torn = snapshot();
 

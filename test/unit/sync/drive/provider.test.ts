@@ -25,9 +25,11 @@ import {
 } from '../../../../src/sync/drive/provider.js';
 import {
   LOCAL_KEYS,
+  clearOnDrive,
   makeRoomForRepair,
   noteOnDrive,
   onDriveEpoch,
+  onDriveKey,
   readPushStarted,
   readThumb,
   vaultEpoch,
@@ -42,6 +44,7 @@ import {
 import { configureSync, resetSync, syncNow } from '../../../../src/sync/engine.js';
 import { CorruptRemote, PreconditionFailed } from '../../../../src/sync/provider.js';
 import type { EncryptedVault, VaultHeader } from '../../../../src/vault/types.js';
+import { notesOf } from '../../../helpers/on-drive.js';
 import { DriveMock, type MockDriveFile } from '../../../mocks/drive.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../../mocks/chrome.js';
 
@@ -427,24 +430,24 @@ describe('what Drive is on record as holding', () => {
     return toBase64Url(await sha256(new Uint8Array(bytes)));
   }
 
-  async function held(key: string): Promise<unknown> {
-    return (await chrome.storage.local.get(key))[key];
+  async function held(kind: 'thumb' | 'icon'): Promise<Record<string, unknown>> {
+    return notesOf(await chrome.storage.local.get(null), kind);
   }
 
   beforeEach(async () => {
-    await chrome.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+    await clearOnDrive();
   });
 
   it('notes the bytes of every upload Drive accepted, for pictures and icons apart', async () => {
     const subject = provider();
     await subject.putThumb('item-1', thumb);
     await subject.putIcon('keyed-host', icon);
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toEqual({ 'item-1': await digest(thumb) });
-    expect(await held(LOCAL_KEYS.iconsOnDrive)).toEqual({ 'keyed-host': await digest(icon) });
+    expect(await held('thumb')).toEqual({ 'item-1': await digest(thumb) });
+    expect(await held('icon')).toEqual({ 'keyed-host': await digest(icon) });
 
     // Replaced on Drive, replaced on record.
     await subject.putThumb('item-1', new Uint8Array([9, 9]));
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toEqual({
+    expect(await held('thumb')).toEqual({
       'item-1': await digest(new Uint8Array([9, 9])),
     });
   });
@@ -452,25 +455,25 @@ describe('what Drive is on record as holding', () => {
   it('notes what Drive served, which is how a second computer learns it', async () => {
     await provider().putThumb('item-1', thumb);
     await provider().putIcon('keyed-host', icon);
-    await chrome.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+    await clearOnDrive();
 
     const subject = provider();
     await subject.getThumb('item-1');
     await subject.getIcon('keyed-host');
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toEqual({ 'item-1': await digest(thumb) });
-    expect(await held(LOCAL_KEYS.iconsOnDrive)).toEqual({ 'keyed-host': await digest(icon) });
+    expect(await held('thumb')).toEqual({ 'item-1': await digest(thumb) });
+    expect(await held('icon')).toEqual({ 'keyed-host': await digest(icon) });
 
     // Asked for one Drive does not have: nothing to note.
     expect(await subject.getThumb('nothing')).toBeNull();
-    expect(Object.keys((await held(LOCAL_KEYS.thumbsOnDrive)) as object)).toEqual(['item-1']);
+    expect(Object.keys(await held('thumb'))).toEqual(['item-1']);
   });
 
   it('notes nothing for an upload Drive did not accept', async () => {
     drive.fail({ status: 403, reason: 'storageQuotaExceeded', times: 20 });
     await expect(provider().putThumb('item-1', thumb)).rejects.toThrow();
     await expect(provider().putIcon('keyed-host', icon)).rejects.toThrow();
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
-    expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+    expect(await held('thumb')).toEqual({});
+    expect(await held('icon')).toEqual({});
   });
 
   it('forgets a file before deleting it', async () => {
@@ -480,13 +483,13 @@ describe('what Drive is on record as holding', () => {
     await subject.putIcon('keyed-host', icon);
     await subject.deleteThumb('item-1');
     await subject.deleteIcon('keyed-host');
-    expect(Object.keys((await held(LOCAL_KEYS.thumbsOnDrive)) as object)).toEqual(['item-2']);
-    expect(await held(LOCAL_KEYS.iconsOnDrive)).toEqual({});
+    expect(Object.keys(await held('thumb'))).toEqual(['item-2']);
+    expect(await held('icon')).toEqual({});
 
     // Forgotten even when the delete itself does not reach Drive: what Drive holds is then unknown.
     drive.fail({ status: 403, reason: 'storageQuotaExceeded', times: 20 });
     await expect(subject.deleteThumb('item-2')).rejects.toThrow();
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toEqual({});
+    expect(await held('thumb')).toEqual({});
   });
 
   it('forgets everything when the Drive copy is deleted, or the connection forgotten', async () => {
@@ -494,14 +497,14 @@ describe('what Drive is on record as holding', () => {
     await subject.putThumb('item-1', thumb);
     await subject.putIcon('keyed-host', icon);
     await subject.deleteRemote();
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
-    expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+    expect(await held('thumb')).toEqual({});
+    expect(await held('icon')).toEqual({});
 
     await subject.putThumb('item-1', thumb);
     await subject.putIcon('keyed-host', icon);
     await clearDriveRecord();
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
-    expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+    expect(await held('thumb')).toEqual({});
+    expect(await held('icon')).toEqual({});
   });
 
   it('notes nothing that lands after the connection was forgotten', async () => {
@@ -509,7 +512,7 @@ describe('what Drive is on record as holding', () => {
     await clearDriveRecord();
     // A download still finishing on a connection this profile has let go of.
     expect([...((await provider().getThumb('item-1')) ?? [])]).toEqual([...thumb]);
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
+    expect(await held('thumb')).toEqual({});
   });
 
   /** A provider whose Drive runs `after` once, as soon as a request to `path` has answered. */
@@ -555,7 +558,7 @@ describe('what Drive is on record as holding', () => {
       area.get = get;
     }
     expect(mock.storage.local.snapshot()).not.toHaveProperty('vm.drive');
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
+    expect(await held('thumb')).toEqual({});
 
     // What a stale entry would have cost: Drive the provider again on a new connection, one that
     // need not have the file, and a repair short of room, which takes what the records say Drive
@@ -583,7 +586,7 @@ describe('what Drive is on record as holding', () => {
     } finally {
       await chrome.storage.local.remove([
         LOCAL_KEYS.settings,
-        LOCAL_KEYS.thumbsOnDrive,
+        onDriveKey('thumb', 'item-2'),
         'vm.thumbs.item-1',
         filler,
       ]);
@@ -603,15 +606,15 @@ describe('what Drive is on record as holding', () => {
     'notes nothing for %s that set out before a disconnect, even once Drive is connected again',
     async (_name, path, request) => {
       await provider().putThumb('item-1', thumb);
-      await chrome.storage.local.remove([LOCAL_KEYS.thumbsOnDrive, LOCAL_KEYS.iconsOnDrive]);
+      await clearOnDrive();
       const subject = interrupted(path, async () => {
         await clearDriveRecord();
         // Connected again — to another account, or after the Drive copy was deleted.
         await writeDriveRecord(EMPTY_DRIVE_RECORD);
       });
       await request(subject);
-      expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
-      expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+      expect(await held('thumb')).toEqual({});
+      expect(await held('icon')).toEqual({});
     },
   );
 });
@@ -685,8 +688,8 @@ describe('a folder that is gone', () => {
     return found;
   }
 
-  async function held(key: string): Promise<unknown> {
-    return (await chrome.storage.local.get(key))[key];
+  async function held(kind: 'thumb' | 'icon'): Promise<Record<string, unknown>> {
+    return notesOf(await chrome.storage.local.get(null), kind);
   }
 
   /** A file put in Drive behind this computer's back — by another computer, or by the user. */
@@ -803,8 +806,8 @@ describe('a folder that is gone', () => {
     drive.remove(folder().id);
 
     await subject.peek();
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
-    expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+    expect(await held('thumb')).toEqual({});
+    expect(await held('icon')).toEqual({});
   });
 
   it('is made afresh when it goes between the check and the upload', async () => {
@@ -875,8 +878,8 @@ describe('a folder that is gone', () => {
     expect(drive.byName(sub)?.id).not.toBe(gone);
     expect(drive.byName(sub)?.parents).toEqual([folder().id]);
     // The notes went with the folder, and the upload that found it gone set out before they did.
-    expect(await held(LOCAL_KEYS.thumbsOnDrive)).toBeUndefined();
-    expect(await held(LOCAL_KEYS.iconsOnDrive)).toBeUndefined();
+    expect(await held('thumb')).toEqual({});
+    expect(await held('icon')).toEqual({});
   });
 
   it('stores a picture when the whole folder went before its pictures folder was made', async () => {

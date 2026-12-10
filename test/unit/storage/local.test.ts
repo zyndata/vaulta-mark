@@ -13,13 +13,16 @@ import {
   clearVault,
   clearWaitingOn,
   forgetOnDrive,
+  listIconNames,
   listOnDrive,
+  listThumbIds,
   listVaultKeys,
   localBytesInUse,
   makeRoomForRepair,
   noteOnDrive,
   oldestViewedFirst,
   onDriveEpoch,
+  onDriveKey,
   parseHeader,
   parseRepairNotice,
   readBase,
@@ -61,6 +64,7 @@ import {
   VAULT_MAGIC,
   type VaultHeader,
 } from '../../../src/vault/types.js';
+import { notedNames, notesOf } from '../../helpers/on-drive.js';
 import {
   installChromeMock,
   itemBytes,
@@ -730,18 +734,47 @@ describe('what Drive is on record as holding', () => {
   it('notes the digest of the bytes Drive answered with, per item and per icon, apart', async () => {
     await noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
     await noteOnDrive('icon', 'keyed-name', new Uint8Array([4, 5]), onDriveEpoch());
-    expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toEqual({
+    expect(notesOf(mock.storage.local.snapshot(), 'thumb')).toEqual({
       'item-1': await digest(sealed),
     });
-    expect(mock.storage.local.snapshot()[LOCAL_KEYS.iconsOnDrive]).toEqual({
+    expect(notesOf(mock.storage.local.snapshot(), 'icon')).toEqual({
       'keyed-name': await digest(new Uint8Array([4, 5])),
     });
 
     // Drive holds what it last accepted: a second upload for the item replaces the first's digest.
     await noteOnDrive('thumb', 'item-1', new Uint8Array([1]), onDriveEpoch());
-    expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toEqual({
+    expect(notesOf(mock.storage.local.snapshot(), 'thumb')).toEqual({
       'item-1': await digest(new Uint8Array([1])),
     });
+  });
+
+  it('keeps one key per entry, so a note writes its own entry and no other', async () => {
+    // One map rewritten whole at every note came to some 180 MB of writes for the first notes of
+    // 2,000 pictures: each note's write grew with every entry before it.
+    await noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
+    const writes: Record<string, unknown>[] = [];
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = (items) => {
+      writes.push(structuredClone(items));
+      return set(items);
+    };
+    try {
+      await noteOnDrive('thumb', 'item-2', sealed, onDriveEpoch());
+      await noteOnDrive('icon', 'keyed-name', new Uint8Array([4, 5]), onDriveEpoch());
+    } finally {
+      area.set = set;
+    }
+    expect(writes).toEqual([
+      { 'vm.thumbsOnDrive.item-2': await digest(sealed) },
+      { 'vm.iconsOnDrive.keyed-name': await digest(new Uint8Array([4, 5])) },
+    ]);
+    expect(onDriveKey('thumb', 'item-2')).toBe('vm.thumbsOnDrive.item-2');
+    expect(mock.storage.local.snapshot()['vm.thumbsOnDrive.item-1']).toBe(await digest(sealed));
+    // Not a cached picture or icon: a note is not what the caps or a repair evict, and no listing of
+    // what this computer holds names one.
+    expect(await listThumbIds()).toEqual([]);
+    expect(await listIconNames()).toEqual([]);
   });
 
   it('writes nothing when the record already says so', async () => {
@@ -770,44 +803,57 @@ describe('what Drive is on record as holding', () => {
     } finally {
       area.set = set;
     }
-    expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toBeUndefined();
+    expect(notesOf(mock.storage.local.snapshot(), 'thumb')).toEqual({});
   });
 
-  it('forgets one entry, or the whole of both records', async () => {
+  it('forgets one entry, or every entry of both records and nothing beside them', async () => {
     await noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
     await noteOnDrive('thumb', 'item-2', sealed, onDriveEpoch());
     await noteOnDrive('icon', 'keyed-name', sealed, onDriveEpoch());
     await forgetOnDrive('thumb', 'item-1');
-    expect(Object.keys(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive] as object)).toEqual([
-      'item-2',
-    ]);
+    expect(notedNames(mock.storage.local.snapshot(), 'thumb')).toEqual(['item-2']);
+    expect(notedNames(mock.storage.local.snapshot(), 'icon')).toEqual(['keyed-name']);
+    const kept = {
+      [LOCAL_KEYS.thumbPrefix + 'item-2']: 'cached',
+      [LOCAL_KEYS.thumbsLru]: { a: 1 },
+    };
+    await mock.storage.local.set(kept);
     await clearOnDrive();
-    expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toBeUndefined();
-    expect(mock.storage.local.snapshot()[LOCAL_KEYS.iconsOnDrive]).toBeUndefined();
+    expect(mock.storage.local.snapshot()).toEqual({ [LOCAL_KEYS.drive]: CONNECTION, ...kept });
   });
 
-  it('lists the names it holds, and forgets several of them in one write', async () => {
+  it('lists the names it holds, and forgets several of them in one call', async () => {
     for (const name of ['item-1', 'item-2', 'item-3']) {
       await noteOnDrive('thumb', name, sealed, onDriveEpoch());
     }
     expect((await listOnDrive('thumb')).sort()).toEqual(['item-1', 'item-2', 'item-3']);
     expect(await listOnDrive('icon')).toEqual([]);
 
-    const writes: string[][] = [];
+    const calls: string[][] = [];
     const area = mock.storage.local;
-    const { set } = area;
+    const { set, remove } = area;
     area.set = (items) => {
-      writes.push(Object.keys(items));
+      calls.push(Object.keys(items));
       return set(items);
+    };
+    area.remove = (keys) => {
+      calls.push(['remove', ...[keys].flat()]);
+      return remove(keys);
     };
     try {
       await forgetOnDrive('thumb', 'item-1', 'item-3', 'never-noted');
-      // Nothing of these is held: nothing to write.
-      await forgetOnDrive('thumb', 'never-noted');
     } finally {
       area.set = set;
+      area.remove = remove;
     }
-    expect(writes).toEqual([[LOCAL_KEYS.thumbsOnDrive]]);
+    expect(calls).toEqual([
+      [
+        'remove',
+        'vm.thumbsOnDrive.item-1',
+        'vm.thumbsOnDrive.item-3',
+        'vm.thumbsOnDrive.never-noted',
+      ],
+    ]);
     expect(await listOnDrive('thumb')).toEqual(['item-2']);
   });
 
@@ -837,12 +883,12 @@ describe('what Drive is on record as holding', () => {
       await mock.storage.local.set({ [LOCAL_KEYS.drive]: CONNECTION });
       await noteOnDrive('thumb', 'item-1', sealed, since);
       await noteOnDrive('icon', 'keyed-name', sealed, since);
-      expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toBeUndefined();
-      expect(mock.storage.local.snapshot()[LOCAL_KEYS.iconsOnDrive]).toBeUndefined();
+      expect(notesOf(mock.storage.local.snapshot(), 'thumb')).toEqual({});
+      expect(notesOf(mock.storage.local.snapshot(), 'icon')).toEqual({});
 
       // A request that sets out now is on the connection now on record.
       await noteOnDrive('thumb', 'item-1', sealed, onDriveEpoch());
-      expect(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive]).toEqual({
+      expect(notesOf(mock.storage.local.snapshot(), 'thumb')).toEqual({
         'item-1': await digest(sealed),
       });
     },
@@ -854,7 +900,7 @@ describe('what Drive is on record as holding', () => {
    */
   function slowly(): { reading: Promise<void>; restore: () => void } {
     const area = mock.storage.local;
-    const { get, set } = area;
+    const { get, set, remove } = area;
     let started: () => void = () => undefined;
     const reading = new Promise<void>((resolve) => {
       started = resolve;
@@ -873,11 +919,13 @@ describe('what Drive is on record as holding', () => {
       return later(get(keys));
     };
     area.set = (items) => later(set(items));
+    area.remove = (keys) => later(remove(keys));
     return {
       reading,
       restore: () => {
         area.get = get;
         area.set = set;
+        area.remove = remove;
       },
     };
   }
@@ -897,12 +945,12 @@ describe('what Drive is on record as holding', () => {
     } finally {
       slow.restore();
     }
-    expect(
-      Object.keys(mock.storage.local.snapshot()[LOCAL_KEYS.thumbsOnDrive] as object).sort(),
-    ).toEqual(['item-1', 'item-2', 'item-3']);
-    expect(Object.keys(mock.storage.local.snapshot()[LOCAL_KEYS.iconsOnDrive] as object)).toEqual([
-      'keyed-name',
+    expect(notedNames(mock.storage.local.snapshot(), 'thumb')).toEqual([
+      'item-1',
+      'item-2',
+      'item-3',
     ]);
+    expect(notedNames(mock.storage.local.snapshot(), 'icon')).toEqual(['keyed-name']);
   });
 
   it('lets no note land behind a disconnect that started while it was being made', async () => {
@@ -1084,8 +1132,9 @@ describe('making room for a repair (§5.4.2)', () => {
     expect(after[LOCAL_KEYS.thumbsLru]).toEqual({ pending: 3, garbled: 4 });
     expect(after[LOCAL_KEYS.iconsLru]).toEqual({ local: 6 });
     // The records still say what Drive holds: removing this computer's copy changes none of it.
-    expect(after[LOCAL_KEYS.thumbsOnDrive]).toEqual(before[LOCAL_KEYS.thumbsOnDrive]);
-    expect(after[LOCAL_KEYS.iconsOnDrive]).toEqual(before[LOCAL_KEYS.iconsOnDrive]);
+    expect(notesOf(after, 'thumb')).toEqual(notesOf(before, 'thumb'));
+    expect(notesOf(after, 'icon')).toEqual(notesOf(before, 'icon'));
+    expect(notedNames(after, 'thumb')).toEqual(['garbled', 'pushed', 'recaptured']);
     expect(mock.storage.session.snapshot()).toEqual(session);
   });
 
@@ -1317,7 +1366,7 @@ describe('a save refused for room (§5.1)', () => {
     await seed('drive', BULK);
     const newest = BULK.at(-1) ?? '';
     const digest = toBase64Url(await sha256(fromBase64Url('y'.repeat(40_000))));
-    await mock.storage.local.set({ [LOCAL_KEYS.thumbsOnDrive]: { [newest]: digest } });
+    await mock.storage.local.set({ [onDriveKey('thumb', newest)]: digest });
     await fill(20);
 
     await writeBase(SAVED, META);

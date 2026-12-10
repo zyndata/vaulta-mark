@@ -6,7 +6,7 @@
  * the housekeeping sweeps the worker runs after a purge. A picture or an icon the caps evicted from
  * this computer has no bytes here for a sweep to find, so when its item or host then leaves the
  * vault, nothing used to forget the note of it: the record kept one entry per such picture or icon
- * until Drive was disconnected — and is read and written whole at every note.
+ * until Drive was disconnected.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -14,19 +14,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { sweepOrphans as sweepIconsOf } from '../../src/background/favicons.js';
 import { sweepOrphans as sweepThumbsOf } from '../../src/background/thumbs.js';
 import type { Bytes } from '../../src/crypto/codec.js';
-import {
-  LOCAL_KEYS,
-  iconBytesInUse,
-  iconKey,
-  thumbBytesInUse,
-  thumbKey,
-} from '../../src/storage/local.js';
+import { iconBytesInUse, iconKey, thumbBytesInUse, thumbKey } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
 import { DriveApi } from '../../src/sync/drive/api.js';
 import { DriveAuth } from '../../src/sync/drive/auth.js';
 import { DriveSyncProvider } from '../../src/sync/drive/provider.js';
 import { evictIcons, saveIcon } from '../../src/thumbs/favicons.js';
 import { evictThumbs, saveThumb } from '../../src/thumbs/store.js';
+import { notedNames } from '../helpers/on-drive.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../mocks/chrome.js';
 import { DriveMock } from '../mocks/drive.js';
 
@@ -57,8 +52,8 @@ function picture(seed: number, size: number): Bytes {
   return out;
 }
 
-function noted(key: string): string[] {
-  return Object.keys(mock.storage.local.snapshot()[key] ?? {}).sort();
+function noted(kind: 'thumb' | 'icon'): string[] {
+  return notedNames(mock.storage.local.snapshot(), kind);
 }
 
 beforeEach(() => {
@@ -102,8 +97,8 @@ describe('what Drive is on record as holding, when an item or a host leaves the 
       expect(saved.pushed).toBe(true);
       names[id] = saved.name;
     }
-    expect(noted(LOCAL_KEYS.thumbsOnDrive)).toEqual(['cached', 'evicted', 'kept']);
-    expect(noted(LOCAL_KEYS.iconsOnDrive)).toEqual(Object.values(names).sort());
+    expect(noted('thumb')).toEqual(['cached', 'evicted', 'kept']);
+    expect(noted('icon')).toEqual(Object.values(names).sort());
 
     // The caps take the first one's picture and icon off this computer, as they may at any write,
     // and leave Drive and its notes alone.
@@ -111,7 +106,7 @@ describe('what Drive is on record as holding, when an item or a host leaves the 
     expect(await evictThumbs(await thumbBytesInUse(others))).toEqual(['evicted']);
     const otherIcons = others.map((id) => names[id]!);
     expect(await evictIcons(await iconBytesInUse(otherIcons))).toEqual([names['evicted']]);
-    expect(noted(LOCAL_KEYS.thumbsOnDrive)).toEqual(['cached', 'evicted', 'kept']);
+    expect(noted('thumb')).toEqual(['cached', 'evicted', 'kept']);
 
     // Two bookmarks leave the vault for good: one whose bytes are gone from here, one whose are not.
     // The settings here name no provider, so the sweep asks no Drive to delete anything — as when
@@ -126,8 +121,8 @@ describe('what Drive is on record as holding, when an item or a host leaves the 
     await sweepThumbsOf(repo);
     await sweepIconsOf(repo);
 
-    expect(noted(LOCAL_KEYS.thumbsOnDrive)).toEqual(['kept']);
-    expect(noted(LOCAL_KEYS.iconsOnDrive)).toEqual([names['kept']]);
+    expect(noted('thumb')).toEqual(['kept']);
+    expect(noted('icon')).toEqual([names['kept']]);
     expect(mock.storage.local.snapshot()[thumbKey('kept')]).toBeTypeOf('string');
     expect(mock.storage.local.snapshot()[iconKey(names['kept']!)]).toBeTypeOf('string');
     await repo.lock({ flush: false });
