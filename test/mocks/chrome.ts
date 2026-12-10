@@ -1147,7 +1147,10 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
       // that reconnects on the spot is connecting to a worker that has not started yet. A test
       // that wants the restart as Chrome performs it disconnects the worker's end of the port
       // instead, which leaves the listeners standing for the instance that takes over.
+      // `storage.onChanged` too: no page of ours listens to it, so every listener is a worker's,
+      // and one left standing ran a sync with the vault its worker held before the restart.
       for (const event of [
+        onChanged,
         onMessage,
         onInstalled,
         onStartup,

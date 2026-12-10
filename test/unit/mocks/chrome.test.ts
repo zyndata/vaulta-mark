@@ -26,6 +26,17 @@ describe('chrome.storage mock', () => {
     expect(seen).toEqual([{ area: 'sync', keys: ['vm.s.meta'] }]);
   });
 
+  // The worker starts a sync whenever Chrome sync changes. One torn down for a restart must not go
+  // on doing so beside the one that replaced it, with the vault it held before the restart.
+  it('stops telling a terminated worker about storage changes', async () => {
+    const mock = createChromeMock();
+    const heard: string[] = [];
+    mock.chrome.storage.onChanged.addListener((_changes, area) => heard.push(area));
+    mock.terminateWorker();
+    await mock.chrome.storage.sync.set({ 'vm.s.meta': { vaultRev: 2 } });
+    expect(heard).toEqual([]);
+  });
+
   /*
    * The quota is charged on every write, and the room tests write hundreds of times beside a
    * stand-in vault of several megabytes. Measuring the whole area again for each write made each of
