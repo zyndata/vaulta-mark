@@ -267,13 +267,16 @@ export async function editItem(id: string, patch: ItemEdit): Promise<void> {
   const repo = await requireVault();
   const settings = await session.settings();
   const before = repo.getItem(id);
+  const stored = before !== undefined && isBookmark(before) ? before.url : undefined;
+  // The detail pane sends the address back with every save. The one stored is no address edit:
+  // stripped or measured again, a note's save rewrote it and dropped its preview (§3.5, §14).
   const url =
-    patch.url === undefined
+    patch.url === undefined || normalizeUrl(patch.url) === stored
       ? undefined
       : vaultableUrl(patch.url, {
           stripTrackingParams: settings.stripTrackingParams,
           // An address already longer than the limit may stay, or get shorter (§3.5).
-          ...(before !== undefined && isBookmark(before) ? { replacing: before.url } : {}),
+          ...(stored === undefined ? {} : { replacing: stored }),
         });
 
   const staleThumb =

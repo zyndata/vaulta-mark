@@ -406,6 +406,12 @@ below.
 - **The history check no longer says "None of the 1 sites".** When it finds nothing, a vault with
   one site is now told that site has nothing in Chrome's history, and an empty vault that it has no
   sites to check. In Polish too.
+- **Saving a note or a title no longer changes the address or drops the preview.** With "Remove
+  tracking parameters when saving" switched on after a bookmark was saved, and the offer to clean
+  saved bookmarks declined, any save in the bookmark's details took the tracking parameters off its
+  address anyway — and, the address having changed, threw away its preview. An address you did not
+  edit is now left exactly as it was. The same save also no longer fails for a restored or synced
+  bookmark whose address VaultaMark would not save today.
 
 ### Changed
 

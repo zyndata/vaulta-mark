@@ -491,6 +491,33 @@ describe('editing an item', () => {
     });
   });
 
+  /**
+   * A restore and a sync carry what a vault holds without asking the add-time questions (§3.5), so
+   * a bookmark can hold an address no door would take today. The pane sends it back with every save,
+   * and a retitle is not the moment to refuse it: it is not a new address coming in.
+   */
+  it('saves the title of a bookmark whose stored address the add-time rules would refuse', async () => {
+    const stored = 'chrome://settings/passwords';
+    const session = await import('../../../src/background/session.js');
+    const repo = await session.currentRepository();
+    const [item] = await repo!.apply([
+      { kind: 'add', input: { type: 'bookmark', url: stored, title: 'Passwords' } },
+    ]);
+    await repo!.flush();
+    const id = item!.id;
+
+    expect(
+      await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Saved passwords', url: stored, note: null } }),
+    ).toEqual({ type: 'OK' });
+    expect(await detail(id)).toMatchObject({ title: 'Saved passwords', url: stored });
+
+    // Changing it is an address edit, and is held to them.
+    expect(
+      await send({ type: 'UPDATE_ITEM', id, patch: { url: 'chrome://settings/' } }),
+    ).toMatchObject({ type: 'ERROR' });
+    expect((await detail(id))!['url']).toBe(stored);
+  });
+
   it('reports an unknown id instead of silently doing nothing', async () => {
     expect(await send({ type: 'UPDATE_ITEM', id: 'nope', patch: { title: 'x' } })).toEqual({
       type: 'ERROR',

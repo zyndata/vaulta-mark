@@ -957,6 +957,32 @@ describe('editing the address', () => {
     await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Another title', url: PAGE } });
     expect(await storedPicture()).toBe(true);
   });
+
+  /**
+   * The same, for an address the strip would change. Saved with the strip off, then the strip
+   * switched on and its offer to clean what is saved declined (§3.5): the pane still sends the
+   * stored address back with a note, and that is not an address edit. It used to be stripped on
+   * the way in — a rewrite nobody had agreed to — and, the address now differing, the preview went
+   * with it.
+   */
+  it('keeps the address and the preview through a note saved once the strip is on', async () => {
+    await send({ type: 'SET_SETTINGS', settings: { stripTrackingParams: false } });
+    const tracked = `${PAGE}?utm_source=mail`;
+    openPage(tracked);
+    mock.captureResult = captured();
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+    expect((await onlyRow())['url']).toBe(tracked);
+    await send({ type: 'SET_SETTINGS', settings: { stripTrackingParams: true } });
+
+    expect(
+      await send({ type: 'UPDATE_ITEM', id, patch: { title: 'One', url: tracked, note: 'a note', tags: null } }),
+    ).toEqual({ type: 'OK' });
+
+    expect(await onlyRow()).toMatchObject({ url: tracked, hasNote: true, hasPreview: true });
+    expect(await storedPicture()).toBe(true);
+    expect(await send({ type: 'GET_THUMB', id })).toMatchObject({ ogTitle: 'An article' });
+  });
 });
 
 /* ------------------------------------------------------------------ housekeeping */
