@@ -305,6 +305,40 @@ describe('the detail pane keeps what is typed into it', () => {
     });
   });
 
+  it('and does not hand the keys typed for it to the list when its bookmark leaves the view', async () => {
+    mock.incognitoAccess = true;
+    const elsewhere = await addFolder('Elsewhere');
+    const one = await addBookmark('https://example.com/one', 'One');
+    await addBookmark('https://example.com/two', 'Two');
+    await mount();
+    await until(() => document.querySelector(`[role="option"][id="${one}"]`) !== null, 'the row');
+    // Clicked rather than reached with ↓, so it is this row and not the folder listed first.
+    const row = document.querySelector<HTMLElement>(`[role="option"][id="${one}"]`)!;
+    row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    row.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    await until(() => field('note') !== null, 'the detail pane');
+    const note = field('note')!;
+    type(note, 'half a', 6);
+
+    // Another window, or a sync, moves it into a folder while its note is being typed.
+    await send({ type: 'MOVE_ITEMS', ids: [one], parentId: elsewhere });
+    await until(() => !note.isConnected, 'the repaint');
+
+    // The keyboard is not on the list, where the next keys would run its commands on another row.
+    expect(active().getAttribute('role')).not.toBe('listbox');
+    // Passed through: a stray GET_ITEM or OPEN_ITEM would still reach the worker, and be seen here.
+    const sent = vi.spyOn(chrome.runtime, 'sendMessage');
+    for (const name of [' ', 'j', 'e', 'Enter']) key(active(), name);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent).not.toHaveBeenCalled();
+    expect(mock.createdWindows).toEqual([]);
+    expect(field('title')).toBeNull();
+    // It is left on the pane, which says what it now shows: nothing, the typed note gone with the
+    // bookmark (ACCESSIBILITY §2.3).
+    expect(active()).toBe(document.querySelector('.vm-detail'));
+    expect(active().textContent).toBe('detailNothing');
+  });
+
   it('until it is saved, and then shows what the vault made of it', async () => {
     const id = await addBookmark('https://example.com/one', 'One');
     await mount();

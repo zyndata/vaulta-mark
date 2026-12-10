@@ -585,9 +585,18 @@ export function mountManager(
     const drawn = JSON.stringify([state.detail, state.selection.size, inHistory, capturing]);
     if (drawn === detailDrawn && !fresh) return;
     detailDrawn = drawn;
+    // A pressed button that is gone hands the keyboard to the list. A box being typed in that is
+    // gone — its bookmark moved or deleted elsewhere — leaves it on the pane: on the list, the next
+    // keys typed for the note would run its commands, and Enter would open another bookmark.
+    const typing = isTyping(document.activeElement);
     renderKeepingFocus(
       detailSlot,
-      () => list.element,
+      () => {
+        if (!typing) return list.element;
+        const pane = detailSlot.firstElementChild as HTMLElement | null;
+        pane?.setAttribute('tabindex', '-1');
+        return pane;
+      },
       detailPane({
         item: state.detail,
         selectionCount: state.selection.size,

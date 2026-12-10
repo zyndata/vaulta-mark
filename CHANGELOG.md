@@ -421,7 +421,8 @@ below.
   were typing — a bookmark added from the toolbar menu, a sync, an edit in another window — refilled
   the details from the vault, so a half-written note was gone, and *Save* then stored the old one.
   What you type now stays, with the cursor where it was, while the bookmark is still in the list; a
-  field you have not touched shows the change made elsewhere.
+  field you have not touched shows the change made elsewhere. If the change takes the bookmark out
+  of the list, the keyboard stays on the details, so the next keys do nothing to another bookmark.
 
 ### Changed
 

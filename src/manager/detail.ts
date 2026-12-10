@@ -10,7 +10,8 @@
  * rebuild used to refill every field from the vault, over a note half-written into it, which Save
  * then wrote back as it had been. The pane being replaced hands over what was typed into it
  * (`editsIn`), and the new one lays that over the item field by field: a field the user changed
- * keeps their text, the caret with it, and a field they left alone shows the change.
+ * keeps their text, the caret with it, and a field they left alone shows the change. Only over the
+ * same item: a change that takes the bookmark out of the list empties the pane, edits and all.
  *
  * The tag input is a chip field rather than a comma-separated string, because tags are normalized
  * on the way in (lowercased, whitespace collapsed, deduped) and a text box would show the user
