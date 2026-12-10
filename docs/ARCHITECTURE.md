@@ -5030,9 +5030,10 @@ plural('listCountBookmarks', 5)  →  msg('listCountBookmarks_many')   // pl
                                  →  msg('listCountBookmarks_other')  // en
 ```
 
-Forty-six families, `_one` / `_few` / `_many` / `_other`. Which members a locale has is that
-language's business and is never listed anywhere: `verify-strings.mjs` asks `Intl.PluralRules` for
-the categories of each shipped locale and requires exactly those, so a new language adds no rule.
+A counted sentence is a family of keys, `_one` / `_few` / `_many` / `_other`. Which members a
+locale has is that language's business and is never listed anywhere: `verify-strings.mjs` asks
+`Intl.PluralRules` for the categories of each shipped locale and requires exactly those, so a new
+language adds no rule.
 
 **The locale the rules are asked about is not `chrome.i18n.getUILanguage()`.** It is the UI language
 resolved against `SHIPPED_LOCALES`, mirroring Chrome's own resolution — exact tag, then the base
