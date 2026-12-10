@@ -198,6 +198,7 @@ fail if the claim stopped being true.
 | H5 | Every wire message is parsed before dispatch; an unknown shape is refused | `parseRequest`/`parseResponse` in `src/shared/messages.ts`; `test/unit/shared/messages.test.ts` |
 | H6 | History deletion filters by registrable domain first, because `chrome.history.search` matches substrings | `src/history/domain.ts` with the full public-suffix list, both sections; `test/unit/background/history.test.ts` asserts the exact `deleteUrl` list against a profile seeded with look-alikes |
 | H7 | A page cannot stall sync through one add: an address longer than 2,048 characters once stored is refused rather than cut, and the selection *Add link to VaultaMark* takes as a title is cleaned of control and format characters and dropped past 300 | `vaultableUrl` in `src/background/add.ts` (ARCHITECTURE §3.5), `linkTitle` in `src/background/contextmenu.ts`; hostile-input tables in `test/unit/background/add.test.ts` and `test/unit/background/contextmenu.test.ts` |
+| H8 | A preview picture or icon whose header declares more than 10,000 px on either axis is refused before it is decoded; one whose header cannot be read is decoded and checked after, as before (ARCHITECTURE §14.2 says what the header check does not cover) | `src/thumbs/sniff.ts`, called by `src/thumbs/process.ts` before `createImageBitmap`; hostile-input table in `test/unit/thumbs/sniff.test.ts` |
 
 ### 5.6 What leaves the extension
 

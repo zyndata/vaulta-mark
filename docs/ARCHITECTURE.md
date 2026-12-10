@@ -4245,7 +4245,8 @@ add-time, user gesture, activeTab granted
   │              icon?, iconContentType?, iconDeclaredBytes?, iconReason? }
   │
   ├─ SW: validate.ts   (§14.2)
-  ├─ SW: process.ts    createImageBitmap → OffscreenCanvas → ≤320 px → WebP q0.75 → ≤40 KB
+  ├─ SW: process.ts    header size ≤ 10,000 px → createImageBitmap → OffscreenCanvas → ≤320 px
+  │                    → WebP q0.75 → ≤40 KB
   ├─ SW: seal(k_thumbs, bytes, aad{v:2, purpose:'thumb', id:itemId})
   ├─ SW: store.ts      storage.local (LRU-capped) + provider.putThumb() when heavyTier
   │
@@ -4334,13 +4335,38 @@ last thing that happens during an add.
 | Content type | An **allowlist**: `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `image/avif`, `image/bmp`, `image/jxl`. JPEG XL is on the list for the Chromes that decode it; one that does not refuses the bytes at the decode step as `undecodable`. Same reasoning as `add.ts`'s scheme allowlist. **`image/svg+xml` is rejected with its own reason** — SVG is a script vector, and "SVG" is a better answer than "content type". |
 | Declared size | `Content-Length` > 5 MB → reject before reading the body. |
 | Actual size | Abort the stream past 5 MB. |
+| Header dimensions | **Before the decode**, read the width and height the file's header declares — PNG, JPEG, GIF, WebP, BMP, AVIF, JPEG XL, recognised by their bytes and never by the content type — and reject > 10,000 px on either axis as `dimensions` without decoding (decompression bomb). A header it cannot read goes to the decode, as before. |
 | Decodability | `createImageBitmap` must succeed. |
-| Dimensions | Reject > 10,000 px on either axis (decompression bomb). |
+| Dimensions | Reject > 10,000 px on either axis of the decoded bitmap. This one is authoritative; the header check is an early refusal, not a replacement. |
 | Aspect | Reject extreme ratios (> 20:1) as junk. |
 | Redirects | A redirect to a non-`https` URL fails the fetch. |
 
 Each rejection reason is recorded locally for the "no preview available" tooltip; nothing is reported
 anywhere.
+
+**Why the header is read first.** The dimensions check runs on a bitmap, so on its own it refuses a
+bomb only after `createImageBitmap` has decoded it: a 48 KB PNG declaring 20,000² cost 0.68 s and
+1.55 GB before the refusal (measured 2026-12-07). `thumbs/sniff.ts` reads the size from the header
+first, by the bytes, because the decoder goes by the bytes too (§10.1). Measured 2026-12-10 in
+Chromium 159 against real encoder output, every format above but JPEG XL (no encoder at hand; its
+size header is read as ISO/IEC 18181-1 lays it out) at 640 × 480 and 300 × 700: the size the
+header check reads is the size Chrome decoded. Two of the bombs it now refuses unread were measured
+the same day: a 95-byte GIF declaring a 20,000² screen around a 10 × 10 frame decoded to 20,000² in
+0.5 s — Chrome sizes a GIF to the larger of its screen and its first frame, and the check does the
+same — and a 64-byte run-length BMP decoded to 10,001². What the check does **not** promise:
+
+- **A header it cannot read is decoded as before**: an unrecognised format, a truncated header, a
+  JPEG with no frame header, a box with a 64-bit size. ICO is one of these on purpose: Chrome
+  refused every ICO whose frame disagreed with its directory entry (a PNG frame and a BMP frame,
+  measured), and a directory entry cannot say more than 256 px.
+- **It reads headers, never a compressed stream.** AVIF states its size twice, in the container and
+  again in the AV1 stream inside it, and the check reads the container. A 4 KB AVIF declaring
+  100 × 100 around a 16,384² stream took 0.35 s — the time of decoding the stream at its own size —
+  and arrived as 100 × 100, past both checks. A 20,000² stream was refused by Chrome in 1 ms, so for
+  AVIF the bound is Chrome's, not ours. JPEG XL frames can carry sizes of their own too; not
+  measured.
+- **The accepted path is unchanged.** A legal 10,000² image still decodes, at about 1.2 GB of peak
+  memory in the extension process (2026-12-07): the limit is a size policy, not a memory budget.
 
 ### 14.3 Processing
 
