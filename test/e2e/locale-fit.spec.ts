@@ -220,8 +220,15 @@ test.describe('the popup settings screen fits Chrome, in every locale', () => {
       expectItFits(m, 'pl');
 
       // Read here rather than left to axe, which asks only whether a `lang` is there and
-      // well-formed: it was green over a root that said `en` above Polish text (§18.6).
+      // well-formed: it was green over a root that said `en` above Polish text (§18.6). Both
+      // documents, since each entry script sets its own — the manager is read once it has drawn
+      // the vault the popup just created and unlocked.
       expect(await page.evaluate(() => document.documentElement.lang)).toBe('pl');
+      const manager = await harness.context.newPage();
+      await manager.goto(`chrome-extension://${harness.extensionId}/manager.html`);
+      await manager.locator('.vm-layout').waitFor();
+      expect(await manager.evaluate(() => document.documentElement.lang)).toBe('pl');
+      await manager.close();
 
       /*
        * The axe pass, in Polish (PLAN Phase 18: "an `aria-label` is a translated string too").
