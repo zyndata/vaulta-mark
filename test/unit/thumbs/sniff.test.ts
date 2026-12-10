@@ -338,6 +338,19 @@ describe('never throws, whatever follows a signature', () => {
     },
   );
 
+  it('a JPEG XL codestream box nested in itself as deep as 5 MB allows', () => {
+    // Each level is read by calling the check again; the stack runs out long before the bytes do,
+    // and that is answered 0 like any other header that cannot be read.
+    const depth = (5 * 1024 * 1024) / 8;
+    const input = new Uint8Array(depth * 8);
+    const view = new DataView(input.buffer);
+    for (let level = 0; level < depth; level++) {
+      view.setUint32(level * 8, input.length - level * 8);
+      view.setUint32(level * 8 + 4, 0x6a786c63); // 'jxlc'
+    }
+    expect(declaredEdge(input)).toBe(0);
+  });
+
   it('real headers with bytes flipped', () => {
     const next = random(99);
     for (const [, input] of BOMBS) {
