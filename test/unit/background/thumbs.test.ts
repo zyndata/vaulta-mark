@@ -15,6 +15,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { drainWorker } from '../../helpers/worker.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 import { toBase64Url } from '../../../src/crypto/codec.js';
 import { parseResponse } from '../../../src/shared/messages.js';
@@ -142,7 +143,12 @@ beforeEach(async () => {
   openPage();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // Drained before the browser goes (`helpers/worker.ts`). Every add here leaves a sync due in 3 s,
+  // and every start a probe, and both came due tests later, through the global `chrome` — which by
+  // then was a later test's. They pushed their own vault into its Chrome sync and wrote their sync
+  // record over its own, which is what failed "what a refresh tells the rest of the extension".
+  await drainWorker();
   uninstallChromeMock();
 });
 
