@@ -425,9 +425,10 @@ registerLifecycleListeners({
  * Add from an entry point that has no window to answer in.
  *
  * The keyboard shortcut and the context menu both land here. Their only channel back to the user is
- * the toolbar badge, so every outcome — including the failures — gets a glyph. Nothing is logged:
- * the failure paths carry the URL that failed, which is exactly the thing that must never reach a
- * console (INV-6's spirit, and the "never log a URL" rule).
+ * the toolbar button, so every outcome — including the failures — gets a glyph, and an address too
+ * long to save gets its sentence in the tooltip as well (§16.3). Nothing is logged: the failure
+ * paths carry the URL that failed, which is exactly the thing that must never reach a console
+ * (INV-6's spirit, and the "never log a URL" rule).
  */
 async function addFromGesture(
   add: () => Promise<{ status: 'added' | 'duplicate' }>,
@@ -436,7 +437,8 @@ async function addFromGesture(
   try {
     kind = (await add()).status === 'duplicate' ? 'duplicate' : 'added';
   } catch (error) {
-    kind = toErrorCode(error) === 'VAULT_LOCKED' ? 'locked' : 'refused';
+    const code = toErrorCode(error);
+    kind = code === 'VAULT_LOCKED' ? 'locked' : code === 'URL_TOO_LONG' ? 'tooLong' : 'refused';
   }
   await flashBadge(kind);
 }

@@ -13,6 +13,7 @@ import {
   BLUR_SETTLE_MS,
   HOUSEKEEPING_ALARM,
 } from '../../../src/background/autolock.js';
+import { BADGE_MS } from '../../../src/background/badge.js';
 import { parseResponse } from '../../../src/shared/messages.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { ERROR_KEYS } from '../../../src/ui/strings.js';
@@ -518,11 +519,14 @@ describe('listeners registered during initial evaluation', () => {
     await vi.waitFor(() => {
       expect(mock.badgeText()).toBe('!');
     });
+    // Only the too-long refusal has a sentence to put in the tooltip (§16.3).
+    expect(mock.actionTitle()).not.toBe('errorUrlTooLong');
   }, 30_000);
 
-  it('flags a link whose address is too long with the same badge, which is all it can say', async () => {
+  it('flags a link whose address is too long with the badge, and says why in the tooltip', async () => {
     // The sentence about saving the site's shorter link has a page to appear on from the popup, the
-    // manager and the detail pane. From the context menu the badge is the only channel (§3.5).
+    // manager and the detail pane. From the context menu the toolbar button is the only channel:
+    // its `!`, and for this refusal its tooltip for as long as the `!` shows (§3.5, §16.3).
     await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
     mock.triggerMenuClick({
       menuItemId: 'vm.add-link',
@@ -531,11 +535,45 @@ describe('listeners registered during initial evaluation', () => {
 
     await vi.waitFor(() => {
       expect(mock.badgeText()).toBe('!');
+      expect(mock.actionTitle()).toBe('errorUrlTooLong');
     });
     const listed = (await mock.sendMessage({ type: 'LIST_ITEMS', query: 'linked' })) as {
       total: number;
     };
     expect(listed.total).toBe(0);
+
+    // The badge clears itself, and the button's own tooltip comes back with it — not `''`, which
+    // would leave no tooltip at all.
+    await vi.waitFor(
+      () => {
+        expect(mock.badgeText()).toBe('');
+        expect(mock.actionTitle()).toBe('actionTitle');
+      },
+      { timeout: BADGE_MS * 3 },
+    );
+  }, 30_000);
+
+  it('says the same from the keyboard shortcut, for a page whose address is too long', async () => {
+    await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+    mock.openTabs.push({
+      id: 1,
+      url: `https://example.com/long?q=${'a'.repeat(2_100)}`,
+      title: 'Long',
+      active: true,
+    });
+
+    mock.triggerCommand('add-current-tab');
+
+    await vi.waitFor(() => {
+      expect(mock.badgeText()).toBe('!');
+      expect(mock.actionTitle()).toBe('errorUrlTooLong');
+    });
+    await vi.waitFor(
+      () => {
+        expect(mock.actionTitle()).toBe('actionTitle');
+      },
+      { timeout: BADGE_MS * 3 },
+    );
   }, 30_000);
 
   it('locks on blur only once the setting is on', async () => {

@@ -729,7 +729,7 @@
   },
   "errorUrlTooLong": {
     "message": "This address is too long to be saved. Use a shorter address if you can.",
-    "description": "Error shown when adding, or editing a bookmark to, an address longer than 2,048 characters. The limit keeps one bookmark from filling Chrome sync; the address cannot be shortened automatically."
+    "description": "Error shown when adding, or editing a bookmark to, an address longer than 2,048 characters. Also the toolbar button's tooltip for the two seconds its red ! shows after the keyboard shortcut or the right-click menu refused such an address. The limit keeps one bookmark from filling Chrome sync; the address cannot be shortened automatically."
   },
   "errorUnreachable": {
     "message": "The background service is not responding. Try reopening this window.",

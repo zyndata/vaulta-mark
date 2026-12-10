@@ -4791,9 +4791,10 @@ put a held sentence on the button in place of the chosen tooltip: the wake's def
 sentence goes up after its glyph and comes down before it — the badge's timer, `clearBadge` at
 browser start and a later badge of another kind all put the chosen tooltip back first, through the
 same apply, so never as a stale copy or as `''` — and a teardown in between can leave a `!` without
-its sentence, never the sentence without its `!`. The hold is module state and dies with the
-worker, which is the same safe direction: the next wake re-applies the chosen tooltip, and only the
-glyph can be left behind.
+its sentence, never the sentence without its `!`. Badge changes run one at a time, so a refusal
+that lands while the badge is clearing cannot split the two either. The hold is module state and
+dies with the worker, which is the same safe direction: the next wake re-applies the chosen
+tooltip, and only the glyph can be left behind.
 
 ---
 

@@ -33,6 +33,14 @@ export const APPEARANCE_DELAY_MS = 250;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 /**
+ * A sentence standing in for the chosen tooltip while a badge needs it (`badge.ts`, §16.3), or null.
+ *
+ * Module state, so it dies with the worker — the safe direction: the next wake re-applies the chosen
+ * tooltip, and only the glyph it explained can be left behind.
+ */
+let held: string | null = null;
+
+/**
  * Put the chosen icon and tooltip on the toolbar button.
  *
  * Takes the settings when the caller already has them — `updateSettings` does, and re-reading them
@@ -43,11 +51,26 @@ export async function applyToolbarAppearance(settings?: VaultSettings): Promise<
   await chrome.action.setIcon({ path: toolbarIconPaths(current.toolbarIcon) });
   // The empty string means "whatever the manifest says", and the manifest says `__MSG_actionTitle__`
   // — so the way back is the same string out of the same `_locales` file, not a copy of it kept
-  // here. `setTitle('')` would leave the button with no tooltip at all.
+  // here. `setTitle('')` would leave the button with no tooltip at all. `held` is read here, after
+  // the awaits, so an apply already in flight when a sentence goes up or comes down still lands
+  // on the right one.
   await chrome.action.setTitle({
     title:
-      current.toolbarTitle === '' ? chrome.i18n.getMessage('actionTitle') : current.toolbarTitle,
+      held ??
+      (current.toolbarTitle === '' ? chrome.i18n.getMessage('actionTitle') : current.toolbarTitle),
   });
+}
+
+/**
+ * Put `sentence` in the tooltip instead of the chosen one, or (null) the chosen one back.
+ *
+ * Through {@link applyToolbarAppearance} both ways, so the way back is never a stale copy or `''`,
+ * and the wake's deferred apply cannot overwrite a sentence that is up.
+ */
+export async function holdToolbarTitle(sentence: string | null): Promise<void> {
+  if (sentence === held) return;
+  held = sentence;
+  await applyToolbarAppearance();
 }
 
 /**

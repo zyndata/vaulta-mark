@@ -109,11 +109,12 @@ below.
   failed on that computer until the bookmark was found and edited. Such an address is now refused.
   The toolbar menu, the manager's add form and a bookmark's address box say it is too long and
   suggest saving the site's shorter link, if it has one; the right-click menu and the keyboard
-  shortcut show the toolbar's red `!`, as for any address they cannot save. A bookmark you already
-  have with a longer address keeps it, can still be edited, and its address can be shortened but
-  not lengthened; on its page, the toolbar menu still knows it is saved and still offers to refresh
-  its preview. Restoring a backup brings its addresses back as they were. An import from Chrome's
-  bookmarks skips a longer one and counts it with the others it skipped.
+  shortcut show the toolbar's red `!`, and while it shows, the button's tooltip says the address is
+  too long. A bookmark you already have with a longer address keeps it, can still be edited, and
+  its address can be shortened but not lengthened; on its page, the toolbar menu still knows it is
+  saved and still offers to refresh its preview. Restoring a backup brings its addresses back as
+  they were. An import from Chrome's bookmarks skips a longer one and counts it with the others it
+  skipped.
 - **A crafted backup can no longer keep your vault from unlocking.** A file can say how hard its
   password is to check, and nothing set an upper limit: a file made to ask for billions of rounds
   kept VaultaMark checking for minutes or hours, and until that ended the vault could not be
