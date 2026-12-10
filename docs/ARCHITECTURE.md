@@ -3640,6 +3640,14 @@ side that loses nothing. A duplicate whose address the vault holds — the same 
 differs only in a tracking parameter the strip took off — is not: taking the Chrome copy out of the
 omnibox is what the step is for.
 
+The line said after the copy draws the same line. Only a duplicate whose address the vault holds
+is counted as already in the vault; a held-back one has a sentence of its own — it differs from a
+saved bookmark only in its anchor and stays in Chrome — beside the one for addresses the vault
+cannot save. Those two add up to what the deletion keeps back of the same selection. The manager
+needs no count of its own from the worker for it: `skippedIds` names the refused and the
+held-back alike, so the held-back are `skippedIds.length − skipped`, and `duplicates` counts them
+among the rest.
+
 The ids are Chrome's and name nothing of the vault. Reloading the manager forgets them, and the
 deletion is then what it is for a bookmark that was never imported: what is ticked goes.
 
