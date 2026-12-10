@@ -88,8 +88,10 @@ added from the toolbar menu, a sync, an edit in another window. The control you 
 again in what was drawn, by what it is rather than where it was: **→** on a folder leaves you on that
 folder, and the folder you are on is the tree's tab stop. A button that has nothing left to do once
 pressed — *Clear selection*, with nothing selected — hands the keyboard to the list. What is typed
-into the detail pane and not yet saved stays, caret and all; a field you have not touched shows the
-change made elsewhere.
+into the detail pane and not yet saved stays, caret and all, while the pane still shows that
+bookmark; a field you have not touched shows the change made elsewhere. A change that takes the
+bookmark out of the list — moved or deleted elsewhere, or no longer in the search or *Untagged* —
+empties the pane, and what was typed into it goes with it.
 
 **In the list** (a multi-selectable `listbox`; its `aria-description` says most of this out loud):
 

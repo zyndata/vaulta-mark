@@ -420,8 +420,8 @@ below.
 - **An unsaved edit in a bookmark's details is no longer lost.** Any change to the vault while you
   were typing — a bookmark added from the toolbar menu, a sync, an edit in another window — refilled
   the details from the vault, so a half-written note was gone, and *Save* then stored the old one.
-  What you type now stays until you save it, with the cursor where it was; a field you have not
-  touched shows the change made elsewhere.
+  What you type now stays, with the cursor where it was, while the bookmark is still in the list; a
+  field you have not touched shows the change made elsewhere.
 
 ### Changed
 
