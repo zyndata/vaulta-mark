@@ -4784,17 +4784,20 @@ of the same `_locales` file the manifest names — not as a copy kept in the mod
 
 **One refusal stands in for the chosen tooltip.** An address too long to save, refused from the
 keyboard shortcut or the context menu, has no page to say why on (§3.5), so while its `!` shows
-(`background/badge.ts`) the tooltip is `errorUrlTooLong`. No other badge touches the tooltip. The
-sentence is *held* in `appearance.ts` rather than written over the title, and both call sites above
-put a held sentence on the button in place of the chosen tooltip: the wake's deferred apply lands
-250 ms into a cold start, and a refusal from a cold worker is usually quicker than that. The
+(`background/badge.ts`) the tooltip is `errorUrlTooLong`. No other badge has a sentence of its own.
+The sentence is *held* in `appearance.ts` rather than written over the title, and both call sites
+above put a held sentence on the button in place of the chosen tooltip: the wake's deferred apply
+lands 250 ms into a cold start, and a refusal from a cold worker is usually quicker than that. The
 sentence goes up after its glyph and comes down before it — the badge's timer, `clearBadge` at
 browser start and a later badge of another kind all put the chosen tooltip back first, through the
 same apply, so never as a stale copy or as `''` — and a teardown in between can leave a `!` without
-its sentence, never the sentence without its `!`. Badge changes run one at a time, so a refusal
-that lands while the badge is clearing cannot split the two either. The hold is module state and
-dies with the worker, which is the same safe direction: the next wake re-applies the chosen
-tooltip, and only the glyph can be left behind.
+its sentence, never the sentence without its `!`. Badge changes run one at a time, so a refusal that
+lands while the badge is clearing cannot split the two either. The hold is module state and dies
+with the worker, which is the same safe direction: the next wake re-applies the chosen tooltip, and
+only the glyph can be left behind. Chrome keeps the title across a teardown, though, so a new worker
+cannot know whether the last one left the sentence up: until this worker has put a title on the
+button, a badge of another kind and `clearBadge` put the chosen tooltip back themselves rather than
+leaving it to the wake's apply — which the gesture that woke the worker usually beats.
 
 ---
 
