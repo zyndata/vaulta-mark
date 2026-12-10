@@ -20,7 +20,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { isSamePage, pageIndex, pageKeyOf } from '../../../src/history/match.js';
-import { isTrackingParam } from '../../../src/vault/model.js';
+import { duplicateKeyOf, isTrackingParam } from '../../../src/vault/model.js';
 
 /** The pairwise rule with the list the product hands it. */
 function same(item: string, entry: string): boolean {
@@ -54,6 +54,12 @@ describe('the same page in two spellings', () => {
     ['the same query in another order', 'https://example.com/a?b=2&c=3', 'https://example.com/a?c=3&b=2'],
     ['the root path', 'https://example.com', 'https://example.com/'],
     ['a port that is stated', 'https://example.com:443/a', 'https://example.com/a'],
+    // An empty route is no fragment, as it is to the duplicate key: the app itself.
+    ['an empty route', 'https://app.example.com/', 'https://app.example.com/#/'],
+    ['an empty hashbang', 'https://app.example.com/', 'https://app.example.com/#!'],
+    ['an empty hashbang route', 'https://app.example.com/', 'https://app.example.com/#!/'],
+    ['tracking parameters in front of a route', 'https://app.example.com/#/inbox', 'https://app.example.com/?utm_source=mail#/inbox'],
+    ['a route the parser escapes', 'https://app.example.com/#/a b', 'https://app.example.com/#/a%20b'],
   ];
 
   for (const [what, item, entry] of SAME) {
@@ -83,6 +89,14 @@ describe('two different pages', () => {
     ['a second parameter routing the same script', 'https://forum.example.org/index.php', 'https://forum.example.org/index.php?action=profile;u=7'],
     // The trade-off §12.6 accepts: a decoration nobody listed is a parameter like any other.
     ['a decoration that is not on the tracking list', 'https://example.com/a', 'https://example.com/a?ref=x'],
+    // A route names a page of a single-page app (§3.5.1), and the vault holds two of them as two
+    // bookmarks: forgetting one under its title may not delete the other's visits.
+    ['two routes of one web app', 'https://app.example.com/#/inbox', 'https://app.example.com/#/settings'],
+    ['two hashbang routes', 'https://app.example.com/#!/inbox', 'https://app.example.com/#!/settings'],
+    ['a route and the app it belongs to', 'https://app.example.com/#/inbox', 'https://app.example.com/'],
+    ['a route in other letters', 'https://app.example.com/#/inbox', 'https://app.example.com/#/Inbox'],
+    // Kept as written, as the duplicate key keeps it: missing a visit is the recoverable direction.
+    ['a route with a query of its own', 'https://app.example.com/#/inbox', 'https://app.example.com/#/inbox?utm_source=mail'],
   ];
 
   for (const [what, item, entry] of DIFFERENT) {
@@ -230,6 +244,33 @@ describe('the index over many entries', () => {
 
   it('ignores entries it cannot parse rather than refusing the whole scan', () => {
     expect(pageIndex(['nonsense', 'https://example.com/a'], isTrackingParam).has('https://example.com/a')).toBe(true);
+  });
+});
+
+describe('a route', () => {
+  it('is part of the page here exactly when it is part of the page to the duplicate key', () => {
+    // Two rules about one question — is the part after # a page of the app? — written in two
+    // modules that may not import each other. They are held to one answer instead.
+    const FRAGMENTS = [
+      '', '#', '#top', '#inbox', '#label/Receipts', '#%2Finbox',
+      '#/', '#!', '#!/', '#//', '#!//',
+      '#/inbox', '#/Inbox', '#!/inbox', '#!inbox', '#/inbox?x=1', '#/a#b',
+    ];
+    for (const base of ['https://app.example.com/', 'https://app.example.com/mail/']) {
+      for (const a of FRAGMENTS) {
+        for (const b of FRAGMENTS) {
+          const page = pageKeyOf(base + a, isTrackingParam) === pageKeyOf(base + b, isTrackingParam);
+          const duplicate = duplicateKeyOf(base + a) === duplicateKeyOf(base + b);
+          expect(page, `${base}${a} against ${base}${b}`).toBe(duplicate);
+        }
+      }
+    }
+  });
+
+  it('is found by the index only where it was visited', () => {
+    const index = pageIndex(['https://app.example.com/#/settings', 'https://app.example.com/'], isTrackingParam);
+    expect(index.has('https://app.example.com/#/settings')).toBe(true);
+    expect(index.has('https://app.example.com/#/inbox')).toBe(false);
   });
 });
 

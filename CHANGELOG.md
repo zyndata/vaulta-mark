@@ -441,9 +441,10 @@ below.
 - **Two pages of one web app can both be saved.** When the part after `#` starts with `/` or `!`,
   as in `app.example/#/inbox` and `app.example/#/settings`, it names a page of the app. The second
   is no longer refused as already saved, the duplicates screen no longer offers one for removal, and
-  an import from Chrome's bookmarks brings in both. A plain anchor, as in `guide#install` and
-  `guide#usage`, is still one page, and the duplicates screen's note on what it ignores now says
-  anchors like `#top` instead of everything after `#`.
+  an import from Chrome's bookmarks brings in both. *Delete this page from history* on one of them
+  no longer deletes the other's visits or the app's front page. A plain anchor, as in
+  `guide#install` and `guide#usage`, is still one page, and the duplicates screen's note on what it
+  ignores now says anchors like `#top` instead of everything after `#`.
 
 ## [1.2.3] - 2026-11-26
 

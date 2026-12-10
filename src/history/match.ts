@@ -14,20 +14,21 @@
  * - **A stored URL is not always the visited one.** `stripTrackingParams` is on by default, so the
  *   vault holds `example.com/post` for a page whose history entry is `example.com/post?utm_source=x`,
  *   and `product.php?id=5` for a visit to `product.php?id=5&utm_source=newsletter`.
- * - **Trailing slashes and fragments are noise.** `example.com/a`, `example.com/a/` and
- *   `example.com/a#top` are one page to a person and three strings to a computer.
+ * - **Trailing slashes and anchors are noise.** `example.com/a`, `example.com/a/` and
+ *   `example.com/a#top` are one page to a person and three strings to a computer. A route is not:
+ *   `app.example/#/inbox` and `#/settings` are two screens of a single-page app, and two bookmarks.
  *
  * And the trap in the other direction: a query string is often the *identity* of the page.
  * `youtube.com/watch?v=a` and `youtube.com/watch?v=b` are two different videos, and `index.php` and
  * `index.php?topic=101` are a forum's front page and one of its topics. A rule that ignored the
  * query — or let a bookmark without one stand for every query on its path, which is what this did
- * up to 1.2.3 — offers to forget one page and deletes the others.
+ * up to 1.2.3 — offers to forget one page and deletes the others. So does a rule that drops a route.
  *
  * The rule that follows: take the tracking parameters off **both** sides, then compare origin, path
- * and what is left of the query exactly, all normalized, ignoring the fragment. A decoration nobody
- * listed, such as `?ref=x`, is therefore a parameter like any other, and a bookmark saved without it
- * does not match a visit that carried it — the trade §12.6 accepts, because missing a page is the
- * recoverable direction.
+ * and what is left of the query exactly, all normalized, ignoring any fragment but a route. A
+ * decoration nobody listed, such as `?ref=x`, is therefore a parameter like any other, and a bookmark
+ * saved without it does not match a visit that carried it — the trade §12.6 accepts, because missing
+ * a page is the recoverable direction.
  *
  * Pure, and dependency-free like `domain.ts`: no `chrome.*`, no vault types. The list of tracking
  * parameters is handed in (`isTrackingParam` in `vault/model.ts`) so that it is the add-time strip's
@@ -44,12 +45,12 @@ export type IsDecoration = (name: string) => boolean;
 /**
  * A URL reduced to the page it names, or `null` if it is not a URL we compare.
  *
- * Lowercased host, no fragment, no trailing slash on the path, no decoration, and the remaining
- * parameters sorted — two orderings of the same parameters are one page, and Chrome hands back
- * whichever the link used. Each name and value is the bytes it encodes ({@link bytesOf}), never text
- * decoded from them: decoded as UTF-8, every byte of a legacy encoding is U+FFFD, and two searches
- * on an ISO-8859-2 site were one page. Escaped rather than joined as decoded text, too, so that
- * `x=1%26y=2` stays one parameter instead of reading as the two of `x=1&y=2`.
+ * Lowercased host, no fragment but a route, no trailing slash on the path, no decoration, and the
+ * remaining parameters sorted — two orderings of the same parameters are one page, and Chrome hands
+ * back whichever the link used. Each name and value is the bytes it encodes ({@link bytesOf}), never
+ * text decoded from them: decoded as UTF-8, every byte of a legacy encoding is U+FFFD, and two
+ * searches on an ISO-8859-2 site were one page. Escaped rather than joined as decoded text, too, so
+ * that `x=1%26y=2` stays one parameter instead of reading as the two of `x=1&y=2`.
  */
 export function pageKeyOf(url: string, isDecoration: IsDecoration): string | null {
   let parsed: URL;
@@ -74,7 +75,11 @@ export function pageKeyOf(url: string, isDecoration: IsDecoration): string | nul
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([name, value]) => `${name}=${value}`)
     .join('&');
-  return query === '' ? `${parsed.origin}${path}` : `${parsed.origin}${path}?${query}`;
+  // A route (`#/…`, `#!…`) names a page, as written, by the duplicate key's rule (ARCHITECTURE
+  // §3.5.1), which a test holds this to; an empty one is none. `#` is escaped everywhere before it.
+  const { hash } = parsed;
+  const route = /^#[/!]/.test(hash) && !/^#(?:\/|!\/?)$/.test(hash) ? hash : '';
+  return `${parsed.origin}${path}${query === '' ? '' : `?${query}`}${route}`;
 }
 
 /**

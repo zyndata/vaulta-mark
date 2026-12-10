@@ -303,6 +303,13 @@ describe('which bookmarks are still in history', () => {
     expect((await presence())['ids']).toEqual([]);
   });
 
+  it('does not call one route of a web app visited because another route of it is', async () => {
+    await send({ type: 'ADD_URL', url: 'https://mail.example.com/#/inbox', title: 'Inbox' });
+    mock.historyEntries.push({ url: 'https://mail.example.com/#/settings' });
+
+    expect((await presence())['ids']).toEqual([]);
+  });
+
   it('answers granted: false rather than throwing when the permission is absent', async () => {
     seedHistory();
     mock.grantedPermissions.delete('history');
@@ -386,6 +393,29 @@ describe('forgetting one bookmark', () => {
     expect(answer).toEqual({ type: 'COUNT', count: 0 });
     expect(mock.deletedHistory).toEqual([]);
     expect(mock.historyEntries).toHaveLength(4);
+  });
+
+  it('leaves the visits to another route of the same web app alone', async () => {
+    // Two screens of one single-page app are two bookmarks (§3.5.1). Forgetting one under its
+    // title deleted the other's visits, and the app's own front page, as the same page.
+    await send({ type: 'ADD_URL', url: 'https://mail.example.com/#/inbox', title: 'Inbox' });
+    await send({ type: 'ADD_URL', url: 'https://mail.example.com/#/settings', title: 'Settings' });
+    mock.historyEntries.push(
+      { url: 'https://mail.example.com/#/inbox' },
+      { url: 'https://mail.example.com/?utm_source=mail#/inbox' },
+      { url: 'https://mail.example.com/#/settings' },
+      { url: 'https://mail.example.com/' },
+    );
+
+    const answer = await send({
+      type: 'FORGET_ITEM_HISTORY',
+      id: await idOf('https://mail.example.com/#/inbox'),
+    });
+    expect(answer).toEqual({ type: 'COUNT', count: 2 });
+    expect(mock.historyEntries.map((entry) => entry.url)).toEqual([
+      'https://mail.example.com/#/settings',
+      'https://mail.example.com/',
+    ]);
   });
 
   it('tells apart two searches a site encoded in a legacy single-byte encoding', async () => {
