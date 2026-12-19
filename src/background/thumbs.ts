@@ -27,6 +27,7 @@ import {
   forgetOnDrive,
   listOnDrive,
   listThumbIds,
+  readRollbackMeta,
   readSettings,
   readThumb,
   vaultEpoch,
@@ -639,7 +640,8 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
  * Then the pictures of items still here whose record names none — see {@link sweepUnnamed}.
  *
  * The items are read where they are compared, never kept across a wait: reading them throws
- * `VaultLockedError` once the vault is locked, which is what ends the sweep there.
+ * `VaultLockedError` once the vault is locked, which is what ends the sweep there. And nothing is
+ * deleted while *Undo the import* is on offer — see {@link undoOnOffer}.
  */
 export async function sweepOrphans(repo: VaultRepository): Promise<readonly string[]> {
   const noted = await listOnDrive('thumb');
@@ -648,6 +650,7 @@ export async function sweepOrphans(repo: VaultRepository): Promise<readonly stri
   const left = noted.filter(gone);
   const orphans = stored.filter(gone);
   const unnamed = stored.some((id) => unnamedIn(repo.items(), id));
+  if (await undoOnOffer(repo)) return [];
   if (left.length > 0) await forgetOnDrive('thumb', ...left);
   if (orphans.length > 0) {
     const onDrive = (drive: SyncProvider, id: string): Promise<void> => drive.deleteThumb(id);
@@ -671,7 +674,22 @@ async function sweepUnnamed(repo: VaultRepository): Promise<readonly string[]> {
   // In the same tick as the records, so a capture that writes before the removal is seen.
   const stamp = pictureStamp();
   const unnamed = stored.filter((id) => unnamedIn(repo.items(), id));
+  if (await undoOnOffer(repo)) return [];
   return (await dropUnnamedThumbs(unnamed, stamp)) ? unnamed : [];
+}
+
+/**
+ * Whether the undo of a replace import is on offer (§11.1). The sweeps stand down while it is: it puts
+ * back items whose pictures and icons the vault meanwhile names nowhere (§14.6).
+ *
+ * Asked after the items were read, never before: a replace keeps its snapshot before it changes
+ * them, so whatever a comparison saw of one has left its note by now. Throws `VaultLockedError` on
+ * a vault locked meanwhile, as any step of a sweep does.
+ */
+export async function undoOnOffer(repo: VaultRepository): Promise<boolean> {
+  const undo = await readRollbackMeta();
+  repo.items();
+  return undo !== null;
 }
 
 /** An item in the vault — a tombstone too, which keeps its record for the undo — naming no picture. */

@@ -229,7 +229,10 @@ below.
   undone.", and an open *Import & export* screen takes the offer down by itself when the undo ends.
   The encrypted copy of your old vault kept for the undo was deleted only when that screen was
   opened again, so one nobody went back for stayed on this computer for good. It is now deleted
-  within twelve hours of expiring while Chrome runs, whether the vault is locked or not.
+  within twelve hours of expiring while Chrome runs, whether the vault is locked or not. The tidy-up
+  VaultaMark runs every twelve hours deleted the previews and icons of the bookmarks the import had
+  removed, so an undo after it brought them back without; this computer now waits until the undo has
+  ended.
 - **Copying from Chrome's bookmarks and then deleting the originals no longer loses what was not
   copied.** *Delete the originals from Chrome* deleted a bookmark the copy had skipped — a
   bookmarklet, a Chrome page, a local file, an address too long to save — along with the rest, so it

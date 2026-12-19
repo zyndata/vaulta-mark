@@ -2,12 +2,13 @@
  * The two housekeeping sweeps, and what stops them (ARCHITECTURE §14.6).
  *
  * The sweeps compare what is stored — pictures, icons, the notes of what Drive holds — with the
- * vault, and delete the difference here and on Drive. Both wait many times on the way, and a lock
- * can land in any of those waits: from then on nothing may be named, compared or deleted (INV-7).
+ * vault, and delete the difference here and on Drive. Two things stop them: a lock, after which
+ * nothing may be named, compared or deleted (INV-7); and an undo of a replace import still on offer,
+ * which puts back what the import took out of the vault (§11.1).
  *
- * The lock is therefore made to land in *every* wait in turn rather than in a chosen few: each
- * operation a sweep waits for is counted, and one run is made per count until a run ends without
- * reaching it.
+ * Both sweeps wait many times on the way, and a lock or an import can land in any of those waits. So
+ * each is made to land in *every* wait in turn rather than in a chosen few: each operation a sweep
+ * waits for is counted, and one run is made per count until a run ends without reaching it.
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,15 +17,19 @@ import {
   resetIconState,
   sweepOrphans as sweepIconsOf,
 } from '../../../src/background/favicons.js';
-import { sweepOrphans as sweepThumbsOf } from '../../../src/background/thumbs.js';
+import { get, sweepOrphans as sweepThumbsOf } from '../../../src/background/thumbs.js';
 import { toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import { sha256 } from '../../../src/crypto/hash.js';
+import { applyImport } from '../../../src/io/import-encrypted.js';
+import { expireRollback, restoreRollback } from '../../../src/io/rollback.js';
 import { listIconNames, listThumbIds, onDriveKey } from '../../../src/storage/local.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { configureSync, resetSync } from '../../../src/sync/engine.js';
+import { merge } from '../../../src/sync/merge.js';
 import { saveIcon } from '../../../src/thumbs/favicons.js';
 import { saveThumb } from '../../../src/thumbs/store.js';
 import { VaultLockedError } from '../../../src/vault/errors.js';
+import { ROLLBACK_TTL_MS, type Bookmark, type ItemMap } from '../../../src/vault/types.js';
 import { notedNames } from '../../helpers/on-drive.js';
 import { fakeDrive, type FakeProvider } from '../../helpers/provider.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
@@ -139,24 +144,26 @@ async function left(): Promise<Record<string, readonly string[]>> {
 type Operation = (...args: unknown[]) => Promise<unknown>;
 
 /**
- * Lock the vault while the `at`-th operation a sweep waits for is under way — it has been asked for
- * and has not answered yet — and record every deletion and every use of a key asked for after that.
+ * Run `event` while the `at`-th operation a sweep waits for is under way — it has been asked for and
+ * has not answered yet — and record every deletion and every use of a key asked for after that.
  */
-function lockDuring(at: number): { readonly locked: () => boolean; readonly after: string[] } {
+function during(
+  at: number,
+  event: () => Promise<unknown>,
+): { readonly landed: () => boolean; readonly after: string[] } {
   const after: string[] = [];
   let count = 0;
-  let locked = false;
+  let landed = false;
   const watch = (target: object, method: string, isUse: boolean): void => {
     const methods = target as Record<string, Operation>;
     const original = methods[method]!.bind(target);
     vi.spyOn(methods, method).mockImplementation(async (...args: unknown[]) => {
-      if (locked && isUse) after.push(method);
+      if (landed && isUse) after.push(method);
       const answer = await original(...args);
       count += 1;
       if (count === at) {
-        locked = true;
-        // Without a flush, as the panic lock: the keys and the items are gone in this tick.
-        await repo.lock({ flush: false });
+        await event();
+        landed = true;
       }
       return answer;
     });
@@ -169,7 +176,7 @@ function lockDuring(at: number): { readonly locked: () => boolean; readonly afte
   watch(drive, 'deleteIcon', true);
   // Naming a host is the one thing a sweep does with a key.
   watch(crypto.subtle, 'sign', true);
-  return { locked: () => locked, after };
+  return { landed: () => landed, after };
 }
 
 describe('a lock in the middle of a sweep (INV-7)', () => {
@@ -189,10 +196,11 @@ describe('a lock in the middle of a sweep (INV-7)', () => {
     let waits = 0;
     for (;;) {
       await start();
-      const run = lockDuring(waits + 1);
+      // Without a flush, as the panic lock: the keys and the items are gone in that tick.
+      const run = during(waits + 1, () => repo.lock({ flush: false }));
       const outcome = await sweep().catch((error: unknown) => error);
       vi.restoreAllMocks();
-      if (!run.locked()) break;
+      if (!run.landed()) break;
       waits += 1;
 
       // Ended, or refused as any work on a locked vault is — which is what the alarm swallows.
@@ -208,4 +216,83 @@ describe('a lock in the middle of a sweep (INV-7)', () => {
     // The loop did reach the waits it is about: at least the lists, the names and the deletions.
     expect(waits).toBeGreaterThan(15);
   }, 60_000);
+});
+
+describe('while the undo of a replace import is on offer (§11.1)', () => {
+  /** A file that holds one of the two bookmarks, without the picture its record names here. */
+  function file(): ItemMap {
+    const kept = { ...(repo.getItem('kept') as Bookmark) };
+    Reflect.deleteProperty(kept, 'thumb');
+    return new Map([['kept', kept]]);
+  }
+
+  async function replace(): Promise<void> {
+    await applyImport(repo, file(), 'replace');
+  }
+
+  it('deletes nothing, so the undo brings the previews and icons back too', async () => {
+    const before = await left();
+    await replace();
+    await sweep();
+    // Every copy, the orphans of before the import included: they wait for the next run.
+    expect(await left()).toEqual(before);
+
+    await restoreRollback(repo, Date.now());
+    expect(await get(repo, 'kept')).toMatchObject({ state: 'ready' });
+    // And the first run after it deletes what it would have deleted without the import.
+    await sweep();
+    expect(await left()).toMatchObject({ thumbsHere: ['kept'], iconsHere: vault.liveIcons });
+  });
+
+  it('deletes in the first run after the offer is over', async () => {
+    await replace();
+    expect(await expireRollback(Date.now() + ROLLBACK_TTL_MS)).toBeNull();
+    await sweep();
+    expect(await left()).toEqual({
+      thumbsHere: [],
+      iconsHere: [vault.keptIcon],
+      // The bookmark is in the vault still, with a record that names no picture: not Drive's file.
+      thumbsOnDrive: ['kept'],
+      iconsOnDrive: [vault.keptIcon],
+      thumbNotes: ['kept'],
+      iconNotes: [vault.keptIcon],
+    });
+  });
+
+  it('deletes nothing the import took, wherever in a run the import lands', async () => {
+    let waits = 0;
+    for (;;) {
+      await start();
+      const run = during(waits + 1, replace);
+      await sweep();
+      vi.restoreAllMocks();
+      if (!run.landed()) break;
+      waits += 1;
+
+      const after = await left();
+      const at = `after an import in wait ${waits}`;
+      expect(after['thumbsHere'], at).toContain('kept');
+      expect(after['thumbsOnDrive'], at).toEqual(expect.arrayContaining(['kept', 'unnamed']));
+      expect(after['iconsHere'], at).toEqual(expect.arrayContaining([...vault.liveIcons]));
+      expect(after['iconsOnDrive'], at).toEqual(expect.arrayContaining([...vault.liveIcons]));
+      expect(after['thumbNotes'], at).toContain('kept');
+      expect(after['iconNotes'], at).toContain(vault.keptIcon);
+    }
+    expect(waits).toBeGreaterThan(15);
+  }, 60_000);
+
+  // Not a promise but the limit of one, as §14.6 states it: the offer is this computer's alone.
+  it('is not known to another computer, whose sweep deletes its copies and Drive’s', async () => {
+    // The other computer: in step with this one until the replaced vault reaches it.
+    const base = repo.items();
+    const { merged } = merge(base, base, file(), { now: Date.now() });
+    expect([...merged.keys()]).toEqual(['kept']);
+    const header = repo.header();
+    await repo.replaceAll(merged, { ...header, vaultRev: header.vaultRev + 1 });
+    await sweep();
+    expect(await left()).toMatchObject({
+      iconsHere: [vault.keptIcon],
+      iconsOnDrive: [vault.keptIcon],
+    });
+  });
 });

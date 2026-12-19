@@ -18,6 +18,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { drainWorker } from '../../helpers/worker.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 import { toBase64Url } from '../../../src/crypto/codec.js';
+import { exportVault, serializeVmv } from '../../../src/io/export-encrypted.js';
 import { parseResponse } from '../../../src/shared/messages.js';
 import { LOCAL_KEYS } from '../../../src/storage/local.js';
 import { CAPTURE_FILE, capturesThumbs } from '../../../src/background/thumbs.js';
@@ -1100,6 +1101,31 @@ describe('housekeeping', () => {
     await expect(housekeeping).resolves.toBeUndefined();
     expect(await chrome.storage.local.get(`${LOCAL_KEYS.thumbPrefix}${id}`)).not.toEqual({});
   });
+
+  // The undo of a replace import puts back the items and not their pictures, which are stored beside
+  // the vault: a run while it was on offer left it bookmarks whose previews were gone (§14.6).
+  it('keeps the pictures an import took out of the vault until its undo is over', async () => {
+    await send({ type: 'SET_SETTINGS', settings: { localThumbnails: true } });
+    mock.captureResult = captured();
+    await send({ type: 'ADD_ACTIVE_TAB' });
+    const id = (await onlyRow())['id'] as string;
+    const key = `${LOCAL_KEYS.thumbPrefix}${id}`;
+    const session = await import('../../../src/background/session.js');
+    const file = serializeVmv(await exportVault([], PASSWORD));
+    const replace = { type: 'IMPORT_VAULT', file, password: PASSWORD, mode: 'replace' };
+
+    expect(await send(replace)).toMatchObject({ type: 'IMPORT_RESULT', rollback: true });
+    await session.housekeep();
+    expect(await send({ type: 'ROLLBACK_IMPORT' })).toMatchObject({ type: 'COUNT' });
+    expect(await send({ type: 'GET_THUMB', id })).toMatchObject({ state: 'ready' });
+
+    // The run that finds the offer over deletes the snapshot and, in the same firing, the picture.
+    await send(replace);
+    const over = { createdAt: 1, expiresAt: 2 };
+    await chrome.storage.local.set({ [LOCAL_KEYS.rollbackMeta]: over });
+    await session.housekeep();
+    expect(await chrome.storage.local.get([LOCAL_KEYS.rollback, key])).toEqual({});
+  }, 60_000);
 
   it('still fails when a sweep fails with the vault open', async () => {
     const session = await import('../../../src/background/session.js');

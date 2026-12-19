@@ -914,7 +914,8 @@ export async function destroyVault<T>(beforeErase: () => Promise<T>): Promise<T>
  * Periodic upkeep. With or without the key: note the clock, and delete a replace-import undo whose
  * 24 hours are over (§11.1). With it: purge tombstones past the 90-day TTL (D20), then drop the
  * thumbnails of items that are no longer there, the cached ones no record names, and the icons of
- * hosts that are no longer anywhere in the vault (§14.6, §10.1).
+ * hosts that are no longer anywhere in the vault (§14.6, §10.1). Those sweeps stand down while an undo
+ * is still on offer, so an expired one is deleted before them and not after.
  *
  * The sweep is injected for the same reason `beforeLock` is — `background/thumbs.ts` reaches the
  * repository through this file, so importing it back would be a cycle.

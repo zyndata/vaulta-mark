@@ -55,7 +55,7 @@ import {
   resetIconMisses,
 } from './icon-cache.js';
 import { sessionWriteGuard } from './session.js';
-import { activeProvider, capturePageIcon } from './thumbs.js';
+import { activeProvider, capturePageIcon, undoOnOffer } from './thumbs.js';
 
 /**
  * The size asked of `_favicon/`, which must match `DEFAULT_FAVICON_SIZE` in `ui/favicon.ts`.
@@ -235,6 +235,7 @@ async function keep(
  * a delete is a tombstone with an undo behind it, and a purge is the point at which the item is
  * really gone. The comparison is over *hosts*, which is a step further than the thumbnail sweep
  * goes — a host leaves the vault when its last bookmark does, and no delete ever mentions one.
+ * Nothing is dropped while *Undo the import* is on offer, as there (`undoOnOffer`).
  */
 export async function sweepOrphans(repo: VaultRepository): Promise<readonly string[]> {
   const provider = await activeProvider();
@@ -245,6 +246,7 @@ export async function sweepOrphans(repo: VaultRepository): Promise<readonly stri
     const host = iconHost(item.url);
     if (host !== null) hosts.add(host);
   }
+  if (await undoOnOffer(repo)) return [];
   // Reading the items is the question whether the vault is still open: it throws on a locked one.
   return await sweepIcons(deps, hosts, () => repo.items());
 }
