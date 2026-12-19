@@ -134,9 +134,9 @@ three delete **real browsing history** — not merely entries related to VaultaM
 
 There is a fourth thing VaultaMark cannot do for you: Chrome's own **"Autocomplete searches and
 URLs"** setting sends what you type to your default search engine and can suggest addresses from
-signals no extension can see. The setup guide and Settings → Privacy explain it and give you the
-address of the Chrome setting page. Extensions are not permitted to open or change Chrome's settings
-pages, so this one is yours to do, and we say so rather than leaving you to assume it is handled.
+signals no extension can see. VaultaMark can neither read nor change that setting, so switching it
+off is yours to do, and we say so rather than leaving you to assume it is handled. You will find it
+in Chrome at `chrome://settings/?search=autocomplete`.
 
 ## Incognito windows
 
