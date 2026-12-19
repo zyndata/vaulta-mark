@@ -245,7 +245,8 @@ export async function sweepOrphans(repo: VaultRepository): Promise<readonly stri
     const host = iconHost(item.url);
     if (host !== null) hosts.add(host);
   }
-  return await sweepIcons(deps, hosts);
+  // Reading the items is the question whether the vault is still open: it throws on a locked one.
+  return await sweepIcons(deps, hosts, () => repo.items());
 }
 
 /** What one capture attempt came to. Reported to tests and to nobody else. */

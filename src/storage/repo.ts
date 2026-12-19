@@ -999,7 +999,14 @@ export class VaultRepository {
     };
   }
 
-  /** The same, under `k_thumbs`, for the heavy tier. See {@link ThumbCipher}. */
+  /**
+   * The same, under `k_thumbs`, for the heavy tier. See {@link ThumbCipher}.
+   *
+   * The key is taken as the cipher is lent, so it outlives a lock: a housekeeping sweep, which waits
+   * many times, asks whether the vault is still open after each wait (§14.6). Looking the key up at
+   * each call instead would cost a picture: a view a lock overtook would take the refusal for bytes
+   * that will not open, and drop from the cache what may be the only copy.
+   */
   thumbCipher(): ThumbCipher {
     const key = this.#thumbsKey;
     if (key === null) throw new VaultLockedError('sealing a thumbnail');

@@ -38,6 +38,7 @@ import type { SyncProvider } from '../sync/provider.js';
 import { hasIcon, iconHost, saveIcon, type IconStoreDeps } from '../thumbs/favicons.js';
 import { processIcon, processThumb } from '../thumbs/process.js';
 import {
+  dropOrphans,
   dropThumbs,
   dropUnnamedThumbs,
   hasHeavyTier,
@@ -636,19 +637,24 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
  * entry nothing else would ever forget.
  *
  * Then the pictures of items still here whose record names none — see {@link sweepUnnamed}.
+ *
+ * The items are read where they are compared, never kept across a wait: reading them throws
+ * `VaultLockedError` once the vault is locked, which is what ends the sweep there.
  */
 export async function sweepOrphans(repo: VaultRepository): Promise<readonly string[]> {
-  const live = repo.items();
-  const left = (await listOnDrive('thumb')).filter((id) => !live.has(id));
-  if (left.length > 0) await forgetOnDrive('thumb', ...left);
+  const noted = await listOnDrive('thumb');
   const stored = await listThumbIds();
-  const orphans = stored.filter((id) => !live.has(id));
-  if (orphans.length > 0) await dropThumbs(storeDeps(repo, await activeProvider()), orphans);
+  const gone = (id: string): boolean => !repo.items().has(id);
+  const left = noted.filter(gone);
+  const orphans = stored.filter(gone);
+  const unnamed = stored.some((id) => unnamedIn(repo.items(), id));
+  if (left.length > 0) await forgetOnDrive('thumb', ...left);
+  if (orphans.length > 0) {
+    const onDrive = (drive: SyncProvider, id: string): Promise<void> => drive.deleteThumb(id);
+    await dropOrphans(orphans, () => repo.items(), await activeProvider(), onDrive, deleteThumbs);
+  }
   // Only when there is one to look at: the hold waits out a sync in flight, a round trip or three.
-  const unnamed = stored.some((id) => unnamedIn(live, id))
-    ? await holdSync(() => sweepUnnamed(repo))
-    : [];
-  return [...orphans, ...unnamed];
+  return unnamed ? [...orphans, ...(await holdSync(() => sweepUnnamed(repo)))] : orphans;
 }
 
 /**
@@ -660,11 +666,11 @@ export async function sweepOrphans(repo: VaultRepository): Promise<readonly stri
  * sync can be writing a record that names these very bytes; a lock while it waited ends it.
  */
 async function sweepUnnamed(repo: VaultRepository): Promise<readonly string[]> {
+  const stored = await listThumbIds();
   if (repo.locked) return [];
   // In the same tick as the records, so a capture that writes before the removal is seen.
   const stamp = pictureStamp();
-  const items = repo.items();
-  const unnamed = (await listThumbIds()).filter((id) => unnamedIn(items, id));
+  const unnamed = stored.filter((id) => unnamedIn(repo.items(), id));
   return (await dropUnnamedThumbs(unnamed, stamp)) ? unnamed : [];
 }
 

@@ -34,7 +34,7 @@ import {
 } from '../storage/local.js';
 import type { IconCipher } from '../storage/repo.js';
 import type { SyncProvider } from '../sync/provider.js';
-import { hasHeavyTier, type DeferUpload } from './store.js';
+import { dropOrphans, hasHeavyTier, type DeferUpload } from './store.js';
 
 /**
  * The most of `storage.local` the icon cache may take (§5.1) — less, when the room the vault leaves
@@ -280,15 +280,6 @@ export async function hasIcon(deps: IconStoreDeps, host: string): Promise<boolea
 export async function dropIcons(deps: IconStoreDeps, hosts: readonly string[]): Promise<void> {
   if (hosts.length === 0) return;
   const names = await Promise.all(hosts.map((host) => deps.cipher.name(host)));
-  await dropIconsByName(deps, names);
-}
-
-/** The same, for names already derived — which is what the sweep has in hand. */
-export async function dropIconsByName(
-  deps: IconStoreDeps,
-  names: readonly string[],
-): Promise<void> {
-  if (names.length === 0) return;
   await deleteIcons(names);
   if (!hasHeavyTier(deps.provider)) return;
   for (const name of names) {
@@ -310,21 +301,29 @@ export async function dropIconsByName(
  *
  * What Drive is on record as holding is compared too, and not only for the icons stored here: one
  * the cap evicted before its host left leaves an entry nothing else would ever forget (§14.6).
+ *
+ * `open` throws once the vault is locked, and is asked after every wait: the cipher's keys outlive a
+ * lock, and no host may be named with them, nor anything deleted, from then on.
  */
 export async function sweepIcons(
   deps: IconStoreDeps,
   liveHosts: Iterable<string>,
+  open: () => unknown,
 ): Promise<readonly string[]> {
   const stored = await listIconNames();
   const noted = await listOnDrive('icon');
   if (stored.length === 0 && noted.length === 0) return [];
   const live = new Set<string>();
-  for (const host of new Set(liveHosts)) live.add(await deps.cipher.name(host));
+  for (const host of new Set(liveHosts)) {
+    open();
+    live.add(await deps.cipher.name(host));
+  }
+  open();
   const left = noted.filter((name) => !live.has(name));
   if (left.length > 0) await forgetOnDrive('icon', ...left);
   const orphans = stored.filter((name) => !live.has(name));
-  if (orphans.length === 0) return [];
-  await dropIconsByName(deps, orphans);
+  const onDrive = (drive: SyncProvider, name: string): Promise<void> => drive.deleteIcon(name);
+  await dropOrphans(orphans, open, deps.provider, onDrive, deleteIcons);
   return orphans;
 }
 
