@@ -122,6 +122,15 @@ export class VaultDamagedError extends CorruptVaultError {
 }
 
 /**
+ * A file picked for an import that is damaged, or that VaultaMark did not make (ARCHITECTURE §11.1).
+ *
+ * A `CorruptVaultError`, as reading the file throws; separate, because the sentence for that one is
+ * about the vault on this computer and sends the reader to restore a backup — which is what they
+ * were doing, into a vault with nothing wrong with it.
+ */
+export class DamagedFileError extends CorruptVaultError {}
+
+/**
  * A wrong password, on a computer whose own password change another computer's replaced before it
  * was synced (ARCHITECTURE §6.3).
  *

@@ -363,6 +363,10 @@ below.
   the menu opened, and only ever showed up after *Add this page*. Deleting that page from the list
   underneath takes the message down, and *Undo* brings it back. The refresh is offered only where
   previews are kept: on Chrome sync without pictures kept on this computer it could not do anything.
+- **A file that cannot be restored is called damaged, not your vault.** Restoring from a file that was
+  cut short, or that VaultaMark did not make, said "The vault data on this device is damaged.
+  Restore a backup to recover it.", with nothing wrong with the vault. It now says "This file is
+  damaged or was not made by VaultaMark."
 - **The message after an import counts bookmarks.** A merge counted the backup's folders and deleted
   bookmarks as imported bookmarks, more than the preview said the file held, and restoring the
   vault's own backup said "Imported 0 bookmarks." A merge now says how many bookmarks it added, and

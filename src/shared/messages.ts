@@ -1467,6 +1467,8 @@ export type ErrorCode =
   | 'PASSWORD_TOO_SHORT'
   /** Authenticated data did not authenticate. A restore-from-backup situation. */
   | 'CORRUPT_VAULT'
+  /** The file picked for an import is damaged or not ours (§11.1). Says nothing about the vault. */
+  | 'FILE_DAMAGED'
   /** The right password, and a vault on this computer that cannot be repaired (§5.4.2). */
   | 'VAULT_DAMAGED'
   /** The right password, and a repair that could be made and could not be written (§5.4.2). */
@@ -1808,14 +1810,15 @@ export function parseRequest(raw: unknown): Request | null {
     case 'PREVIEW_IMPORT': {
       const file = raw['file'];
       const password = raw['password'];
-      if (!isNonEmptyString(file) || typeof password !== 'string') return null;
+      // An empty file is a download that never began, and the importer says so (§11.1).
+      if (typeof file !== 'string' || typeof password !== 'string') return null;
       return { type, file, password };
     }
     case 'IMPORT_VAULT': {
       const file = raw['file'];
       const password = raw['password'];
       const mode = raw['mode'];
-      if (!isNonEmptyString(file) || typeof password !== 'string') return null;
+      if (typeof file !== 'string' || typeof password !== 'string') return null;
       if (mode !== 'merge' && mode !== 'replace') return null;
       return { type, file, password, mode };
     }

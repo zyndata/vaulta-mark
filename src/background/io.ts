@@ -15,6 +15,7 @@
  *   seconds after the request; the bar in between is `IO_PROGRESS`.
  */
 
+import { CorruptVaultError } from '../crypto/errors.js';
 import {
   broadcast,
   type FileResponse,
@@ -36,8 +37,15 @@ import {
 } from '../import/native-bookmarks.js';
 import { exportFilename, exportVault, serializeVmv } from '../io/export-encrypted.js';
 import { applyImport, type ImportMode } from '../io/import-encrypted.js';
-import { openVaultFile, parseVaultFile, previewOfFile } from '../io/vault-file.js';
+import {
+  openVaultFile,
+  parseVaultFile,
+  previewOfFile,
+  type ParsedVaultFile,
+} from '../io/vault-file.js';
 import { clearRollback, restoreRollback, rollbackOffer } from '../io/rollback.js';
+import { DamagedFileError } from '../vault/errors.js';
+import type { ItemMap } from '../vault/types.js';
 import { requireVault } from './items.js';
 import * as session from './session.js';
 
@@ -84,6 +92,25 @@ export async function exportEncrypted(
 /* ------------------------------------------------------------------ importing */
 
 /**
+ * Open the file the page picked: its structure, then its contents and every item in them.
+ *
+ * Damage met here is the file's, and is said of the file (§11.1). Only these two calls are wrapped,
+ * not the handlers around them: what {@link applyImport} finds damaged is the vault on this computer.
+ */
+async function openFile(
+  text: string,
+  password: string,
+): Promise<{ parsed: ParsedVaultFile; items: ItemMap }> {
+  try {
+    const parsed = parseVaultFile(text);
+    return { parsed, items: await openVaultFile(parsed, password) };
+  } catch (error) {
+    if (!(error instanceof CorruptVaultError)) throw error;
+    throw new DamagedFileError(error.message, { cause: error });
+  }
+}
+
+/**
  * Read a file and say what is in it, without writing anything.
  *
  * Both shapes of `.vmv` are accepted — a backup and the sync container downloaded from Drive — and
@@ -96,8 +123,7 @@ export async function previewImport(
 ): Promise<ImportPreviewResponse> {
   const repo = await requireVault();
   await session.touch();
-  const parsed = parseVaultFile(file);
-  const items = await openVaultFile(parsed, password);
+  const { parsed, items } = await openFile(file, password);
   return { type: 'IMPORT_PREVIEW', ...previewOfFile(parsed, items, repo.items()) };
 }
 
@@ -115,8 +141,7 @@ export async function runImport(
   mode: ImportMode,
 ): Promise<ImportResultResponse> {
   const repo = await requireVault();
-  const parsed = parseVaultFile(file);
-  const items = await openVaultFile(parsed, password);
+  const { items } = await openFile(file, password);
 
   const result = await applyImport(repo, items, mode, {
     onProgress: (done, total) => {

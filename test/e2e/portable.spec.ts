@@ -21,7 +21,7 @@
  */
 
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
@@ -215,9 +215,40 @@ test('backs the vault up and restores it from the file', async () => {
 });
 
 /**
+ * A file that cannot be restored is said to be a damaged file (§11.1). The dialog used to say "The
+ * vault data on this device is damaged. Restore a backup to recover it." — about a vault with nothing
+ * wrong with it, to someone restoring a backup.
+ */
+test('says a file it cannot restore is damaged, and nothing about the vault', async () => {
+  const page = await openPage('manager.html');
+  const backup = await readFile(join(scratch, 'backup.vmv'), 'utf8');
+  const refused: readonly (readonly [string, string])[] = [
+    ['cut-short.vmv', backup.slice(0, backup.length / 2)],
+    ['empty.vmv', ''],
+    ['foreign.json', '{"roots":{},"version":1}'],
+  ];
+
+  await page.getByRole('button', { name: 'Import & export' }).click();
+  for (const [name, text] of refused) {
+    const file = join(scratch, name);
+    await writeFile(file, text, 'utf8');
+    await page.getByLabel('Backup file').setInputFiles(file);
+
+    const open = page.getByRole('dialog');
+    await open.getByLabel('Backup password').fill(PASSWORD);
+    await open.getByRole('button', { name: 'Open', exact: true }).click();
+    await expect(open.getByRole('alert'), name).toHaveText(
+      'This file is damaged or was not made by VaultaMark.',
+    );
+    await open.getByRole('button', { name: 'Cancel' }).click();
+    await expect(open).toHaveCount(0);
+  }
+});
+
+/**
  * A merge that disagrees with the vault takes you to where the disagreement is settled.
  *
- * It runs after the test above and uses the file that one wrote, deliberately: the disagreement
+ * It runs after the first test and uses the file that one wrote, deliberately: the disagreement
  * needs a backup and a vault that have diverged, and deleting a bookmark the backup still holds is
  * the cheapest way to produce exactly one (§6.4 calls that an edit-delete conflict). What is being
  * asserted is the navigation — a count announced on a page that cannot act on it leaves the reader
@@ -234,7 +265,7 @@ test('a merge that produces conflicts opens the screen that settles them', async
   await expect(doomed).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Import & export' }).click();
-  // The replace in the test above is still undoable — until this merge (§11.1).
+  // The replace in the first test is still undoable — until this merge (§11.1).
   await expect(page.getByRole('button', { name: 'Undo the import' })).toBeVisible();
   await page.getByLabel('Backup file').setInputFiles(file);
 

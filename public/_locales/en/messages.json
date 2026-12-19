@@ -683,6 +683,10 @@
     "message": "The vault data on this device is damaged. Restore a backup to recover it.",
     "description": "Error shown when authenticated decryption fails."
   },
+  "errorFileDamaged": {
+    "message": "This file is damaged or was not made by VaultaMark.",
+    "description": "Error in the dialog that opens a backup, under the password: the picked file was refused. About the file only; nothing is wrong with the vault."
+  },
   "errorVaultDamaged": {
     "message": "The vault on this computer is damaged in a way VaultaMark cannot repair, so it cannot be opened. It has been left as it was. A synced copy and backup files are not affected: to use them, remove VaultaMark from Chrome and add it again, then use the synced copy or import a backup.",
     "description": "Unlock error: the password was right, and the vault on this computer cannot be repaired. Says what still works."

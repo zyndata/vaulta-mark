@@ -27,6 +27,7 @@ import {
 } from '../shared/messages.js';
 import type { OnboardingRecord } from '../vault/types.js';
 import {
+  DamagedFileError,
   InvalidMutationError,
   ItemNotFoundError,
   PasswordChangedElsewhereError,
@@ -80,6 +81,8 @@ export function toErrorCode(error: unknown): ErrorCode {
   if (error instanceof VaultDamagedError) {
     return error.repairable ? 'VAULT_REPAIR_FAILED' : 'VAULT_DAMAGED';
   }
+  // Likewise: a damaged file is not a damaged vault (§11.1).
+  if (error instanceof DamagedFileError) return 'FILE_DAMAGED';
   if (error instanceof CorruptVaultError) return 'CORRUPT_VAULT';
   if (error instanceof VaultLockedError) return 'VAULT_LOCKED';
   if (error instanceof VaultStateError) return 'VAULT_STATE';

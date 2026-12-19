@@ -19,6 +19,7 @@ export const ERROR_KEYS: Record<ErrorCode, string> = {
   PASSWORD_CHANGED_ELSEWHERE: 'errorPasswordChangedElsewhere',
   PASSWORD_TOO_SHORT: 'errorPasswordTooShort',
   CORRUPT_VAULT: 'errorCorruptVault',
+  FILE_DAMAGED: 'errorFileDamaged',
   VAULT_DAMAGED: 'errorVaultDamaged',
   VAULT_REPAIR_FAILED: 'errorVaultRepairFailed',
   UNSUPPORTED_SCHEMA: 'errorUnsupportedSchema',

@@ -292,6 +292,7 @@ describe('errors on the wire', () => {
       'PASSWORD_CHANGED_ELSEWHERE',
     );
     expect(worker.toErrorCode(new crypto.CorruptVaultError())).toBe('CORRUPT_VAULT');
+    expect(worker.toErrorCode(new vault.DamagedFileError())).toBe('FILE_DAMAGED');
     expect(worker.toErrorCode(new crypto.UnsupportedSchemaError(3, 2))).toBe('UNSUPPORTED_SCHEMA');
     expect(worker.toErrorCode(new vault.VaultDamagedError(false))).toBe('VAULT_DAMAGED');
     expect(worker.toErrorCode(new vault.VaultDamagedError(true))).toBe('VAULT_REPAIR_FAILED');

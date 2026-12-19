@@ -601,6 +601,9 @@
   "errorCorruptVault": {
     "message": "Dane sejfu na tym urządzeniu są uszkodzone. Przywróć kopię zapasową, aby je odzyskać."
   },
+  "errorFileDamaged": {
+    "message": "Ten plik jest uszkodzony albo nie został utworzony przez VaultaMark."
+  },
   "errorVaultDamaged": {
     "message": "Sejf na tym komputerze jest uszkodzony w sposób, którego VaultaMark nie potrafi naprawić, więc nie da się go otworzyć. Został pozostawiony bez zmian. Zsynchronizowana kopia i pliki kopii zapasowych są nienaruszone: aby z nich skorzystać, usuń rozszerzenie VaultaMark z Chrome i dodaj je ponownie, a potem użyj zsynchronizowanej kopii albo zaimportuj kopię zapasową."
   },

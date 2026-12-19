@@ -11,7 +11,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { VaultRepository } from '../../../src/storage/repo.js';
-import { ROOT_ID } from '../../../src/vault/types.js';
+import { ROOT_ID, type VaultItem } from '../../../src/vault/types.js';
 import { parseVmv } from '../../../src/io/import-encrypted.js';
 import { exportVault, serializeVmv } from '../../../src/io/export-encrypted.js';
 import {
@@ -199,12 +199,77 @@ describe('importing', () => {
     ).resolves.toEqual({ type: 'ERROR', code: 'WRONG_PASSWORD' });
   }, 60_000);
 
-  it('reports an unreadable file as corrupt', async () => {
+  /*
+   * A file the import refuses is the file's fault and nobody else's (§11.1). It used to be answered
+   * with CORRUPT_VAULT, which a page puts as "The vault data on this device is damaged. Restore a
+   * backup to recover it." — to someone restoring a backup into a vault with nothing wrong with it.
+   */
+  const ITEM = {
+    id: 'crafted',
+    type: 'bookmark',
+    parentId: ROOT_ID,
+    title: 'Crafted',
+    url: 'https://file.test/',
+    createdAt: 1,
+    updatedAt: 1,
+    order: 'a1',
+    rev: 1,
+  } as const;
+  const altered = async (change: (file: Record<string, unknown>) => void): Promise<string> => {
+    const file = JSON.parse(await backup('empty', [])) as Record<string, unknown>;
+    change(file);
+    return JSON.stringify(file);
+  };
+
+  it.each<[string, () => Promise<string>]>([
+    ['something that is not JSON', () => Promise.resolve('not a backup')],
+    ['an empty file', () => Promise.resolve('')],
+    ['another program’s JSON', () => Promise.resolve('{"roots":{},"version":1}')],
+    ['a download cut short', async () => (await backup('empty', [])).slice(0, -40)],
+    ['a file claiming our magic and nothing else', () => Promise.resolve('{"magic":"VAULTAMARK-EXPORT"}')],
+    ['a sync file with no bucket table', () => Promise.resolve('{"v":1,"header":{},"buckets":{}}')],
+    ['a payload altered after it was sealed', () => altered((file) => (file['payload'] = 'AAAA'))],
+    [
+      'a wrapped key of the wrong length',
+      () => altered((file) => (file['wrappedKey'] = { iv: 'AAAA', ct: 'AAAA' })),
+    ],
+    [
+      'an item VaultaMark would not write',
+      () => backup('wrong-shape', [{ ...ITEM, tags: 5 } as unknown as VaultItem]),
+    ],
+  ])('says of %s that the file is damaged, not the vault', async (_label, file) => {
     await unlock();
+    const request = { file: await file(), password: PASSWORD };
+    const refused = { type: 'ERROR', code: 'FILE_DAMAGED' };
+    await expect(mock.sendMessage({ type: 'PREVIEW_IMPORT', ...request })).resolves.toEqual(refused);
+    for (const mode of ['merge', 'replace']) {
+      await expect(
+        mock.sendMessage({ type: 'IMPORT_VAULT', ...request, mode }),
+      ).resolves.toEqual(refused);
+    }
+    // Refused before anything was written: no undo of a replace that never happened.
+    await expect(mock.sendMessage({ type: 'GET_ROLLBACK' })).resolves.toMatchObject({
+      available: false,
+    });
+  }, 60_000);
+
+  it('still says a file from a newer VaultaMark is newer', async () => {
+    await unlock();
+    const file = await altered((raw) => (raw['schemaVersion'] = 99));
     await expect(
-      mock.sendMessage({ type: 'PREVIEW_IMPORT', file: 'not a backup', password: PASSWORD }),
+      mock.sendMessage({ type: 'PREVIEW_IMPORT', file, password: PASSWORD }),
+    ).resolves.toEqual({ type: 'ERROR', code: 'UNSUPPORTED_SCHEMA' });
+  }, 60_000);
+
+  it('still says the vault is damaged when that is what the import ran into', async () => {
+    // The file is fine; the conflicts waiting on this computer, which a merge adds to, do not open.
+    await unlock();
+    const file = await backup('empty', []);
+    await chrome.storage.local.set({ 'vm.conflicts': 'AAAA' });
+    await expect(
+      mock.sendMessage({ type: 'IMPORT_VAULT', file, password: PASSWORD, mode: 'merge' }),
     ).resolves.toEqual({ type: 'ERROR', code: 'CORRUPT_VAULT' });
-  }, 30_000);
+  }, 60_000);
 
   it('applies a merge and tells open pages the vault changed', async () => {
     await unlock();

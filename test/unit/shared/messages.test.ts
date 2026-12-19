@@ -349,13 +349,23 @@ describe('parseRequest', () => {
     expect(parseRequest({ type: 'EXPORT_VAULT', password: 7, mode: 'vault' })).toBeNull();
   });
 
-  it('requires a non-empty file and a string password on the import messages', () => {
+  it('requires a file and a password, as strings, on the import messages', () => {
     expect(parseRequest({ type: 'PREVIEW_IMPORT', file: '{}', password: '' })).toEqual({
       type: 'PREVIEW_IMPORT',
       file: '{}',
       password: '',
     });
-    expect(parseRequest({ type: 'PREVIEW_IMPORT', file: '', password: 'p' })).toBeNull();
+    // An empty file goes through, to be refused as a damaged file: dropped here, the dialog had only
+    // "Something went wrong." to say about a download that never began.
+    expect(parseRequest({ type: 'PREVIEW_IMPORT', file: '', password: 'p' })).toEqual({
+      type: 'PREVIEW_IMPORT',
+      file: '',
+      password: 'p',
+    });
+    expect(parseRequest({ type: 'PREVIEW_IMPORT', file: null, password: 'p' })).toBeNull();
+    expect(
+      parseRequest({ type: 'IMPORT_VAULT', file: 1, password: 'p', mode: 'merge' }),
+    ).toBeNull();
     expect(parseRequest({ type: 'PREVIEW_IMPORT', file: '{}' })).toBeNull();
 
     expect(parseRequest({ type: 'IMPORT_VAULT', file: '{}', password: 'p', mode: 'merge' })).toEqual(
