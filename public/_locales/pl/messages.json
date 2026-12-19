@@ -548,7 +548,7 @@
     "message": "Na otwartej stronie znajdź przełącznik „Zezwalaj w trybie incognito” — jest przy dole szczegółów VaultaMark, pod „Dostęp do stron”."
   },
   "incognitoStep3": {
-    "message": "Włącz go, wróć na tę kartę i naciśnij Sprawdź ponownie."
+    "message": "Włącz go. VaultaMark uruchomi się ponownie, a ta karta się zamknie."
   },
   "copyButton": {
     "message": "Kopiuj"
@@ -650,10 +650,10 @@
     "message": "Otwieranie sejfu…"
   },
   "managerLocked": {
-    "message": "Sejf jest zablokowany. Otwórz okienko VaultaMark, aby go odblokować."
+    "message": "Sejf jest zablokowany. Odblokuj go w okienku VaultaMark i odśwież tę stronę."
   },
   "managerNoVault": {
-    "message": "Na tym urządzeniu nie ma jeszcze sejfu. Otwórz okienko VaultaMark, aby go utworzyć."
+    "message": "Na tym urządzeniu nie ma jeszcze sejfu. Utwórz go w okienku VaultaMark i odśwież tę stronę."
   },
   "managerSearchLabel": {
     "message": "Szukaj w sejfie"
@@ -1089,7 +1089,7 @@
     "message": "Zakładki"
   },
   "listEmptyVault": {
-    "message": "W sejfie nic jeszcze nie ma. Dodaj stronę z okienka VaultaMark albo przyciskiem na pasku narzędzi."
+    "message": "W sejfie nic jeszcze nie ma. Dodaj stronę przyciskiem na pasku narzędzi albo prawym przyciskiem myszy."
   },
   "listEmptyFolder": {
     "message": "Ten folder jest pusty."
@@ -3361,7 +3361,7 @@
     "message": "Ten profil ma już sejf, więc nie ma tu czego tworzyć. Hasło główne możesz później zmienić w Ustawieniach."
   },
   "onboardingIncognitoTabCloses": {
-    "message": "Włączenie tej opcji przeładowuje VaultaMark, co zamyka tę kartę. To ostatni krok, więc nic nie przepada — wszystko przed nim jest już zapisane."
+    "message": "Wszystko przed tym krokiem jest już zapisane."
   },
   "onboardingIncognitoSkip": {
     "message": "Pomiń na razie"

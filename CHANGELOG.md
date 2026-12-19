@@ -448,7 +448,9 @@ below.
 - **Texts that said the wrong thing are right, in English and in Polish.** Among them: the message
   after the vault locks on losing focus blamed leaving Chrome, when another Chrome window is enough;
   the setup guide said Google Drive access is to one file; in Polish, the button that moves the
-  vault back to Chrome sync read "Wróć" ("Back"), beside "Anuluj".
+  vault back to Chrome sync read "Wróć" ("Back"), beside "Anuluj". The steps for allowing incognito say
+  that the tab closes instead of asking you to come back to it, and a manager tab left open through
+  a lock says to reload it after unlocking.
 
 ### Changed
 

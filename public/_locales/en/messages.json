@@ -614,7 +614,7 @@
     "description": "Second step of the guided incognito prompt."
   },
   "incognitoStep3": {
-    "message": "Turn it on, come back to this tab, and press Re-check.",
+    "message": "Turn it on. VaultaMark restarts and this tab closes.",
     "description": "Third step of the guided incognito prompt."
   },
   "copyButton": {
@@ -748,11 +748,11 @@
     "description": "Shown on the manager page for the moment before the service worker answers."
   },
   "managerLocked": {
-    "message": "The vault is locked. Open the VaultaMark popup to unlock it.",
+    "message": "The vault is locked. Unlock it in the VaultaMark popup, then reload this page.",
     "description": "Shown on the manager page when the vault is locked. Unlocking happens in the popup, which is the one surface that is always one click away."
   },
   "managerNoVault": {
-    "message": "There is no vault on this device yet. Open the VaultaMark popup to create one.",
+    "message": "There is no vault on this device yet. Create one in the VaultaMark popup, then reload this page.",
     "description": "Shown on the manager page before a vault exists."
   },
   "managerSearchLabel": {
@@ -1110,7 +1110,7 @@
     "description": "Accessible name for the manager's main list."
   },
   "listEmptyVault": {
-    "message": "Nothing in the vault yet. Add a page from the VaultaMark popup or with the toolbar button.",
+    "message": "Nothing in the vault yet. Add a page with the toolbar button or by right-clicking it.",
     "description": "Shown instead of the list when the whole vault is empty."
   },
   "listEmptyFolder": {
@@ -3094,8 +3094,8 @@
     "description": "Shown on onboarding step 2 when a vault already exists."
   },
   "onboardingIncognitoTabCloses": {
-    "message": "Turning it on restarts VaultaMark, which closes this tab. This is the last step, so nothing is lost — everything before it is already saved.",
-    "description": "Warns that ticking the checkbox on chrome://extensions takes this page down with it."
+    "message": "Everything before this step is already saved.",
+    "description": "Under the three steps, the last of which says this tab will close: nothing done before it is lost."
   },
   "onboardingIncognitoSkip": {
     "message": "Skip for now",
