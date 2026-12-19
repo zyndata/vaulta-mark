@@ -42,6 +42,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   mock = installChromeMock();
+  // jsdom lays nothing out, so it has nothing to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
   document.body.innerHTML = '<main id="vm-root"></main>';
   onFinish = vi.fn<() => void>();
 });
