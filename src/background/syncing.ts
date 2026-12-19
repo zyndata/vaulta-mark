@@ -19,29 +19,39 @@ import {
   broadcast,
   type ConflictSide,
   type ConflictView,
+  type DriveSignInResponse,
   type DriveStateResponse,
   type MigrationResponse,
   type SyncStatusResponse,
 } from '../shared/messages.js';
 import type { ConflictResolution } from '../shared/messages.js';
-import { clearBase, readSettings } from '../storage/local.js';
+import { readSettings } from '../storage/local.js';
 import type { VaultCipher } from '../storage/repo.js';
 import { ChromeSyncProvider } from '../sync/chrome-provider.js';
 import { DriveAuth, hasDrivePermissions } from '../sync/drive/auth.js';
 import { DriveSyncProvider } from '../sync/drive/provider.js';
-import { clearDriveRecord, readDriveRecord, writeDriveRecord } from '../sync/drive/record.js';
+import {
+  clearAccessToken,
+  clearDriveRecord,
+  readDriveRecord,
+  writeDriveRecord,
+} from '../sync/drive/record.js';
 import {
   canKeepBoth,
   fetchRemote,
-  forgetConflicts,
+  holdSync,
   listConflicts,
   markAdopted,
+  replaceRemote,
+  settleConflicts,
   status,
   syncNow,
+  type ReplaceOffer,
 } from '../sync/engine.js';
 import { migrateProvider, type MigrationDeps } from '../sync/migration.js';
+import { WriteBudget } from '../sync/rate.js';
 import type { Conflict } from '../sync/merge.js';
-import type { ProviderId } from '../sync/provider.js';
+import { Offline, type ProviderId } from '../sync/provider.js';
 import { ItemNotFoundError, VaultStateError } from '../vault/errors.js';
 import type { Mutation } from '../vault/model.js';
 import { ROOT_ID, isBookmark, isDeleted, noteOf, tagsOf, type ItemMap, type VaultItem } from '../vault/types.js';
@@ -94,11 +104,11 @@ export async function driveState(): Promise<DriveStateResponse> {
  * it did not.
  */
 export async function connectDrive(replaceExisting = false): Promise<MigrationResponse> {
+  const { drive: provider, chrome } = providers();
   await session.touch();
   if (!(await hasDrivePermissions())) {
     return { type: 'MIGRATION', ok: false, providerId: (await readSettings()).providerId, reason: 'auth' };
   }
-  const provider = new DriveSyncProvider({ cipher: () => cipher() });
   try {
     // Interactive, once, here: this is the click. Everything afterwards is non-interactive, which is
     // what keeps a background sync from putting a consent window in front of someone.
@@ -107,9 +117,53 @@ export async function connectDrive(replaceExisting = false): Promise<MigrationRe
     return { type: 'MIGRATION', ok: false, providerId: (await readSettings()).providerId, reason: 'auth' };
   }
   return await migrate('drive', {
-    provider: (id) => (id === 'drive' ? provider : chromeProvider()),
+    provider: (id) => (id === 'drive' ? provider : chrome()),
     replaceExisting,
   });
+}
+
+/**
+ * Sign in to Google again, and sync, with the vault staying on Drive (§13.2).
+ *
+ * The way back from `AUTH_REQUIRED`. Every sync asks for its token without a person on purpose, so
+ * once Google stops handing one over — access withdrawn on the account page, a refresh token it
+ * refused, a vault adopted on the PKCE route whose refresh token was sealed under the departed
+ * vault's key — this is the one request that may put a consent screen up. The permission is the
+ * page's to ask for, in the click, as it is for the connect.
+ *
+ * Unlocked, because a refresh token that arrives while locked is dropped and the dead end would
+ * come back with the next browser start — at the press, and again once Google has answered, since
+ * its window can stay up past an idle timeout; and only while Drive is in force, so a page left
+ * open across a disconnect cannot take back a grant that was just handed back.
+ */
+export async function reauthorizeDrive(): Promise<DriveSignInResponse> {
+  // Before the first `await`: the access token Google sends back may arrive after a lock (§5.5).
+  const sessionWrites = session.sessionWriteGuard();
+  await requireVault();
+  await session.touch();
+  if ((await readSettings()).providerId !== 'drive' || !(await hasDrivePermissions())) {
+    return { type: 'DRIVE_SIGN_IN', ok: false, reason: 'auth' };
+  }
+  // The cached access token first. `token()` hands back one that is still good without asking
+  // anybody, and an hour after an adoption that is exactly what is cached: the consent would never
+  // run, no refresh token would be sealed, and the same dead end would be back on the hour.
+  await clearAccessToken();
+  try {
+    await new DriveAuth({ cipher: () => cipher(), sessionWrites }).token({ interactive: true });
+  } catch (error) {
+    const reason = error instanceof Offline ? 'offline' : 'auth';
+    return { type: 'DRIVE_SIGN_IN', ok: false, reason };
+  }
+  // Answering "signed in" over a refresh token that was dropped would put the dead end back behind
+  // a success message. A lock and an unlock while the window was open sealed it under the open key.
+  await requireVault();
+  const record = await readDriveRecord();
+  if (record.mode === 'web' && record.refreshToken === null) {
+    return { type: 'DRIVE_SIGN_IN', ok: false, reason: 'auth' };
+  }
+  // Its status reaches every open page as `SYNC_CHANGED`, the error this cleared included.
+  await syncNow();
+  return { type: 'DRIVE_SIGN_IN', ok: true };
 }
 
 /**
@@ -119,10 +173,10 @@ export async function connectDrive(replaceExisting = false): Promise<MigrationRe
  * the device syncing through Drive exactly as it was, and a device with no token would not be.
  */
 export async function disconnectDrive(deleteRemote: boolean): Promise<MigrationResponse> {
+  const { drive: provider, chrome } = providers();
   await session.touch();
-  const provider = new DriveSyncProvider({ cipher: () => cipher() });
   const result = await migrate('chrome', {
-    provider: (id) => (id === 'drive' ? provider : chromeProvider()),
+    provider: (id) => (id === 'drive' ? provider : chrome()),
     // The Drive copy stays unless asked for: it is a file in the user's own Drive, and §6.6 says so.
     clearSource: false,
   });
@@ -147,40 +201,35 @@ export async function disconnectDrive(deleteRemote: boolean): Promise<MigrationR
 /**
  * Remove this vault's copy from whichever backend it syncs through.
  *
- * Two callers, and the difference between them is the whole reason for the flag.
- *
- * - **Destroying the vault** (`disconnect: true`). "Destroy my vault" that erased the local copy and
- *   left the encrypted one in `storage.sync` is the bug this exists to fix, and it was not a cosmetic
- *   one: the profile came back offering to *adopt* the vault it had just been told to destroy, and a
- *   freshly created replacement — same password typed again, but a new random DEK, because that is
- *   what "new vault" means — could never open those bytes. The result was a permanent
- *   `VAULT_MISMATCH` with no way out of it, on the one code path whose entire promise is that
- *   afterwards there is nothing left.
- * - **Taking the sync area over** (`disconnect: false`), from {@link replaceRemoteVault}. Same
- *   deletion, but the connection stays: the next sync writes this vault where the old one was.
+ * Destroying the vault. "Destroy my vault" that erased the local copy and left the encrypted one in
+ * `storage.sync` is the bug this exists to fix, and it was not a cosmetic one: the profile came back
+ * offering to *adopt* the vault it had just been told to destroy, and a freshly created replacement
+ * — same password typed again, but a new random DEK, because that is what "new vault" means — could
+ * never open those bytes. The result was a permanent `VAULT_MISMATCH` with no way out of it, on the
+ * one code path whose entire promise is that afterwards there is nothing left. Taking the sync area
+ * over ({@link replaceRemoteVault}) is the engine's to do, which judges the copy before it removes
+ * anything.
  *
  * Never throws. It is best-effort by nature — Drive may be offline, the grant may have been
  * withdrawn from Google's account page — and a destroy that refused to proceed because a network
  * request failed would be a destroy that cannot be completed on a train. The boolean is reported so
  * the screen can say which of the two things happened rather than claiming both.
  */
-async function removeRemoteVault(options: { readonly disconnect: boolean }): Promise<boolean> {
+async function removeRemoteVault(): Promise<boolean> {
+  const { drive: provider, chrome } = providers();
   const { providerId } = await readSettings();
   try {
     if (providerId === 'drive') {
-      const provider = new DriveSyncProvider({ cipher: () => cipher() });
       await provider.init();
       await provider.deleteRemote();
-      if (options.disconnect) {
-        await provider.disconnect();
-        await clearDriveRecord();
-      }
+      await provider.disconnect();
+      await clearDriveRecord();
       return true;
     }
     // `storage.sync` has no "stop using it but leave the copy behind": the keys *are* the copy, and
     // the Chrome provider's `disconnect()` is documented as deliberately destructive for exactly
-    // this reason (§6.6). So both callers get the same thing here.
-    await chromeProvider().disconnect();
+    // this reason (§6.6).
+    await chrome().disconnect();
     return true;
   } catch {
     return false;
@@ -196,7 +245,7 @@ async function removeRemoteVault(options: { readonly disconnect: boolean }): Pro
  * Drive that nothing in the extension could still find.
  */
 export async function destroyRemoteVault(): Promise<boolean> {
-  return await removeRemoteVault({ disconnect: true });
+  return await removeRemoteVault();
 }
 
 /**
@@ -206,24 +255,20 @@ export async function destroyRemoteVault(): Promise<boolean> {
  * different keys, and §6.5 has nothing to say about it — so the only answers are "one of them goes"
  * and "one of them moves to a different backend". Until now the UI stated the problem and offered
  * neither: the toolbar's status *is* a Sync-now button, so the only thing to click retried the merge
- * that cannot work and appeared to do nothing at all.
+ * that cannot work and appeared to do nothing at all. And the way out of a copy of this vault that
+ * has stayed unfinished or unreadable for a day, which nothing else will ever finish (§6.3).
  *
  * Deliberately not offered as a repair the engine performs on its own. It discards another vault's
- * only synced copy, and on a second computer that vault may be the one somebody still wants.
+ * only synced copy, or whatever an unfinished upload carried, and on a second computer either may
+ * be what somebody still wants. The engine judges the copy again before it removes anything, and
+ * answers with that judgement when it is not the one `offer` names (`replaceRemote`).
  */
-export async function replaceRemoteVault(): Promise<SyncStatusResponse> {
+export async function replaceRemoteVault(offer: ReplaceOffer): Promise<SyncStatusResponse> {
   // Unlocked, or there is no vault to put there. Throws `VaultLockedError`, which the wire turns
   // into `VAULT_LOCKED` — the same answer every other vault operation gives.
   await requireVault();
   await session.touch();
-
-  const removed = await removeRemoteVault({ disconnect: false });
-  // The base says "this is what the remote has". After a deletion that is a lie, and a merge that
-  // believes it would treat every item as a remote deletion the moment something reappears there.
-  await clearBase();
-  if (!removed) return toWire(await status());
-
-  return toWire(await syncNow({ force: true }));
+  return toWire(await replaceRemote(offer));
 }
 
 /**
@@ -250,7 +295,8 @@ export async function replaceRemoteVault(): Promise<SyncStatusResponse> {
  * true of the adopted vault; `clearVault()` takes them because they live under `vm.`, and losing
  * them would leave the provider to find its own folder again by name. The token cannot come with
  * them: it is sealed under the *old* vault's `k_items` (§13.2) and is so much noise now. A profile
- * on the PKCE route therefore signs in once more, which the status line already knows how to say.
+ * on the PKCE route therefore signs in once more: the status line says so once the access token
+ * cached for the hour runs out, and {@link reauthorizeDrive} is the button that does it.
  */
 export async function adoptRemoteVault(
   password: string,
@@ -268,16 +314,19 @@ export async function adoptRemoteVault(
   if (remote === null) {
     throw new VaultStateError('There is no vault in that sync area to join.');
   }
-  const drive = await readDriveRecord();
 
-  await session.adoptRemoteVault(remote.vault, password, from);
+  // The engine is the adoption's until the base is recorded (§6.5.1): a sync of the vault being
+  // replaced finishes before anything is erased, and none starts on either vault meanwhile.
+  await holdSync(async () => {
+    const drive = await readDriveRecord();
+    await session.adoptRemoteVault(remote.vault, password, from);
+    if (from === 'drive') await writeDriveRecord({ ...drive, refreshToken: null });
 
-  if (from === 'drive') await writeDriveRecord({ ...drive, refreshToken: null });
-
-  // The merge base, for the same reason the empty-profile adoption records one: without it the next
-  // sync reads every item as a local add and pushes the whole vault back where it came from.
-  const repo = await requireVault();
-  await markAdopted(repo, repo.items(), remote.stamp, remote.vault.header.vaultRev);
+    // The merge base, for the same reason the empty-profile adoption records one: without it the
+    // next sync reads every item as a local add and pushes the whole vault back where it came from.
+    const repo = await requireVault();
+    await markAdopted(repo, repo.items(), remote.stamp, remote.vault.header);
+  });
 
   // Every open page is now showing another vault's bookmarks. `VAULT_CHANGED` is what makes the
   // manager reload its list, and `settingsArrived` is the same call a merge makes when preferences
@@ -319,11 +368,22 @@ async function migrate(
     ...(result.reason === undefined ? {} : { reason: result.reason }),
     ...(result.fits === undefined ? {} : { fits: result.fits }),
     ...(result.items === undefined ? {} : { items: result.items }),
+    ...(result.joined === undefined ? {} : { joined: result.joined }),
+    ...(result.merged === undefined ? {} : { merged: result.merged }),
   };
 }
 
-function chromeProvider(): ChromeSyncProvider {
-  return new ChromeSyncProvider();
+/**
+ * The two providers for one piece of work, with the session's lock check as it began (§5.5): a lock
+ * landing in a migration or a removal must not find a Drive token or the write budget put back into
+ * the area it emptied. Taken before the work's first `await`.
+ */
+function providers(): { readonly drive: DriveSyncProvider; readonly chrome: () => ChromeSyncProvider } {
+  const sessionWrites = session.sessionWriteGuard();
+  return {
+    drive: new DriveSyncProvider({ cipher: () => cipher(), sessionWrites }),
+    chrome: () => new ChromeSyncProvider({ budget: new WriteBudget({ sessionWrites }) }),
+  };
 }
 
 /** The unlocked vault's cipher, or `null`. Never throws — the Drive path runs while locked too. */
@@ -348,14 +408,20 @@ export async function conflicts(): Promise<ConflictView[]> {
   return (await listConflicts(repo)).map((conflict) => view(conflict, items));
 }
 
+/**
+ * This device's side is what the vault holds now, which is what "keep mine" keeps; the record's own
+ * copy dates from the last merge. Where the vault holds none (§6.5) it is shown as deleted, and
+ * keeping both is not offered, as for any deletion.
+ */
 function view(conflict: Conflict, items: ItemMap): ConflictView {
+  const mine = items.get(conflict.id) ?? { ...conflict.mine, deleted: true };
   return {
     id: conflict.id,
     kind: conflict.kind,
     fields: conflict.fields,
-    mine: side(conflict.mine, items),
+    mine: side(mine, items),
     theirs: side(conflict.theirs, items),
-    canKeepBoth: canKeepBoth(conflict),
+    canKeepBoth: canKeepBoth(conflict) && !isDeleted(mine),
     detectedAt: conflict.detectedAt,
   };
 }
@@ -387,30 +453,24 @@ function side(item: VaultItem, items: ItemMap): ConflictSide {
  * this device's version and the only thing that moved is the record that was holding it back from
  * being pushed. Without it the engine would look at an unchanged `vaultRev`, conclude there was
  * nothing to send, and leave the resolution sitting on one device.
+ *
+ * The answer is written with the engine held ({@link settleConflicts}), and the sync is asked for
+ * only after: from inside the hold it would wait for the hold, which is waiting for it.
  */
 export async function resolve(
   ids: readonly string[],
   resolution: ConflictResolution,
 ): Promise<number> {
   const repo = await requireVault();
-  const pending = await listConflicts(repo);
-  const chosen = pending.filter((conflict) => ids.includes(conflict.id));
-  if (chosen.length === 0) throw new ItemNotFoundError(ids[0] ?? '');
-
-  const mutations = chosen.flatMap((conflict) => resolutionMutations(conflict, resolution));
-  if (mutations.length > 0) {
-    await repo.apply(mutations);
-    await repo.flush();
-  }
-  await forgetConflicts(
-    repo,
-    chosen.map((conflict) => conflict.id),
+  const settled = await settleConflicts(repo, ids, (conflict, items) =>
+    resolutionMutations(conflict, resolution, items),
   );
+  if (settled === 0) throw new ItemNotFoundError(ids[0] ?? '');
 
   await session.touch();
   await broadcast({ type: 'VAULT_CHANGED' });
   await syncNow({ force: true });
-  return chosen.length;
+  return settled;
 }
 
 /**
@@ -418,7 +478,10 @@ export async function resolve(
  *
  * - **mine** — nothing. The item already is this device's version; dropping the record is the
  *   whole change, and it is what lets the next push carry it.
- * - **theirs** — become the other version, including its deletion and its folder.
+ * - **theirs** — become the other version, including its deletion and its folder. Worked out against
+ *   what the vault holds now, not the record's copy of this side: the item may have been deleted
+ *   here since, or be gone from the vault altogether, and so may that folder (§6.5). One mutation
+ *   that does not fit refuses the whole batch, every other conflict's answer included.
  * - **both** — keep this device's, and add the other one beside it under a fresh id with a
  *   "(conflicted copy)" title. The only answer that discards nothing, and the reason it is offered
  *   at all.
@@ -428,15 +491,21 @@ export async function resolve(
  * "keep theirs" deletes this device's item and adds theirs as a new one — the id is lost, which is
  * the lesser of the two losses available.
  */
-function resolutionMutations(conflict: Conflict, resolution: ConflictResolution): Mutation[] {
-  const { id, mine, theirs } = conflict;
+function resolutionMutations(
+  conflict: Conflict,
+  resolution: ConflictResolution,
+  items: ItemMap,
+): Mutation[] {
+  const { id, theirs } = conflict;
   if (resolution === 'mine') return [];
 
   if (resolution === 'both') {
     return canKeepBoth(conflict) ? [{ kind: 'add', input: copyOf(theirs) }] : [];
   }
 
-  if (isDeleted(theirs)) return [{ kind: 'delete', id }];
+  const mine = items.get(id);
+  if (isDeleted(theirs)) return mine === undefined ? [] : [{ kind: 'delete', id }];
+  if (mine === undefined) return putBack(theirs, items);
   if (mine.type !== theirs.type) {
     return [{ kind: 'delete', id }, { kind: 'add', input: copyOf(theirs) }];
   }
@@ -454,8 +523,34 @@ function resolutionMutations(conflict: Conflict, resolution: ConflictResolution)
         : {}),
     },
   });
-  if (mine.parentId !== theirs.parentId) {
+  if (mine.parentId !== theirs.parentId && holdsFolder(items, theirs.parentId)) {
     mutations.push({ kind: 'move', id, parentId: theirs.parentId });
+  }
+  return mutations;
+}
+
+/** Whether an item can be put under `id` here: the top level, or a folder the vault holds live. */
+function holdsFolder(items: ItemMap, id: string): boolean {
+  const folder = items.get(id);
+  return id === ROOT_ID || (folder?.type === 'folder' && !isDeleted(folder));
+}
+
+/**
+ * The other version, into a vault that holds nothing under its id.
+ *
+ * Under that id and with its own title: it is the other device's bookmark, and a copy under a fresh
+ * id would delete that one there and leave this in its place. With its preview, which no other copy
+ * holds.
+ */
+function putBack(theirs: VaultItem, items: ItemMap): Mutation[] {
+  const { id, title } = theirs;
+  const parentId = holdsFolder(items, theirs.parentId) ? theirs.parentId : ROOT_ID;
+  const mutations: Mutation[] = [
+    { kind: 'add', input: { ...copyOf(theirs), id, title, parentId } },
+  ];
+  if (isBookmark(theirs)) {
+    const patch = { og: theirs.og ?? null, thumb: theirs.thumb ?? null };
+    mutations.push({ kind: 'update', id, patch });
   }
   return mutations;
 }

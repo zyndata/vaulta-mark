@@ -12,6 +12,8 @@
  * Every message here is a *developer* string. User-facing text lives in `_locales` (Phase 12).
  */
 
+import { CorruptVaultError, WrongPasswordError } from '../crypto/errors.js';
+
 /** Base class for everything this layer throws, so a caller can catch the whole family. */
 export class VaultError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -47,11 +49,18 @@ export class VaultLockedError extends VaultError {
   }
 }
 
-/** `create()` on a device that already has a vault, or `unlock()` on one that has none. */
+/**
+ * `create()` on a device that already has a vault, `unlock()` on one that has none, or the undo of
+ * an import when there is no import left to undo.
+ */
 export class VaultStateError extends VaultError {}
 
 /** Why a URL cannot be vaulted. Each reason gets its own sentence in the UI. */
-export type UnsupportedUrlReason = 'internal-page' | 'local-file' | 'unsupported-scheme';
+export type UnsupportedUrlReason =
+  | 'internal-page'
+  | 'local-file'
+  | 'unsupported-scheme'
+  | 'too-long';
 
 /**
  * A URL VaultaMark refuses to store.
@@ -61,6 +70,10 @@ export type UnsupportedUrlReason = 'internal-page' | 'local-file' | 'unsupported
  * else — `javascript:`, `data:`, `blob:` — is a scheme whose "bookmark" is a payload rather than a
  * destination. Refusing at the point of adding is deliberate: a vault entry that cannot be opened
  * is worse than a refusal the user sees while the tab is still in front of them.
+ *
+ * `too-long` is the odd one out — the address would open — and is refused for what it would cost:
+ * past the limit, one bookmark is a large share of `chrome.storage.sync`, and a page decides how
+ * long a link is (ARCHITECTURE §3.5).
  */
 export class UnsupportedUrlError extends VaultError {
   constructor(
@@ -83,3 +96,46 @@ export class WeakPasswordError extends VaultError {
     super(`A master password must be at least ${minimumLength} characters.`, options);
   }
 }
+
+/**
+ * A vault on this computer that the right password could not open, because of what is stored
+ * (ARCHITECTURE §5.4.2).
+ *
+ * A `CorruptVaultError`, so everything that catches that family still does; separate, so the unlock
+ * form can say which of the two things it is. `repairable: false` — a bucket does not open under
+ * the key, or the bucket table cannot be rebuilt — leaves nothing to try. `repairable: true` means
+ * the repair was possible and could not be written: the copy of the damaged records, or the header
+ * after it, did not land.
+ */
+export class VaultDamagedError extends CorruptVaultError {
+  constructor(
+    readonly repairable: boolean,
+    options?: ErrorOptions,
+  ) {
+    super(
+      repairable
+        ? 'The vault was damaged by an interrupted save, and the repair could not be written.'
+        : 'The vault is damaged in a way that cannot be repaired.',
+      options,
+    );
+  }
+}
+
+/**
+ * A file picked for an import that is damaged, or that VaultaMark did not make (ARCHITECTURE §11.1).
+ *
+ * A `CorruptVaultError`, as reading the file throws; separate, because the sentence for that one is
+ * about the vault on this computer and sends the reader to restore a backup — which is what they
+ * were doing, into a vault with nothing wrong with it.
+ */
+export class DamagedFileError extends CorruptVaultError {}
+
+/**
+ * A wrong password, on a computer whose own password change another computer's replaced before it
+ * was synced (ARCHITECTURE §6.3).
+ *
+ * A `WrongPasswordError`, so everything that catches that still does; separate, so the form can say
+ * why the password this computer last set is refused: it was changed on another computer too, and
+ * that change is the one kept.
+ */
+export class PasswordChangedElsewhereError extends WrongPasswordError {}

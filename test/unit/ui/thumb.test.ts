@@ -9,6 +9,8 @@
  * away from. Both are asserted directly.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -105,7 +107,7 @@ describe('previewCard', () => {
     expect(revoked).toHaveLength(1);
   });
 
-  it('says the picture is in Drive rather than showing a broken image', () => {
+  it('says the picture is not on this computer rather than showing a broken image', () => {
     const card = previewCard({ state: 'remote', image: null, width: 320, height: 168, ...NO_TEXT });
     expect(card.element.tagName).toBe('P');
     expect(card.element.className).toContain('vm-thumb-absent');
@@ -113,6 +115,33 @@ describe('previewCard', () => {
     // Nothing to release, and calling it anyway is harmless.
     card.release();
   });
+
+  it.each(['en', 'pl'])(
+    'never says the picture is in Drive, which the Chrome tier does not have (%s)',
+    (locale) => {
+      /*
+       * `remote` is reached by a preview kept on this computer only on the Chrome tier — seen on
+       * another computer, or here after eviction — and on Drive by a refreshed picture while Drive
+       * still holds the one before it. Only "not on this computer" is true on all of them (§14.5),
+       * so the sentence is read from the shipped file rather than from the mock, which answers
+       * with the key.
+       */
+      const messages = JSON.parse(
+        readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+      ) as Record<string, { message: string } | undefined>;
+      vi.spyOn(chrome.i18n, 'getMessage').mockImplementation(
+        (key: string) => messages[key]?.message ?? '',
+      );
+
+      const said = previewCard({ state: 'remote', image: null, width: 320, height: 168, ...NO_TEXT })
+        .element.textContent;
+      const none = previewCard({ state: 'none', image: null, width: 0, height: 0, ...NO_TEXT })
+        .element.textContent;
+      expect(said).not.toBe('');
+      expect(said).not.toBe(none);
+      expect(said).not.toMatch(/drive|dysk/iu);
+    },
+  );
 
   it('says there is no preview when there is none', () => {
     const card = previewCard({ state: 'none', image: null, width: 0, height: 0, ...NO_TEXT });
@@ -172,8 +201,8 @@ describe('previewCard, with the page’s own words', () => {
     expect(card.element.querySelector('.vm-thumb-absent')).toBeNull();
   });
 
-  it('keeps the "it is in Drive" note beside the words, because that is information', () => {
-    // Unlike `none`, `remote` means the picture exists and this machine cannot reach it — worth
+  it('keeps the "not on this computer" note beside the words, because that is information', () => {
+    // Unlike `none`, `remote` means the picture exists and this computer does not hold it — worth
     // saying even when there is text to read.
     const card = previewCard({
       state: 'remote',
@@ -292,6 +321,43 @@ describe('ThumbPopover', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('keeps a card pinned by a click inside the hover delay', async () => {
+    /*
+     * The popup's eye is a button: the pointer enters it, arming the hover, and a quick click pins
+     * before the delay is up. A hover left running would reopen the card unpinned when it ran out,
+     * and the pointer leaving would then put away a card the user had pinned.
+     */
+    vi.useFakeTimers();
+    const { popover, host, anchor, fetch } = setup();
+
+    popover.hover(anchor, 'item-a');
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY_MS - 80);
+    popover.toggle(anchor, 'item-a');
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY_MS * 2);
+    popover.cancelHover();
+
+    expect(host.querySelectorAll('.vm-thumb-card')).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a card pinned with p while a hover on another row is waiting', async () => {
+    // The manager's keyboard route pins the cursor's row, which need not be the one under the
+    // pointer: a hover armed on that other row just before must not replace the pinned card.
+    vi.useFakeTimers();
+    const { popover, host, anchor, fetch } = setup();
+    const other = document.createElement('div');
+    host.append(other);
+
+    popover.hover(other, 'item-b');
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY_MS / 2);
+    popover.toggle(anchor, 'item-a');
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY_MS * 2);
+    popover.cancelHover();
+
+    expect(host.querySelectorAll('.vm-thumb-card')).toHaveLength(1);
+    expect(fetch.mock.calls).toEqual([['item-a']]);
+  });
+
   it('leaves a pinned card alone when the pointer moves off the row', async () => {
     const { popover, host, anchor } = setup();
     await popover.open(anchor, 'item-a', true);
@@ -384,5 +450,53 @@ describe('position', () => {
 
     position(card, anchor, host);
     expect(Number.parseInt(card.style.left, 10)).toBe(500 - 320 - 8);
+  });
+
+  /**
+   * A card of a picture and `words` px of everything else, over a row in a popup-sized host. The
+   * boxes answer as a layout would: the card is as tall as what is in it, the picture no taller
+   * than it is allowed to be.
+   */
+  function pictured(row: { top: number }, picture: number, words: number): HTMLElement {
+    const host = document.createElement('div');
+    const anchor = document.createElement('div');
+    const card = document.createElement('div');
+    const image = document.createElement('img');
+    card.append(image);
+    const drawn = (): number =>
+      image.style.maxHeight === ''
+        ? picture
+        : Math.min(picture, Number.parseFloat(image.style.maxHeight));
+    image.getBoundingClientRect = () => ({ height: drawn() }) as DOMRect;
+    card.getBoundingClientRect = () => ({ width: 320, height: drawn() + words }) as DOMRect;
+    boxed(host, { left: 0, top: 0, width: 360, height: 500 });
+    boxed(anchor, { left: 0, top: row.top, bottom: row.top + 40, width: 360, height: 40 });
+
+    position(card, anchor, host);
+    return card;
+  }
+
+  const limit = (card: HTMLElement): string | undefined => card.querySelector('img')?.style.maxHeight;
+
+  it('makes a picture smaller when neither side of the row has room for it', () => {
+    // 254 px under the row and 186 px over it, for a card of 300.
+    const under = pictured({ top: 200 }, 280, 20);
+    expect(under.style.top).toBe('246px');
+    expect(limit(under)).toBe('234px');
+
+    // 154 px under it and 286 px over it: the larger side, and its edge at the row.
+    const over = pictured({ top: 300 }, 280, 20);
+    expect(over.style.top).toBe('8px');
+    expect(limit(over)).toBe('266px');
+  });
+
+  it('leaves a picture that fits alone, to the last pixel', () => {
+    for (const [card, top] of [
+      [pictured({ top: 200 }, 234, 20), '246px'],
+      [pictured({ top: 300 }, 266, 20), '8px'],
+    ] as const) {
+      expect(card.style.top).toBe(top);
+      expect(limit(card)).toBe('');
+    }
   });
 });

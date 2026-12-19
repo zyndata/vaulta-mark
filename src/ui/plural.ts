@@ -84,8 +84,9 @@ function rulesFor(locale: string): Intl.PluralRules {
  *
  * `chrome.i18n.getUILanguage()` cannot change while a page is open — Chrome restarts to change it —
  * so asking it more than once per document buys nothing. `null` until first use rather than
- * module-load, because module scope in the popup runs before the extension APIs are worth calling
- * and because a test wants to change the answer between cases (see {@link resetPluralLocale}).
+ * module-load, because a test imports this before it installs the `chrome` it asks, and wants to
+ * change the answer between cases (see {@link resetPluralLocale}). The entry scripts ask first,
+ * from {@link declareDocumentLanguage}.
  */
 let resolved: string | null = null;
 
@@ -93,6 +94,17 @@ let resolved: string | null = null;
 export function pluralLocale(): string {
   resolved ??= messageLocale(chrome.i18n.getUILanguage());
   return resolved;
+}
+
+/**
+ * Say on the document which language it is in (§18.6, WCAG 3.1.1).
+ *
+ * Chrome renders the catalogue and leaves the HTML's `lang="en"` as it was, so a screen reader read
+ * Polish with English rules. The locale is the plural one because it is the catalogue on screen,
+ * not the browser's language: a German browser is reading our English.
+ */
+export function declareDocumentLanguage(): void {
+  document.documentElement.lang = pluralLocale();
 }
 
 /** Forget the cached locale. For tests, which change the UI language between cases. */

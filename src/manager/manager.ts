@@ -18,9 +18,11 @@ import '../ui/styles.css';
 import './manager.css';
 
 import { startFocusBeacon } from '../shared/focus-beacon.js';
-import { send } from '../shared/messages.js';
+import { onBroadcast, send } from '../shared/messages.js';
+import { closeDialogs } from '../ui/dialog.js';
 import { applyTheme, h, localize, msg, qs, render } from '../ui/dom.js';
 import { incognitoPrompt } from '../ui/incognito-prompt.js';
+import { declareDocumentLanguage } from '../ui/plural.js';
 import { mountManager } from './app.js';
 import { mountOnboarding } from './onboarding/screen.js';
 import { resumeStep } from './onboarding/steps.js';
@@ -28,6 +30,8 @@ import { resumeStep } from './onboarding/steps.js';
 const INCOGNITO_HASH = /^#incognito(?:=(.*))?$/u;
 const SETTINGS_HASH = '#settings';
 
+// With the static labels, so the loading line is never read out under the HTML's `en` (§18.6).
+declareDocumentLanguage();
 localize(document);
 
 /*
@@ -38,6 +42,19 @@ localize(document);
  * for someone who left the manager on screen.
  */
 startFocusBeacon();
+
+/*
+ * A lock takes down every open dialog, whichever of the three screens this tab is showing.
+ *
+ * Each screen blanks what it drew into `#vm-root`; a dialog is not in there (`ui/dialog.ts` puts it
+ * in the top layer, beside the root), so without this the QR code of a vaulted address stayed on
+ * screen, scannable, over "The vault is locked". Here rather than in `app.ts` because the dialogs
+ * belong to the page, not to the manager: onboarding's history cleanup asks its questions in them
+ * too.
+ */
+onBroadcast((message) => {
+  if (message.type === 'SESSION_LOCKED') closeDialogs();
+});
 
 const root = qs(document, '#vm-root');
 
@@ -85,6 +102,12 @@ void (async () => {
   const settingsFirst = location.hash === SETTINGS_HASH;
   if (settingsFirst) history.replaceState(null, '', location.pathname + location.search);
 
+  // The page's and not the manager's: a lock takes the manager down, and this goes on (§7.4).
+  onBroadcast((message) => {
+    if (message.type === 'SETTINGS_CHANGED') {
+      applyTheme(message.settings.theme, document.documentElement);
+    }
+  });
   mountManager(root, state, settingsFirst ? { screen: 'settings' } : {});
 })();
 

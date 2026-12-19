@@ -23,6 +23,7 @@ import { loadConflicts } from '../../src/sync/base.js';
 import { outboundView } from '../../src/sync/merge.js';
 import { LOCAL_KEYS } from '../../src/storage/local.js';
 import { VaultRepository } from '../../src/storage/repo.js';
+import { VaultStateError } from '../../src/vault/errors.js';
 import { canonicalJson } from '../../src/vault/model.js';
 import { ROLLBACK_TTL_MS, type ItemMap, type VaultItem } from '../../src/vault/types.js';
 import {
@@ -291,7 +292,55 @@ describe('replace mode', () => {
 
     await restoreRollback(repo, NOW);
     await expect(rollbackOffer(NOW)).resolves.toMatchObject({ available: false });
-    await expect(restoreRollback(repo, NOW)).rejects.toThrow(CorruptVaultError);
+    // No undo left is a state, not damage (§11.1).
+    await expect(restoreRollback(repo, NOW)).rejects.toThrow(VaultStateError);
+  }, 60_000);
+
+  it('gives up the undo at the next import, not taking that import away with it', async () => {
+    // The undo offers the vault from before *the last* import. After a merge the snapshot is still
+    // the replace's, so restoring it dropped the merge too, and everything added in between.
+    const repo = await freshVault();
+    await seedVault(repo);
+    const empty = serializeVmv(await exportVault([], PASSWORD, { now: () => NOW }));
+    await applyImport(repo, await openVmv(parseVmv(empty), PASSWORD), 'replace', {
+      now: () => NOW,
+    });
+    await repo.apply([
+      {
+        kind: 'add',
+        input: { type: 'bookmark', url: 'https://after.test/', title: 'Added after the replace' },
+      },
+    ]);
+
+    const result = await applyImport(repo, await openVmv(parseVmv(empty), PASSWORD), 'merge', {
+      now: () => NOW + 1_000,
+    });
+
+    expect(result.rollback).toBe(false);
+    await expect(rollbackOffer(NOW + 2_000)).resolves.toMatchObject({ available: false });
+    const snapshot = mock.storage.local.snapshot();
+    expect(snapshot[LOCAL_KEYS.rollback]).toBeUndefined();
+    expect(snapshot[LOCAL_KEYS.rollbackMeta]).toBeUndefined();
+    await expect(restoreRollback(repo, NOW + 2_000)).rejects.toThrow(VaultStateError);
+    expect(repo.getAll().map((item) => item.title)).toEqual(['Added after the replace']);
+  }, 60_000);
+
+  it('keeps the undo of the latest replace, when a replace follows a replace', async () => {
+    const repo = await freshVault();
+    await seedVault(repo);
+    const empty = serializeVmv(await exportVault([], PASSWORD, { now: () => NOW }));
+    await applyImport(repo, await openVmv(parseVmv(empty), PASSWORD), 'replace', {
+      now: () => NOW,
+    });
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://between.test/', title: 'Between' } },
+    ]);
+    await applyImport(repo, await openVmv(parseVmv(empty), PASSWORD), 'replace', {
+      now: () => NOW + 1_000,
+    });
+
+    await restoreRollback(repo, NOW + 2_000);
+    expect(repo.getAll().map((item) => item.title)).toEqual(['Between']);
   }, 60_000);
 
   it('discards the undo once it has expired, rather than keeping a copy of the vault forever', async () => {

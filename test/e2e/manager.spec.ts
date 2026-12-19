@@ -52,6 +52,48 @@ async function openPage(path: string): Promise<Page> {
   return page;
 }
 
+/**
+ * Open a page that keeps count of its own requests to the worker: how many are still in flight, and
+ * what each `MOVE_ITEMS` answered.
+ *
+ * A click that navigates, sorts or moves something reloads the manager, and the reload repaints its
+ * rows a round trip later. A drag measured while that repaint is on its way finds its row replaced
+ * between being found and being measured — "drag needs two visible elements". Nothing in flight
+ * means every repaint asked for so far has landed.
+ */
+async function openCountingPage(path: string): Promise<Page> {
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const runtime = chrome.runtime as unknown as { sendMessage: (m: unknown) => Promise<unknown> };
+    const original = runtime.sendMessage.bind(runtime);
+    const spy = globalThis as unknown as { __vmMoves: unknown[]; __vmInFlight: number };
+    spy.__vmMoves = [];
+    spy.__vmInFlight = 0;
+    runtime.sendMessage = async (message: unknown) => {
+      spy.__vmInFlight++;
+      try {
+        const reply = await original(message);
+        if ((message as { type?: unknown }).type === 'MOVE_ITEMS') {
+          spy.__vmMoves.push((reply as { count?: unknown }).count);
+        }
+        return reply;
+      } finally {
+        spy.__vmInFlight--;
+      }
+    };
+  });
+  await page.goto(`chrome-extension://${extensionId}/${path}`);
+  return page;
+}
+
+/** The `MOVE_ITEMS` counts so far, once a counting page has nothing in flight; `null` until then. */
+async function movesOnceIdle(page: Page): Promise<unknown[] | null> {
+  return await page.evaluate(() => {
+    const spy = globalThis as unknown as { __vmMoves: unknown[]; __vmInFlight: number };
+    return spy.__vmInFlight === 0 ? spy.__vmMoves : null;
+  });
+}
+
 /** A row in the main list. Rows are options in a listbox — see `manager/list.ts`. */
 function row(page: Page, title: string) {
   return page.locator('.vm-row').filter({ hasText: title });
@@ -59,6 +101,22 @@ function row(page: Page, title: string) {
 
 async function rowTitles(page: Page): Promise<string[]> {
   return await page.locator('.vm-row .vm-row-title').allInnerTexts();
+}
+
+/** Ask the worker something from a page, the way `vault` does, and hand back its answer. */
+async function ask(page: Page, message: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return await page.evaluate<Record<string, unknown>, Record<string, unknown>>(
+    async (m) => await chrome.runtime.sendMessage(m),
+    message,
+  );
+}
+
+/**
+ * The list's titles, top to bottom — polled, because every move is a round trip to the worker and
+ * a reload, and a bare read races the repaint.
+ */
+async function expectRowOrder(page: Page, ...titles: string[]): Promise<void> {
+  await expect.poll(async () => await rowTitles(page)).toEqual(titles);
 }
 
 /** Vault a URL. Sent from a page: a worker's own `sendMessage` is not delivered to its listeners. */
@@ -172,7 +230,7 @@ test('creates a folder, tags an item, finds it, bulk-moves it, and undoes a dele
   await page.getByRole('textbox', { name: 'Tags' }).fill('dinner');
   await page.getByRole('textbox', { name: 'Tags' }).press('Enter');
   await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByRole('button', { name: /Show bookmarks tagged dinner/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^dinner, \d+ bookmarks?$/ })).toBeVisible();
 
   // ---------------------------------------------------------------- search finds it
   await page.getByLabel('Search your vault').fill('risotto');
@@ -183,7 +241,7 @@ test('creates a folder, tags an item, finds it, bulk-moves it, and undoes a dele
 
   // …including through the tag filter in the sidebar, which is the same query by another route.
   await page.getByLabel('Search your vault').fill('');
-  await page.getByRole('button', { name: /Show bookmarks tagged dinner/ }).click();
+  await page.getByRole('button', { name: /^dinner, \d+ bookmarks?$/ }).click();
   await expect(row(page, 'Overnight bread')).toHaveCount(0);
   await expect(row(page, 'Mushroom risotto')).toBeVisible();
 
@@ -192,7 +250,7 @@ test('creates a folder, tags an item, finds it, bulk-moves it, and undoes a dele
   await expect(row(page, 'Overnight bread')).toBeVisible();
   await row(page, 'Mushroom risotto').click();
   await row(page, 'Overnight bread').click({ modifiers: ['ControlOrMeta'] });
-  await expect(page.getByText('2 selected')).toBeVisible();
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Move to…' }).click();
   await page.getByLabel('Move to a folder').selectOption({ label: 'Kitchen' });
@@ -211,7 +269,7 @@ test('creates a folder, tags an item, finds it, bulk-moves it, and undoes a dele
   // Confirmed first, undoable after — the same pair the popup offers.
   await expect(page.getByRole('dialog')).toContainText('Delete 2 items?');
   await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByText('Deleted 2 bookmarks.')).toBeVisible();
+  await expect(page.getByText('Deleted 2 items.')).toBeVisible();
   await expect(page.locator('.vm-row')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Undo' }).click();
@@ -544,6 +602,125 @@ test('reorders bookmarks by dragging between rows, and by the keyboard', async (
   await page.close();
 });
 
+/**
+ * Reordering in a folder whose subfolder was made after its bookmarks.
+ *
+ * The listing draws the subfolder first whatever its order key says, and that key is the last of
+ * all — so the row drawn above the first bookmark is a folder whose key sits *below* every bookmark.
+ * The manager named every position "after the row above", which made the first bookmark slot "after
+ * the folder": a bookmark nudged or dropped there went to the bottom instead, or stayed put while
+ * the status line said it had moved.
+ */
+test('a bookmark reaches the top of the bookmarks under a subfolder made after them', async () => {
+  const page = await openPage('manager.html');
+
+  // Seeded through the worker, in an order the test knows: three bookmarks appended into the
+  // folder, then the subfolder, whose key is therefore the last.
+  const parent = (await ask(page, { type: 'CREATE_FOLDER', title: 'Kinds apart' }))['id'] as string;
+  const ids: string[] = [];
+  for (const title of ['Delta', 'Echo', 'Foxtrot']) {
+    const url = `https://kinds-e2e.invalid/${title.toLowerCase()}`;
+    ids.push(((await ask(page, { type: 'ADD_URL', url, title }))['item'] as { id: string }).id);
+  }
+  await ask(page, { type: 'MOVE_ITEMS', ids, parentId: parent });
+  await ask(page, { type: 'CREATE_FOLDER', title: 'Subfolder', parentId: parent });
+  await page.reload();
+
+  await page.getByRole('treeitem', { name: /Kinds apart/ }).click();
+  await page.getByLabel('Sort by').selectOption('manual');
+  const expectOrder = async (...titles: string[]): Promise<void> => {
+    await expectRowOrder(page, ...titles);
+  };
+  await expectOrder('Subfolder', 'Delta', 'Echo', 'Foxtrot');
+
+  // One place up from the second bookmark is the first bookmark slot, not the bottom.
+  await row(page, 'Echo').click();
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page.getByText('Moved.')).toBeVisible();
+  await expectOrder('Subfolder', 'Echo', 'Delta', 'Foxtrot');
+
+  // And no further: the folder above it is on the other side of a line a bookmark cannot cross.
+  await page.keyboard.press('Alt+ArrowUp');
+  await expectOrder('Subfolder', 'Echo', 'Delta', 'Foxtrot');
+
+  // The pointer reaches the same slot: dropped on the first bookmark's top edge.
+  await dragBeside(page, row(page, 'Foxtrot'), row(page, 'Echo'), 'top');
+  await expectOrder('Subfolder', 'Foxtrot', 'Echo', 'Delta');
+
+  // The folder's own top edge is no place for a bookmark, so the whole row means "into".
+  await dragBeside(page, row(page, 'Delta'), row(page, 'Subfolder'), 'top');
+  await expectOrder('Subfolder', 'Foxtrot', 'Echo');
+
+  // Back to the order the tests after this one have been reading.
+  await page.getByLabel('Sort by').selectOption('title');
+  await expect(page.locator('#vm-status .vm-notice--danger')).toHaveCount(0);
+  await page.close();
+});
+
+/**
+ * A move that moved nothing says nothing.
+ *
+ * Dropping a bookmark into the folder it is already last in, or back onto its own place, leaves the
+ * vault as it was and the worker answers a count of 0. The status line used to read that out as
+ * "Moved 0 items." — a confirmation of nothing, in the same place and voice as a real one. And
+ * once a neighbour had been deleted it said "Moved.": the key minted for the same place was not
+ * the one the bookmark had, so the worker wrote it and counted it.
+ *
+ * Asserting that something is *not* said needs to know when the manager has finished answering, so
+ * `chrome.runtime.sendMessage` is wrapped before the page's own script runs: it counts the requests
+ * still in flight and keeps every `MOVE_ITEMS` count. With none in flight the manager has run its
+ * reload and decided what to say — both follow the last answer in the same task.
+ */
+test('says nothing when a drop moved nothing', async () => {
+  const seed = await openPage('manager.html');
+  const parent = (await ask(seed, { type: 'CREATE_FOLDER', title: 'Already there' }))['id'] as string;
+  const ids: string[] = [];
+  // Not in A–Z order, so the listing this test opens on — whatever sort the last test left saved —
+  // is told apart from the one it reads by hand, and waiting for that one waits for its repaint.
+  for (const title of ['Hotel', 'India', 'Golf']) {
+    const url = `https://still-e2e.invalid/${title.toLowerCase()}`;
+    ids.push(((await ask(seed, { type: 'ADD_URL', url, title }))['item'] as { id: string }).id);
+  }
+  await ask(seed, { type: 'MOVE_ITEMS', ids, parentId: parent });
+  // The gap India leaves is what makes a fresh key for Golf's place differ from the one it has.
+  await ask(seed, { type: 'DELETE_ITEMS', ids: [ids[1]] });
+  await seed.close();
+
+  const page = await openCountingPage('manager.html');
+  /** The `MOVE_ITEMS` counts so far, once the manager has nothing left in flight. */
+  const settledMoves = async (): Promise<unknown[] | null> => await movesOnceIdle(page);
+  const status = page.locator('#vm-status');
+
+  await page.getByRole('treeitem', { name: /Already there/ }).click();
+  await page.getByLabel('Sort by').selectOption('manual');
+  await expectRowOrder(page, 'Hotel', 'Golf');
+  // The click and the sort each reload, and a drag measured while one of them repaints finds its
+  // row gone. Nothing in flight means both have painted.
+  await expect.poll(settledMoves).toEqual([]);
+
+  // Into the folder it is already last in.
+  await dragOnto(page, row(page, 'Golf'), page.getByRole('treeitem', { name: /Already there/ }));
+  await expect.poll(settledMoves).toEqual([0]);
+  await expect(status).not.toContainText('Moved');
+
+  // Onto its own place in the list.
+  await dragBeside(page, row(page, 'Golf'), row(page, 'Golf'), 'bottom');
+  await expect.poll(settledMoves).toEqual([0, 0]);
+  await expect(status).not.toContainText('Moved');
+  await expectRowOrder(page, 'Hotel', 'Golf');
+
+  // A move that does move something is still confirmed, by what the worker counted.
+  await row(page, 'Hotel').click();
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect.poll(settledMoves).toEqual([0, 0, 1]);
+  await expect(status).toContainText('Moved.');
+  await expectRowOrder(page, 'Golf', 'Hotel');
+
+  await page.getByLabel('Sort by').selectOption('title');
+  await expect(page.locator('#vm-status .vm-notice--danger')).toHaveCount(0);
+  await page.close();
+});
+
 test('clicking a row hands the list the focus, so the arrows and Delete work on it', async () => {
   // The bug this pins: the row's `mousedown` used to `preventDefault()`, which stopped the listbox
   // taking focus — the arrow keys scrolled the list without moving the cursor, and Delete, which is
@@ -596,7 +773,7 @@ test('a tag filter and Untagged are alternatives, not layers', async () => {
   await page.getByRole('textbox', { name: 'Tags' }).press('Enter');
   await page.getByRole('button', { name: 'Save changes' }).click();
 
-  await page.getByRole('button', { name: /Show bookmarks tagged scoped/ }).click();
+  await page.getByRole('button', { name: /^scoped, \d+ bookmarks?$/ }).click();
   await expect(row(page, 'Scoped tagged')).toBeVisible();
   await expect(row(page, 'Scoped plain')).toHaveCount(0);
 
@@ -615,7 +792,7 @@ test('a tag filter and Untagged are alternatives, not layers', async () => {
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('cannot be empty');
   await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByRole('button', { name: /Show bookmarks tagged scoped/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^scoped, \d+ bookmarks?$/ })).toBeVisible();
 
   await page.close();
 });
@@ -637,7 +814,7 @@ test('the tag panel can take a tag off everything without deleting a bookmark', 
   await page.getByRole('button', { name: 'Tag…' }).click();
   await page.getByLabel('Add these tags').fill('doomed');
   await page.getByRole('button', { name: 'Apply' }).click();
-  await expect(page.getByRole('button', { name: /Show bookmarks tagged doomed/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^doomed, \d+ bookmarks?$/ })).toBeVisible();
 
   await page.getByRole('button', { name: /tag doomed/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete the tag' }).click();
@@ -645,7 +822,7 @@ test('the tag panel can take a tag off everything without deleting a bookmark', 
   await expect(page.getByRole('dialog')).toContainText('2 bookmarks');
   await page.getByRole('dialog').getByRole('button', { name: 'Delete the tag' }).click();
 
-  await expect(page.getByRole('button', { name: /Show bookmarks tagged doomed/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^doomed, \d+ bookmarks?$/ })).toHaveCount(0);
   await expect(row(page, 'Tagged one')).toBeVisible();
   await expect(row(page, 'Tagged two')).toBeVisible();
   await page.close();
@@ -655,9 +832,8 @@ test('the tag panel can take a tag off everything without deleting a bookmark', 
  * The same pencil, on a folder in the tree.
  *
  * Renaming a folder used to mean finding it as a *row in the list* first, which is a trip that only
- * makes sense to whoever built it. Delete hands to the question that was always asked about a
- * folder's contents, so that path is covered by the keyboard-Delete test below and only the door is
- * asserted here.
+ * makes sense to whoever built it. Delete hands to the question the keyboard's Delete asks, which is
+ * covered below, so only the door is asserted here.
  */
 test('the pencil beside a folder renames it from the tree', async () => {
   const page = await openPage('manager.html');
@@ -822,7 +998,7 @@ test('drags a folder onto another folder in the sidebar, and deletes one with th
   // The sidebar used to be a drop *target* only: a bookmark could be dragged into a folder, but a
   // folder could not be dragged anywhere, and the tree's keyboard did five arrow keys and nothing
   // else. Both are asserted here, because both are what "the same as the middle panel" means.
-  const page = await openPage('manager.html');
+  const page = await openCountingPage('manager.html');
 
   for (const name of ['Outer nest', 'Inner nest', 'Doomed folder']) {
     await page.getByRole('button', { name: 'New folder' }).click();
@@ -843,6 +1019,10 @@ test('drags a folder onto another folder in the sidebar, and deletes one with th
   const outer = treeItem('Outer nest');
   const inner = treeItem('Inner nest');
 
+  // The last "All bookmarks" click reloads the tree, and a drag measured while that repaint is on
+  // its way finds its row replaced. Nothing in flight means it has landed.
+  await expect.poll(async () => await movesOnceIdle(page)).not.toBeNull();
+
   // The row is the draggable element, not the `li`: an expanded folder's `li` contains its
   // children's rows, so the handle has to be the row or a grab on a child would drag the parent.
   await dragOnto(page, inner.locator('.vm-tree-row'), outer.locator('.vm-tree-row'));
@@ -862,12 +1042,67 @@ test('drags a folder onto another folder in the sidebar, and deletes one with th
   await page.keyboard.press('Delete');
 
   // The same question the detail pane asks, because it is the same code path: a folder deleted with
-  // a confirmation in one pane and without one in the other would be two products.
+  // a confirmation in one pane and without one in the other would be two products. This one is
+  // empty, so there are no contents to ask about.
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Delete “Doomed folder”?');
-  await dialog.getByRole('button', { name: 'Keep them, one level up' }).click();
+  await expect(dialog).toContainText('This folder is empty.');
+  await dialog.getByRole('button', { name: 'Delete folder' }).click();
 
   await expect(doomed).toHaveCount(0);
+  await expect(page.locator('#vm-status .vm-notice--danger')).toHaveCount(0);
+  await page.close();
+});
+
+/**
+ * The tree is drawn A–Z and offers no position (ARCHITECTURE §5.1).
+ *
+ * It used to offer one anyway — Alt+↑/↓ on a focused folder, and a band at the top and bottom of
+ * every row — and both moved the folder's order key while the tree stayed exactly as it was. The
+ * move turned up only in the list, under "My own order", where nobody had asked for it.
+ */
+test('the folder tree stays A–Z: Alt+arrows move nothing, and a drop on a row’s edge goes into it', async () => {
+  const page = await openPage('manager.html');
+
+  // Made in an order that is not A–Z, so the list's own order and the tree's tell them apart.
+  const parent = (await ask(page, { type: 'CREATE_FOLDER', title: 'Stays sorted' }))['id'] as string;
+  for (const title of ['Work', 'Banking', 'Recipes']) {
+    await ask(page, { type: 'CREATE_FOLDER', title, parentId: parent });
+  }
+  await page.reload();
+
+  const treeItem = (title: string): Locator =>
+    page.locator(`.vm-tree-item:has(> .vm-tree-row > .vm-tree-title:text-is("${title}"))`);
+  const inside = treeItem('Stays sorted').locator(
+    '> [role="group"] > .vm-tree-item > .vm-tree-row > .vm-tree-title',
+  );
+
+  await treeItem('Stays sorted').locator('> .vm-tree-row > .vm-tree-title').click();
+  await treeItem('Stays sorted').locator('> .vm-tree-row > .vm-twisty').click();
+  await page.getByLabel('Sort by').selectOption('manual');
+  await expectRowOrder(page, 'Work', 'Banking', 'Recipes');
+  await expect(inside).toHaveText(['Banking', 'Recipes', 'Work']);
+
+  // Alt+↑ is no command in the tree: the focus steps up as it does for ↑, and nothing moves.
+  await treeItem('Recipes').focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(treeItem('Banking')).toBeFocused();
+  await expectRowOrder(page, 'Work', 'Banking', 'Recipes');
+  await expect(inside).toHaveText(['Banking', 'Recipes', 'Work']);
+
+  // A drop on the top edge of a row is a drop into that folder, not a place beside it.
+  await dragBeside(
+    page,
+    treeItem('Work').locator('> .vm-tree-row'),
+    treeItem('Banking').locator('> .vm-tree-row'),
+    'top',
+  );
+  await expect(page.getByText('Moved 1 item.')).toBeVisible();
+  await expectRowOrder(page, 'Banking', 'Recipes');
+  await expect(treeItem('Banking')).toHaveAttribute('aria-expanded', 'false');
+
+  // Back to the order the tests after this one have been reading.
+  await page.getByLabel('Sort by').selectOption('title');
   await expect(page.locator('#vm-status .vm-notice--danger')).toHaveCount(0);
   await page.close();
 });
@@ -1094,7 +1329,7 @@ test('finds an address saved twice, removes a copy, and undoes it', async () => 
   await expect(page.getByRole('dialog')).toContainText('Remove 1 bookmark?');
   await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
 
-  await expect(page.getByText('Deleted 1 bookmark.')).toBeVisible();
+  await expect(page.getByText('Deleted 1 item.')).toBeVisible();
   // The screen re-read itself: one copy left is not a duplicate.
   await expect(page.getByText('No address is saved twice.')).toBeVisible();
 

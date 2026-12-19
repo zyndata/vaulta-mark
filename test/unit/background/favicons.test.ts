@@ -21,6 +21,7 @@ import { fromBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { LOCAL_KEYS, listIconNames } from '../../../src/storage/local.js';
 import { configureSync, resetSync } from '../../../src/sync/engine.js';
+import { iconHost } from '../../../src/thumbs/favicons.js';
 import { DEFAULT_FAVICON_SIZE } from '../../../src/ui/favicon.js';
 import {
   ICON_SIZE,
@@ -30,6 +31,8 @@ import {
   resetIconState,
   sweepOrphans,
 } from '../../../src/background/favicons.js';
+import { iconKnownMissing } from '../../../src/background/icon-cache.js';
+import { lock } from '../../../src/background/session.js';
 import { parseResponse } from '../../../src/shared/messages.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -239,8 +242,8 @@ describe('answering a row', () => {
 
   it('answers a response the UI will accept', async () => {
     useProvider(fakeDrive());
-    // `RESPONSE_TYPES` is a hand-maintained runtime copy of the response union, and a type missing
-    // from it turns a perfect answer into "Something went wrong." in every screen.
+    // `RESPONSE_TYPES` is a runtime copy of the response union, and a type missing from it turns a
+    // perfect answer into "Something went wrong." in every screen.
     expect(parseResponse(await iconFor(repo, PAGE))).not.toBeNull();
   });
 });
@@ -257,7 +260,10 @@ describe('refreshing', () => {
     expect(drive.icons.size).toBe(1);
   });
 
-  it('replaces, including replacing an icon with nothing', async () => {
+  it('keeps what is stored when Chrome has only the globe — that is no information', async () => {
+    // Chrome's cache is evicted and re-populated for its own reasons, so a globe here does not
+    // say that the site lost its icon (§10.1). Only a real icon, from the page or from Chrome,
+    // replaces one.
     const drive = fakeDrive();
     useProvider(drive);
     cache.set(PAGE, REAL_ICON);
@@ -267,9 +273,38 @@ describe('refreshing', () => {
     cache.delete(PAGE);
     const answer = await refreshIcon(repo, PAGE);
 
-    expect(answer.image).toBeNull();
-    expect(await listIconNames()).toEqual([]);
-    expect(drive.deletedIcons).toEqual([name]);
+    expect(fromBase64Url(answer.image!)).toEqual(REAL_ICON);
+    expect(await listIconNames()).toEqual([name]);
+    expect(drive.deletedIcons).toEqual([]);
+    expect(drive.icons.has(name!)).toBe(true);
+  });
+
+  it('keeps the icon for every computer when one that never saw the host refreshes it', async () => {
+    /*
+     * The second computer §10.1 exists for. The icon came from the first computer's Chrome; this
+     * one has browsed none of the vault's sites, so its `_favicon/` answers with the globe for the
+     * host, and the manager's button — whose own tab is never the bookmark's page — reaches only
+     * that. Taken as "the site has no icon", it deleted the file on Drive for every computer.
+     */
+    const drive = fakeDrive();
+    useProvider(drive);
+    cache.set(PAGE, REAL_ICON);
+    await captureOnAdd(repo, PAGE);
+    const [name] = await listIconNames();
+
+    // The other computer: no local copy, and a Chrome that knows nothing about the host.
+    await chrome.storage.local.remove(`${LOCAL_KEYS.iconPrefix}${name!}`);
+    cache.delete(PAGE);
+    resetIconState();
+
+    const answer = await refreshIcon(repo, PAGE);
+
+    expect(fromBase64Url(answer.image!)).toEqual(REAL_ICON);
+    expect(drive.deletedIcons).toEqual([]);
+    expect(drive.icons.has(name!)).toBe(true);
+    // And a row drawn afterwards, by a worker that remembers nothing, still finds it.
+    resetIconState();
+    expect(fromBase64Url((await iconFor(repo, PAGE)).image!)).toEqual(REAL_ICON);
   });
 
   it('replaces an icon that changed', async () => {
@@ -287,6 +322,62 @@ describe('refreshing', () => {
   });
 });
 
+/*
+ * A host with nothing stored is noted in memory, and a lock forgets every note: a host is part of a
+ * URL, and nothing of the vault outlives the lock in memory (§10.1, INV-7). A lookup that was still
+ * waiting on Drive when the lock ran used to note its miss after the lock had forgotten the rest.
+ */
+describe('a lookup a lock overtook', () => {
+  /** A Drive whose next icon read waits until `answer()`, and says when it has been asked. */
+  function heldDrive(): { readonly drive: FakeProvider; readonly asked: Promise<void>; readonly answer: () => void } {
+    const drive = fakeDrive();
+    const getIcon = drive.getIcon.bind(drive);
+    let answer!: () => void;
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    let ask!: () => void;
+    const asked = new Promise<void>((resolve) => (ask = resolve));
+    vi.spyOn(drive, 'getIcon').mockImplementation(async (name) => {
+      ask();
+      await gate;
+      return await getIcon(name);
+    });
+    return { drive, asked, answer };
+  }
+
+  it('notes no missing icon for a row asked about before the lock', async () => {
+    const { drive, asked, answer } = heldDrive();
+    useProvider(drive);
+
+    const answered = iconFor(repo, PAGE);
+    await asked;
+    await lock();
+    answer();
+
+    expect((await answered).image).toBeNull();
+    expect(iconKnownMissing(iconHost(PAGE)!)).toBe(false);
+  });
+
+  it('notes no missing icon for a refresh that began before the lock', async () => {
+    const { drive, asked, answer } = heldDrive();
+    useProvider(drive);
+
+    const refreshed = refreshIcon(repo, PAGE);
+    await asked;
+    await lock();
+    answer();
+
+    expect((await refreshed).image).toBeNull();
+    expect(iconKnownMissing(iconHost(PAGE)!)).toBe(false);
+  });
+
+  it('still notes one for a lookup the lock did not overtake', async () => {
+    useProvider(fakeDrive());
+    await lock();
+    await iconFor(repo, PAGE);
+    expect(iconKnownMissing(iconHost(PAGE)!)).toBe(true);
+  });
+});
+
 describe('the sweep', () => {
   it('drops the icons of hosts the vault no longer holds', async () => {
     const drive = fakeDrive();
@@ -301,7 +392,9 @@ describe('the sweep', () => {
     await repo.flush();
     expect(await sweepOrphans(repo)).toEqual([]);
 
-    await repo.purge(0);
+    // -1, not 0: a purge takes tombstones strictly older than the TTL, and one deleted in the same
+    // millisecond is not, which made this test fail about one run in five.
+    await repo.purge(-1);
     expect(await sweepOrphans(repo)).toEqual([name]);
     expect(await listIconNames()).toEqual([]);
   });

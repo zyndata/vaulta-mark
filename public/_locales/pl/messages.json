@@ -69,7 +69,7 @@
     "message": "Żadnego odnośnika resetującego, żadnego kodu odzyskiwania, żadnego zgłoszenia do pomocy. Jeśli je zapomnisz, wszystko w sejfie przepada bezpowrotnie — nawet my tego nie odczytamy."
   },
   "createStrength": {
-    "message": "Siła: $LEVEL$",
+    "message": "Hasło: $LEVEL$",
     "placeholders": {
       "level": {
         "content": "$1",
@@ -155,6 +155,15 @@
   "unlockButton": {
     "message": "Odblokuj"
   },
+  "unlockRepaired": {
+    "message": "Sejf na tym komputerze został uszkodzony przez przerwany zapis i został naprawiony."
+  },
+  "unlockRepairedMissing": {
+    "message": "Sejf na tym komputerze został uszkodzony przez przerwany zapis i został naprawiony — ale części nie udało się odzyskać, więc może brakować niektórych zakładek lub folderów."
+  },
+  "unlockRepairedEvicted": {
+    "message": "Aby zrobić miejsce na naprawę, usunięto część podglądów i ikon witryn przechowywanych na tym komputerze. Te zapisane na Twoim Dysku Google wrócą przy wyświetleniu; pozostałe przywróci przycisk Odśwież podgląd i ikonę."
+  },
   "lockedManual": {
     "message": "Sejf został zablokowany."
   },
@@ -168,7 +177,7 @@
     "message": "Sejf zablokował się sam, bo komputer przeszedł w stan bezczynności."
   },
   "lockedBlur": {
-    "message": "Sejf zablokował się sam, gdy przełączyłeś się poza Chrome."
+    "message": "Sejf zablokował się sam, gdy jego okno straciło fokus."
   },
   "vaultAddButton": {
     "message": "Dodaj tę stronę"
@@ -179,6 +188,58 @@
       "title": {
         "content": "$1",
         "example": "Example Domain"
+      }
+    }
+  },
+  "vaultAddedTo": {
+    "message": "Zapisano „$TITLE$” w folderze „$FOLDER$”.",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Example Domain"
+      },
+      "folder": {
+        "content": "$2",
+        "example": "Recipes"
+      }
+    }
+  },
+  "popupTabsLabel": {
+    "message": "Listy zakładek"
+  },
+  "popupTabRecent": {
+    "message": "Ostatnie"
+  },
+  "popupTabFolders": {
+    "message": "Foldery"
+  },
+  "popupFolderPath": {
+    "message": "Ścieżka folderu"
+  },
+  "popupFolderUp": {
+    "message": "Folder wyżej"
+  },
+  "popupFolderEmpty": {
+    "message": "Ten folder jest pusty. „Dodaj tę stronę” zapisze tutaj kartę, na której jesteś."
+  },
+  "popupAddInto": {
+    "message": "Zapisuje kartę, na której jesteś, w folderze „$FOLDER$”.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Recipes"
+      }
+    }
+  },
+  "popupInFolder": {
+    "message": "w folderze"
+  },
+  "popupFolderGone": {
+    "message": "Folderu „$FOLDER$” nie ma już w sejfie, więc nic nie zostało zapisane.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Recipes"
       }
     }
   },
@@ -328,7 +389,7 @@
     "message": "Trzymaj obrazki podglądu tylko na tym urządzeniu"
   },
   "settingsLocalThumbnailsHint": {
-    "message": "Synchronizacja Chrome nie ma gdzie trzymać obrazków, więc podglądy zrobione tutaj tutaj zostaną i inne komputery ich nie zobaczą. Po podłączeniu Dysku Google podglądy są zbierane i synchronizowane bez względu na to ustawienie."
+    "message": "Synchronizacja Chrome nie ma gdzie trzymać obrazków, więc podglądy zostają na tym komputerze i inne ich nie zobaczą. Po podłączeniu Dysku Google podglądy są zbierane i synchronizowane bez względu na to ustawienie."
   },
   "thumbHeading": {
     "message": "Podgląd"
@@ -336,8 +397,8 @@
   "thumbNone": {
     "message": "Brak podglądu."
   },
-  "thumbInDrive": {
-    "message": "Podgląd przechowywany na Dysku."
+  "thumbNotHere": {
+    "message": "Obrazka podglądu nie ma na tym komputerze."
   },
   "thumbRefresh": {
     "message": "Odśwież podgląd i ikonę"
@@ -362,6 +423,21 @@
   },
   "thumbRefreshFailed": {
     "message": "Ta strona nie udostępniła obrazka podglądu."
+  },
+  "thumbRefreshBlocked": {
+    "message": "Nie udało się pobrać obrazka podglądu tej strony."
+  },
+  "thumbRefreshRefused": {
+    "message": "Nie udało się użyć obrazka podglądu tej strony."
+  },
+  "thumbRefreshUnread": {
+    "message": "Nie udało się odczytać tej strony, więc nic nie zostało zmienione."
+  },
+  "thumbRefreshOffline": {
+    "message": "Nie udało się połączyć z Dyskiem Google, więc nic nie zostało zmienione."
+  },
+  "thumbRefreshOff": {
+    "message": "Obrazki podglądu nie są przechowywane na tym komputerze, więc nic nie zostało zmienione."
   },
   "thumbOfferHeading": {
     "message": "Zachować obrazki podglądu?"
@@ -469,10 +545,10 @@
     "message": "Otwórz tę stronę"
   },
   "incognitoStep2": {
-    "message": "Na otwartej stronie znajdź przełącznik „Zezwalaj w trybie incognito” — jest przy dole szczegółów VaultaMark, pod „Dostęp do witryny”."
+    "message": "Na otwartej stronie znajdź przełącznik „Zezwalaj w trybie incognito” — jest przy dole szczegółów VaultaMark, pod „Dostęp do stron”."
   },
   "incognitoStep3": {
-    "message": "Włącz go, wróć na tę kartę i naciśnij Sprawdź ponownie."
+    "message": "Włącz go. VaultaMark uruchomi się ponownie, a ta karta się zamknie."
   },
   "copyButton": {
     "message": "Kopiuj"
@@ -502,7 +578,7 @@
     "message": "Wyczyść potem tę witrynę z mojej historii"
   },
   "incognitoFallbackClearHistoryHint": {
-    "message": "Czyszczone przy najbliższym zablokowaniu sejfu, jeśli zezwolisz na dostęp do historii. Lista jest trzymana wyłącznie w pamięci i nigdy nie trafia na dysk."
+    "message": "Wymaga dostępu do historii. Witryna zostanie wyczyszczona przy zablokowaniu sejfu, najpóźniej po następnym odblokowaniu."
   },
   "incognitoFallbackButton": {
     "message": "Otwórz w zwykłym oknie"
@@ -510,8 +586,11 @@
   "errorWrongPassword": {
     "message": "To hasło jest nieprawidłowe."
   },
+  "errorPasswordChangedElsewhere": {
+    "message": "To hasło jest nieprawidłowe. Hasło główne zostało zmienione na innym komputerze — użyj nowego hasła."
+  },
   "errorPasswordTooShort": {
-    "message": "Hasło główne musi mieć co najmniej $MINIMUM$ znaków.",
+    "message": "Hasło musi mieć co najmniej $MINIMUM$ znaków.",
     "placeholders": {
       "minimum": {
         "content": "$1",
@@ -521,6 +600,15 @@
   },
   "errorCorruptVault": {
     "message": "Dane sejfu na tym urządzeniu są uszkodzone. Przywróć kopię zapasową, aby je odzyskać."
+  },
+  "errorFileDamaged": {
+    "message": "Ten plik jest uszkodzony albo nie został utworzony przez VaultaMark."
+  },
+  "errorVaultDamaged": {
+    "message": "Sejf na tym komputerze jest uszkodzony w sposób, którego VaultaMark nie potrafi naprawić, więc nie da się go otworzyć. Został pozostawiony bez zmian. Zsynchronizowana kopia i pliki kopii zapasowych są nienaruszone: aby z nich skorzystać, usuń rozszerzenie VaultaMark z Chrome i dodaj je ponownie, a potem użyj zsynchronizowanej kopii albo zaimportuj kopię zapasową."
+  },
+  "errorVaultRepairFailed": {
+    "message": "Sejf na tym komputerze został uszkodzony przez przerwany zapis. Można go naprawić, ale naprawy nie udało się zapisać — miejsce, które Chrome przydziela rozszerzeniu VaultaMark, może być zapełnione. Sejf pozostał bez zmian i możesz spróbować odblokować go jeszcze raz. Zsynchronizowana kopia i pliki kopii zapasowych są nienaruszone."
   },
   "errorUnsupportedSchema": {
     "message": "Ten sejf powstał w nowszej wersji VaultaMark. Zaktualizuj rozszerzenie, aby go otworzyć."
@@ -549,6 +637,9 @@
   "errorUrlUnsupportedScheme": {
     "message": "VaultaMark zapisuje adresy internetowe; tego nie potrafiłby otworzyć ponownie."
   },
+  "errorUrlTooLong": {
+    "message": "Ten adres jest za długi, żeby został zapisany. Użyj krótszego adresu, jeśli to możliwe."
+  },
   "errorUnreachable": {
     "message": "Usługa działająca w tle nie odpowiada. Spróbuj otworzyć to okno na nowo."
   },
@@ -556,13 +647,13 @@
     "message": "Coś poszło nie tak."
   },
   "managerLoading": {
-    "message": "Odblokowywanie sejfu…"
+    "message": "Otwieranie sejfu…"
   },
   "managerLocked": {
-    "message": "Sejf jest zablokowany. Otwórz okienko VaultaMark, aby go odblokować."
+    "message": "Sejf jest zablokowany. Odblokuj go w okienku VaultaMark i odśwież tę stronę."
   },
   "managerNoVault": {
-    "message": "Na tym urządzeniu nie ma jeszcze sejfu. Otwórz okienko VaultaMark, aby go utworzyć."
+    "message": "Na tym urządzeniu nie ma jeszcze sejfu. Utwórz go w okienku VaultaMark i odśwież tę stronę."
   },
   "managerSearchLabel": {
     "message": "Szukaj w sejfie"
@@ -651,10 +742,49 @@
   "navUntagged": {
     "message": "Bez etykiet"
   },
-  "navFolderLabel": {
-    "message": "$FOLDER$ ($COUNT$)",
+  "navCountedLabel_one": {
+    "message": "$NAME$, $COUNT$ zakładka",
     "placeholders": {
-      "folder": {
+      "name": {
+        "content": "$1",
+        "example": "Recipes"
+      },
+      "count": {
+        "content": "$2",
+        "example": "12"
+      }
+    }
+  },
+  "navCountedLabel_few": {
+    "message": "$NAME$, $COUNT$ zakładki",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Recipes"
+      },
+      "count": {
+        "content": "$2",
+        "example": "12"
+      }
+    }
+  },
+  "navCountedLabel_many": {
+    "message": "$NAME$, $COUNT$ zakładek",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Recipes"
+      },
+      "count": {
+        "content": "$2",
+        "example": "12"
+      }
+    }
+  },
+  "navCountedLabel_other": {
+    "message": "$NAME$, $COUNT$ zakładki",
+    "placeholders": {
+      "name": {
         "content": "$1",
         "example": "Recipes"
       },
@@ -767,7 +897,7 @@
     }
   },
   "dupesRule": {
-    "message": "Zakładki pasują do siebie, gdy adres jest ten sam pomijając parametry kampanii, takie jak utm_source, część po # oraz kolejność zapytania."
+    "message": "Zakładki pasują do siebie, gdy adres jest ten sam, pomijając parametry kampanii, takie jak utm_source, kotwice w rodzaju #top oraz kolejność zapytania."
   },
   "dupesEmpty": {
     "message": "Żaden adres nie jest zapisany dwa razy."
@@ -809,7 +939,7 @@
     }
   },
   "dupesTopLevel": {
-    "message": "W: najwyższy poziom"
+    "message": "Poza folderami"
   },
   "dupesAdded": {
     "message": "Dodano $DATE$",
@@ -955,11 +1085,14 @@
   "dupesConfirmButton": {
     "message": "Usuń"
   },
+  "skipToList": {
+    "message": "Przejdź do zakładek"
+  },
   "listLabel": {
     "message": "Zakładki"
   },
   "listEmptyVault": {
-    "message": "W sejfie nic jeszcze nie ma. Dodaj stronę z okienka VaultaMark albo przyciskiem na pasku narzędzi."
+    "message": "W sejfie nic jeszcze nie ma. Dodaj stronę przyciskiem na pasku narzędzi albo prawym przyciskiem myszy."
   },
   "listEmptyFolder": {
     "message": "Ten folder jest pusty."
@@ -1085,7 +1218,7 @@
     "message": "Wyczyść zaznaczenie"
   },
   "deletedCount_one": {
-    "message": "Usunięto 1 zakładkę.",
+    "message": "Usunięto 1 element.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1094,7 +1227,7 @@
     }
   },
   "deletedCount_few": {
-    "message": "Usunięto $COUNT$ zakładki.",
+    "message": "Usunięto $COUNT$ elementy.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1103,7 +1236,7 @@
     }
   },
   "deletedCount_many": {
-    "message": "Usunięto $COUNT$ zakładek.",
+    "message": "Usunięto $COUNT$ elementów.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1112,7 +1245,7 @@
     }
   },
   "deletedCount_other": {
-    "message": "Usunięto $COUNT$ zakładki.",
+    "message": "Usunięto $COUNT$ elementu.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1169,7 +1302,7 @@
     "message": "Zaznacz zakładkę, aby ją obejrzeć i edytować."
   },
   "detailMany_one": {
-    "message": "Zaznaczono 1 zakładkę. Użyj działań nad listą, aby ją przenieść, opisać etykietą albo usunąć.",
+    "message": "Zaznaczono: 1. Użyj działań nad listą, aby przenieść, opisać etykietą albo usunąć.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1178,7 +1311,7 @@
     }
   },
   "detailMany_few": {
-    "message": "Zaznaczono $COUNT$ zakładki. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
+    "message": "Zaznaczono: $COUNT$. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1187,7 +1320,7 @@
     }
   },
   "detailMany_many": {
-    "message": "Zaznaczono $COUNT$ zakładek. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
+    "message": "Zaznaczono: $COUNT$. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1196,7 +1329,7 @@
     }
   },
   "detailMany_other": {
-    "message": "Zaznaczono $COUNT$ zakładki. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
+    "message": "Zaznaczono: $COUNT$. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1254,7 +1387,7 @@
     "message": "Pokaż kod QR"
   },
   "qrHeading": {
-    "message": "Kod QR dla $TITLE$",
+    "message": "Kod QR dla „$TITLE$”",
     "placeholders": {
       "title": {
         "content": "$1",
@@ -1465,16 +1598,16 @@
     }
   },
   "folderDeleteReparent": {
-    "message": "Zachowaj je, poziom wyżej"
+    "message": "Zachowaj, poziom wyżej"
   },
   "folderDeleteRecursive": {
-    "message": "Usuń je również"
+    "message": "Usuń również"
   },
   "moveHeading": {
     "message": "Przenieś do folderu"
   },
   "moveTopLevel": {
-    "message": "Najwyższy poziom"
+    "message": "Poza folderami"
   },
   "moveConfirm": {
     "message": "Przenieś tutaj"
@@ -1738,6 +1871,9 @@
       }
     }
   },
+  "deleteConfirmFolders": {
+    "message": "Razem z folderem znika wszystko, co w nim jest."
+  },
   "deleteConfirmBody": {
     "message": "Zaraz potem przez chwilę można to cofnąć. Później już nie da się tego odwrócić."
   },
@@ -1793,10 +1929,10 @@
     "message": "Dokument"
   },
   "settingsToolbarTitle": {
-    "message": "Etykieta podpowiedzi"
+    "message": "Podpowiedź"
   },
   "settingsToolbarTitleHint": {
-    "message": "To, co widać na pasku narzędzi, gdy najedziesz na niego kursorem. Zostaw puste, aby użyć tekstu domyślnego."
+    "message": "Widać ją po najechaniu kursorem na przycisk na pasku narzędzi. Zostaw puste, aby użyć tekstu domyślnego."
   },
   "settingsSectionLock": {
     "message": "Blokowanie"
@@ -1864,11 +2000,17 @@
   "settingsDestroyedRemoteFailed": {
     "message": "Sejf został skasowany z tego urządzenia, ale zsynchronizowana kopia była nieosiągalna i nadal tam jest. Połącz się i spróbuj ponownie albo zniszcz ją z komputera, który ma do niej dostęp."
   },
+  "settingsDestroyLocked": {
+    "message": "Sejf został zablokowany, zanim można go było zniszczyć. Nic nie zostało skasowane, ani tutaj, ani z synchronizacji."
+  },
   "errorSyncFailed": {
     "message": "Tego nie udało się zsynchronizować. Sprawdź stan synchronizacji, aby zobaczyć, co poszło nie tak."
   },
   "syncErrorQuotaExceeded": {
     "message": "Pamięć synchronizacji Chrome jest pełna. Usuń część zakładek albo podłącz Dysk Google, aby mieć więcej miejsca."
+  },
+  "syncErrorDriveFull": {
+    "message": "Dysk Google jest pełny. Zwolnij na nim miejsce, aby synchronizować."
   },
   "syncErrorRateLimited": {
     "message": "Zbyt częsta synchronizacja. Za chwilę sama nadrobi zaległości."
@@ -1877,10 +2019,10 @@
     "message": "Brak połączenia. Twoje zakładki są bezpieczne na tym urządzeniu i zsynchronizują się, gdy wrócisz do sieci."
   },
   "syncErrorAuthRequired": {
-    "message": "Synchronizacja wymaga ponownego zalogowania."
+    "message": "Dysk Google wymaga ponownego zalogowania — otwórz Ustawienia → Synchronizacja."
   },
   "syncErrorCorruptRemote": {
-    "message": "Zsynchronizowana kopia została zapisana w połowie przez inne urządzenie. To ją naprawi."
+    "message": "Nie można odczytać zsynchronizowanej kopii, więc nic do niej nie zapisano."
   },
   "syncErrorPreconditionFailed": {
     "message": "Inne urządzenie zapisało wcześniej. Trwa scalanie i ponowna próba."
@@ -1888,14 +2030,20 @@
   "syncErrorVaultMismatch": {
     "message": "Zsynchronizowana kopia należy do innego sejfu. Dwa sejfy nie mogą dzielić jednego obszaru synchronizacji — otwórz Ustawienia → Synchronizacja, aby wybrać, który go zatrzyma."
   },
+  "syncErrorRemoteUnfinished": {
+    "message": "Inne urządzenie nie skończyło jeszcze wysyłać swoich zmian. Tutaj nic nie zostało zmienione, a zmiany zostaną pobrane, gdy tylko skończy."
+  },
   "syncMismatchExplain": {
-    "message": "Nic tutaj nie potrafi scalić tych dwóch — są zablokowane różnymi kluczami, i jest tak nawet wtedy, gdy obu nadano to samo hasło główne: sejf utworzony po raz drugi to nowy sejf. Więc jeden z nich synchronizuje się dalej, a drugi nie. Obie odpowiedzi są poniżej; żadna nie następuje bez drugiego potwierdzenia."
+    "message": "Nic tutaj nie potrafi scalić tych dwóch — są zablokowane różnymi kluczami, i jest tak nawet wtedy, gdy obu nadano to samo hasło główne: sejf utworzony po raz drugi to nowy sejf. Więc jeden z nich synchronizuje się dalej, a drugi nie. Nic poniżej nie nastąpi bez drugiego potwierdzenia."
   },
   "syncMismatchKeepRemote": {
     "message": "Użyj zsynchronizowanego sejfu na tym komputerze"
   },
   "syncMismatchKeepRemoteHint": {
     "message": "To odpowiedź na wypadek, gdy to zsynchronizowany sejf zawiera Twoje zakładki — po ponownej instalacji albo na komputerze dopiero co skonfigurowanym. Potrzebujesz hasła głównego, które go otwiera."
+  },
+  "syncMismatchIncomplete": {
+    "message": "Zsynchronizowana kopia drugiego sejfu nie jest jeszcze kompletna — komputer, który ją wysyła, nie skończył — więc na razie nie można jej użyć na tym komputerze. Możliwość użycia jej tutaj pojawi się, gdy będzie kompletna."
   },
   "syncMismatchAdoptHeading": {
     "message": "Użyj zsynchronizowanego sejfu"
@@ -1971,6 +2119,21 @@
   },
   "syncMismatchReplaced": {
     "message": "Zsynchronizowana kopia to teraz ten sejf."
+  },
+  "syncWaitedOutExplain": {
+    "message": "Zsynchronizowana kopia jest w tym stanie od ponad doby. Jeśli nic jej już nie dokończy — komputer, który ją wysyłał, został wyczyszczony albo nie jest już używany, albo plik został uszkodzony — jej miejsce może zająć kopia z tego komputera."
+  },
+  "syncWaitedOutReplace": {
+    "message": "Zastąp zsynchronizowaną kopię kopią z tego komputera"
+  },
+  "syncWaitedOutReplaceConfirm": {
+    "message": "Zsynchronizowanej kopii nie da się odczytać w obecnym stanie, więc nie można sprawdzić, czy jest kopią tego sejfu — może należeć do innego sejfu. Zastąpienie jej usuwa ją bez względu na to, do którego sejfu należy, razem ze wszystkim, co niosło niedokończone wysyłanie, i ze wszystkim, co jest tylko w niej. Pozostałe komputery dostaną zamiast tego kopię z tego komputera. Naciśnij ponownie, aby ją zastąpić."
+  },
+  "syncWaitedOutRefused": {
+    "message": "Nic nie zastąpiono: zsynchronizowana kopia zmieniła się, odkąd to zaproponowano, więc znów trwa oczekiwanie na nią."
+  },
+  "syncWaitedOutReplaced": {
+    "message": "Synchronizacja znów działa."
   },
   "syncErrorVaultLocked": {
     "message": "Odblokuj sejf, aby go zsynchronizować."
@@ -2052,10 +2215,13 @@
     }
   },
   "syncQuotaWarn": {
-    "message": "Ten sejf zapełnia synchronizację Chrome. Dysk Google mieści znacznie więcej — podłącz go w Ustawienia → Synchronizacja."
+    "message": "Ten sejf zapełnia synchronizację Chrome. Dysk Google mieści znacznie więcej — podłącz go poniżej."
   },
-  "syncQuotaFull": {
-    "message": "Pamięć synchronizacji Chrome jest pełna. Nowe zakładki zostają na tym urządzeniu, dopóki nie zwolnisz miejsca."
+  "syncQuotaAlmostFull": {
+    "message": "Pamięć synchronizacji Chrome jest prawie pełna. Usuń część zakładek albo podłącz Dysk Google."
+  },
+  "syncQuotaDriveAlmostFull": {
+    "message": "Dysk Google jest prawie pełny. Zwolnij na nim miejsce."
   },
   "conflictBanner_one": {
     "message": "Jedna zakładka zmieniła się na dwóch urządzeniach naraz.",
@@ -2109,7 +2275,7 @@
     "message": "Drugie urządzenie"
   },
   "conflictDeletedSide": {
-    "message": "Usunięte tutaj"
+    "message": "Usunięte"
   },
   "conflictKeepMine": {
     "message": "Zachowaj wersję z tego urządzenia"
@@ -2180,6 +2346,9 @@
   "conflictFieldTags": {
     "message": "Etykiety"
   },
+  "conflictFieldEmpty": {
+    "message": "Brak"
+  },
   "conflictBack": {
     "message": "Wróć do zakładek"
   },
@@ -2224,9 +2393,6 @@
   },
   "ioBackupConfirmLabel": {
     "message": "Potwierdź hasło"
-  },
-  "ioBackupConfirmHint": {
-    "message": "Potrzebne tylko wtedy, gdy plik dostaje własne hasło."
   },
   "ioBackupNoRecovery": {
     "message": "Dla tego pliku również nie ma odzyskiwania. Jeśli zapomnisz jego hasła, kopia przepada."
@@ -2313,7 +2479,7 @@
     }
   },
   "ioPreviewCountsFolders_one": {
-    "message": "Leżą w 1 folderze.",
+    "message": "Jest w nim 1 folder.",
     "placeholders": {
       "folders": {
         "content": "$1",
@@ -2322,7 +2488,7 @@
     }
   },
   "ioPreviewCountsFolders_few": {
-    "message": "Leżą w $FOLDERS$ folderach.",
+    "message": "Są w nim $FOLDERS$ foldery.",
     "placeholders": {
       "folders": {
         "content": "$1",
@@ -2331,7 +2497,7 @@
     }
   },
   "ioPreviewCountsFolders_many": {
-    "message": "Leżą w $FOLDERS$ folderach.",
+    "message": "Jest w nim $FOLDERS$ folderów.",
     "placeholders": {
       "folders": {
         "content": "$1",
@@ -2340,7 +2506,7 @@
     }
   },
   "ioPreviewCountsFolders_other": {
-    "message": "Leżą w $FOLDERS$ folderach.",
+    "message": "Jest w nim $FOLDERS$ folderu.",
     "placeholders": {
       "folders": {
         "content": "$1",
@@ -2349,7 +2515,7 @@
     }
   },
   "ioPreviewCountsNoFolders": {
-    "message": "Nie ma w niej żadnych folderów."
+    "message": "Nie ma w nim żadnych folderów."
   },
   "ioPreviewCreated": {
     "message": "Zapisano $WHEN$ przez $BY$.",
@@ -2425,7 +2591,7 @@
     "message": "Scalanie dokłada to, czego brakuje, i zachowuje wszystko, co już masz. Tam, gdzie zakładka różni się po obu stronach, zachowywane są obie wersje, a Ty wybierasz później. Nic nie ginie."
   },
   "ioPreviewReplaceExplained": {
-    "message": "Zastąpienie wyrzuca obecny sejf i wstawia na jego miejsce kopię zapasową. Masz jedną szansę, aby to cofnąć, przez 24 godziny."
+    "message": "Zastąpienie wyrzuca obecny sejf i wstawia na jego miejsce kopię zapasową. Masz jedną szansę, aby to cofnąć: przez 24 godziny albo do następnego importu."
   },
   "ioModeMerge": {
     "message": "Scal z tym sejfem"
@@ -2475,6 +2641,42 @@
       }
     }
   },
+  "ioImportDoneRestored_one": {
+    "message": "Przywrócono 1 zakładkę.",
+    "placeholders": {
+      "restored": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
+  "ioImportDoneRestored_few": {
+    "message": "Przywrócono $RESTORED$ zakładki.",
+    "placeholders": {
+      "restored": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
+  "ioImportDoneRestored_many": {
+    "message": "Przywrócono $RESTORED$ zakładek.",
+    "placeholders": {
+      "restored": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
+  "ioImportDoneRestored_other": {
+    "message": "Przywrócono $RESTORED$ zakładki.",
+    "placeholders": {
+      "restored": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
   "ioImportDoneHolds_one": {
     "message": "Sejf zawiera teraz 1 element.",
     "placeholders": {
@@ -2512,7 +2714,7 @@
     }
   },
   "ioImportDoneDiffer_one": {
-    "message": "1 z nich różni się od tego, co już masz — otwórz baner konfliktów, aby wybrać.",
+    "message": "1 zakładka różni się od Twojej. Wybierz, którą wersję zachować.",
     "placeholders": {
       "conflicts": {
         "content": "$1",
@@ -2521,7 +2723,7 @@
     }
   },
   "ioImportDoneDiffer_few": {
-    "message": "$CONFLICTS$ z nich różnią się od tego, co już masz — otwórz baner konfliktów, aby wybrać.",
+    "message": "$CONFLICTS$ zakładki różnią się od Twoich. Wybierz, które wersje zachować.",
     "placeholders": {
       "conflicts": {
         "content": "$1",
@@ -2530,7 +2732,7 @@
     }
   },
   "ioImportDoneDiffer_many": {
-    "message": "$CONFLICTS$ z nich różni się od tego, co już masz — otwórz baner konfliktów, aby wybrać.",
+    "message": "$CONFLICTS$ zakładek różni się od Twoich. Wybierz, które wersje zachować.",
     "placeholders": {
       "conflicts": {
         "content": "$1",
@@ -2539,7 +2741,7 @@
     }
   },
   "ioImportDoneDiffer_other": {
-    "message": "$CONFLICTS$ z nich różni się od tego, co już masz — otwórz baner konfliktów, aby wybrać.",
+    "message": "$CONFLICTS$ zakładki różni się od Twoich. Wybierz, które wersje zachować.",
     "placeholders": {
       "conflicts": {
         "content": "$1",
@@ -2603,7 +2805,7 @@
     }
   },
   "importReplaceUndo": {
-    "message": "Kopia obecnego sejfu jest trzymana przez 24 godziny, więc można to raz cofnąć."
+    "message": "Kopia obecnego sejfu jest trzymana przez 24 godziny albo do następnego importu, więc można to raz cofnąć."
   },
   "importReplaceNoUndo": {
     "message": "Tego nie da się cofnąć."
@@ -2698,6 +2900,9 @@
   "ioUndoDone": {
     "message": "Sejf został przywrócony."
   },
+  "ioUndoGone": {
+    "message": "Tego importu nie da się już cofnąć."
+  },
   "ioNativeHeading": {
     "message": "Importuj z tej przeglądarki"
   },
@@ -2721,6 +2926,9 @@
   },
   "ioNativeNothingSelected": {
     "message": "Najpierw coś zaznacz."
+  },
+  "ioNativeDeleteOnlyBuiltIn": {
+    "message": "Nie ma czego usuwać: z wbudowanych folderów Chrome da się usunąć tylko ich zawartość, a zaznaczone są puste."
   },
   "ioNativeImportedBookmarks_one": {
     "message": "Skopiowano 1 zakładkę.",
@@ -2794,37 +3002,109 @@
       }
     }
   },
-  "ioNativeImportedSkipped_one": {
-    "message": "1 pominięto jako duplikat albo nieobsługiwany adres.",
+  "ioNativeImportedDuplicates_one": {
+    "message": "1 zakładka już była w sejfie.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
         "content": "$1",
         "example": "4"
       }
     }
   },
-  "ioNativeImportedSkipped_few": {
-    "message": "$SKIPPED$ pominięto jako duplikaty albo nieobsługiwane adresy.",
+  "ioNativeImportedDuplicates_few": {
+    "message": "$DUPLICATES$ zakładki już były w sejfie.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
         "content": "$1",
         "example": "4"
       }
     }
   },
-  "ioNativeImportedSkipped_many": {
-    "message": "$SKIPPED$ pominięto jako duplikaty albo nieobsługiwane adresy.",
+  "ioNativeImportedDuplicates_many": {
+    "message": "$DUPLICATES$ zakładek już było w sejfie.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
         "content": "$1",
         "example": "4"
       }
     }
   },
-  "ioNativeImportedSkipped_other": {
-    "message": "$SKIPPED$ pominięto jako duplikaty albo nieobsługiwane adresy.",
+  "ioNativeImportedDuplicates_other": {
+    "message": "$DUPLICATES$ zakładki już było w sejfie.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_one": {
+    "message": "1 zakładka różni się od zapisanej tylko kotwicą i zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_few": {
+    "message": "$COUNT$ zakładki różnią się od zapisanych tylko kotwicą i zostają w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_many": {
+    "message": "$COUNT$ zakładek różni się od zapisanych tylko kotwicą i zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_other": {
+    "message": "$COUNT$ zakładki różni się od zapisanych tylko kotwicą i zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_one": {
+    "message": "Nie da się zapisać 1 adresu.",
+    "placeholders": {
+      "refused": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_few": {
+    "message": "Nie da się zapisać $REFUSED$ adresów.",
+    "placeholders": {
+      "refused": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_many": {
+    "message": "Nie da się zapisać $REFUSED$ adresów.",
+    "placeholders": {
+      "refused": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_other": {
+    "message": "Nie da się zapisać $REFUSED$ adresu.",
+    "placeholders": {
+      "refused": {
         "content": "$1",
         "example": "4"
       }
@@ -2954,7 +3234,7 @@
     }
   },
   "ioNativeDeleteFailed_one": {
-    "message": "1 nie dała się usunąć — wbudowanych folderów Chrome nie da się skasować.",
+    "message": "1 nie dała się usunąć — być może usunięto ją już gdzie indziej albo zarządza nią administrator.",
     "placeholders": {
       "failed": {
         "content": "$1",
@@ -2963,7 +3243,7 @@
     }
   },
   "ioNativeDeleteFailed_few": {
-    "message": "$FAILED$ nie dało się usunąć — wbudowanych folderów Chrome nie da się skasować.",
+    "message": "$FAILED$ nie dały się usunąć — być może usunięto je już gdzie indziej albo zarządza nimi administrator.",
     "placeholders": {
       "failed": {
         "content": "$1",
@@ -2972,7 +3252,7 @@
     }
   },
   "ioNativeDeleteFailed_many": {
-    "message": "$FAILED$ nie dało się usunąć — wbudowanych folderów Chrome nie da się skasować.",
+    "message": "$FAILED$ nie dało się usunąć — być może usunięto je już gdzie indziej albo zarządza nimi administrator.",
     "placeholders": {
       "failed": {
         "content": "$1",
@@ -2981,9 +3261,45 @@
     }
   },
   "ioNativeDeleteFailed_other": {
-    "message": "$FAILED$ nie dało się usunąć — wbudowanych folderów Chrome nie da się skasować.",
+    "message": "$FAILED$ nie dało się usunąć — być może usunięto je już gdzie indziej albo zarządza nimi administrator.",
     "placeholders": {
       "failed": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "ioNativeDeleteKept_one": {
+    "message": "1 zakładka bez dokładnej kopii w sejfie zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "ioNativeDeleteKept_few": {
+    "message": "$COUNT$ zakładki bez dokładnej kopii w sejfie zostają w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "ioNativeDeleteKept_many": {
+    "message": "$COUNT$ zakładek bez dokładnej kopii w sejfie zostaje w Chrome.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "ioNativeDeleteKept_other": {
+    "message": "$COUNT$ zakładki bez dokładnej kopii w sejfie zostaje w Chrome.",
+    "placeholders": {
+      "count": {
         "content": "$1",
         "example": "2"
       }
@@ -3023,6 +3339,9 @@
   "onboardingNeedsVault": {
     "message": "Najpierw utwórz hasło główne — łącznie z wpisaniem potwierdzenia. Nie da się tego kroku ominąć, bo nie ma sposobu na odzyskanie hasła, którego jeszcze nie wybrałeś."
   },
+  "onboardingNeedsAdopt": {
+    "message": "Najpierw wpisz hasło główne."
+  },
   "onboardingNeedsIncognito": {
     "message": "Włącz „Zezwalaj w trybie incognito” i naciśnij Sprawdź ponownie albo wybierz „Pomiń na razie”."
   },
@@ -3042,7 +3361,7 @@
     "message": "Wszystko — adresy, tytuły, foldery, etykiety, notatki — jest szyfrowane kluczem wyprowadzonym z Twojego hasła głównego."
   },
   "onboardingIntroFooter": {
-    "message": "Jeszcze cztery ekrany. Dwa z nich mają ogromne znaczenie i ten przewodnik powie które."
+    "message": "Jeszcze cztery ekrany."
   },
   "onboardingPasswordHeading": {
     "message": "Utwórz hasło główne"
@@ -3057,7 +3376,7 @@
     "message": "Ten profil ma już sejf, więc nie ma tu czego tworzyć. Hasło główne możesz później zmienić w Ustawieniach."
   },
   "onboardingIncognitoTabCloses": {
-    "message": "Włączenie tej opcji przeładowuje VaultaMark, co zamyka tę kartę. To ostatni krok, więc nic nie przepada — wszystko przed nim jest już zapisane."
+    "message": "Wszystko przed tym krokiem jest już zapisane."
   },
   "onboardingIncognitoSkip": {
     "message": "Pomiń na razie"
@@ -3081,10 +3400,13 @@
     "message": "Dysk Google"
   },
   "onboardingSyncDefault": {
-    "message": "Aktywne"
+    "message": "Aktywna"
   },
   "onboardingSyncLater": {
-    "message": "Opcjonalne"
+    "message": "Opcjonalny"
+  },
+  "onboardingSyncDriveActive": {
+    "message": "Aktywny"
   },
   "onboardingSyncRowSetup": {
     "message": "Konfiguracja"
@@ -3102,7 +3424,7 @@
     "message": "Żadna. To już działa."
   },
   "onboardingSyncDriveSetup": {
-    "message": "Jednorazowe logowanie do Google z dostępem do jednego pliku."
+    "message": "Jedno logowanie do Google. VaultaMark widzi tylko pliki, które sam tworzy."
   },
   "onboardingSyncChromeCapacity": {
     "message": "Około 1000 zakładek."
@@ -3239,7 +3561,37 @@
       }
     }
   },
-  "historyDryRunNothing": {
+  "historyDryRunNoSites": {
+    "message": "Nie ma czego usuwać. W Twoim sejfie nie ma witryn do sprawdzenia."
+  },
+  "historyDryRunNothing_one": {
+    "message": "Nie ma czego usuwać. Jedyna witryna w Twoim sejfie nie ma nic w historii Chrome.",
+    "placeholders": {
+      "domains": {
+        "content": "$1",
+        "example": "27"
+      }
+    }
+  },
+  "historyDryRunNothing_few": {
+    "message": "Nie ma czego usuwać. Żadna z $DOMAINS$ witryn w Twoim sejfie nie ma nic w historii Chrome.",
+    "placeholders": {
+      "domains": {
+        "content": "$1",
+        "example": "27"
+      }
+    }
+  },
+  "historyDryRunNothing_many": {
+    "message": "Nie ma czego usuwać. Żadna z $DOMAINS$ witryn w Twoim sejfie nie ma nic w historii Chrome.",
+    "placeholders": {
+      "domains": {
+        "content": "$1",
+        "example": "27"
+      }
+    }
+  },
+  "historyDryRunNothing_other": {
     "message": "Nie ma czego usuwać. Żadna z $DOMAINS$ witryn w Twoim sejfie nie ma nic w historii Chrome.",
     "placeholders": {
       "domains": {
@@ -3463,7 +3815,7 @@
     "message": "Uruchamia to samo czyszczenie automatycznie, bez pytania, za każdym razem, gdy sejf się blokuje. Usuwa prawdziwą historię przeglądania witryn z Twojego sejfu — łącznie z wizytami, które nie miały nic wspólnego z VaultaMark."
   },
   "settingsQuickClose": {
-    "message": "Szybkie zamknięcie (Ctrl+Shift+X)"
+    "message": "Szybkie zamknięcie"
   },
   "settingsQuickCloseHint": {
     "message": "Zamyka bieżącą kartę i usuwa historię tej witryny jednym skrótem. Usuwa prawdziwą historię przeglądania witryny, nie tylko wpisy związane z VaultaMark, i robi to bez względu na to, czy witryna jest w Twoim sejfie."
@@ -3472,7 +3824,7 @@
     "message": "Sejf zawsze blokuje się przy ponownym uruchomieniu Chrome."
   },
   "settingsRestartLockHint": {
-    "message": "Klucz odblokowanego sejfu trzymany jest wyłącznie w pamięci i znika, gdy Chrome się kończy, więc nie ma tu czego włączać ani wyłączać."
+    "message": "Klucz odblokowanego sejfu trzymany jest wyłącznie w pamięci i znika po zamknięciu Chrome, więc nie ma tu czego włączać ani wyłączać."
   },
   "settingsAboutVersion": {
     "message": "VaultaMark $VERSION$",
@@ -3487,10 +3839,10 @@
     "message": "Na licencji GPL-3.0-only."
   },
   "settingsAboutPrivacy": {
-    "message": "VaultaMark niczego nie zbiera. Nie ma serwera, konta, telemetrii ani żadnego identyfikatora. Przeglądanie sejfu nie wykonuje ani jednego żądania sieciowego. Jedynym wyjątkiem jest synchronizacja z Dyskiem Google, wyłączona dopóki jej nie włączysz, która przechowuje wyłącznie szyfrogram na Twoim własnym koncie."
+    "message": "VaultaMark niczego nie zbiera. Nie ma serwera, konta, telemetrii ani żadnego identyfikatora. Przeglądanie sejfu nie wykonuje ani jednego żądania sieciowego. Jedynym wyjątkiem jest synchronizacja z Dyskiem Google, która jest wyłączona, dopóki jej nie włączysz, i przechowuje wyłącznie szyfrogram na Twoim własnym koncie."
   },
   "settingsAboutSecurity": {
-    "message": "Nie ma odzyskiwania hasła — z założenia: nikt, łącznie z autorem, nie trzyma klucza do Twojego sejfu. Używaj zaszyfrowanego eksportu jako kopii zapasowej. Problemy z bezpieczeństwem można zgłaszać prywatnie przez security advisories projektu."
+    "message": "Nie ma odzyskiwania hasła — z założenia: nikt, łącznie z autorem, nie trzyma klucza do Twojego sejfu. Używaj zaszyfrowanego eksportu jako kopii zapasowej. Problemy z bezpieczeństwem można zgłaszać prywatnie w repozytorium projektu."
   },
   "settingsAboutProject": {
     "message": "Pełna polityka prywatności, model zagrożeń i specyfikacja kryptograficzna są dołączone do źródeł projektu na github.com/zyndata/vaulta-mark."
@@ -3530,14 +3882,23 @@
       }
     }
   },
+  "syncDriveSignIn": {
+    "message": "Zaloguj się ponownie na konto Google"
+  },
+  "syncDriveSignInFailed": {
+    "message": "Google nie udzielił dostępu. Zaloguj się ponownie, aby synchronizować."
+  },
+  "syncDriveSignedIn": {
+    "message": "Zalogowano ponownie na konto Google."
+  },
   "syncDriveOpenFile": {
     "message": "Otwórz plik sejfu na Dysku"
   },
   "syncDriveDisconnectExplain": {
-    "message": "Twój sejf wraca do synchronizacji Chrome. Nic z tego, co zapisałeś, nie ginie, a ponowne podłączenie Dysku później podejmie rzecz w tym miejscu. Podglądy stron zostają na tym komputerze, bo synchronizacja Chrome nie ma gdzie ich trzymać."
+    "message": "Twój sejf wraca do synchronizacji Chrome. Nic z tego, co zapisałeś, nie ginie, a po ponownym podłączeniu Dysku synchronizacja ruszy od tego miejsca. Podglądy stron zostają na tym komputerze, bo synchronizacja Chrome nie ma gdzie ich trzymać."
   },
   "syncDriveDisconnectConfirm": {
-    "message": "Wróć"
+    "message": "Przełącz"
   },
   "syncDriveDeleteRemote": {
     "message": "Usuń także kopię na moim Dysku"
@@ -3621,19 +3982,22 @@
     "message": "Sprzątanie starej kopii…"
   },
   "syncMigrateFailedAuth": {
-    "message": "Google nie udzielił dostępu, więc nic nie zostało zmienione."
+    "message": "Google nie udzielił dostępu, więc Twój sejf się nie przeniósł."
   },
   "syncMigrateFailedOffline": {
-    "message": "Nie ma połączenia, więc nic nie zostało zmienione."
+    "message": "Nie ma połączenia, więc Twój sejf się nie przeniósł."
   },
   "syncMigrateFailedLocked": {
     "message": "Najpierw odblokuj sejf."
   },
   "syncMigrateFailedVerify": {
-    "message": "Kopia nie odczytała się jako to, co zostało wysłane, więc nic nie zostało zmienione. Twój sejf jest dokładnie tam, gdzie był."
+    "message": "Kopia nie odczytała się jako to, co zostało wysłane, więc Twój sejf się nie przeniósł: nadal synchronizuje się dokładnie tam, gdzie dotąd."
   },
   "syncMigrateFailedMismatch": {
     "message": "W tym folderze na Dysku jest już inny sejf. Niekoniecznie z innym hasłem — sejf utworzony po raz drugi to nowy sejf, cokolwiek mu nadano do otwierania, więc komputer, który stracił swoją kopię i zaczął od nowa, też tu trafia. Tych dwóch nie da się scalić i nic nie zostało zmienione. Wybierz poniżej, który z nich zachować."
+  },
+  "syncMigrateFailedMismatchChrome": {
+    "message": "W synchronizacji Chrome jest już inny sejf, więc nic nie zostało przeniesione. Twój sejf nadal synchronizuje się przez Dysk Google."
   },
   "syncMigrateFailedTooLarge_one": {
     "message": "Ten sejf już nie mieści się w synchronizacji Chrome: zawiera 1 zakładkę, a zmieściłoby się około $FITS$. Zrób kopię zapasową i usuń część albo zostań przy Dysku.",
@@ -3687,7 +4051,68 @@
       }
     }
   },
+  "syncMigrateFailedTooLargeJoined_one": {
+    "message": "Ten sejf razem z tym, który już jest w synchronizacji Chrome, się tam nie zmieści: łącznie to 1 zakładka, a zmieściłoby się około $FITS$. Zrób kopię zapasową i usuń część albo zostań przy Dysku.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "syncMigrateFailedTooLargeJoined_few": {
+    "message": "Ten sejf razem z tym, który już jest w synchronizacji Chrome, się tam nie zmieści: łącznie to $ITEMS$ zakładki, a zmieściłoby się około $FITS$. Zrób kopię zapasową i usuń część albo zostań przy Dysku.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "syncMigrateFailedTooLargeJoined_many": {
+    "message": "Ten sejf razem z tym, który już jest w synchronizacji Chrome, się tam nie zmieści: łącznie to $ITEMS$ zakładek, a zmieściłoby się około $FITS$. Zrób kopię zapasową i usuń część albo zostań przy Dysku.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "syncMigrateFailedTooLargeJoined_other": {
+    "message": "Ten sejf razem z tym, który już jest w synchronizacji Chrome, się tam nie zmieści: łącznie to $ITEMS$ zakładki, a zmieściłoby się około $FITS$. Zrób kopię zapasową i usuń część albo zostań przy Dysku.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "syncMigrateFailedUnfinished": {
+    "message": "Inne urządzenie nie skończyło jeszcze wysyłać tam swoich zmian, więc Twój sejf się nie przeniósł. Spróbuj ponownie, gdy skończy."
+  },
+  "syncMigrateFailedUnreadable": {
+    "message": "Kopii Twojego sejfu, która już tam jest, nie da się odczytać, więc nic do niej nie zapisano, a Twój sejf się nie przeniósł."
+  },
   "syncMigrateFailedUnknown": {
-    "message": "To nie zadziałało, więc nic nie zostało zmienione."
+    "message": "To nie zadziałało, więc Twój sejf się nie przeniósł."
+  },
+  "syncMigrateFailedMerged": {
+    "message": "To, co już tam było, zostało jednak z nim scalone i tak zostaje."
   }
 }

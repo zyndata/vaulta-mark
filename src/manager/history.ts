@@ -10,23 +10,26 @@
  */
 
 import { requestHistoryPermission } from '../history/cleanup.js';
-import { send } from '../shared/messages.js';
 import { errorText } from '../ui/strings.js';
 import type { CleanupPreview } from '../ui/history-cleanup.js';
+import { send } from './life.js';
 
 export interface HistoryMessages {
   readonly request: () => Promise<boolean>;
   readonly preview: () => Promise<CleanupPreview | null>;
   readonly clear: (domains?: readonly string[]) => Promise<number | null>;
+  readonly say: (text: string) => void;
 }
 
 /**
  * @param say where a failure is reported — the manager's live region, or the flow's status line.
  *   Failures are announced *there* rather than returned, because the panel's own answer for both is
- *   "nothing was deleted", and the reason belongs beside the rest of the page's news.
+ *   "nothing was deleted", and the reason belongs beside the rest of the page's news. What a clean-up
+ *   removed is said there too when the panel has left the page by then.
  */
 export function historyDeps(say: (text: string, kind?: 'info' | 'danger') => void): HistoryMessages {
   return {
+    say,
     request: requestHistoryPermission,
     preview: async () => {
       const response = await send({ type: 'PREVIEW_HISTORY_CLEANUP' });

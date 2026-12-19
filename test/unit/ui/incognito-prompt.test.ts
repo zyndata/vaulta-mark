@@ -53,23 +53,32 @@ describe('incognitoPrompt', () => {
     const root = incognitoPrompt({ onRecheck: () => Promise.resolve(false), onOpenSettings: noop });
     expect(root.textContent).not.toContain('incognitoStillOff');
 
+    document.body.replaceChildren(root);
+    button(root, 'incognitoRecheck').focus();
     button(root, 'incognitoRecheck').click();
     await vi.waitFor(() => {
       expect(root.textContent).toContain('incognitoStillOff');
     });
-    // Still re-checkable: the user is expected to go and flip the toggle and come back.
-    expect(button(root, 'incognitoRecheck')).toBeDefined();
+    // Still re-checkable: the user is expected to go and flip the toggle and come back. The screen
+    // was drawn again for the answer, and the keyboard is where it was.
+    expect(document.activeElement).toBe(button(root, 'incognitoRecheck'));
   });
 
   it('reports a re-check that found it on', async () => {
     const onRecheck = vi.fn(() => Promise.resolve(true));
     const root = incognitoPrompt({ onRecheck, onOpenSettings: noop });
 
+    document.body.replaceChildren(root);
+    button(root, 'incognitoRecheck').focus();
     button(root, 'incognitoRecheck').click();
     await vi.waitFor(() => {
       expect(root.textContent).toContain('incognitoNowOn');
     });
     expect(onRecheck).toHaveBeenCalledTimes(1);
+    // Nothing left to do here, so no instructions for doing it: the answer has the keyboard.
+    expect(root.querySelector('.vm-steps')).toBe(null);
+    expect(root.querySelector('button')).toBe(null);
+    expect(document.activeElement?.textContent).toBe('incognitoNowOn');
   });
 
   it('offers no fallback when there is no item to open', () => {

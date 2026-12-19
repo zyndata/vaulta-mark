@@ -20,26 +20,25 @@
  */
 
 import { estimateStrength, MIN_PASSWORD_LENGTH, passwordLength } from '../crypto/password.js';
-import { hasHistoryPermission, requestHistoryPermission } from '../history/cleanup.js';
+import { hasHistoryPermission } from '../history/cleanup.js';
 import { DRIVE_SCOPE, requestDrivePermissions } from '../sync/drive/auth.js';
 import { TOOLBAR_ICON_LABEL_KEYS, toolbarIconPaths } from '../shared/appearance.js';
 import { copyableValue } from '../ui/address.js';
 import { diagnosticsPanel } from '../ui/diagnostics.js';
-import {
-  onBroadcast,
-  send,
-  type DriveStateResponse,
-  type MigrationProgressBroadcast,
-  type MigrationResponse,
-  type SyncStatusResponse,
+import type {
+  DriveStateResponse,
+  MigrationProgressBroadcast,
+  MigrationResponse,
+  SyncStatusResponse,
 } from '../shared/messages.js';
 import { dialogField, dialogText, openDialog } from '../ui/dialog.js';
-import { h, matchesPhrase, msg, render } from '../ui/dom.js';
+import { h, matchesPhrase, msg, on, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import { historyCleanupPanel } from '../ui/history-cleanup.js';
 import { errorText, syncErrorText } from '../ui/strings.js';
 import { offerTrackingCleanup } from '../ui/tracking.js';
 import { historyDeps } from './history.js';
+import { after, ended, onBroadcast, send } from './life.js';
 import {
   IDLE_TIMEOUT_CHOICES,
   IDLE_TIMEOUT_NEVER,
@@ -64,12 +63,18 @@ import { relativeTime, syncQuotaBar } from './sync.js';
  */
 const SHORTCUTS_URL = 'chrome://extensions/shortcuts';
 
+/** How often a time said as "3 minutes ago" is written again. */
+const AGO_MS = 60_000;
+
 export interface SettingsDeps {
   readonly settings: VaultSettings;
   /** Store a change, answering with whether it was stored. A refusal puts its control back. */
   readonly patch: (patch: Partial<VaultSettings>) => Promise<boolean>;
-  /** The page's live region. Used for outcomes that outlive this screen, like a bulk clean-up. */
-  readonly say: (text: string) => void;
+  /**
+   * The page's live region. Used for outcomes that outlive this screen, like a bulk clean-up or the
+   * vault being destroyed. A `danger` one stays until something else is said.
+   */
+  readonly say: (text: string, kind?: 'info' | 'danger') => void;
   readonly onBack: () => void;
   /**
    * Build this screen again from scratch.
@@ -133,7 +138,7 @@ export async function settingsScreen(deps: SettingsDeps): Promise<HTMLElement> {
         ...(status.type === 'ERROR'
           ? []
           : [section('syncSectionHeading', sync(status, drive.type === 'ERROR' ? null : drive, deps))]),
-        section('settingsSectionPassword', [changePassword()]),
+        section('settingsSectionPassword', [changePassword(deps)]),
         section('settingsSectionAbout', about()),
         section('settingsSectionDanger', [destroyVault(deps)], 'vm-settings-section--danger'),
       ),
@@ -144,7 +149,8 @@ export async function settingsScreen(deps: SettingsDeps): Promise<HTMLElement> {
 /* ------------------------------------------------------------------ privacy */
 
 /**
- * The history tools.
+ * The history tools: a panel and two switches, over one permission that any of the three may ask for
+ * and none of them may be wrong about.
  *
  * Everything here is off until someone reads it: both controls delete real browsing history, not
  * merely "VaultaMark-related entries". Chrome's own URL prediction is explained during onboarding
@@ -152,38 +158,91 @@ export async function settingsScreen(deps: SettingsDeps): Promise<HTMLElement> {
  * setting, not something this screen can do or undo.
  */
 function privacy(deps: SettingsDeps, historyGranted: boolean): HTMLElement[] {
-  return [
-    h('p', { class: 'vm-small vm-muted' }, msg('settingsHistoryIntro')),
-    historyCleanupPanel({ ...historyDeps(deps.say), granted: historyGranted }),
-    toggle(
+  const history = historyDeps(deps.say);
+  /** Whether Chrome allows it, as last heard. The panel asks for it exactly while it does not. */
+  let granted = historyGranted;
+  const stored = {
+    clearHistoryOnLock: deps.settings.clearHistoryOnLock,
+    quickClose: deps.settings.quickClose,
+  };
+
+  /**
+   * One of the two switches: on when it is set *and* Chrome allows what it does. Chrome lets the
+   * permission be taken back, and a switch that stood on while nothing was cleared on any lock is
+   * the worst kind of privacy setting. What was set is kept, and shows again once it is allowed.
+   */
+  const historySwitch = (
+    id: string,
+    labelKey: string,
+    hintKey: string,
+    setting: keyof typeof stored,
+  ): HTMLElement =>
+    toggle(id, labelKey, hintKey, granted && stored[setting], async (checked) => {
+      // The permission is asked for at the moment the switch goes on, from this click.
+      if (checked && !(await ask())) return false;
+      const kept = await deps.patch(
+        setting === 'quickClose' ? { quickClose: checked } : { clearHistoryOnLock: checked },
+      );
+      if (kept) stored[setting] = checked;
+      return kept;
+    });
+  const switches = {
+    clearHistoryOnLock: historySwitch(
       'vm-set-clear-on-lock',
       'settingsClearHistoryOnLock',
       'settingsClearHistoryOnLockHint',
-      deps.settings.clearHistoryOnLock,
-      async (checked) => {
-        // The permission is asked for at the moment the switch goes on, from this click. A toggle
-        // that stored `true` and then silently did nothing on every lock because nobody had granted
-        // `history` is the worst kind of privacy setting.
-        if (checked && !(await requestHistoryPermission())) {
-          deps.say(msg('historyRefused'));
-          return false;
-        }
-        return await deps.patch({ clearHistoryOnLock: checked });
-      },
+      'clearHistoryOnLock',
     ),
-    toggle(
+    quickClose: historySwitch(
       'vm-set-quick-close',
       'settingsQuickClose',
       'settingsQuickCloseHint',
-      deps.settings.quickClose,
-      async (checked) => {
-        if (checked && !(await requestHistoryPermission())) {
-          deps.say(msg('historyRefused'));
-          return false;
-        }
-        return await deps.patch({ quickClose: checked });
-      },
+      'quickClose',
     ),
+  };
+
+  /** Take note of what Chrome answered, and show the switches by it. */
+  const learn = (now: boolean): void => {
+    granted = now;
+    for (const setting of ['clearHistoryOnLock', 'quickClose'] as const) {
+      const box = switches[setting].querySelector('input');
+      // One that is disabled is the one being pressed, and shows its own answer when it has it.
+      if (box !== null && !box.disabled) box.checked = now && stored[setting];
+    }
+  };
+  const panel = (): HTMLElement =>
+    historyCleanupPanel({
+      ...history,
+      granted,
+      request: async () => {
+        const allowed = await history.request();
+        learn(allowed);
+        return allowed;
+      },
+      preview: async () => {
+        const found = await history.preview();
+        if (found !== null) learn(found.granted);
+        return found;
+      },
+    });
+  const slot = h('div', { class: 'vm-history' }, panel());
+
+  /** For a switch. The panel is made again only for news: it may be showing what it found. */
+  const ask = async (): Promise<boolean> => {
+    const allowed = await history.request();
+    if (allowed !== granted) {
+      learn(allowed);
+      render(slot, panel());
+    }
+    if (!allowed) deps.say(msg('historyRefused'));
+    return allowed;
+  };
+
+  return [
+    h('p', { class: 'vm-small vm-muted' }, msg('settingsHistoryIntro')),
+    slot,
+    switches.clearHistoryOnLock,
+    switches.quickClose,
   ];
 }
 
@@ -301,13 +360,87 @@ function sync(
   drive: DriveStateResponse | null,
   deps: SettingsDeps,
 ): HTMLElement[] {
-  const line = h(
-    'p',
-    { class: 'vm-small vm-muted' },
-    status.lastSyncedAt === null
-      ? msg('syncNever')
-      : msg('syncLastSynced', [relativeTime(status.lastSyncedAt)]),
-  );
+  const provider = h('p', { class: 'vm-small vm-muted' });
+  const line = h('p', { class: 'vm-small vm-muted' });
+  const problem = h('div', { class: 'vm-sync-problem' });
+  const quota = h('div', { class: 'vm-sync-quota' });
+  /**
+   * *Sign in to Google again*, for as long as sync says it needs that (§13.2). The Drive section
+   * places it and this fills it, because what decides it is the status followed here.
+   */
+  const signIn = h('div', { class: 'vm-sync-problem' });
+  let drawn: string | null = null;
+  let lastSyncedAt = status.lastSyncedAt;
+  const drawLine = (): void => {
+    line.textContent =
+      lastSyncedAt === null ? msg('syncNever') : msg('syncLastSynced', [relativeTime(lastSyncedAt)]);
+  };
+  /**
+   * What follows a sync's status — the one this screen opened with, and every one after it: where
+   * the vault syncs, when it last did, how full that is, and what is wrong and can be done about it.
+   *
+   * What the worker knows of the last verdict is held in memory, and one that has just woken knows
+   * nothing until its next sync: the probe on waking, or *Sync now*. Drawn once, at opening, this
+   * showed neither the error nor the day's offer to anyone who opened it after the worker had idled
+   * (§6.3). What is wrong is drawn again only when it changes, so a first press armed on it survives
+   * a sync that found the same.
+   */
+  const draw = (next: SyncStatusResponse): void => {
+    provider.textContent = msg(
+      next.providerId === 'drive' ? 'syncProviderDrive' : 'syncProviderChrome',
+    );
+    lastSyncedAt = next.lastSyncedAt;
+    drawLine();
+    // Drive reports no ceiling for a Workspace account with pooled storage, and a bar with no
+    // maximum is a bar that means nothing.
+    render(quota, next.quotaBytes === 0 ? null : syncQuotaBar(next));
+    const shows = [next.providerId, next.error, next.waitedOut, next.incomplete].map(String).join(':');
+    if (shows === drawn) return;
+    drawn = shows;
+    render(
+      problem,
+      // The last error, in its own line rather than only on the toolbar button: this is the screen
+      // someone opens *because* something is not syncing.
+      ...(next.error === null
+        ? []
+        : [h('p', { class: 'vm-notice' }, syncErrorText(next.error, next.providerId))]),
+      ...(next.error === 'VAULT_MISMATCH'
+        ? mismatchChoices(
+            { from: next.providerId, keepLocal: replaceRemote, incomplete: next.incomplete },
+            deps,
+          )
+        : []),
+      ...(next.waitedOut ? waitedOutChoice(deps) : []),
+    );
+    render(
+      signIn,
+      ...(next.providerId === 'drive' && next.error === 'AUTH_REQUIRED' ? signInAgain(deps) : []),
+    );
+  };
+  draw(status);
+
+  // For as long as the screen is up. It is taken off the page rather than hidden when it closes, or
+  // replaced when it is opened again, and the first broadcast after that ends this. A broadcast is a
+  // task of its own, and the screen is put on the page in the task that builds it, so none can find
+  // it not there yet.
+  const stopFollowing = onBroadcast((message) => {
+    if (!problem.isConnected) {
+      stopFollowing();
+      return;
+    }
+    if (message.type === 'SYNC_CHANGED') draw(message.status);
+  });
+
+  /** The line alone, every minute: nothing else here is out of date for having stood a while. */
+  const keepLine = (): void => {
+    after(AGO_MS, () => {
+      if (!line.isConnected) return;
+      drawLine();
+      keepLine();
+    });
+  };
+  keepLine();
+
   /**
    * Sync now — and, until this pass, the only button on this screen that answered a press with
    * nothing at all.
@@ -321,9 +454,13 @@ function sync(
    * So: the label says it is working, the button refuses a second press while it is, and the
    * outcome is said out loud whichever way it went. The line still updates, because "when" is worth
    * having after the confirmation has cleared.
+   *
+   * A failure is not said once the vault is locked. An error stays up until something else is said,
+   * and a sync pressed while the vault is being destroyed is answered after the destroy: "you are
+   * offline" would stand where what became of the vault stood.
    */
   const now = h('button', { type: 'button', class: 'vm-button vm-button--quiet' }, msg('syncNowButton'));
-  now.addEventListener('click', () => {
+  on(now, 'click', () => {
     void (async () => {
       now.disabled = true;
       now.textContent = msg('syncBusy');
@@ -335,42 +472,26 @@ function sync(
         now.textContent = msg('syncNowButton');
       }
 
+      const failed = (text: string): void => {
+        if (!ended()) deps.say(text, 'danger');
+      };
       if (next.type === 'ERROR') {
-        deps.say(errorText(next.code));
+        failed(errorText(next.code));
         return;
       }
-      if (next.error !== null) {
-        deps.say(syncErrorText(next.error));
-        return;
-      }
-      line.textContent =
-        next.lastSyncedAt === null
-          ? msg('syncNever')
-          : msg('syncLastSynced', [relativeTime(next.lastSyncedAt)]);
-      deps.say(msg('syncNowDone'));
+      draw(next);
+      if (next.error === null) deps.say(msg('syncNowDone'));
+      else failed(syncErrorText(next.error, next.providerId));
     })();
   });
 
   return [
-    h(
-      'p',
-      { class: 'vm-small vm-muted' },
-      msg(status.providerId === 'drive' ? 'syncProviderDrive' : 'syncProviderChrome'),
-    ),
+    provider,
     line,
-    // The last error, in its own line rather than only on the toolbar button: this is the screen
-    // someone opens *because* something is not syncing.
-    ...(status.error === null
-      ? []
-      : [h('p', { class: 'vm-notice' }, syncErrorText(status.error))]),
-    ...(status.error === 'VAULT_MISMATCH'
-      ? mismatchChoices({ from: status.providerId, keepLocal: replaceRemote }, deps)
-      : []),
-    // Drive reports no ceiling for a Workspace account with pooled storage, and a bar with no
-    // maximum is a bar that means nothing.
-    ...(status.quotaBytes === 0 ? [] : [syncQuotaBar(status)]),
+    problem,
+    quota,
     now,
-    ...(drive === null ? [] : driveSection(drive, deps)),
+    ...(drive === null ? [] : driveSection(drive, deps, signIn)),
   ];
 }
 
@@ -393,11 +514,17 @@ function sync(
  * asks for the other vault's password. Deliberately **not** something the engine decides on its own,
  * at any confidence.
  */
-/** "Keep this vault" for a profile that already syncs where the other vault is. */
+/**
+ * "Keep this vault" for a profile that already syncs where the other vault is.
+ *
+ * Says that it confirms the mismatch's offer: the same request replaces a copy of this vault waited
+ * on for a day, under a confirmation that says something else is lost, and the worker acts on the
+ * offer that was confirmed only (§6.5.1).
+ */
 async function replaceRemote(): Promise<string | null> {
-  const next = await send({ type: 'REPLACE_REMOTE_VAULT' });
+  const next = await send({ type: 'REPLACE_REMOTE_VAULT', offer: 'mismatch' });
   if (next.type === 'ERROR') return errorText(next.code);
-  return next.error === null ? null : syncErrorText(next.error);
+  return next.error === null ? null : syncErrorText(next.error, next.providerId);
 }
 
 /**
@@ -428,6 +555,14 @@ interface MismatchDeps {
    * Resolves with a message to show, or `null` when it worked.
    */
   readonly keepLocal: () => Promise<string | null>;
+  /**
+   * The other vault's copy was read off in part: caught half way, and known for another vault's by
+   * its header (§6.3). Joining it cannot work until it is whole — the adoption pulls it first, and
+   * that pull is refused for the part that has not arrived — so the answer is left out, and the
+   * screen says why in its place (§6.5.1). Offered, it ended in "that could not be synced", and the
+   * status line pointed straight back here.
+   */
+  readonly incomplete?: boolean;
 }
 
 function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElement[] {
@@ -438,7 +573,7 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
     { type: 'button', class: 'vm-button' },
     msg('syncMismatchKeepRemote'),
   );
-  adopt.addEventListener('click', () => {
+  on(adopt, 'click', () => {
     void (async () => {
       if (!(await askAdoptRemote(mismatch.from))) return;
       // Everything on screen belongs to a vault that is no longer here. The worker has already
@@ -456,7 +591,7 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
   );
 
   let armed = false;
-  replace.addEventListener('click', () => {
+  on(replace, 'click', () => {
     if (!armed) {
       armed = true;
       status.classList.add('vm-danger');
@@ -472,8 +607,7 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
       armed = false;
 
       if (failure !== null) {
-        status.classList.add('vm-danger');
-        status.textContent = failure;
+        refuse(status, failure, deps);
         return;
       }
       // The mismatch is gone, which changes the section that is drawing this button — including
@@ -485,12 +619,89 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
 
   return [
     h('p', { class: 'vm-small vm-muted' }, msg('syncMismatchExplain')),
-    adopt,
-    h('p', { class: 'vm-hint vm-small vm-muted' }, msg('syncMismatchKeepRemoteHint')),
+    ...(mismatch.incomplete === true
+      ? [h('p', { class: 'vm-small vm-muted' }, msg('syncMismatchIncomplete'))]
+      : [adopt, h('p', { class: 'vm-hint vm-small vm-muted' }, msg('syncMismatchKeepRemoteHint'))]),
     replace,
     h('p', { class: 'vm-hint vm-small vm-muted' }, msg('syncMismatchReplaceHint')),
     status,
   ];
+}
+
+/**
+ * Say why a replace did not happen: in the line under its button, or — when the sync the request
+ * ran has drawn the section again and taken the button and its line away — in the page's live
+ * region, where it is not lost with them.
+ */
+function refuse(status: HTMLElement, text: string, deps: SettingsDeps): void {
+  if (!status.isConnected) {
+    deps.say(text, 'danger');
+    return;
+  }
+  status.classList.add('vm-danger');
+  status.textContent = text;
+}
+
+/**
+ * The way out of a synced copy nobody is going to finish (§6.3).
+ *
+ * Shown only once the worker says the copy has stayed unfinished or unreadable, unchanged, for a
+ * day; before that, waiting is the answer and there is nothing to press. The replace is the one the
+ * mismatch has, sent as the same request naming this offer, and the worker judges the copy again
+ * before it removes anything — this page may have been open since before another computer finished
+ * or pushed, or before another vault took the area whole, which is the mismatch's offer and not
+ * this one. So
+ * an answer that is still one of the two waiting errors means nothing was replaced and the wait has
+ * started again, and is said that way rather than as the error, which would read as the replace
+ * having broken something.
+ *
+ * Behind a second press, like every other button here that discards something, and the sentence
+ * that arms it says what goes: the synced copy, whichever vault it belongs to, with whatever the
+ * unfinished upload carried and anything that is only in it. It says plainly that the copy may be
+ * another vault's, because one that cannot be read as it stands cannot be checked against this one
+ * (§6.3). That is a real loss on another computer, which is why nothing does this on its own.
+ */
+function waitedOutChoice(deps: SettingsDeps): HTMLElement[] {
+  const status = h('p', { class: 'vm-small', role: 'status' });
+  const replace = h(
+    'button',
+    { type: 'button', class: 'vm-button vm-button--danger' },
+    msg('syncWaitedOutReplace'),
+  );
+
+  let armed = false;
+  on(replace, 'click', () => {
+    if (!armed) {
+      armed = true;
+      status.classList.add('vm-danger');
+      status.textContent = msg('syncWaitedOutReplaceConfirm');
+      return;
+    }
+    void (async () => {
+      replace.disabled = true;
+      status.classList.remove('vm-danger');
+      status.textContent = msg('syncMismatchReplaceWorking');
+      const next = await send({ type: 'REPLACE_REMOTE_VAULT', offer: 'waited-out' });
+      replace.disabled = false;
+      armed = false;
+
+      let failure: string | null = null;
+      if (next.type === 'ERROR') failure = errorText(next.code);
+      else if (next.error === 'REMOTE_UNFINISHED' || next.error === 'CORRUPT_REMOTE') {
+        failure = msg('syncWaitedOutRefused');
+      } else if (next.error !== null) failure = syncErrorText(next.error, next.providerId);
+      if (failure !== null) {
+        refuse(status, failure, deps);
+        return;
+      }
+      // Replaced, or found finished and synced: either way sync works again, and the section that
+      // drew this button is out of date — including whether the button should be here at all.
+      deps.say(msg('syncWaitedOutReplaced'));
+      deps.reopen();
+    })();
+  });
+
+  return [h('p', { class: 'vm-small vm-muted' }, msg('syncWaitedOutExplain')), replace, status];
 }
 
 /**
@@ -564,7 +775,11 @@ async function askAdoptRemote(from: 'chrome' | 'drive'): Promise<boolean> {
  * person weighing up whether to grant it needs to know — so it is on screen next to the button, not
  * in a privacy policy.
  */
-function driveSection(drive: DriveStateResponse, deps: SettingsDeps): HTMLElement[] {
+function driveSection(
+  drive: DriveStateResponse,
+  deps: SettingsDeps,
+  signIn: HTMLElement,
+): HTMLElement[] {
   const status = h('p', { class: 'vm-small', role: 'status' });
   /**
    * Where the two answers go when a connection is refused because Drive holds another vault.
@@ -627,12 +842,18 @@ function driveSection(drive: DriveStateResponse, deps: SettingsDeps): HTMLElemen
     button.disabled = false;
 
     if (response.type === 'ERROR') {
-      say(errorText(response.code), true);
+      sayOutcome(status, deps, errorText(response.code), 'danger');
       return;
     }
     if (!response.ok) {
-      say(migrationFailureText(response), true);
-      if (response.reason === 'mismatch') {
+      // A refused move back to Chrome sync names it, and is offered no answer: the other vault is
+      // in Chrome sync, and both answers below act on the Drive folder — this vault's own copy,
+      // which the first would connect to again and the second would swap this vault for (§6.6).
+      const mismatch = response.reason === 'mismatch';
+      const back = mismatch && request !== 'connect';
+      const text = back ? msg('syncMigrateFailedMismatchChrome') : migrationFailureText(response);
+      sayOutcome(status, deps, text, 'danger');
+      if (mismatch && !back) {
         render(escape, ...mismatchChoices({ from: 'drive', keepLocal: takeOverDrive }, deps));
       }
       return;
@@ -649,7 +870,7 @@ function driveSection(drive: DriveStateResponse, deps: SettingsDeps): HTMLElemen
       { type: 'button', class: 'vm-button vm-button--quiet' },
       msg('syncDriveDisconnect'),
     );
-    disconnect.addEventListener('click', () => {
+    on(disconnect, 'click', () => {
       void (async () => {
         const answer = await askDisconnect();
         if (answer === null) return;
@@ -662,6 +883,7 @@ function driveSection(drive: DriveStateResponse, deps: SettingsDeps): HTMLElemen
       ...(drive.email === null
         ? []
         : [h('p', { class: 'vm-small vm-muted' }, msg('syncDriveAccount', [drive.email]))]),
+      signIn,
       h('p', { class: 'vm-small vm-muted' }, msg('syncDriveScope')),
       ...(drive.fileLink === null ? [] : [openInDrive(drive.fileLink)]),
       disconnect,
@@ -671,7 +893,7 @@ function driveSection(drive: DriveStateResponse, deps: SettingsDeps): HTMLElemen
   }
 
   const connect = h('button', { type: 'button', class: 'vm-button' }, msg('syncDriveConnect'));
-  connect.addEventListener('click', () => {
+  on(connect, 'click', () => {
     void (async () => {
       // The permission has to be asked for **here**: `chrome.permissions.request` works only from a
       // page during a user gesture, and a service worker cannot ask at all. The worker refuses the
@@ -693,6 +915,47 @@ function driveSection(drive: DriveStateResponse, deps: SettingsDeps): HTMLElemen
     status,
     escape,
   ];
+}
+
+/**
+ * *Sign in to Google again*: the way back from `AUTH_REQUIRED`, the vault left on Drive (§13.2).
+ *
+ * Until this existed the connected section offered only *Switch back to Chrome sync*, under a
+ * status that said sync needed a sign-in: nothing after the connect ever asked Google
+ * interactively, so the only way to sign in was to disconnect and connect again — which a vault too
+ * big for Chrome sync is refused.
+ *
+ * The permission is asked for first and in the click, like the connect's: Chrome grants an optional
+ * permission only to a page during a gesture, and it may have been taken back along with Google's
+ * grant. The worker's sync afterwards redraws this slot through `SYNC_CHANGED` — taking the button
+ * away once sync works — so the outcome is said in the page's live region, and a failure in the
+ * line under the button while it is still there.
+ */
+function signInAgain(deps: SettingsDeps): HTMLElement[] {
+  const status = h('p', { class: 'vm-small', role: 'status' });
+  const button = h('button', { type: 'button', class: 'vm-button' }, msg('syncDriveSignIn'));
+  on(button, 'click', () => {
+    void (async () => {
+      if (!(await requestDrivePermissions())) {
+        refuse(status, msg('syncDriveSignInFailed'), deps);
+        return;
+      }
+      button.disabled = true;
+      status.classList.remove('vm-danger');
+      status.textContent = msg('syncMigrateAuthorizing');
+      const response = await send({ type: 'REAUTHORIZE_DRIVE' });
+      button.disabled = false;
+      if (response.type === 'ERROR') refuse(status, errorText(response.code), deps);
+      else if (!response.ok) {
+        const why = response.reason === 'offline' ? 'syncErrorOffline' : 'syncDriveSignInFailed';
+        refuse(status, msg(why), deps);
+      } else {
+        status.textContent = '';
+        deps.say(msg('syncDriveSignedIn'));
+      }
+    })();
+  });
+  return [button, status];
 }
 
 /**
@@ -822,17 +1085,46 @@ const MIGRATION_FAILURE_KEYS: Record<
   offline: 'syncMigrateFailedOffline',
   'too-large': 'syncMigrateFailedTooLarge',
   mismatch: 'syncMigrateFailedMismatch',
+  unfinished: 'syncMigrateFailedUnfinished',
+  unreadable: 'syncMigrateFailedUnreadable',
   verify: 'syncMigrateFailedVerify',
   unknown: 'syncMigrateFailedUnknown',
 };
 
-function migrationFailureText(response: MigrationResponse): string {
+export function migrationFailureText(response: MigrationResponse): string {
+  const why = failureSentence(response);
+  // A vault found in the target is merged in before the upload, and stays when what follows fails:
+  // the list has grown, and the text has to say why rather than leave it unexplained.
+  return response.merged === true ? `${why} ${msg('syncMigrateFailedMerged')}` : why;
+}
+
+function failureSentence(response: MigrationResponse): string {
   const reason = response.reason ?? 'unknown';
   if (reason !== 'too-large') return msg(MIGRATION_FAILURE_KEYS[reason]);
   // Named rather than read back out of the table above: `plural()` takes a family base, and a base
   // reached through a lookup is one `scripts/verify-strings.mjs` cannot see and so cannot check.
   const items = response.items ?? 0;
-  return plural('syncMigrateFailedTooLarge', items, [String(items), String(response.fits ?? 0)]);
+  const counts = [String(items), String(response.fits ?? 0)];
+  // The count of a vault joined with the one in Chrome sync is not the count on this screen, and a
+  // sentence claiming it was would read as a miscount.
+  return response.joined === true
+    ? plural('syncMigrateFailedTooLargeJoined', items, counts)
+    : plural('syncMigrateFailedTooLarge', items, counts);
+}
+
+/**
+ * Say how something ended beside the button that asked for it or, when that has left the page before
+ * the answer came, in the page's live region: a lock takes the whole screen (ARCHITECTURE §7.4).
+ */
+function sayOutcome(
+  line: HTMLElement,
+  deps: SettingsDeps,
+  text: string,
+  kind: 'info' | 'danger' = 'info',
+): void {
+  line.classList.toggle('vm-danger', kind === 'danger');
+  line.textContent = text;
+  if (!line.isConnected) deps.say(text, kind);
 }
 
 function section(headingKey: string, children: HTMLElement[], extraClass?: string): HTMLElement {
@@ -1112,24 +1404,25 @@ function toggle(
 
 /* ------------------------------------------------------------------ master password */
 
-function changePassword(): HTMLElement {
+function changePassword(deps: SettingsDeps): HTMLElement {
   const current = h('input', { type: 'password', autocomplete: 'current-password' });
   const next = h('input', { type: 'password', autocomplete: 'new-password' });
   const confirm = h('input', { type: 'password', autocomplete: 'new-password' });
   const meter = h(
     'div',
-    { class: 'vm-meter', 'data-score': '0', 'aria-hidden': 'true' },
+    // No score, rather than the worst one, until there is a password to give one to.
+    { class: 'vm-meter', 'data-score': '', 'aria-hidden': 'true' },
     ...Array.from({ length: 5 }, () => h('span')),
   );
   const status = h('p', { class: 'vm-small', role: 'status' });
   const submit = h('button', { class: 'vm-button', type: 'button' }, msg('settingsChangePassword'));
 
   let latest = 0;
-  next.addEventListener('input', () => {
+  on(next, 'input', () => {
     const token = ++latest;
     const typed = next.value;
     if (typed === '') {
-      meter.setAttribute('data-score', '0');
+      meter.setAttribute('data-score', '');
       return;
     }
     void estimateStrength(typed).then((estimate) => {
@@ -1137,8 +1430,9 @@ function changePassword(): HTMLElement {
     });
   });
 
-  submit.addEventListener('click', () => {
+  on(submit, 'click', () => {
     void (async () => {
+      status.textContent = '';
       status.classList.remove('vm-danger', 'vm-ok');
       if (passwordLength(next.value) < MIN_PASSWORD_LENGTH) {
         status.classList.add('vm-danger');
@@ -1160,22 +1454,21 @@ function changePassword(): HTMLElement {
       submit.disabled = false;
 
       if (response.type === 'ERROR') {
-        status.classList.add('vm-danger');
-        status.textContent = errorText(response.code);
+        sayOutcome(status, deps, errorText(response.code), 'danger');
         return;
       }
       current.value = '';
       next.value = '';
       confirm.value = '';
-      meter.setAttribute('data-score', '0');
+      meter.setAttribute('data-score', '');
       status.classList.add('vm-ok');
-      status.textContent = msg('settingsPasswordChanged');
+      sayOutcome(status, deps, msg('settingsPasswordChanged'));
     })();
   });
 
   return h(
     'div',
-    null,
+    { class: 'vm-password-form' },
     dialogField('settingsCurrentPassword', current),
     dialogField('settingsNewPassword', next),
     meter,
@@ -1206,7 +1499,7 @@ function destroyVault(deps: SettingsDeps): HTMLElement {
   /** Set once the user has been asked a second time. The second press is the one that erases. */
   let armed = false;
 
-  typed.addEventListener('input', () => {
+  on(typed, 'input', () => {
     button.disabled = !matchesPhrase(typed.value, phrase);
     if (button.disabled && armed) {
       armed = false;
@@ -1214,7 +1507,7 @@ function destroyVault(deps: SettingsDeps): HTMLElement {
     }
   });
 
-  button.addEventListener('click', () => {
+  on(button, 'click', () => {
     if (!armed) {
       armed = true;
       status.classList.add('vm-danger');
@@ -1223,22 +1516,37 @@ function destroyVault(deps: SettingsDeps): HTMLElement {
     }
     void (async () => {
       button.disabled = true;
+      status.textContent = '';
       const response = await send({ type: 'DESTROY_VAULT', deleteRemote: alsoRemote.checked });
+      // Locked before the destroy could start, which leaves everything as it was, the synced copy
+      // included — and the lock that refused it repaints this screen away, before this answer or
+      // just after it. So it is said where the outcomes are, and says that nothing happened: the
+      // page's own "the vault is locked" reads like the end of a destroy that went through.
+      if (response.type === 'ERROR' && response.code === 'VAULT_LOCKED') {
+        deps.say(msg('settingsDestroyLocked'), 'danger');
+        return;
+      }
       if (response.type === 'ERROR') {
         status.textContent = errorText(response.code);
         button.disabled = false;
         return;
       }
-      status.classList.remove('vm-danger');
       // Three different sentences, because they describe three different states of the world and a
       // single "your vault has been destroyed" would be a half-truth in two of them.
-      status.textContent = msg(
-        response.remoteRemoved === null
-          ? 'settingsDestroyedRemoteKept'
-          : response.remoteRemoved
-            ? 'settingsDestroyed'
-            : 'settingsDestroyedRemoteFailed',
-      );
+      //
+      // Said on the page's live region rather than in `status`, which none of the three ever reached:
+      // the destroy ends with a `SESSION_LOCKED`, the manager has repainted over this screen before
+      // the answer arrives, and `onDestroyed` repaints it again. The one that asks for something to
+      // be done stays up, the way a refusal does; the other two are confirmations.
+      if (response.remoteRemoved === false) {
+        deps.say(msg('settingsDestroyedRemoteFailed'), 'danger');
+      } else {
+        deps.say(
+          msg(
+            response.remoteRemoved === null ? 'settingsDestroyedRemoteKept' : 'settingsDestroyed',
+          ),
+        );
+      }
       deps.onDestroyed();
     })();
   });

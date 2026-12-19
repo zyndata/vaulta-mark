@@ -16,10 +16,13 @@ import '../ui/styles.css';
 import './popup.css';
 
 import { startFocusBeacon } from '../shared/focus-beacon.js';
-import { onBroadcast, send, type LockReason } from '../shared/messages.js';
+import { onBroadcast, send, type LockReason, type RepairedResponse } from '../shared/messages.js';
+import { adoptVaultForm } from '../ui/adopt-form.js';
 import { createVaultForm } from '../ui/create-form.js';
-import { applyTheme, h, msg, qs, render } from '../ui/dom.js';
+import { closeDialogs } from '../ui/dialog.js';
+import { applyTheme, h, msg, qs, render, renderKeepingFocus } from '../ui/dom.js';
 import { forgetStoredIcons, useStoredIcons, type StoredIconLookup } from '../ui/favicon.js';
+import { declareDocumentLanguage } from '../ui/plural.js';
 import { LOCK_REASON_KEYS, errorText } from '../ui/strings.js';
 import type { VaultSettings } from '../vault/types.js';
 import { settingsScreen } from './settings.js';
@@ -27,6 +30,9 @@ import { vaultScreen } from './vault.js';
 
 const root = qs(document, '#vm-root');
 const headerAction = qs(document, '#vm-header-action');
+
+// Before the first paint, so nothing is ever read out under the HTML's `en` (§18.6).
+declareDocumentLanguage();
 
 /*
  * Tell the worker that this popup, and not another application, has the user (§7.3).
@@ -39,8 +45,22 @@ const headerAction = qs(document, '#vm-header-action');
  */
 startFocusBeacon();
 
-/** Why the vault locked while the popup was open. Shown once on the unlock screen, then cleared. */
+/**
+ * Why the vault locked while the popup was open, or `null`.
+ *
+ * Over the unlock form until the vault is open again, by whatever route — not until it has been drawn
+ * once, because *Lock now* alone draws the form twice: for the broadcast and for its own answer.
+ */
 let lastLockReason: LockReason | null = null;
+
+/**
+ * What the unlock from this popup repaired (§5.4.2), or `null`.
+ *
+ * Kept here rather than drawn once, because the `SESSION_UNLOCKED` that follows every unlock
+ * repaints the whole shell and a sentence drawn by the screen before it would go with it. It stays
+ * until the popup closes or the vault locks: it is about this unlock, not the next.
+ */
+let lastRepair: RepairedResponse | null = null;
 
 /**
  * Which of the two unlocked screens is up.
@@ -54,6 +74,27 @@ let unlockedScreen: 'vault' | 'settings' = 'vault';
 
 /** Whether the stored-icon lookup is in place for this unlocked session (§10.1). */
 let iconsInstalled = false;
+
+/**
+ * The settings the vault screen on display was drawn from, or null when another screen is up — what
+ * a `SETTINGS_CHANGED` is compared with.
+ */
+let drawnSettings: VaultSettings | null = null;
+
+/**
+ * Whether a settings change is one the vault screen has already drawn.
+ *
+ * The quick menu's tab is remembered as a setting (`popupView`, ARCHITECTURE §19), so choosing one
+ * comes back as a `SETTINGS_CHANGED` like any other — and repainting the shell for it would throw away
+ * the filter being typed into and the undo toast, to draw the tab the screen had just switched to on
+ * its own. Every other field still repaints: a theme or a timeout changed in the manager is news.
+ */
+function onlyTabChanged(before: VaultSettings | null, after: VaultSettings): boolean {
+  if (before === null) return false;
+  return (Object.keys(after) as (keyof VaultSettings)[]).every(
+    (key) => key === 'popupView' || before[key] === after[key],
+  );
+}
 
 /* ------------------------------------------------------------------ shared pieces */
 
@@ -95,80 +136,33 @@ function createScreen(options: { separate?: boolean; onBack?: () => void } = {})
 /* ------------------------------------------------------------------ adopt screen */
 
 /**
- * This profile has no vault, but the sync area does.
- *
- * The screen a second computer gets. Everything needed to open the vault is already in the header
- * the first device pushed — the KDF salt and the wrapped data key — so the master password is the
- * whole of the setup: nothing to export, copy, scan or type in beyond what the user already knows.
+ * This profile has no vault, but the sync area does: the screen a second computer gets.
  *
  * It sends the same `UNLOCK` the ordinary unlock screen sends. The service worker decides whether
  * that means opening a local vault or joining a synced one, because from where the person is
  * standing there is no difference.
  */
 function adoptScreen(): HTMLElement {
-  const password = h('input', { type: 'password', autocomplete: 'current-password' });
-  const error = alertBox();
-  const submit = h('button', { class: 'vm-button', type: 'submit' }, msg('adoptButton'));
-
-  async function submitAdopt(): Promise<void> {
-    submit.disabled = true;
-    show(error, null);
-    // Joining derives the key and decrypts the whole vault, which is a moment of PBKDF2 and a few
-    // hundred bookmarks — long enough that a button which just goes quiet looks broken.
-    submit.textContent = msg('adoptWorking');
-    const response = await send({ type: 'UNLOCK', password: password.value });
-    submit.disabled = false;
-    submit.textContent = msg('adoptButton');
-    if (response.type === 'ERROR') {
-      show(error, errorText(response.code));
-      password.select();
-      return;
-    }
-    password.value = '';
-    await refresh();
-  }
-
-  queueMicrotask(() => {
-    password.focus();
-  });
-
-  return h(
-    'form',
-    {
-      onsubmit: (event: Event) => {
-        event.preventDefault();
-        void submitAdopt();
-      },
+  return adoptVaultForm({
+    unlock: async (password) => {
+      const response = await send({ type: 'UNLOCK', password });
+      return response.type === 'ERROR' ? response.code : null;
     },
-    h(
-      'div',
-      { class: 'vm-notice' },
-      h('p', null, h('strong', null, msg('adoptHeading'))),
-      h('p', null, msg('adoptBody')),
-    ),
-    field('adoptFieldPassword', password),
-    error,
-    submit,
-    h(
-      'button',
-      {
-        type: 'button',
-        class: 'vm-button vm-button--quiet vm-button--inline',
-        onclick: () => {
-          render(
-            root,
-            createScreen({
-              separate: true,
-              onBack: () => {
-                render(root, adoptScreen());
-              },
-            }),
-          );
-        },
-      },
-      msg('adoptCreateInstead'),
-    ),
-  );
+    onAdopted: () => {
+      void refresh();
+    },
+    onSeparate: () => {
+      render(
+        root,
+        createScreen({
+          separate: true,
+          onBack: () => {
+            render(root, adoptScreen());
+          },
+        }),
+      );
+    },
+  });
 }
 
 /* ------------------------------------------------------------------ unlock screen */
@@ -179,7 +173,6 @@ function unlockScreen(): HTMLElement {
   const submit = h('button', { class: 'vm-button', type: 'submit' }, msg('unlockButton'));
 
   const reason = lastLockReason;
-  lastLockReason = null;
 
   async function submitUnlock(): Promise<void> {
     submit.disabled = true;
@@ -192,6 +185,7 @@ function unlockScreen(): HTMLElement {
       return;
     }
     password.value = '';
+    lastRepair = response.type === 'REPAIRED' ? response : null;
     await refresh();
   }
 
@@ -229,6 +223,7 @@ async function refresh(): Promise<void> {
   // in; anything left over from the screen before would be a button acting on a vault that is no
   // longer open.
   render(headerAction);
+  drawnSettings = null;
   if (response.type === 'ERROR') {
     render(
       root,
@@ -247,8 +242,11 @@ async function refresh(): Promise<void> {
     iconsInstalled = false;
     render(root, unlockScreen());
   } else if (unlockedScreen === 'settings') {
-    render(
+    // Every change made here comes back as a repaint, twice over: the broadcast it causes and the
+    // answer to it. The list or checkbox it was made on has to still have the keyboard after both.
+    renderKeepingFocus(
       root,
+      null,
       settingsScreen({
         state: response,
         patchSettings,
@@ -274,6 +272,7 @@ async function refresh(): Promise<void> {
       useStoredIcons(storedIconLookup());
       iconsInstalled = true;
     }
+    drawnSettings = response.settings;
     render(
       root,
       vaultScreen({
@@ -281,6 +280,7 @@ async function refresh(): Promise<void> {
         refresh,
         errorText,
         patchSettings,
+        repaired: lastRepair,
         headerSlot: headerAction,
         openSettings: () => {
           unlockedScreen = 'settings';
@@ -319,6 +319,9 @@ onBroadcast((message) => {
     case 'MIGRATION_PROGRESS':
       return;
     case 'SESSION_LOCKED':
+      // The repaint below replaces `#vm-root`, and a delete confirmation naming its bookmark is not
+      // in there — it is a modal in the top layer, and it stayed up over the unlock form.
+      closeDialogs();
       // A panic-lock is meant to leave nothing on screen, this popup included. Chrome gives an
       // extension no way to close someone else's popup, so the popup closes itself.
       if (message.reason === 'panic') {
@@ -326,9 +329,18 @@ onBroadcast((message) => {
         return;
       }
       lastLockReason = message.reason;
+      lastRepair = null;
+      break;
+    case 'SETTINGS_CHANGED':
+      if (onlyTabChanged(drawnSettings, message.settings)) {
+        drawnSettings = message.settings;
+        return;
+      }
       break;
     case 'SESSION_UNLOCKED':
-    case 'SETTINGS_CHANGED':
+      // Here and not where the open vault is drawn: an answer from before a lock can be drawn after
+      // the reason for it arrived, and would take that reason with it.
+      lastLockReason = null;
       break;
   }
   void refresh();

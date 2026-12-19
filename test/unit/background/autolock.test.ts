@@ -158,6 +158,33 @@ describe('handleAlarm', () => {
     }
     expect(d.lock).toHaveBeenCalledWith('blur');
   });
+
+  // A destroy left the watch armed until 1.2.3 (§7.3), with the settings it read gone with the vault.
+  it('clears a watch that fires with the setting off, and samples nothing', async () => {
+    await armFocusWatch(settings({ lockOnBrowserBlur: true }));
+    const d = deps();
+
+    await handleAlarm(FOCUS_WATCH_ALARM, d);
+
+    expect(mock.alarms.get(FOCUS_WATCH_ALARM)).toBeUndefined();
+    expect(d.unlocked).not.toHaveBeenCalled();
+    expect(d.lock).not.toHaveBeenCalled();
+  });
+
+  // An unlock writes its session before it arms the watch; clearing it here in between would leave
+  // that session with no watch.
+  it('leaves the watch armed when it fires on a locked vault with the setting on', async () => {
+    await armFocusWatch(settings({ lockOnBrowserBlur: true }));
+    const d = deps({
+      settings: () => Promise.resolve(settings({ lockOnBrowserBlur: true })),
+      unlocked: () => Promise.resolve(false),
+    });
+
+    await handleAlarm(FOCUS_WATCH_ALARM, d);
+
+    expect(mock.alarms.get(FOCUS_WATCH_ALARM)).toBeDefined();
+    expect(d.lock).not.toHaveBeenCalled();
+  });
 });
 
 describe('armFocusWatch', () => {

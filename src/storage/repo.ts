@@ -10,9 +10,9 @@
  * - **Writes are dirty-tracked and coalesced.** A mutation marks the buckets its changed items
  *   belong to and returns; 300 ms later — or on the next `flush()` — only those buckets are
  *   re-sealed and written. Typing a note is one write, not one per keystroke.
- * - **Buckets are written before the header, always.** A crash between the two leaves a header
- *   pointing at the previous revision of a bucket that has already been superseded, which the
- *   integrity tag detects; the other order leaves a header pointing at buckets that do not exist.
+ * - **Buckets and the header are written in one `set`.** Storage keeps one copy of a bucket, so a
+ *   header that lagged behind its buckets would describe bytes that no longer exist, and the
+ *   integrity check would refuse the vault on every open after. Emptied buckets are removed after.
  * - **Lock forgets everything.** The DEK, the subkeys, the items and the search index all go. What
  *   `lock()` cannot do is prove the bytes are unrecoverable — see `crypto/wipe.ts`.
  *
@@ -24,13 +24,18 @@
 
 import { fromBase64Url, toBase64Url, utf8, type Bytes } from '../crypto/codec.js';
 import type { AadPurpose } from '../crypto/envelope.js';
-import { CorruptVaultError, UnsupportedSchemaError } from '../crypto/errors.js';
-import { hmacSha256 } from '../crypto/hash.js';
+import { CorruptVaultError, UnsupportedSchemaError, WrongPasswordError } from '../crypto/errors.js';
+import { equalBytes, hmacSha256 } from '../crypto/hash.js';
 import { RECOMMENDED_KDF_PARAMS, deriveKek, generateKdfSalt } from '../crypto/kdf.js';
 import { generateDek, subkey, unwrapDek, wrapDek } from '../crypto/keys.js';
 import { MIN_PASSWORD_LENGTH, passwordLength } from '../crypto/password.js';
 import { Secret, zero } from '../crypto/wipe.js';
-import { VaultLockedError, VaultStateError, WeakPasswordError } from '../vault/errors.js';
+import {
+  PasswordChangedElsewhereError,
+  VaultLockedError,
+  VaultStateError,
+  WeakPasswordError,
+} from '../vault/errors.js';
 import { migrate, needsMigration, type RawPayload } from '../vault/migrate.js';
 import { applyMutations, purgeTombstones, toItemMap, type Mutation } from '../vault/model.js';
 import {
@@ -71,8 +76,19 @@ import {
   sealBytes,
   sealJson,
 } from './codec.js';
-import { clearVault, readBuckets, readHeader, writeBuckets, writeHeader } from './local.js';
+import {
+  clearVault,
+  readBuckets,
+  readHeader,
+  readWrappingRecords,
+  rememberPastSalt,
+  vaultEpoch,
+  writeBucketsWithHeader,
+  writeHeader,
+  writePasswordNotice,
+} from './local.js';
 import { partsFor } from './quota.js';
+import { openStored, type Repaired } from './repair.js';
 
 /** How long writes are held back so a burst of edits becomes one write. */
 export const WRITE_COALESCE_MS = 300;
@@ -117,6 +133,11 @@ export interface VaultCipher {
 export interface ThumbCipher {
   seal(itemId: string, bytes: Bytes): Promise<Bytes>;
   open(itemId: string, sealed: Bytes): Promise<Bytes>;
+  /**
+   * The erases of the vault it was lent after (`vaultEpoch`). Its key outlives the lock a destroy
+   * makes, so what it sealed is written only if the vault has not been erased since (§5.1).
+   */
+  readonly epoch: number;
 }
 
 /**
@@ -136,6 +157,8 @@ export interface IconCipher {
   name(host: string): Promise<string>;
   seal(name: string, bytes: Bytes): Promise<Bytes>;
   open(name: string, sealed: Bytes): Promise<Bytes>;
+  /** As {@link ThumbCipher.epoch}. */
+  readonly epoch: number;
 }
 
 /** Bytes of the HMAC an icon's name keeps. 128 bits: a name, not a tag anyone forges. */
@@ -246,16 +269,42 @@ export class VaultRepository {
    * A wrong password surfaces as `WrongPasswordError` from `unwrapDek`; damaged bytes surface as
    * `CorruptVaultError`; a vault from a newer build surfaces as `UnsupportedSchemaError` *before*
    * any key is derived, so the user is told to update rather than told their password is wrong.
+   *
+   * The one unlock that repairs a vault the old flush left torn (§5.4.2), because the password is
+   * the proof the key is this vault's. Answers what the repair did, or `null` when there was none;
+   * one that is needed and cannot be made is `VaultDamagedError`.
    */
-  async unlock(password: string): Promise<void> {
+  async unlock(password: string): Promise<Repaired | null> {
     this.#throwDeferred();
     const header = await this.#readUnlockableHeader();
+    return await this.#open(header, await this.#unwrap(password, header), true);
+  }
+
+  /**
+   * The password check against this install's own stored wrapping: an unlock, and
+   * {@link verifyPassword}. Never an adoption's, which is checked against a header from elsewhere.
+   *
+   * A wrong password on a computer whose own password change another computer's replaced
+   * (ARCHITECTURE §6.3) is `PasswordChangedElsewhereError`, for as long as the notice the merge left
+   * names the wrapping checked; a right one takes that notice off, since whoever typed it knows.
+   * Nothing is written when there is no such notice, which is every unlock but that one.
+   */
+  async #unwrap(password: string, header: VaultHeader): Promise<Bytes> {
     const kek = await deriveKek(password, fromBase64Url(header.kdf.salt), {
       alg: header.kdf.alg,
       iterations: header.kdf.iterations,
     });
-    const dek = await unwrapDek(kek, header.wrappedDek);
-    await this.#open(header, dek);
+    let dek: Bytes;
+    try {
+      dek = await unwrapDek(kek, header.wrappedDek);
+    } catch (error) {
+      if (error instanceof WrongPasswordError && (await noticeNames(header))) {
+        throw new PasswordChangedElsewhereError(undefined, { cause: error });
+      }
+      throw error;
+    }
+    if (await noticeNames(header)) await writePasswordNotice(null);
+    return dek;
   }
 
   /**
@@ -304,17 +353,25 @@ export class VaultRepository {
    * surplus buckets on disk as unreadable sealed content nothing would ever collect. It also takes
    * `vm.base`, `vm.conflicts` and the rollback with it, all of which describe the vault that is
    * going. Everything the *connection* needs — the Drive file ids — is the caller's to put back,
-   * because this layer does not know a provider exists.
+   * because this layer does not know a provider exists. The keys it leaves describe this computer
+   * and no vault (§6.5.1): `vm.clockSeen` (§6.3), the setup guide's progress, and the settings.
+   *
+   * `beforeErase` runs once the adopted vault is proven to open and before anything is erased: the
+   * caller's moment to stand down whatever still reads or writes the vault that is going (§5.5).
    */
-  async adoptOver(vault: EncryptedVault, password: string): Promise<void> {
+  async adoptOver(
+    vault: EncryptedVault,
+    password: string,
+    beforeErase?: () => Promise<void>,
+  ): Promise<void> {
     this.#throwDeferred();
-    await this.#adoptFrom(vault, password, { over: true });
+    await this.#adoptFrom(vault, password, { over: true, beforeErase });
   }
 
   async #adoptFrom(
     vault: EncryptedVault,
     password: string,
-    options: { readonly over: boolean },
+    options: { readonly over: boolean; readonly beforeErase?: (() => Promise<void>) | undefined },
   ): Promise<void> {
     if (vault.header.schemaVersion > SCHEMA_VERSION) {
       throw new UnsupportedSchemaError(vault.header.schemaVersion, SCHEMA_VERSION);
@@ -336,13 +393,14 @@ export class VaultRepository {
     const { items, settings } = await this.openVault(vault);
 
     if (options.over) {
+      await options.beforeErase?.();
       // Past this line the old vault is gone, so it must not still have a write in flight: the
       // coalescer holds edits for 300 ms, and one landing after the erase would put a bucket of the
       // erased vault back beside the adopted header, under a key that cannot open it.
       this.#cancelTimer();
       this.#dirtyBuckets.clear();
       this.#headerDirty = false;
-      await clearVault();
+      await clearVault({ keepDevice: true });
     }
 
     this.#header = { ...vault.header, deviceId: crypto.randomUUID() };
@@ -364,7 +422,7 @@ export class VaultRepository {
   async unlockWithDek(dek: Bytes): Promise<void> {
     this.#throwDeferred();
     const header = await this.#readUnlockableHeader();
-    await this.#open(header, new Uint8Array(dek));
+    await this.#open(header, new Uint8Array(dek), false);
   }
 
   /**
@@ -392,48 +450,34 @@ export class VaultRepository {
     return header;
   }
 
-  /** Adopt a DEK and decrypt every stored bucket into memory. Takes ownership of `dek`. */
-  async #open(header: VaultHeader, dek: Bytes): Promise<void> {
+  /**
+   * Adopt a DEK and decrypt every stored bucket into memory. Takes ownership of `dek`. `proven` —
+   * the DEK came from the password just now — is what lets a torn vault be repaired (§5.4.2).
+   */
+  async #open(header: VaultHeader, dek: Bytes, proven: boolean): Promise<Repaired | null> {
     await this.#adoptKeys(dek);
-
-    const stored = header.buckets.filter((meta) => meta.parts > 0).map((meta) => meta.i);
-    const sealed = await readBuckets(stored);
-    const raw: Record<string, unknown>[] = [];
-    this.#settings = EMPTY_SYNCED_SETTINGS;
-    for (const meta of header.buckets) {
-      if (meta.parts === 0) continue;
-      const bytes = sealed.get(meta.i);
-      if (bytes === undefined) {
-        throw new CorruptVaultError(`Vault header lists bucket ${meta.i}, which is not stored.`);
-      }
-      const payload = await openBucket(
-        this.#requireItemsKey(),
-        this.#requireHmacKey(),
-        meta.i,
-        bytes,
-        meta.tag,
-      );
-      raw.push(...payload.items);
-      if (meta.i === SETTINGS_BUCKET) this.#settings = settingsIn(payload);
-    }
-
-    const migrated = migrate({ items: raw }, header.schemaVersion);
-    this.#items = toItemMap(migrated.items);
+    const keys = { items: this.#requireItemsKey(), hmac: this.#requireHmacKey() };
+    const opened = await openStored(header, keys, { proven, now: this.#now() });
+    // What was opened, which a repair has just rewritten — not what was read before the KDF.
+    const stored = opened.header;
+    this.#settings = opened.settings;
+    this.#items = toItemMap(opened.items);
     this.#bucketByItem = new Map();
     for (const item of this.#items.values()) {
-      this.#bucketByItem.set(item.id, await bucketOf(item.id, header.bucketCount));
+      this.#bucketByItem.set(item.id, await bucketOf(item.id, stored.bucketCount));
     }
     this.#index = null;
 
-    if (needsMigration(header.schemaVersion)) {
+    if (needsMigration(stored.schemaVersion)) {
       // Migrated in memory; written back on the next commit rather than now, so opening a vault
       // read-only never rewrites it (§3.3).
-      this.#header = { ...header, schemaVersion: SCHEMA_VERSION };
-      for (let i = 0; i < header.bucketCount; i++) this.#dirtyBuckets.add(i);
+      this.#header = { ...stored, schemaVersion: SCHEMA_VERSION };
+      for (let i = 0; i < stored.bucketCount; i++) this.#dirtyBuckets.add(i);
       this.#headerDirty = true;
     } else {
-      this.#header = header;
+      this.#header = stored;
     }
+    return opened.repaired;
   }
 
   /**
@@ -467,11 +511,26 @@ export class VaultRepository {
     this.#index = null;
   }
 
-  /** Lock, then remove every trace of the vault from this profile. Irreversible, by design. */
+  /**
+   * Lock, then remove every trace of the vault from this profile. Irreversible, by design.
+   *
+   * The erase comes after the writes already under way (§5.1): a save is sealed first and written
+   * after, and one that landed after the erase put a bucket and the header back on a profile just
+   * told it had none.
+   */
   async destroy(): Promise<void> {
     await this.lock({ flush: false });
+    await this.settled();
     this.#deferredError = null;
     await clearVault();
+  }
+
+  /**
+   * Settles once no write this repository began is still under way. On a locked one that is for
+   * good: a flush finds no header to write, and an edit no key to make.
+   */
+  async settled(): Promise<void> {
+    while (this.#flushing !== null) await this.#flushing.catch(() => undefined);
   }
 
   /* ---------------------------------------------------------------- reads */
@@ -560,7 +619,14 @@ export class VaultRepository {
     // the stale copy would put back an old `wrappedDek` or bucket table along with the new revision.
     const latest = this.#header;
     if (latest === null) throw new VaultLockedError('applying mutations');
-    this.#header = { ...latest, vaultRev: Math.max(latest.vaultRev, rev), updatedAt: now };
+    /*
+     * Strictly above whatever is there now, not merely "at least `rev`". A sync's `replaceAll` can
+     * adopt a merged header in the gap, at a revision the engine is about to record as pushed — and
+     * the merged set it pushes was computed without this write. Keeping that revision would leave
+     * `vaultRev === lastSyncedRev`, and the next run would see nothing to send. When nothing moved,
+     * `latest.vaultRev + 1` is `rev` again, so the ordinary case is unchanged.
+     */
+    this.#header = { ...latest, vaultRev: Math.max(rev, latest.vaultRev + 1), updatedAt: now };
     this.#headerDirty = true;
     this.#index = null;
     this.#scheduleFlush();
@@ -610,12 +676,7 @@ export class VaultRepository {
    */
   async verifyPassword(password: string): Promise<void> {
     this.#assertUnlocked('verifying the master password');
-    const header = this.header();
-    const kek = await deriveKek(password, fromBase64Url(header.kdf.salt), {
-      alg: header.kdf.alg,
-      iterations: header.kdf.iterations,
-    });
-    zero(await unwrapDek(kek, header.wrappedDek));
+    zero(await this.#unwrap(password, this.header()));
   }
 
   /**
@@ -640,13 +701,23 @@ export class VaultRepository {
     const kek = await deriveKek(newPassword, salt, RECOMMENDED_KDF_PARAMS);
     const wrappedDek = await wrapDek(kek, dek.value);
 
+    // Re-read after two PBKDF2 runs — seconds, in which a flush can re-seal a bucket and a sync can
+    // adopt a merged header. Spreading the copy taken at the top would put back the old bucket
+    // table, whose tags no longer match what is on disk, and the next unlock would refuse the vault.
+    const latest = this.#header;
+    if (latest === null) throw new VaultLockedError('changing the password');
+    const made = toBase64Url(salt);
     this.#header = {
-      ...header,
-      kdf: { ...RECOMMENDED_KDF_PARAMS, salt: toBase64Url(salt) },
+      ...latest,
+      kdf: { ...RECOMMENDED_KDF_PARAMS, salt: made },
       wrappedDek,
-      vaultRev: header.vaultRev + 1,
+      vaultRev: latest.vaultRev + 1,
       updatedAt: this.#now(),
     };
+    // The wrapping just replaced is older than this one wherever a copy of it turns up, and a
+    // migration has no other way to know that once this one has been synced (§6.3). The new one is
+    // this computer's own, which a merge has no other way to tell from one it took elsewhere.
+    await rememberPastSalt(latest.kdf.salt, made);
     this.#headerDirty = true;
     await this.flush();
   }
@@ -654,8 +725,8 @@ export class VaultRepository {
   /**
    * Write everything pending, now.
    *
-   * Buckets first, header last (§"Things that are easy to get wrong"): a crash between the two must
-   * leave a header pointing at the *old* revision, not at half-written buckets.
+   * The buckets and the header go out in one `set` (§5.4.1): a worker that dies mid-flush must leave
+   * the old revision whole or the new one whole, never a header and buckets from different writes.
    */
   async flush(): Promise<void> {
     this.#cancelTimer();
@@ -742,10 +813,26 @@ export class VaultRepository {
    */
   async openVault(vault: EncryptedVault): Promise<{ items: ItemMap; settings: SyncedSettings }> {
     this.#assertUnlocked('reading a remote vault');
+    /*
+     * This is the one place a pulled vault proves it is this vault (§6.5.1), and a stored bucket
+     * proves it by opening. An empty one is stored nowhere, so its tag is all there is: the HMAC of
+     * `{"items":[]}` under this vault's `k_hmac`, which another vault's empty header does not carry.
+     * Skipped, as they were, a vault with nothing in it yet authenticated nothing at all — another
+     * vault's opened as this one with everything deleted, and the merge did the deleting.
+     */
+    if (vault.header.buckets.length === 0) {
+      throw new CorruptVaultError('Remote header has no bucket table to authenticate.');
+    }
+    const emptyTag = utf8(await bucketTag(this.#requireHmacKey(), { items: [] }));
     const raw: Record<string, unknown>[] = [];
     let settings: SyncedSettings = EMPTY_SYNCED_SETTINGS;
     for (const meta of vault.header.buckets) {
-      if (meta.parts === 0) continue;
+      if (meta.parts === 0) {
+        if (!equalBytes(utf8(meta.tag), emptyTag)) {
+          throw new CorruptVaultError(`Remote bucket ${meta.i} is empty under another key.`);
+        }
+        continue;
+      }
       const bytes = vault.buckets.get(meta.i);
       if (bytes === undefined) {
         throw new CorruptVaultError(`Remote header lists bucket ${meta.i}, which is not present.`);
@@ -764,6 +851,71 @@ export class VaultRepository {
       items: toItemMap(migrate({ items: raw }, vault.header.schemaVersion).items),
       settings,
     };
+  }
+
+  /**
+   * Whether bucket bytes stored on a remote open under this vault's key and hold what `tag` says.
+   *
+   * The check a push makes on the buckets it leaves in place (§6.3): the header it writes vouches
+   * for them too. `false` for anything else, however it fails — the caller's answer is the same.
+   */
+  async bucketHolds(index: number, sealed: Bytes, tag: string): Promise<boolean> {
+    this.#assertUnlocked('checking a remote bucket');
+    try {
+      await openBucket(this.#requireItemsKey(), this.#requireHmacKey(), index, sealed, tag);
+      return true;
+    } catch (error) {
+      if (error instanceof CorruptVaultError) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Whether anything in a pulled vault that {@link openVault} refused is this vault's (§6.3).
+   *
+   * An empty bucket carrying this vault's empty tag is, and so is a stored one that opens under this
+   * vault's key, whatever tag the header gives it. A remote with one of those is this vault caught
+   * half way through a push; a remote with none is another vault (§6.5.1). Not decided bucket by
+   * bucket, because a push that changed a bucket's part count and stopped half way leaves
+   * ciphertext cut short, which opens under no key at all.
+   */
+  async recognises(vault: EncryptedVault): Promise<boolean> {
+    this.#assertUnlocked('reading a remote vault');
+    const emptyTag = utf8(await bucketTag(this.#requireHmacKey(), { items: [] }));
+    for (const meta of vault.header.buckets) {
+      if (meta.parts === 0) {
+        if (equalBytes(utf8(meta.tag), emptyTag)) return true;
+        continue;
+      }
+      const bytes = vault.buckets.get(meta.i);
+      if (bytes === undefined) continue;
+      try {
+        await openBucket(this.#requireItemsKey(), this.#requireHmacKey(), meta.i, bytes);
+        return true;
+      } catch (error) {
+        if (!(error instanceof CorruptVaultError)) throw error;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether what could be read of a pull that could not be read whole shows it to be another
+   * vault's (§6.3): nothing in it is this vault's ({@link recognises}), and an empty bucket carries a
+   * tag that is not this vault's empty tag — one value per key, so another key wrote that header.
+   *
+   * Positive evidence only. Nothing recognisable is not it: a push that changed the part count of
+   * every bucket and stopped before its header leaves this vault's own copy with no whole bucket and
+   * no empty one, and a whole bucket that does not open looks the same whoever wrote it. Taken for
+   * another vault, this vault's torn copy lost its one computer able to finish it, and was offered
+   * to the overwrite.
+   */
+  async disowns(vault: EncryptedVault): Promise<boolean> {
+    if (await this.recognises(vault)) return false;
+    const emptyTag = utf8(await bucketTag(this.#requireHmacKey(), { items: [] }));
+    return vault.header.buckets.some(
+      (meta) => meta.parts === 0 && !equalBytes(utf8(meta.tag), emptyTag),
+    );
   }
 
   /* ---------------------------------------------------------------- synced settings */
@@ -814,15 +966,25 @@ export class VaultRepository {
     this.#assertUnlocked('replacing the vault contents');
     const current = this.header();
 
+    /*
+     * Items and header change together, before the first await. They used to be split by the
+     * per-item `bucketOf` loop, and an `apply` landing in it built on the new items under the old
+     * header — then had its revision overwritten by the adopted one, which the sync engine records
+     * as pushed. The write was saved locally and never sent. Now anything that lands during the
+     * loop sees the adopted header and commits strictly above it.
+     */
     if (settings !== undefined) this.#settings = settings;
     this.#items = items;
-    this.#bucketByItem = new Map();
-    for (const item of items.values()) {
-      this.#bucketByItem.set(item.id, await bucketOf(item.id, header.bucketCount));
-    }
-    this.#index = null;
-
     this.#header = { ...header, deviceId: current.deviceId, updatedAt: this.#now() };
+    this.#index = null;
+    const bucketByItem = new Map<string, number>();
+    this.#bucketByItem = bucketByItem;
+    // A merge taking another device's password change, most often. See `changePassword`.
+    if (header.kdf.salt !== current.kdf.salt) await rememberPastSalt(current.kdf.salt);
+    for (const item of items.values()) {
+      bucketByItem.set(item.id, await bucketOf(item.id, header.bucketCount));
+    }
+
     for (let i = 0; i < header.bucketCount; i++) this.#dirtyBuckets.add(i);
     this.#headerDirty = true;
     await this.flush();
@@ -837,13 +999,21 @@ export class VaultRepository {
     };
   }
 
-  /** The same, under `k_thumbs`, for the heavy tier. See {@link ThumbCipher}. */
+  /**
+   * The same, under `k_thumbs`, for the heavy tier. See {@link ThumbCipher}.
+   *
+   * The key is taken as the cipher is lent, so it outlives a lock: a housekeeping sweep, which waits
+   * many times, asks whether the vault is still open after each wait (§14.6). Looking the key up at
+   * each call instead would cost a picture: a view a lock overtook would take the refusal for bytes
+   * that will not open, and drop from the cache what may be the only copy.
+   */
   thumbCipher(): ThumbCipher {
     const key = this.#thumbsKey;
     if (key === null) throw new VaultLockedError('sealing a thumbnail');
     return {
       seal: (itemId, bytes) => sealBytes(key, 'thumb', itemId, bytes),
       open: (itemId, sealed) => openBytes(key, 'thumb', itemId, sealed),
+      epoch: vaultEpoch(),
     };
   }
 
@@ -857,6 +1027,7 @@ export class VaultRepository {
         toBase64Url((await hmacSha256(iconKey, utf8(host))).subarray(0, ICON_NAME_BYTES)),
       seal: (name, bytes) => sealBytes(thumbsKey, 'icon', name, bytes),
       open: (name, sealed) => openBytes(thumbsKey, 'icon', name, sealed),
+      epoch: vaultEpoch(),
     };
   }
 
@@ -884,23 +1055,24 @@ export class VaultRepository {
   async #writeBucketsAndHeader(header: VaultHeader, dirty: readonly number[]): Promise<void> {
     const { sealed, metas } = await this.#sealBuckets(this.#items, header, dirty);
 
-    if (sealed.size > 0) await writeBuckets(sealed);
-
+    // One write for the buckets and the header that describes them: there is no older copy of a
+    // bucket for a header left behind by a dead worker to point at.
     const buckets = header.buckets.map((meta) => metas.get(meta.i) ?? meta);
-    const next: VaultHeader = { ...header, buckets };
+    await writeBucketsWithHeader(sealed, { ...header, buckets });
+
     /*
      * In memory, only the bucket table is this write's to change. The header was captured before
      * the sealing await, and an `apply` may have landed in it — flushes and writes are two queues —
      * so putting the captured header back undid that write's `vaultRev`, and a sync seeing an
      * unchanged revision pushed nothing. A lock in the same gap left `#header` null, and that stays.
-     * The newer header is dirty and the next flush writes it; what goes to storage now is `next`,
-     * which describes exactly the buckets just written.
+     * The newer header is dirty and the next flush writes it; what went to storage just now
+     * describes exactly the buckets written with it. Patched only once that write has landed, so a
+     * failed one leaves the table describing what storage still holds.
      */
     const live = this.#header;
     if (live !== null) {
       this.#header = { ...live, buckets: live.buckets.map((meta) => metas.get(meta.i) ?? meta) };
     }
-    await writeHeader(next);
   }
 
   /**
@@ -1020,6 +1192,14 @@ function assertPasswordLength(password: string): void {
   if (passwordLength(password) < MIN_PASSWORD_LENGTH) {
     throw new WeakPasswordError(MIN_PASSWORD_LENGTH);
   }
+}
+
+/**
+ * Whether the notice of a password change made here and replaced by another computer's (§6.3)
+ * names the wrapping `header` holds. One naming any other says nothing about this one.
+ */
+async function noticeNames(header: VaultHeader): Promise<boolean> {
+  return (await readWrappingRecords()).notice === header.kdf.salt;
 }
 
 /**

@@ -24,17 +24,18 @@ import {
 } from '../shared/messages.js';
 import { scheduleSync } from '../sync/engine.js';
 import { ItemNotFoundError, VaultLockedError } from '../vault/errors.js';
-import type { Mutation } from '../vault/model.js';
+import { pathOf, type Mutation } from '../vault/model.js';
+import { parseQuery } from '../vault/search.js';
 import { sortItems } from '../vault/sort.js';
-import { isBookmark, isDeleted, type Bookmark } from '../vault/types.js';
+import { ROOT_ID, isBookmark, isDeleted, type Bookmark, type ItemMap } from '../vault/types.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { runUploads, type Upload } from '../thumbs/store.js';
 import {
   activeTab,
   addUrl as addUrlTo,
+  allowedUrl,
   findDuplicate,
   summarize,
-  vaultableUrl,
   type AddResult,
 } from './add.js';
 import {
@@ -67,6 +68,7 @@ export interface ListOptions {
 export interface ListResult {
   readonly items: readonly ItemSummary[];
   readonly total: number;
+  readonly terms: readonly string[];
 }
 
 export interface OpenOptions {
@@ -87,16 +89,29 @@ export interface OpenOptions {
  * and quietly re-capturing on it would make the toolbar button a hidden refresh button —
  * `REFRESH_THUMB` is the explicit one (§14.5).
  *
- * **Everything the user is waiting for happens before anything goes to Drive.** The icon and the
- * preview are stored locally and recorded in the vault, open pages are told, and only then are the
- * pushes run — they are network round trips with backoff behind them, and while they sat in the
- * middle of this function the page injection waited on them, long enough for the user to have moved
- * to another tab (`thumbs.ts`, `CaptureOptions.from`).
+ * **Everything the vault needs happens before anything goes to Drive.** The icon and the preview
+ * are stored locally and recorded in the vault, open pages are told, and only then are the pushes
+ * run — they are network round trips with backoff behind them, and while they sat in the middle of
+ * this function the page injection waited on them, long enough for the user to have moved to
+ * another tab (`thumbs.ts`, `CaptureOptions.from`).
+ *
+ * The *reply* still waits for them: the popup's "Added" and the shortcut's badge arrive after the
+ * pushes. That is deliberate for now — a push left running after the answer is a push an MV3
+ * teardown can cut off, and nothing pushes an icon again later — and it is the next thing to move
+ * if a slow Drive makes the button feel stuck.
+ *
+ * `parentId` comes from the quick menu's folder view and from nowhere else (ARCHITECTURE §19): the
+ * shortcut and the context menu have no folder in front of them, so they save at the top level. A
+ * folder that has gone since the popup drew it fails the add rather than redirecting it — a bookmark
+ * saved somewhere other than where the user pointed is one they will not find.
  */
-export async function addActiveTab(): Promise<AddResult> {
+export async function addActiveTab(parentId?: string): Promise<AddResult> {
   const repo = await requireVault();
   const tab = await activeTab();
-  const result = await addUrlTo(repo, tab, await addOptions());
+  const result = await addUrlTo(repo, tab, {
+    ...(await addOptions()),
+    ...(parentId === undefined ? {} : { parentId }),
+  });
   if (result.status !== 'added') {
     await announce(result);
     return result;
@@ -111,14 +126,20 @@ export async function addActiveTab(): Promise<AddResult> {
    * declares (§10.1, D37) — so "an upgrade never overwrites" is honoured by not asking, and the
    * store is not read a second time to find out something we have just been told.
    */
-  const outcome = await icons.captureOnAdd(repo, result.item.url, defer);
-  await thumbs.capture(repo, result.item.id, {
-    wantIcon: icons.wantsPageIcon(outcome),
-    from: tab,
-    defer,
-  });
-  await announce(result);
-  await runUploads(uploads);
+  try {
+    const outcome = await icons.captureOnAdd(repo, result.item.url, defer);
+    await thumbs.capture(repo, result.item.id, {
+      wantIcon: icons.wantsPageIcon(outcome),
+      from: tab,
+      defer,
+    });
+    await announce(result);
+  } finally {
+    // Whatever was sealed and queued goes out even if something after the queueing failed: nothing
+    // re-pushes an icon later — the next add finds the local copy and calls it held — so a push
+    // dropped here is one the user's other devices never get.
+    await runUploads(uploads);
+  }
   return result;
 }
 
@@ -150,7 +171,7 @@ export async function lookupActiveTab(): Promise<ItemSummary | null> {
   await session.touch();
   let url: string;
   try {
-    url = vaultableUrl((await activeTab()).url, await addOptions());
+    url = allowedUrl((await activeTab()).url, await addOptions());
   } catch {
     return null;
   }
@@ -174,13 +195,16 @@ export async function addUrl(url: string, title?: string): Promise<AddResult> {
     await addOptions(),
   );
   const uploads: Upload[] = [];
-  if (result.status === 'added') {
-    await icons.captureOnAdd(repo, result.item.url, (upload) => {
-      uploads.push(upload);
-    });
+  try {
+    if (result.status === 'added') {
+      await icons.captureOnAdd(repo, result.item.url, (upload) => {
+        uploads.push(upload);
+      });
+    }
+    await announce(result);
+  } finally {
+    await runUploads(uploads); // see `addActiveTab`
   }
-  await announce(result);
-  await runUploads(uploads);
   return result;
 }
 
@@ -204,7 +228,11 @@ async function announce(result: AddResult): Promise<void> {
  *
  * Newest first when there is no query, by relevance when there is — a search whose best match is
  * third because it happens to be older is a search that failed. Folders are excluded either way:
- * the popup lists bookmarks, and folders arrive with the manager in Phase 6.
+ * this is the quick menu's *Recent* list and its search, and a folder is browsed in the Folders tab
+ * (`BROWSE_FOLDER`), not found by name here.
+ *
+ * Each row carries the titles of the folders it is in, because a search covers the whole vault and
+ * a result with no "where" is one the user has to open the manager to place (ARCHITECTURE §19).
  */
 export async function list(options: ListOptions = {}): Promise<ListResult> {
   const repo = await requireVault();
@@ -217,16 +245,46 @@ export async function list(options: ListOptions = {}): Promise<ListResult> {
   // millisecond — a bulk add, or a fast pair of clicks — tie on the timestamp, and a comparator
   // that returns 0 for them leaves their order to `Array.prototype.sort`. The shared comparators
   // fall back to title and then id, so the same vault always lists the same way round.
+  const parsed = query === '' ? null : parseQuery(query);
   const matches: Bookmark[] =
-    query === ''
+    parsed === null
       ? sortItems(repo.getAll().filter(isBookmark), 'added').filter(isBookmark)
       : repo
-          .search(query)
+          .search(parsed)
           .map((hit) => hit.item)
           .filter(isBookmark);
 
   const limited = options.limit === undefined ? matches : matches.slice(0, options.limit);
-  return { items: limited.map(summarize), total: matches.length };
+  const folderOf = folderTitles(repo.items());
+  return {
+    items: limited.map((item) => {
+      const folder = folderOf(item.parentId);
+      return folder === null ? summarize(item) : { ...summarize(item), folder };
+    }),
+    total: matches.length,
+    terms: parsed?.terms ?? [],
+  };
+}
+
+/**
+ * The titles of the folders above a bookmark, worked out once per folder.
+ *
+ * The list is unbounded and most of a vault sits in a handful of folders, so a walk per *row* would
+ * repeat the same few walks thousands of times; a walk per *folder* is as many as there are folders
+ * the rows are in. Null at the top level, and for a parent that is not in the map — a row the merge
+ * has not re-homed yet is a row with nothing to say about where it is, not a reason to fail the list.
+ */
+function folderTitles(items: ItemMap): (parentId: string) => readonly string[] | null {
+  const cache = new Map<string, readonly string[] | null>();
+  return (parentId) => {
+    if (parentId === ROOT_ID) return null;
+    let titles = cache.get(parentId);
+    if (titles === undefined) {
+      titles = items.has(parentId) ? pathOf(items, parentId).map((folder) => folder.title) : null;
+      cache.set(parentId, titles);
+    }
+    return titles;
+  };
 }
 
 /* ------------------------------------------------------------------ opening */
@@ -239,6 +297,9 @@ export async function list(options: ListOptions = {}): Promise<ListResult> {
  * vault.
  */
 export async function open(id: string, options: OpenOptions = {}): Promise<OpenStatus> {
+  // Before the first `await`: the window opens before the host is queued, and the queue must not
+  // land in a session area a lock emptied meanwhile (§5.5).
+  const unlocked = session.sessionWriteGuard();
   const repo = await requireVault();
   const item = repo.getItem(id);
   if (item === undefined || isDeleted(item) || !isBookmark(item)) throw new ItemNotFoundError(id);
@@ -251,7 +312,7 @@ export async function open(id: string, options: OpenOptions = {}): Promise<OpenS
   if (status === 'needs-incognito-access') return status;
 
   if (status === 'normal' && options.clearHistoryAfter === true) {
-    await queueHistoryCleanup(item.url);
+    await queueHistoryCleanup(item.url, repo.cipher(), unlocked);
   }
 
   await repo.apply([
@@ -285,25 +346,24 @@ export async function thumb(id: string): Promise<ThumbResponse> {
 /**
  * Re-capture the preview **and the icon** from the page in the active tab (§14.5, §10.1).
  *
- * Broadcasts on the way out, because a capture that succeeded changed something an open manager is
- * showing — the row that gains an eye icon is usually in a manager window, not in the popup that
- * asked. A stored icon counts: it is keyed by host, so one refresh can change every row on that
- * site, and the list has no cheaper way to hear about it.
+ * Broadcasts on the way out when the refresh wrote anything, because that changed something an
+ * open manager is showing — the row that gains or loses an eye is usually in a manager window, not
+ * in the popup that asked — and schedules a sync, as any other edit does. A picture cleared, or only
+ * the card's words, count as much as a new picture; until they did, the eye outlived the card and
+ * other devices heard of it at the next unrelated sync. A picture *kept*, because the page's could
+ * not be fetched, wrote nothing and is neither.
  *
- * The icon is not vault content and costs no revision, so it is broadcast without a sync being
- * scheduled — the bytes went to Drive under their own key (§10.1), not into the light tier.
+ * A stored icon is broadcast too: it is keyed by host, so one refresh can change every row on that
+ * site, and the list has no cheaper way to hear about it. It is not vault content and costs no
+ * revision, so it schedules no sync — the bytes went to Drive under their own key (§10.1).
  */
 export async function refreshThumb(id: string): Promise<ThumbResponse> {
   const repo = await requireVault();
-  const result = await thumbs.refresh(repo, id);
+  const { wrote, ...answer } = await thumbs.refresh(repo, id);
   await session.touch();
-  if (result.state === 'ready') {
-    await broadcast({ type: 'VAULT_CHANGED' });
-    scheduleSync();
-  } else if (result.icon === 'stored') {
-    await broadcast({ type: 'VAULT_CHANGED' });
-  }
-  return result;
+  if (wrote || answer.icon === 'stored') await broadcast({ type: 'VAULT_CHANGED' });
+  if (wrote) scheduleSync();
+  return answer;
 }
 
 /* ------------------------------------------------------------------ icons */
@@ -317,15 +377,19 @@ export async function refreshThumb(id: string): Promise<ThumbResponse> {
  * which is the opposite of what the idle window is for.
  */
 export async function icon(url: string): Promise<IconResponse> {
+  // Before the vault is asked for (§10.1): the one handed over may be the vault an adoption is
+  // replacing, and a check taken after its proof would note that vault's miss under the next.
+  const open = session.sessionWriteGuard();
   const repo = await requireVault();
-  return await icons.iconFor(repo, url);
+  return await icons.iconFor(repo, url, open);
 }
 
 /** Work out what one host's icon is now — the page, then Chrome — and write that down. */
 export async function refreshIcon(url: string): Promise<IconResponse> {
+  const open = session.sessionWriteGuard(); // as in `icon`
   const repo = await requireVault();
   await session.touch();
-  return await icons.refreshIcon(repo, url);
+  return await icons.refreshIcon(repo, url, open);
 }
 
 export async function incognitoAccess(recheck = false): Promise<IncognitoAccessResponse> {

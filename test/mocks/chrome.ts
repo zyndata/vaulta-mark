@@ -96,6 +96,14 @@ export function itemBytes(key: string, value: StoredValue): number {
 
 class StorageArea {
   readonly #data = new Map<string, StoredValue>();
+  /**
+   * What each stored item is charged, measured when it was written, and their sum. Measuring the
+   * whole area again on every write made a test that writes beside megabytes of data spend seconds
+   * serialising what had not changed. Chrome serialises a value when it is written, so a stored
+   * object changed afterwards in place changes nothing it is charged for — here neither.
+   */
+  readonly #sizes = new Map<string, number>();
+  #total = 0;
   readonly #writes: number[] = [];
 
   constructor(
@@ -153,24 +161,31 @@ class StorageArea {
 
     const { quotaBytesPerItem, maxItems, quotaBytes } = this.limits;
 
+    const sizes = new Map<string, number>();
     for (const [key, value] of Object.entries(items)) {
       if (value === undefined) {
         return Promise.reject(
           new Error(`${this.name}: value for "${key}" is not JSON-serializable`),
         );
       }
-      if (quotaBytesPerItem !== undefined && itemBytes(key, value) > quotaBytesPerItem) {
+      const size = itemBytes(key, value);
+      if (quotaBytesPerItem !== undefined && size > quotaBytesPerItem) {
         return Promise.reject(new Error('QUOTA_BYTES_PER_ITEM quota exceeded'));
       }
+      sizes.set(key, size);
     }
 
-    const projected = new Map(this.#data);
-    for (const [key, value] of Object.entries(items)) projected.set(key, value);
+    let count = this.#data.size;
+    let total = this.#total;
+    for (const [key, size] of sizes) {
+      if (!this.#data.has(key)) count += 1;
+      total += size - (this.#sizes.get(key) ?? 0);
+    }
 
-    if (maxItems !== undefined && projected.size > maxItems) {
+    if (maxItems !== undefined && count > maxItems) {
       return Promise.reject(new Error('MAX_ITEMS quota exceeded'));
     }
-    if (this.#bytesOf(projected) > quotaBytes) {
+    if (total > quotaBytes) {
       return Promise.reject(new Error('QUOTA_BYTES quota exceeded'));
     }
 
@@ -180,7 +195,9 @@ class StorageArea {
       if (this.#data.has(key)) changes[key] = { oldValue, newValue: value };
       else changes[key] = { newValue: value };
       this.#data.set(key, value);
+      this.#sizes.set(key, sizes.get(key) ?? 0);
     }
+    this.#total = total;
     this.emit(changes, this.name);
     return Promise.resolve();
   };
@@ -194,6 +211,8 @@ class StorageArea {
       if (!this.#data.has(key)) continue;
       changes[key] = { oldValue: this.#data.get(key) };
       this.#data.delete(key);
+      this.#total -= this.#sizes.get(key) ?? 0;
+      this.#sizes.delete(key);
     }
     if (Object.keys(changes).length > 0) this.emit(changes, this.name);
     return Promise.resolve();
@@ -206,17 +225,17 @@ class StorageArea {
     const changes: Record<string, StorageChange> = {};
     for (const [key, value] of this.#data) changes[key] = { oldValue: value };
     this.#data.clear();
+    this.#sizes.clear();
+    this.#total = 0;
     if (Object.keys(changes).length > 0) this.emit(changes, this.name);
     return Promise.resolve();
   };
 
   getBytesInUse = (keys?: string | string[] | null): Promise<number> => {
-    if (keys === undefined || keys === null) return Promise.resolve(this.#bytesOf(this.#data));
+    if (keys === undefined || keys === null) return Promise.resolve(this.#total);
     const list = typeof keys === 'string' ? [keys] : keys;
     let total = 0;
-    for (const key of list) {
-      if (this.#data.has(key)) total += itemBytes(key, this.#data.get(key));
-    }
+    for (const key of list) total += this.#sizes.get(key) ?? 0;
     return Promise.resolve(total);
   };
 
@@ -226,12 +245,6 @@ class StorageArea {
     this.accessLevel = options.accessLevel;
     return Promise.resolve();
   };
-
-  #bytesOf(data: Map<string, StoredValue>): number {
-    let total = 0;
-    for (const [key, value] of data) total += itemBytes(key, value);
-    return total;
-  }
 
   #writesSince(windowMs: number): number {
     const cutoff = this.clock.now() - windowMs;
@@ -306,8 +319,10 @@ export interface ChromeMock {
    *
    * Call this before re-importing the worker in a test that simulates a restart. Without it the
    * old module registry keeps answering messages alongside the new one — two workers over one
-   * storage area, which is a state Chrome never produces and which leaks unawaited writes into
-   * whatever runs next.
+   * storage area, which is a state Chrome never produces.
+   *
+   * Listeners only, and nothing is landed for the worker that goes: its timers and whatever it was
+   * doing run on until the test ends, where `setup/own-browser.ts` stops them.
    */
   terminateWorker(): void;
   /** Fire `chrome.runtime.onInstalled`. */
@@ -332,13 +347,21 @@ export interface ChromeMock {
    */
   triggerIdleState(state: 'active' | 'idle' | 'locked'): void;
   /** Tabs created via `chrome.tabs.create`, in order. */
-  readonly createdTabs: { url?: string; windowId?: number }[];
-  /** The tabs `chrome.tabs.query` answers with. Replace the contents to change the active tab. */
+  readonly createdTabs: { url?: string; windowId?: number; active?: boolean }[];
+  /**
+   * The tabs `chrome.tabs.query` answers with. Replace the contents to change the active tab.
+   *
+   * A tab whose `url` is at this extension's origin is one of our pages, and is what
+   * `chrome.runtime.getContexts` reports as a `TAB` context — which Chrome does without any
+   * permission, as it is the extension's own document.
+   */
   readonly openTabs: {
     id: number;
     url?: string;
     title?: string;
     active?: boolean;
+    /** The window the tab is in. Absent is window 1, so a test about one window need not say so. */
+    windowId?: number;
     /** What Chrome resolved as this page's icon. Sensitive: present only under `activeTab` (§10.1). */
     favIconUrl?: string;
   }[];
@@ -405,6 +428,11 @@ export interface ChromeMock {
   /** Send a message the way a popup would, resolving with the first response given. */
   sendMessage(message: unknown): Promise<unknown>;
   /**
+   * Messages sent — by a test, a page or the worker — and not answered yet. What a page test waits
+   * on to know that every request it made has had its answer.
+   */
+  messagesInFlight(): number;
+  /**
    * Register an extra `onMessage` listener, the way an open extension page does. Returns the
    * messages it received — which is how a test observes a broadcast from the service worker.
    */
@@ -449,6 +477,12 @@ export interface MockIdentity {
   readonly calls: { interactive: boolean; scopes: string[] }[];
   /** The redirect the flow lands on, or `null` for a window the user closed. */
   webAuthFlow: (url: string) => string | null;
+  /**
+   * What happens while a consent window is open, awaited before it answers: by `launchWebAuthFlow`,
+   * and by an interactive `getAuthToken` on a signed-in profile. Google's window can stay up for
+   * minutes, and a test locks the vault in here.
+   */
+  whileConsenting: () => void | Promise<void>;
 }
 
 /** One node of the mocked bookmark tree. Mirrors `chrome.bookmarks.BookmarkTreeNode`. */
@@ -629,13 +663,14 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
   ]);
 
   const createdWindows: MockWindowCreate[] = [];
-  const createdTabs: { url?: string; windowId?: number }[] = [];
+  const createdTabs: { url?: string; windowId?: number; active?: boolean }[] = [];
   const removedTabs: number[] = [];
   const openTabs: {
     id: number;
     url?: string;
     title?: string;
     active?: boolean;
+    windowId?: number;
     favIconUrl?: string;
   }[] = [];
   const injections: MockInjection[] = [];
@@ -668,6 +703,7 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
     authFlowUrls: [],
     // The default is a profile that approves: the redirect Chrome would land on, carrying a code.
     webAuthFlow: () => `https://${EXTENSION_ID}.chromiumapp.org/?code=web-auth-code`,
+    whileConsenting: () => undefined,
     calls: identityCalls,
   };
   let idleDetectionInterval: number | undefined;
@@ -676,17 +712,30 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
   let actionIcon: Record<string, string> | null = null;
   let actionTitle: string | null = null;
 
-  const sendMessage = (message: unknown): Promise<unknown> =>
-    new Promise((resolve) => {
+  let unanswered = 0;
+  const sendMessage = (message: unknown): Promise<unknown> => {
+    unanswered += 1;
+    return new Promise((resolve) => {
+      const answer = (response: unknown): void => {
+        resolve(response);
+        unanswered -= 1;
+      };
       // Chrome's contract: the first `sendResponse` wins, and a listener that returns `true`
-      // keeps the channel open to answer later. Resolving twice is a no-op, so the trailing
-      // resolve only fires for messages nobody claimed.
+      // keeps the channel open to answer later. Only the first answer counts, so the trailing
+      // one only fires for messages nobody claimed.
+      let answered = false;
+      const once = (response: unknown): void => {
+        if (answered) return;
+        answered = true;
+        answer(response);
+      };
       let asyncListener = false;
       for (const listener of onMessage.listeners) {
-        if (listener(message, { id: EXTENSION_ID }, resolve) === true) asyncListener = true;
+        if (listener(message, { id: EXTENSION_ID }, once) === true) asyncListener = true;
       }
-      if (!asyncListener) resolve(undefined);
+      if (!asyncListener) once(undefined);
     });
+  };
 
   const api = {
     runtime: {
@@ -703,6 +752,25 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
       getURL: (path: string) => `chrome-extension://${EXTENSION_ID}/${path.replace(/^\//, '')}`,
       sendMessage,
       connect,
+      // Our pages in tabs, as `TAB` contexts at frame 0. Nothing else is modelled: the popup closes
+      // itself and is never a tab, and the worker is not asked about.
+      getContexts: (filter: { contextTypes?: string[] }) =>
+        Promise.resolve(
+          filter.contextTypes !== undefined && !filter.contextTypes.includes('TAB')
+            ? []
+            : openTabs
+                .filter((tab) => tab.url?.startsWith(`chrome-extension://${EXTENSION_ID}/`) === true)
+                .map((tab) => ({
+                  contextId: `tab-${String(tab.id)}`,
+                  contextType: 'TAB',
+                  documentUrl: tab.url,
+                  documentOrigin: `chrome-extension://${EXTENSION_ID}`,
+                  frameId: 0,
+                  incognito: false,
+                  tabId: tab.id,
+                  windowId: tab.windowId ?? 1,
+                })),
+        ),
       onMessage,
       onConnect,
       onInstalled,
@@ -796,15 +864,19 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
       onFocusChanged,
     },
     tabs: {
-      create: (options_: { url?: string; windowId?: number }) => {
+      create: (options_: { url?: string; windowId?: number; active?: boolean }) => {
         createdTabs.push(options_);
         return Promise.resolve({ id: createdTabs.length, url: options_.url });
       },
       // `activeTab` is what makes `url` and `title` readable here without a host permission, so a
       // tab whose grant is missing is modelled as one with no `url` — which is what Chrome does.
-      query: (query: { active?: boolean }) =>
+      query: (query: { active?: boolean; windowId?: number }) =>
         Promise.resolve(
-          openTabs.filter((tab) => query.active !== true || tab.active === true),
+          openTabs.filter(
+            (tab) =>
+              (query.active !== true || tab.active === true) &&
+              (query.windowId === undefined || (tab.windowId ?? 1) === query.windowId),
+          ),
         ),
       // By id, whatever has focus — which is what lets a capture go back to the tab an add read.
       // Rejects for a tab that is gone, as Chrome does.
@@ -994,30 +1066,30 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
     get: () =>
       grantedPermissions.has('identity')
         ? {
-            getAuthToken: (details: { interactive?: boolean; scopes?: string[] }) => {
+            getAuthToken: async (details: { interactive?: boolean; scopes?: string[] }) => {
               identityCalls.push({
                 interactive: details.interactive === true,
                 scopes: [...(details.scopes ?? [])],
               });
-              if (identity.token === null) {
-                return Promise.reject(new Error('The user is not signed in.'));
-              }
+              const token = identity.token;
+              if (token === null) throw new Error('The user is not signed in.');
               if (details.interactive !== true && identity.needsInteraction) {
-                return Promise.reject(new Error('User interaction required.'));
+                throw new Error('User interaction required.');
               }
-              return Promise.resolve({ token: identity.token, grantedScopes: details.scopes ?? [] });
+              if (details.interactive === true) await identity.whileConsenting();
+              return { token, grantedScopes: details.scopes ?? [] };
             },
             removeCachedAuthToken: (details: { token: string }) => {
               identity.removedTokens.push(details.token);
               return Promise.resolve();
             },
             getRedirectURL: () => `https://${EXTENSION_ID}.chromiumapp.org/`,
-            launchWebAuthFlow: (details: { url: string; interactive?: boolean }) => {
+            launchWebAuthFlow: async (details: { url: string; interactive?: boolean }) => {
               identity.authFlowUrls.push(details.url);
+              await identity.whileConsenting();
               const redirect = identity.webAuthFlow(details.url);
-              return redirect === null
-                ? Promise.reject(new Error('The user did not approve access.'))
-                : Promise.resolve(redirect);
+              if (redirect === null) throw new Error('The user did not approve access.');
+              return redirect;
             },
           }
         : undefined,
@@ -1095,7 +1167,10 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
       // that reconnects on the spot is connecting to a worker that has not started yet. A test
       // that wants the restart as Chrome performs it disconnects the worker's end of the port
       // instead, which leaves the listeners standing for the instance that takes over.
+      // `storage.onChanged` too: no page of ours listens to it, so every listener is a worker's,
+      // and one left standing ran a sync with the vault its worker held before the restart.
       for (const event of [
+        onChanged,
         onMessage,
         onInstalled,
         onStartup,
@@ -1140,6 +1215,7 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
     },
     idleDetectionInterval: () => idleDetectionInterval,
     sendMessage,
+    messagesInFlight: () => unanswered,
     observeMessages: () => {
       const received: unknown[] = [];
       onMessage.addListener((message) => {
@@ -1151,7 +1227,10 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
   };
 }
 
-/** Install the mock as `globalThis.chrome`. Call `uninstallChromeMock()` in `afterEach`. */
+/**
+ * Install the mock as `globalThis.chrome`, for the test that calls this and what it starts — or, from
+ * `beforeAll`, for the file's tests that install none. Call `uninstallChromeMock()` in `afterEach`.
+ */
 export function installChromeMock(options: ChromeMockOptions = {}): ChromeMock {
   const mock = createChromeMock(options);
   (globalThis as { chrome?: typeof chrome }).chrome = mock.chrome;
@@ -1159,7 +1238,8 @@ export function installChromeMock(options: ChromeMockOptions = {}): ChromeMock {
 }
 
 export function uninstallChromeMock(): void {
-  delete (globalThis as { chrome?: typeof chrome }).chrome;
+  // Assigned, not deleted: the property itself is `setup/own-browser.ts`'s.
+  (globalThis as { chrome?: typeof chrome | undefined }).chrome = undefined;
   // `plural()` caches the resolved UI language for the life of the module, which in a browser is the
   // life of the document and here is the life of the whole run. A test that installs a Polish mock
   // would otherwise leave every test after it counting in Polish.

@@ -37,9 +37,9 @@ Two things are deliberately **not** assets:
 | **Someone with your disk, or a backup of it** | The header, and ciphertext. | AES-256-GCM over every bucket; the key exists only under a 600,000-iteration PBKDF2 derivation of a password that is not on the disk. |
 | **Someone with access to your Google account** (another signed-in device, or Google) | The same ciphertext, plus its size and change frequency. | The sync payload is sealed before it leaves the process. Chrome sync and Drive both receive bytes we cannot read either. |
 | **Someone who steals an exported backup** | An independently encrypted file. | `.vmv` carries its own KDF header and its own random export key, wrapped under a KEK derived from whatever password the exporter chose — which need not be the vault's. |
-| **A shoulder-surfer, or someone who walks up while you are away** | Whatever is on screen. | Idle auto-lock, lock-on-blur, and a panic lock on a keyboard shortcut. A locked vault has no key anywhere, including in `storage.session`. |
+| **A shoulder-surfer, or someone who walks up while you are away** | Whatever is on screen. | Idle auto-lock, lock-on-blur, and a panic lock on a keyboard shortcut, which also closes every VaultaMark page on screen — without closing the browser's last window. A locked vault has no key anywhere, including in `storage.session`. |
 | **A network observer** | Nothing, unless Drive is on. Then: TLS to `googleapis.com`, and its timing. | Browsing the vault makes **zero** requests — asserted in the browser, not reasoned about. |
-| **A hostile web page you have vaulted** | One chance to feed us bad Open Graph metadata. | Everything the page supplies is validated before use, against a hostile-input table rather than a happy path. |
+| **A hostile web page you have vaulted** | One chance to feed us bad Open Graph metadata — or, through *Add link to VaultaMark*, the address it saves and the selection that becomes its title. | Everything the page supplies is validated before use, against a hostile-input table rather than a happy path. An address is held to 2,048 characters and that title to 300 cleaned ones, so one add cannot fill the sync quota. |
 | **Another extension, or a page, sending us messages** | Whatever our message router accepts. | Every request is parsed and type-narrowed before dispatch; an unrecognised shape is refused rather than coerced. |
 
 ---
@@ -88,11 +88,15 @@ Each of these is known, is not fixed, and is not going to be without a change of
 8. **A QR code is an address leaving the vault, on purpose.** *Show QR code* draws one bookmark's
    URL on the screen in machine-readable form for as long as the dialog is open — anyone who can
    see the monitor, or a camera pointed at it, has that address. That is the feature, not a flaw in
-   it, which is why it is drawn only when asked and never sits in the detail pane (ARCHITECTURE
-   §17.2). What happens after the scan is **outside this product's boundary**: the phone opens the
-   address in an ordinary tab and keeps it in that phone's history, no API on either mobile
-   platform can change that, and the line under the code says so rather than implying otherwise
-   (§17.3).
+   it, which is why it is drawn only when asked, never sits in the detail pane, and goes when the
+   vault locks (ARCHITECTURE §17.2, K7). What happens after the scan is **outside this product's
+   boundary**: the phone opens the address in an ordinary tab and keeps it in that phone's history,
+   no API on either mobile platform can change that, and the line under the code says so rather
+   than implying otherwise (§17.3).
+9. **A wrong password can say that the password was changed elsewhere.** On the one computer whose
+   own password change another computer's replaced before it was synced, a wrong password is
+   answered with that fact until a right one is typed there (ARCHITECTURE §6.3). Anyone at its lock
+   screen learns it; nothing about what the vault holds, and nothing on any other computer.
 
 ### 4.7 What the toolbar can and cannot change
 
@@ -102,7 +106,9 @@ paragraph exists so that nobody, here or in the product, mistakes that for conce
 **Variable**, from Settings → Toolbar appearance:
 
 - the icon on the toolbar button — one of four, applied with `chrome.action.setIcon`;
-- the tooltip on it — free text, applied with `chrome.action.setTitle`.
+- the tooltip on it — free text, applied with `chrome.action.setTitle`. While the shortcut or the
+  context menu shows its `!` for an address too long to save, the tooltip says so instead
+  (ARCHITECTURE §16.3): a fixed sentence that carries no address, title or host.
 
 **Fixed, and not fixable:**
 
@@ -134,7 +140,7 @@ fail if the claim stopped being true.
 
 | # | Claim | Traced to |
 | --- | --- | --- |
-| C1 | The KDF is PBKDF2-HMAC-SHA256 at 600,000 iterations, and a file claiming another algorithm is refused rather than trusted | `src/crypto/kdf.ts`; `parseHeader` in `src/storage/local.ts` and `src/io/vault-file.ts` check `kdf.alg` against `KDF_ALGORITHM` — a Phase-11 fix, the cast at the bottom of that function had been asserting something nothing verified |
+| C1 | The KDF is PBKDF2-HMAC-SHA256 at 600,000 iterations, and a file claiming another algorithm, or an iteration count outside 100,000–10,000,000, is refused rather than trusted | `src/crypto/kdf.ts` (`MIN_KDF_ITERATIONS`, `MAX_KDF_ITERATIONS`, ARCHITECTURE §4.2); `parseHeader` in `src/storage/local.ts` and `src/io/vault-file.ts` check `kdf.alg` against `KDF_ALGORITHM` — a Phase-11 fix, the cast at the bottom of that function had been asserting something nothing verified |
 | C2 | Every ciphertext is AES-256-GCM with a fresh 96-bit random IV | `src/crypto/envelope.ts`; `test/unit/crypto/envelope.test.ts` |
 | C3 | Crypto primitives match published vectors, not merely themselves | `test/fixtures/{kdf,hkdf,gcm}-vectors.json`, asserted in `test/unit/crypto/*.test.ts` — known-answer tests, not round-trips |
 | C4 | Every sealed payload is bound to its purpose and schema version, so a bucket cannot be replayed as a header or as a conflict record | `AadPurpose` in `src/crypto/envelope.ts`; `test/unit/storage/codec.test.ts` |
@@ -153,6 +159,10 @@ fail if the claim stopped being true.
 | K4 | An expired idle window locks even if the alarm never fired | `unlockedUntil` is the authority and the alarm is a convenience; `session.state()` locks on read. `test/unit/background/autolock.test.ts` |
 | K5 | A wrong password costs nothing — no vault is erased before the new one is proven | `repo.adoptOver` decrypts every bucket before `clearVault()`; `test/unit/background/syncing.test.ts` |
 | K6 | The password is never logged, at any level | No logging of secrets anywhere; the diagnostics report is a closed field list (see D3) |
+| K7 | A lock leaves no dialog on screen — a QR code, a folder list or a bookmark's title in a confirmation | A modal is in the top layer, outside what a page repaints, so `manager.ts` and `popup.ts` call `closeDialogs()` on `SESSION_LOCKED`; `test/unit/ui/dialog.test.ts`; `test/e2e/lock.spec.ts` locks under an open dialog in both, by the lock button's path and by panic |
+| K8 | A panic lock leaves no VaultaMark page on screen, and never closes the browser doing it | The popup closes itself on the broadcast; the worker closes every tab of ours after the lock has returned, replacing the last tab of a window with a new one first (ARCHITECTURE §7.4, measured: the last tab of the last window quits the browser). `closeExtensionTabs` in `src/background/commands.ts`; `test/unit/background/commands.test.ts`; `test/e2e/lock.spec.ts` panic-locks with the manager and onboarding open |
+| K9 | A lock takes vault content off the onboarding flow too | The history-cleanup review list names vaulted sites; `screen.ts` repaints its step on `SESSION_LOCKED` (ARCHITECTURE §12.5); `test/e2e/lock.spec.ts` |
+| K10 | A locked manager page holds nothing of the vault in memory, what was typed and not saved included | Nothing was on screen; the page's listeners kept the rest alive for as long as the tab was open, and Chrome itself keeps the element clicked, right-clicked or dragged last. `app.ts` takes the manager down on `SESSION_LOCKED`, and `life.ts` ends its listeners, timers and requests and takes apart every element it drew (ARCHITECTURE §7.4). `test/e2e/lock-memory.spec.ts` looks for a title, an address, a note, a tag, a folder and a search in a heap snapshot of the locked page, after each of the three; `test/unit/manager/lock-unmount.test.ts`; `test/unit/manager/kept-edits.test.ts` |
 
 ### 5.3 Storage and the invariants
 
@@ -160,10 +170,11 @@ fail if the claim stopped being true.
 | --- | --- | --- |
 | S1 | No plaintext vault content in `storage.local`, `storage.sync` or on Drive (INV-6) | `test/integration/vault-lifecycle.test.ts` asserts it directly; `test/e2e/journey.spec.ts` and `manager.spec.ts` re-assert it against a real `chrome.storage.sync` |
 | S2 | Vault items never enter `chrome.bookmarks` (INV-5) | ESLint bans the API outside `src/import/native-bookmarks.ts`; `build/permissions.lock.json` keeps `bookmarks` optional |
-| S3 | The history-cleanup queue never reaches disk — a vaulted URL's host is vault content | `vm.historyQueue` is in `storage.session`, ARCHITECTURE §9 |
-| S4 | Buckets are written before the header, always, so a crash leaves a header pointing at the old revision | `flush()` ordering in `src/storage/repo.ts`; INV-6 assertion in `test/integration/vault-lifecycle.test.ts` |
+| S3 | The history-cleanup queue never reaches disk in the clear — a vaulted URL's host is vault content | `vm.historyQueue` is in `storage.session`, and its copy in `storage.local`, which keeps "clear this site afterwards" past Chrome closing before a lock, is sealed under `k_items` with AAD purpose `history` (ARCHITECTURE §9); `test/unit/background/incognito.test.ts` and `history.test.ts` assert no host in the clear |
+| S4 | A worker that dies mid-flush leaves the previous revision whole or the new one whole — never a header the stored buckets fail to match, which would refuse the vault on every open | `writeBucketsWithHeader` in `src/storage/local.ts`: the buckets and the header in one `storage.local.set`, emptied buckets removed after (ARCHITECTURE §5.4.1). `test/unit/storage/repo.test.ts` "a flush cut short" stops a flush after every possible write — verified to fail on the old buckets-then-header order, with `CorruptVaultError`. The Chrome-sync push keeps buckets first, header last, for a different reason (ARCHITECTURE §6.3) |
 | S5 | Two overlapping writes cannot lose one another | `apply` serialises (Phase 12); `test/unit/storage/repo.test.ts` — verified to fail without the fix, at revision 2 of an expected 21 |
-| S6 | Destroying a vault clears the synced copy too, or says plainly that it could not | `DESTROY_VAULT` carries `deleteRemote` (default true) and answers with `remoteRemoved: boolean \| null`; post-Phase-11 fix |
+| S6 | Destroying a vault clears the synced copy too, or says plainly that it could not | `DESTROY_VAULT` carries `deleteRemote` (default true) and answers with `remoteRemoved: boolean \| null`; post-Phase-11 fix. The sentence goes to the manager's live region, which the lock the destroy ends with does not repaint — `test/e2e/lock.spec.ts`. A locked vault is refused before the synced copy is touched, and a lock landing mid-destroy does not stop the local erase (ARCHITECTURE §5.1) — `test/unit/background/organize.test.ts`. A save or a sync already under way lands before the erase, never after it, the panic shortcut pressed in the middle included — `test/unit/storage/repo.test.ts`, `organize.test.ts` |
+| S7 | A vault the old three-call flush left torn (1.2.3 and earlier) opens again at a password unlock, rebuilt from the buckets that open under the key, after a byte-exact copy of the damaged records is set aside — and is never repaired on a wrong password, on a bucket that does not open, or without that copy | `src/storage/repair.ts` (ARCHITECTURE §5.4.2). `test/unit/storage/repair.test.ts` tears a vault with the old three calls at each point and adds a hostile-input table; the two-device suites repair one computer and sync both. A person able to write the profile directory can put back an older copy of one bucket and have it opened with a notice where it was refused — no more than putting back an older copy of the whole vault, which no tag detects |
 
 ### 5.4 Network and code loading
 
@@ -183,10 +194,12 @@ fail if the claim stopped being true.
 | --- | --- | --- |
 | H1 | Open Graph metadata from a page is treated as hostile | `src/thumbs/validate.ts`; `test/unit/thumbs/validate.test.ts` is a hostile-input table, not a happy path |
 | H2 | Image bytes are re-encoded rather than stored, which is also what removes EXIF | `src/thumbs/process.ts`; `test/e2e/thumbs.spec.ts` splices a real APP1 segment into a 4000×3000 JPEG and proves it does not survive — against an input the same test proves carried it |
-| H3 | Imported files are parsed defensively, and an unrelated JSON file fails as *not ours* rather than as corrupt | `src/io/vault-file.ts` — recognition is positive on the backup (`magic`) and structural on the container, never "whatever is left" |
-| H4 | A URL typed into the detail pane goes through the same gate as one saved from a page | `vaultableUrl` in `organize.editItem` — the edit box is a second door into the vault |
+| H3 | Imported files are parsed defensively: an unrelated JSON file fails as *not ours*, a file holding an item of the wrong shape, or a bookmark whose address is a `javascript:` or `data:` one, is refused before anything is written, and any of them is reported as a fault of the file, never of the vault on this computer | `src/io/vault-file.ts` — recognition is positive on the backup (`magic`) and structural on the container, never "whatever is left"; `migrate(…, strict)` in `src/vault/migrate.ts` (ARCHITECTURE §3.3, §11.1), with hostile-input tables in `test/unit/io/import-encrypted.test.ts` and `test/unit/vault/migrate.test.ts` |
+| H4 | A URL typed into the detail pane goes through the same gate as one saved from a page | `vaultableUrl` in `organize.editItem` — the edit box is a second door into the vault. The stored address sent back unchanged is not a new one coming in, and is not put to the gate again (ARCHITECTURE §3.5) |
 | H5 | Every wire message is parsed before dispatch; an unknown shape is refused | `parseRequest`/`parseResponse` in `src/shared/messages.ts`; `test/unit/shared/messages.test.ts` |
 | H6 | History deletion filters by registrable domain first, because `chrome.history.search` matches substrings | `src/history/domain.ts` with the full public-suffix list, both sections; `test/unit/background/history.test.ts` asserts the exact `deleteUrl` list against a profile seeded with look-alikes |
+| H7 | A page cannot stall sync through one add: an address longer than 2,048 characters once stored is refused rather than cut, and the selection *Add link to VaultaMark* takes as a title is cleaned of control and format characters and dropped past 300 | `vaultableUrl` in `src/background/add.ts` (ARCHITECTURE §3.5), `linkTitle` in `src/background/contextmenu.ts`; hostile-input tables in `test/unit/background/add.test.ts` and `test/unit/background/contextmenu.test.ts` |
+| H8 | A preview picture or icon whose header declares more than 10,000 px on either axis is refused before it is decoded; one whose header cannot be read is decoded and checked after, as before (ARCHITECTURE §14.2 says what the header check does not cover) | `src/thumbs/sniff.ts`, called by `src/thumbs/process.ts` before `createImageBitmap`; hostile-input table in `test/unit/thumbs/sniff.test.ts` |
 
 ### 5.6 What leaves the extension
 

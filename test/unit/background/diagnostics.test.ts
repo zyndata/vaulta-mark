@@ -7,9 +7,10 @@
  * record; the page is never trusted to filter) rather than of any single field.
  */
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { formatDiagnostics, type Diagnostics } from '../../../src/shared/diagnostics.js';
+import { drainWorker } from '../../helpers/worker.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -35,11 +36,6 @@ async function diagnostics(): Promise<Diagnostics> {
   return response['diagnostics'] as Diagnostics;
 }
 
-beforeAll(() => {
-  // PBKDF2 at 600,000 iterations is half a second, and each test creates a vault.
-  vi.setConfig({ testTimeout: 30_000 });
-});
-
 beforeEach(async () => {
   mock = installChromeMock();
   mock.terminateWorker();
@@ -49,9 +45,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  const { resetSync, syncNow } = await import('../../../src/sync/engine.js');
-  await syncNow();
-  resetSync();
+  await drainWorker();
   mock.terminateWorker();
   uninstallChromeMock();
 });

@@ -9,6 +9,7 @@ import {
   KDF_ALGORITHM,
   KDF_SALT_BYTES,
   KEK_BYTES,
+  MAX_KDF_ITERATIONS,
   MIN_KDF_ITERATIONS,
   pbkdf2Sha256,
   RECOMMENDED_KDF_PARAMS,
@@ -124,6 +125,26 @@ describe('deriveKek rejects parameters it will not derive against', () => {
     }
   });
 
+  it('refuses an iteration count above the ceiling, before deriving anything', async () => {
+    // The count is the file author's number and the derivation is the password check, so nothing
+    // can stop it once it starts — and Chrome queues every other PBKDF2 of the extension behind it.
+    // 2^32 - 1 is what WebCrypto itself accepts: minutes on a fast machine, hours on a slow one.
+    for (const iterations of [MAX_KDF_ITERATIONS + 1, 2 ** 31 - 1, 2 ** 32 - 1]) {
+      await expect(
+        deriveKek('password', generateKdfSalt(), { alg: KDF_ALGORITHM, iterations }),
+      ).rejects.toThrow(CorruptVaultError);
+    }
+  }, 60_000);
+
+  it('derives at the ceiling itself', async () => {
+    await expect(
+      deriveKek('password', generateKdfSalt(), {
+        alg: KDF_ALGORITHM,
+        iterations: MAX_KDF_ITERATIONS,
+      }),
+    ).resolves.toBeDefined();
+  }, 60_000);
+
   it('refuses a salt of the wrong length', async () => {
     for (const length of [0, 16, 31, 33]) {
       await expect(deriveKek('password', new Uint8Array(length), FAST)).rejects.toThrow(
@@ -149,6 +170,8 @@ describe('the shipped parameters', () => {
   it('are the OWASP floor for PBKDF2-SHA256, read from the header and never hard-coded', () => {
     expect(RECOMMENDED_KDF_PARAMS).toStrictEqual({ alg: KDF_ALGORITHM, iterations: 600_000 });
     expect(RECOMMENDED_KDF_PARAMS.iterations).toBeGreaterThanOrEqual(MIN_KDF_ITERATIONS);
+    // A default above the ceiling would be refused by every build that carries it (§4.2).
+    expect(RECOMMENDED_KDF_PARAMS.iterations).toBeLessThanOrEqual(MAX_KDF_ITERATIONS);
   });
 
   it.skipIf(Boolean(process.env['CI_SLOW']))(

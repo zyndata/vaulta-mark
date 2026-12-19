@@ -2,7 +2,8 @@
 
 | Spec | Phase | Covers |
 | --- | --- | --- |
-| `lock.spec.ts` | 4 | create a vault, unlock, wrong password, auto-lock on an expired session, panic-lock |
+| `lock.spec.ts` | 4 | create a vault, unlock, wrong password, auto-lock on an expired session, panic-lock — which closes every page of ours and keeps a window that held only the manager (ARCHITECTURE §7.4); dialogs and onboarding's review list taken down on a lock |
+| `lock-memory.spec.ts` | 4 | a locked manager page holds nothing of the vault: a heap snapshot before the lock and one after, also with a request still unanswered, and after a click, a right click and a drag, each of which Chrome holds on to by itself (ARCHITECTURE §7.4) |
 | `popup.spec.ts` | 5 | list, filter, open (guided incognito prompt + fallback), delete, undo, **INV-4** |
 | `manager.spec.ts` | 6 | folders, tags, search, bulk move, undo, drag-and-drop, resizable columns, a11y, 5,000 rows |
 | `adopt.spec.ts` | 7 | a second profile joining a synced vault with the master password alone |
@@ -16,6 +17,7 @@
 | `large-vault.spec.ts` | 6, moved in 12 | five thousand bookmarks in a windowed list, in a profile of its own |
 | `locale-fit.spec.ts` | 18 | the popup's settings screen fits Chrome's 600 px in `en` and in synthetic locales 40 % and 200 % longer — **measure, never read the CSS** |
 | `locale-fallback.spec.ts` | 18 | what Chrome does with a key a translation has not got — **per message, measured, not read** |
+| `layout-popup.spec.ts`, `layout-manager.spec.ts`, `layout-settings.spec.ts` | 1.3.0 | nothing touches, overlaps or leaves the window, in English and Polish and at the widths people use — **measure, never read the CSS** |
 
 `manager.spec.ts` also carries the Phase-12 reordering case and the axe pass over five documents;
 `popup.spec.ts` and `onboarding.spec.ts` carry the axe passes over theirs. There is no single

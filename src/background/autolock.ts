@@ -304,7 +304,11 @@ export interface LifecycleDeps {
 export async function handleAlarm(name: string, deps: LifecycleDeps): Promise<void> {
   if (name === AUTOLOCK_ALARM) await deps.enforceDeadline();
   else if (name === HOUSEKEEPING_ALARM) await deps.housekeep();
-  else if (name === FOCUS_WATCH_ALARM) await sampleFocus(deps);
+  // Armed with the setting off is a watch a destroy stranded before it cleared one (§7.3).
+  else if (name === FOCUS_WATCH_ALARM) {
+    if ((await deps.settings()).lockOnBrowserBlur) await sampleFocus(deps);
+    else await clearFocusWatch();
+  }
 }
 
 /**

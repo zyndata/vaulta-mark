@@ -21,37 +21,51 @@
 import { fromBase64Url, toBase64Url, type Bytes } from '../crypto/codec.js';
 import { sha256 } from '../crypto/hash.js';
 import type { CaptureRequest, CaptureResult } from '../content/og.js';
-import type { ThumbResponse } from '../shared/messages.js';
-import { listThumbIds, readSettings } from '../storage/local.js';
+import type { PreviewCapture, ThumbResponse } from '../shared/messages.js';
+import {
+  deleteThumbs,
+  forgetOnDrive,
+  listOnDrive,
+  listThumbIds,
+  readRollbackMeta,
+  readSettings,
+  readThumb,
+  vaultEpoch,
+  writeThumb,
+} from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
-import { currentProvider } from '../sync/engine.js';
+import { currentProvider, holdSync } from '../sync/engine.js';
 import type { SyncProvider } from '../sync/provider.js';
 import { hasIcon, iconHost, saveIcon, type IconStoreDeps } from '../thumbs/favicons.js';
 import { processIcon, processThumb } from '../thumbs/process.js';
 import {
+  dropOrphans,
   dropThumbs,
+  dropUnnamedThumbs,
   hasHeavyTier,
   loadThumb,
+  pictureStamp,
   runUploads,
   saveThumb,
+  writingPicture,
   type DeferUpload,
   type ThumbStoreDeps,
   type Upload,
 } from '../thumbs/store.js';
-import {
-  ThumbRejected,
-  validateCandidate,
-  validateIconCandidate,
-  type RejectReason,
-} from '../thumbs/validate.js';
-import { isBookmark, type VaultSettings } from '../vault/types.js';
+import { validateCandidate, validateIconCandidate } from '../thumbs/validate.js';
+import { ItemNotFoundError } from '../vault/errors.js';
+import { duplicateKeyOf, withoutTrackingParams } from '../vault/model.js';
+import { isBookmark, isDeleted, type ItemMap, type VaultSettings } from '../vault/types.js';
 import { forgetIconMiss } from './icon-cache.js';
 
 /** The file `build/mv3-plugin.ts` emits for `src/content/og-capture.ts`. */
 export const CAPTURE_FILE = 'og-capture.js';
 
-/** What the picture half of one capture came to. `'off'` means the tier gate refused first. */
-export type CaptureOutcome = 'stored' | 'metadata-only' | 'off' | RejectReason;
+/**
+ * What the picture half of one capture came to — the vocabulary the popup's sentence is chosen
+ * from (§14.5), so it says what *happened* rather than which validator said no.
+ */
+export type CaptureOutcome = PreviewCapture;
 
 /**
  * What the icon half of one capture came to.
@@ -72,6 +86,11 @@ export type PageIconOutcome = 'stored' | 'none' | 'unavailable';
 export interface CaptureReport {
   readonly thumb: CaptureOutcome;
   readonly icon: PageIconOutcome;
+  /**
+   * Whether the vault may have changed — a picture, a cleared one, or only the card's words. A
+   * refresh that wrote is an edit like any other, and is told and synced as one (§14.5).
+   */
+  readonly wrote: boolean;
 }
 
 /**
@@ -92,12 +111,13 @@ export function offersThumbnails(settings: VaultSettings, provider: SyncProvider
 
 export interface CaptureOptions {
   /**
-   * Treat what the page offers now as the whole truth, and clear what it no longer offers.
+   * Treat what the page declares now as the whole truth, and clear what it no longer declares.
    *
    * Off for an add, where there is nothing to clear. On for a re-capture, where there is: a page
    * that has lost its `og:image`, or a bookmark pointed at a different address, would otherwise
    * keep the previous page's picture and words — a preview that describes something the bookmark
-   * no longer opens, which is worse than no preview at all.
+   * no longer opens, which is worse than no preview at all. A picture the page still declares and
+   * this capture could not fetch or keep is not that, and is not cleared.
    */
   readonly replace?: boolean;
 
@@ -166,14 +186,27 @@ export async function capture(
   itemId: string,
   options: CaptureOptions = {},
 ): Promise<CaptureReport> {
-  if (options.defer !== undefined)
-    return await captureLocally(repo, itemId, options, options.defer);
   const uploads: Upload[] = [];
-  try {
-    return await captureLocally(repo, itemId, options, (upload) => {
+  const defer =
+    options.defer ??
+    ((upload: Upload): void => {
       uploads.push(upload);
     });
+  try {
+    return await captureLocally(repo, itemId, options, defer);
+  } catch {
+    /*
+     * "Never throws" is kept here, once, rather than at every await below it. The one way through
+     * that was not already caught is the vault locking during the injection — up to eight seconds,
+     * long enough for an idle alarm or a blur — after which recording the page's title is refused.
+     * Thrown out of an add, that turned a bookmark that *was* saved into a "locked" badge and took
+     * the icon push queued before it down too. What was captured before the throw is kept and its
+     * pushes still run; only the rest is skipped. What it wrote is not known here, and an empty
+     * sync is the cheaper of the two ways to be wrong about it.
+     */
+    return { thumb: 'refused', icon: 'none', wrote: true };
   } finally {
+    // Empty when the caller deferred: those are the caller's to run, after its own work.
     await runUploads(uploads);
   }
 }
@@ -192,11 +225,16 @@ async function captureLocally(
   const wantIcon = options.wantIcon === true && heavy;
   // What the icon half comes to on every path that gives up before the injection.
   const icon: PageIconOutcome = heavy ? 'none' : 'unavailable';
-  if (!capturesThumbs(settings, provider)) return { thumb: 'off', icon };
+  if (!capturesThumbs(settings, provider)) {
+    // Drive is the tier and `init()` failed: the gate closed for want of a place to keep the
+    // picture, not because this computer keeps none, and the popup says which (§14.5).
+    const thumb = provider === null && settings.providerId === 'drive' ? 'offline' : 'off';
+    return { thumb, icon, wrote: false };
+  }
 
   const tab = options.from === undefined ? await activeTab() : await sourceTab(options.from);
   const tabId = tab?.id ?? null;
-  if (tabId === null) return { thumb: 'blocked', icon };
+  if (tabId === null) return { thumb: 'unread', icon, wrote: false };
 
   const hint = wantIcon ? pageIconUrl(tab) : undefined;
   const result = await inject(tabId, {
@@ -205,18 +243,26 @@ async function captureLocally(
   });
   // Nothing was read, so nothing is known — and `replace` clears only what the page contradicts.
   // An injection that never ran contradicts nothing, and must not take a good preview with it.
-  if (result === null) return { thumb: 'blocked', icon };
+  if (result === null) return { thumb: 'unread', icon, wrote: false };
 
   const replace = options.replace === true;
-  await recordOgMeta(repo, itemId, result, replace);
+  let wrote = await recordOgMeta(repo, itemId, result, replace);
 
   // Before the thumbnail, deliberately: the picture is the half that usually fails, it fails by
   // throwing, and an icon that arrived on the same trip must not be lost to a refused preview.
   const iconOutcome = await keepPageIcon(repo, provider, itemId, result, options, defer);
 
-  if (result.image === undefined || result.imageUrl === undefined) {
-    if (replace) await clearThumb(repo, itemId, provider);
-    return { thumb: result.reason ?? 'no-image', icon: iconOutcome };
+  // `imageUrl` is what the page declares, and only its absence says the picture is gone. One it
+  // declares and this capture could not fetch or keep says nothing about the stored one (§14.5).
+  if (result.imageUrl === undefined) {
+    if (replace && (await clearThumb(repo, itemId, provider))) wrote = true;
+    return { thumb: 'none', icon: iconOutcome, wrote };
+  }
+  if (result.image === undefined) {
+    // `reason` only says why no bytes came of it. Anything but a failed fetch — a picture past
+    // 5 MB, or a reason this build does not know — is a picture this vault did not keep.
+    const thumb = result.reason === 'blocked' ? 'blocked' : 'refused';
+    return { thumb, icon: iconOutcome, wrote };
   }
 
   try {
@@ -230,33 +276,57 @@ async function captureLocally(
     const thumb = await processThumb(raw, contentType);
     const deps = storeDeps(repo, provider);
     const digest = toBase64Url(await sha256(thumb.bytes));
-    const { sealedBytes } = await saveThumb(deps, itemId, thumb.bytes, defer);
-
-    await repo.apply([
-      {
-        kind: 'update',
-        id: itemId,
-        patch: {
-          thumb: {
-            sha256: digest,
-            w: thumb.width,
-            h: thumb.height,
-            bytes: sealedBytes,
-            src: result.src ?? 'og',
-            at: Date.now(),
+    // From before the bytes reach the cache until the record names them, so a view in between
+    // does not drop them as a picture its record does not name (§14.6).
+    const written = writingPicture();
+    // What the cache holds for this item, put back if the record is not written, and the push,
+    // held until it is: a picture no record names must not replace the one that is (§14.1).
+    let before: Bytes | null | undefined;
+    const pushes: Upload[] = [];
+    try {
+      before = await readThumb(itemId);
+      const { sealedBytes } = await saveThumb(deps, itemId, thumb.bytes, (push) => {
+        pushes.push(push);
+      });
+      await repo.apply([
+        {
+          kind: 'update',
+          id: itemId,
+          patch: {
+            thumb: {
+              sha256: digest,
+              w: thumb.width,
+              h: thumb.height,
+              bytes: sealedBytes,
+              src: result.src ?? 'og',
+              at: Date.now(),
+            },
           },
         },
-      },
-    ]);
+      ]);
+    } catch (error) {
+      // Not for a vault erased meanwhile: the erase took both, and must find nothing written after.
+      if (before !== undefined && deps.cipher.epoch === vaultEpoch()) {
+        await (
+          before === null
+            ? deleteThumbs([itemId])
+            : writeThumb(itemId, before, deps.cipher.epoch)
+        ).catch(() => undefined);
+      }
+      throw error;
+    } finally {
+      written();
+    }
+    for (const push of pushes) defer(push);
+    wrote = true;
     await repo.flush();
-    return { thumb: 'stored', icon: iconOutcome };
-  } catch (error) {
-    // A refusal is the expected outcome for a large part of the web, and it is the only thing that
-    // reaches here — `processThumb` and the validators throw nothing else. Anything that is not a
-    // `ThumbRejected` is a bug, and it still must not take the add down with it.
-    if (replace) await clearThumb(repo, itemId, provider);
-    const thumb = error instanceof ThumbRejected ? error.reason : 'blocked';
-    return { thumb, icon: iconOutcome };
+    return { thumb: 'stored', icon: iconOutcome, wrote };
+  } catch {
+    // A refusal is the expected outcome for a large part of the web, and it is most of what
+    // reaches here — `processThumb` and the validators throw nothing else. A storage write that
+    // failed lands here too. Either way the new picture was not kept, the old one stays, and
+    // neither may take the add down.
+    return { thumb: 'refused', icon: iconOutcome, wrote };
   }
 }
 
@@ -401,7 +471,7 @@ export async function forgetThumb(repo: VaultRepository, itemId: string): Promis
 }
 
 /**
- * Drop a stale picture, record and bytes.
+ * Drop a stale picture, record and bytes, and say whether there was one.
  *
  * The vault write is skipped when there is no record to remove: a re-capture on the ordinary page
  * with no `og:image` at all must not spend a revision — and therefore a sync push — saying so.
@@ -410,12 +480,13 @@ async function clearThumb(
   repo: VaultRepository,
   itemId: string,
   provider: SyncProvider | null,
-): Promise<void> {
+): Promise<boolean> {
   const item = repo.getItem(itemId);
-  if (item === undefined || !isBookmark(item) || item.thumb === undefined) return;
+  if (item === undefined || !isBookmark(item) || item.thumb === undefined) return false;
   await repo.apply([{ kind: 'update', id: itemId, patch: { thumb: null } }]);
   await repo.flush();
   await dropThumbs(storeDeps(repo, provider), [itemId]);
+  return true;
 }
 
 /**
@@ -432,14 +503,15 @@ async function recordOgMeta(
   itemId: string,
   result: CaptureResult,
   replace: boolean,
-): Promise<void> {
+): Promise<boolean> {
   const item = repo.getItem(itemId);
-  if (item === undefined || !isBookmark(item)) return;
+  if (item === undefined || !isBookmark(item)) return false;
 
   const empty = result.ogTitle === undefined && result.ogDescription === undefined;
-  if (empty && (!replace || item.og === undefined)) return;
+  if (empty && (!replace || item.og === undefined)) return false;
 
-  await repo.apply([
+  // The same words again change nothing, and `apply` says so by answering with no items.
+  const changed = await repo.apply([
     {
       kind: 'update',
       id: itemId,
@@ -459,6 +531,7 @@ async function recordOgMeta(
   // whatever world exists then. The unit suite found this as one test's write landing in the next
   // test's storage.
   await repo.flush();
+  return changed.length > 0;
 }
 
 /**
@@ -472,13 +545,26 @@ async function recordOgMeta(
  * has lost its card loses the card here too — the alternative is a button that reports "this page
  * offered no preview picture" while leaving the old picture on screen, which reads as the button
  * being broken and is how this was reported.
+ *
+ * **A deleted bookmark is refused, as `open` refuses one.** A tombstone is still in the map — that
+ * is how a delete outlives a stale peer — so it passes for a bookmark unless asked. Passed, the
+ * page was read for an item nobody can see, its picture sealed into the cache under that id while
+ * the vault refused the record that would point at it, and the answer blamed the page. A popup
+ * whose notice outlived the delete of its row was how that was reached.
  */
-export async function refresh(repo: VaultRepository, itemId: string): Promise<ThumbResponse> {
+export async function refresh(
+  repo: VaultRepository,
+  itemId: string,
+): Promise<ThumbResponse & { readonly wrote: boolean }> {
   const item = repo.getItem(itemId);
-  if (item === undefined || !isBookmark(item)) return absent(itemId);
+  if (item === undefined || isDeleted(item) || !isBookmark(item)) {
+    throw new ItemNotFoundError(itemId);
+  }
 
   const tab = await activeTab();
-  if (tab === null || !samePage(tab.url ?? '', item.url)) return await get(repo, itemId);
+  if (tab === null || !samePage(tab.url ?? '', item.url)) {
+    return { ...(await get(repo, itemId)), capture: 'unread', wrote: false };
+  }
 
   /*
    * **The icon comes back on the same injection**, which is why the popup has one button rather
@@ -490,7 +576,8 @@ export async function refresh(repo: VaultRepository, itemId: string): Promise<Th
    * that this is what it shows now, the same thing `replace` says about the picture.
    */
   const report = await capture(repo, itemId, { replace: true, wantIcon: true, replaceIcon: true });
-  return { ...(await get(repo, itemId)), icon: report.icon };
+  const answer = await get(repo, itemId);
+  return { ...answer, capture: report.thumb, icon: report.icon, wrote: report.wrote };
 }
 
 /**
@@ -504,6 +591,8 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
   const item = repo.getItem(itemId);
   const bookmark = item !== undefined && isBookmark(item) ? item : undefined;
   const meta = bookmark?.thumb;
+  // In the same tick as the record, so a capture that writes before the cache is read is seen.
+  const stamp = pictureStamp();
 
   /*
    * The card's text is answered whether or not there is a picture, which is why this no longer
@@ -519,7 +608,9 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
   if (meta === undefined) return { ...absent(itemId), ...text };
 
   const provider = await activeProvider();
-  const loaded = await loadThumb(storeDeps(repo, provider), itemId);
+  // The record's digest, so a picture this cache or Drive holds for an earlier record is not
+  // served as this one (§14.6).
+  const loaded = await loadThumb(storeDeps(repo, provider), itemId, meta.sha256, stamp);
   return {
     type: 'THUMB',
     id: itemId,
@@ -541,15 +632,73 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
  *
  * It sweeps by comparison rather than by list, so it also catches the orphans a merge, an import or a
  * rollback leaves behind — none of which passes through the delete path at all.
+ *
+ * What Drive is on record as holding is compared too, and not only for the pictures stored here: one
+ * the cap evicted before its item went, or whose bytes went while Drive was out of reach, leaves an
+ * entry nothing else would ever forget.
+ *
+ * Then the pictures of items still here whose record names none — see {@link sweepUnnamed}.
+ *
+ * The items are read where they are compared, never kept across a wait: reading them throws
+ * `VaultLockedError` once the vault is locked, which is what ends the sweep there. The comparison is
+ * not kept either: an item can come back while the sweep deletes, so each is compared again when its
+ * turn comes. And nothing is deleted while *Undo the import* is on offer — see {@link undoOnOffer}.
  */
 export async function sweepOrphans(repo: VaultRepository): Promise<readonly string[]> {
+  const noted = await listOnDrive('thumb');
   const stored = await listThumbIds();
-  if (stored.length === 0) return [];
-  const live = repo.items();
-  const orphans = stored.filter((id) => !live.has(id));
-  if (orphans.length === 0) return [];
-  await dropThumbs(storeDeps(repo, await activeProvider()), orphans);
-  return orphans;
+  const gone = (id: string): boolean => !repo.items().has(id);
+  const left = noted.filter(gone);
+  const orphans = stored.filter(gone);
+  const unnamed = stored.some((id) => unnamedIn(repo.items(), id));
+  if (await undoOnOffer(repo)) return [];
+  let dropped: readonly string[] = [];
+  if (orphans.length > 0) {
+    const onDrive = (drive: SyncProvider, id: string): Promise<void> => drive.deleteThumb(id);
+    dropped = await dropOrphans(orphans, gone, await activeProvider(), onDrive, deleteThumbs);
+  }
+  const forgotten = left.filter(gone);
+  if (forgotten.length > 0) await forgetOnDrive('thumb', ...forgotten);
+  // Only when there is one to look at: the hold waits out a sync in flight, a round trip or three.
+  return unnamed ? [...dropped, ...(await holdSync(() => sweepUnnamed(repo)))] : dropped;
+}
+
+/**
+ * Remove the cached bytes of items still in the vault whose record names no picture (§14.6).
+ *
+ * Another computer cleared the record and took its own copy and Drive's, and the sync that brought
+ * the cleared record here never reaches this cache: the bytes were never shown again, and stayed
+ * until the cap evicted them. This computer's copy only. Run with the engine to itself, because a
+ * sync can be writing a record that names these very bytes; a lock while it waited ends it.
+ */
+async function sweepUnnamed(repo: VaultRepository): Promise<readonly string[]> {
+  const stored = await listThumbIds();
+  if (repo.locked) return [];
+  // In the same tick as the records, so a capture that writes before the removal is seen.
+  const stamp = pictureStamp();
+  const unnamed = stored.filter((id) => unnamedIn(repo.items(), id));
+  if (await undoOnOffer(repo)) return [];
+  return (await dropUnnamedThumbs(unnamed, stamp)) ? unnamed : [];
+}
+
+/**
+ * Whether the undo of a replace import is on offer (§11.1). The sweeps stand down while it is: it puts
+ * back items whose pictures and icons the vault meanwhile names nowhere (§14.6).
+ *
+ * Asked after the items were read, never before: a replace keeps its snapshot before it changes
+ * them, so whatever a comparison saw of one has left its note by now. Throws `VaultLockedError` on
+ * a vault locked meanwhile, as any step of a sweep does.
+ */
+export async function undoOnOffer(repo: VaultRepository): Promise<boolean> {
+  const undo = await readRollbackMeta();
+  repo.items();
+  return undo !== null;
+}
+
+/** An item in the vault — a tombstone too, which keeps its record for the undo — naming no picture. */
+function unnamedIn(items: ItemMap, id: string): boolean {
+  const item = items.get(id);
+  return item !== undefined && (!isBookmark(item) || item.thumb === undefined);
 }
 
 /* ------------------------------------------------------------------ plumbing */
@@ -612,14 +761,23 @@ async function sourceTab(from: SourceTab): Promise<chrome.tabs.Tab | null> {
   }
 }
 
-/** Same page, ignoring the fragment — a refresh should survive `#section` drift. */
+/**
+ * Same page, by the key duplicate detection uses, with tracking parameters off both sides.
+ *
+ * One side is a live tab and the other is usually a **stored** URL, and the add stored it after
+ * `withoutTrackingParams` (on by default) — `?utm_source=…` gone, and up to 1.2.3 the rest of the
+ * query re-serialised with it, `%20` now `+`, `?a` now `?a=`, which is how those bookmarks are
+ * still stored. A plain `href` comparison after dropping the fragment called those two
+ * different pages, so *Refresh preview* — offered because `lookupActiveTab` matched the tab by this
+ * very key — captured nothing and returned the old preview without a word. Stripping on both sides
+ * keeps it right whichever way the setting was when the bookmark was saved; campaign parameters do
+ * not change which page a tab shows.
+ */
 function samePage(a: string, b: string): boolean {
   try {
-    const left = new URL(a);
-    const right = new URL(b);
-    left.hash = '';
-    right.hash = '';
-    return left.href === right.href;
+    return (
+      duplicateKeyOf(withoutTrackingParams(a)) === duplicateKeyOf(withoutTrackingParams(b))
+    );
   } catch {
     return false;
   }

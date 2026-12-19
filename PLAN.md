@@ -114,7 +114,7 @@ Every choice made on the user's behalf. Each is overridable — flag it before P
 | # | Decision | Reasoning |
 | --- | --- | --- |
 | D15 | **Bucketed sync layout**: items are sharded into `B` buckets by `SHA-256(itemId) % B` (B starts at 16), each bucket independently compressed+encrypted and written to one or more `chrome.storage.sync` items | A single blob would mean every edit rewrites every chunk (random IV ⇒ all ciphertext changes), burning the 120-writes/minute quota. Bucketing means one edit rewrites one bucket. |
-| D16 | **Documented ceiling: ~600 bookmarks comfortable, ~1,000 hard** on `chrome.storage.sync` | Derived in [ARCHITECTURE §5.3](docs/ARCHITECTURE.md#53-capacity-math). Warn at 70 % of quota, hard-block new adds at 95 % with a "connect Drive" CTA. |
+| D16 | **Documented ceiling: ~600 bookmarks comfortable, ~1,000 hard** on `chrome.storage.sync` | Derived in [ARCHITECTURE §5.3](docs/ARCHITECTURE.md#53-capacity-math). Warn at 70 % of quota with a "connect Drive" CTA, and again at 95 % — a warning, not a block: adds go on, and a push that no longer fits is refused before it writes anything, with the sync status saying Chrome sync is full. |
 | D17 | **`storage.local` is the working copy; `storage.sync` is the transport.** The app reads/writes `storage.local` and a debounced replicator pushes to the active provider | Keeps UI latency off the sync path and gives us a stable local snapshot for merges. |
 | D18 | **3-way merge with a persisted merge base** (`vm.base`, encrypted, in `storage.local`) | True 3-way merge is impossible without a base. Per-item `updatedAt` + per-item `rev` + vault-level monotonic `rev` + `lastSyncedRev` makes resolution deterministic and provider-agnostic. |
 | D19 | **Auto-merge rules**: disjoint field edits merge silently; `tags` merge as a set union with tombstoned removals; **same field diverged on both sides ⇒ conflict UI**, never a silent overwrite | Matches the requirement. Set-union tag merge is a deliberate, documented bias toward not losing data. |
@@ -765,7 +765,8 @@ service-worker behaviour. First point at which a human can meaningfully click so
   `chrome.windows.onFocusChanged === WINDOW_ID_NONE` behind a setting.
 - `src/background/commands.ts` — keyboard commands: `add-current-tab` (Ctrl+Shift+S / ⌘+Shift+S),
   `panic-lock` (Ctrl+Shift+L), `open-manager` (Ctrl+Shift+B). Panic-lock also closes all extension
-  UI pages/popups.
+  UI pages/popups — the popup itself, every tab from the worker, the last tab of a window replaced by
+  a new one so the browser never quits (ARCHITECTURE §7.4).
 - `src/popup/` — real popup: **Create vault** (password + confirm + strength meter + a
   *typed confirmation* of the no-recovery warning), **Unlock**, **Locked/Unlocked** states,
   a lock button, and a link to the manager. Uses the `src/ui/dom.ts` helper.
@@ -926,7 +927,8 @@ resolved without data loss. **This is the highest-risk phase — budget accordin
     plus a short post-write verification read; documented as best-effort and backed by the merge
     engine, which is idempotent.)
   - `peek()` reads only `vm.s.meta`
-  - quota: `getBytesInUse`, warn at 70 %, block new adds at 95 % with a "connect Drive" CTA
+  - quota: `getBytesInUse`, warn at 70 % with a "connect Drive" CTA and again at 95 %; nothing is
+    blocked, and a push that no longer fits is refused before it writes anything (D16)
   - `capabilities = { heavyTier: false, maxLightBytes: 102_400 }`
 - `src/sync/merge.ts` — the provider-agnostic 3-way merge engine (rules in §6). Deterministic:
   `merge(base, local, remote)` is a pure function returning `{ merged, conflicts }`.
@@ -955,8 +957,8 @@ resolved without data loss. **This is the highest-risk phase — budget accordin
   simultaneous edits, and a mid-push crash. Assert convergence: both devices reach byte-identical
   bucket sets after a final sync.
 - **Fuzz**: 200 randomized operation interleavings; assert convergence and no data loss.
-- Quota: filling to 95 % triggers the block; exceeding a per-item cap splits into parts correctly;
-  write-rate limiter never exceeds the budget under a burst of 500 rapid edits.
+- Quota: filling to 95 % reaches the second warning; exceeding a per-item cap splits into parts
+  correctly; write-rate limiter never exceeds the budget under a burst of 500 rapid edits.
 - Crash safety: kill the process between "push buckets" and "push meta" → next sync detects the
   inconsistency via bucket tags and recovers without loss.
 
@@ -1311,9 +1313,11 @@ browsing, and gracefully absent everywhere they are unavailable.
     opens the page and says to use the toolbar button there. The originally specified version —
     manager opens an incognito window, injects, closes — is not implementable without adding a broad
     optional host permission, which D26 does not contain and INV-9 would not let in quietly.
-- **Graceful absence:** a device with no Drive connection shows favicon + title for items whose
-  `thumb` metadata exists but whose bytes are unavailable, with a quiet "preview stored in Drive"
-  affordance. No layout shift, no spinner that never resolves, no error toast.
+- **Graceful absence:** a device that cannot reach the bytes shows favicon + title for items whose
+  `thumb` metadata exists but whose bytes are unavailable, with a quiet note that the preview
+  picture is not on this computer. No layout shift, no spinner that never resolves, no error toast.
+  (Originally "preview stored in Drive", which a local-only preview on the Chrome tier made false —
+  ARCHITECTURE §14.5.)
 - Schema: `thumb` metadata already exists in v2 (Phase 3), so no schema bump — verify and record that.
 
 **Out of scope:** screenshots of any kind, browse-time fetching of any kind, background re-capture.
@@ -1397,9 +1401,16 @@ origin — which D26's permission table does not contain. Building it starts wit
   cost 16 KB itself. The list moved to `public/public-suffix-list.txt`, the worker measures
   **178.8 KB**, and the ceiling is ratcheted to **220 KB** — the same ~40 KB of room 340 KB was
   drawn to leave. ARCHITECTURE §12.1 carries the three properties that make it safe.
+  **Raised to 225 KB on 2026-12-10** (maintainer decision): the fixes from the review after 1.2.3
+  took the worker to 214.3 KB with about 5 KB still to land, one of them the image-header check of
+  §14.2. Five more KB was preferred to dropping that check.
 - Bundle analysis committed as a report artifact; tree-shaking verified; dead code removed.
 - Drag-and-drop reordering and re-parenting in the folder tree and list (the one optional feature
   promoted into 1.0 because the manager feels incomplete without it), with full keyboard equivalents.
+  **Amended after 1.2.3** (maintainer decision, 2026-12-07): the tree is drawn A–Z and always was,
+  so its reordering moved folders nowhere it could show. The tree keeps re-parenting (a drop onto a
+  folder) and loses reordering; a folder's place among its siblings is set in the list
+  (ARCHITECTURE §5.1).
 - Accessibility: axe clean on every page, keyboard-only walkthrough documented, screen-reader labels
   for the tree/list/dialogs, `prefers-reduced-motion` respected everywhere.
 - Error handling sweep: every `catch` produces a user-comprehensible message; no raw stack traces in
@@ -1839,6 +1850,9 @@ recorded here so it is not re-derived as an oversight. **#22 is closed by the cl
   the moments differ: at add time a match *refuses a save*, so it must be conservative; here a match
   only *proposes a comparison*, and nothing is removed without the user pressing a button. That
   asymmetry is the whole reason both exist.
+  **Amended after 1.2.3** (maintainer decision, 2026-12-10): a fragment that is a route — `#/…` or
+  `#!…` — names a page of a single-page app and stays in both keys; a plain anchor is still
+  dropped, and an empty route counts as none (ARCHITECTURE §3.5.1).
   - `withoutTrackingParams` therefore moves from `src/background/add.ts` down to `src/vault/model.ts`,
     beside `normalizeUrl` and `duplicateKeyOf`. It is pure URL arithmetic with no `chrome.*` and no
     I/O, and `src/vault/` may not import from `src/background/` — the layering, not a preference.

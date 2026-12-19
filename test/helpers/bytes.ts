@@ -36,6 +36,26 @@ export function compressibleBytes(length: number): Bytes {
   return out;
 }
 
+/**
+ * Text that compresses about as badly as text can: a seeded stream of base64url characters, the
+ * same for the same seed. For asking whether a vault fits a quota, where `'x'.repeat(n)` deflates
+ * to almost nothing and so measures nothing.
+ */
+export function incompressibleText(seed: string, length: number): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let state = 2_166_136_261;
+  for (const char of seed) state = Math.imul(state ^ char.charCodeAt(0), 16_777_619) >>> 0;
+  let out = '';
+  for (let index = 0; index < length; index++) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    state >>>= 0;
+    out += alphabet.charAt(state & 63);
+  }
+  return out;
+}
+
 /** A copy of `bytes` with one bit flipped. The tamper tests are built entirely out of this. */
 export function flipBit(bytes: Bytes, index: number, bit = 0): Bytes {
   const out = Uint8Array.from(bytes);

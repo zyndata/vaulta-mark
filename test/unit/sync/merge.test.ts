@@ -2,15 +2,23 @@
  * The merge engine (ARCHITECTURE §6.4).
  *
  * This is the code that can lose someone's bookmarks, so it is tested by enumeration rather than by
- * example: every row of the table in §6.4 has a case here, and the four properties the spec claims
- * — no loss, idempotent, order-independent, deterministic — are asserted directly rather than
- * inferred from the rows.
+ * example: every row of the table in §6.4 has a case here, and the properties the spec claims — no
+ * loss, no conflict one side did not ask for, idempotent, order-independent, deterministic — are
+ * asserted directly rather than inferred from the rows.
  */
 
 import { describe, expect, it } from 'vitest';
 
-import { merge, outboundView, type Conflict, type MergeResult } from '../../../src/sync/merge.js';
-import { ROOT_ID, type ItemMap, type VaultItem } from '../../../src/vault/types.js';
+import {
+  edited,
+  foldConflicts,
+  merge,
+  outboundView,
+  pendingAfter,
+  type Conflict,
+  type MergeResult,
+} from '../../../src/sync/merge.js';
+import { ROOT_ID, noteOf, type ItemMap, type VaultItem } from '../../../src/vault/types.js';
 import {
   T0,
   bookmark,
@@ -251,6 +259,35 @@ describe('deletes', () => {
     const tombstone = itemMap(deleted(bookmark('a')));
     const result = run(tombstone, itemMap(bookmark('a')), tombstone);
     expect(liveIds(result.merged)).toEqual(['a']);
+    // The other side holds the very tombstone both agreed on: it deleted nothing, so there is no
+    // edit-versus-delete to ask anybody about.
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it('takes a restore that arrives from the remote over a tombstone nobody touched since', () => {
+    const tombstone = itemMap(deleted(bookmark('a')));
+    const result = run(tombstone, tombstone, itemMap(bookmark('a', { rev: 4, updatedAt: T0 + 50 })));
+    expect(liveIds(result.merged)).toEqual(['a']);
+    expect(item(result, 'a').deletedAt).toBeUndefined();
+    expect(item(result, 'a').rev).toBe(4);
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it('keeps an edit made on top of a restore', () => {
+    const tombstone = itemMap(deleted(bookmark('a')));
+    const result = run(tombstone, tombstone, itemMap(bookmark('a', { title: 'Back, and renamed' })));
+    expect(item(result, 'a').title).toBe('Back, and renamed');
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it('still conflicts when the deleted side moved away from the tombstone too', () => {
+    const base = itemMap(deleted(bookmark('a')));
+    const result = run(
+      base,
+      itemMap(deleted(bookmark('a', { title: 'Changed while deleted' }))),
+      itemMap(bookmark('a')),
+    );
+    expect(result.conflicts[0]?.kind).toBe('edit-delete');
   });
 });
 
@@ -544,6 +581,283 @@ describe('outboundView', () => {
   });
 });
 
+/* ------------------------------------------------------------------ what stays pending */
+
+describe('pendingAfter', () => {
+  /**
+   * A field conflict as the engine leaves it: the record holds both sides, the merged vault holds
+   * this device's, and the merge base holds the other device's — what the remote was left with.
+   */
+  function titleConflict(mine: VaultItem, theirs: VaultItem): { conflict: Conflict; base: ItemMap } {
+    return {
+      conflict: { id: 'a', kind: 'field', fields: ['title'], mine, theirs, base: bookmark('a'), detectedAt: T0 },
+      base: itemMap(theirs),
+    };
+  }
+
+  /** One later sync on the device holding `conflict`, and what it would push. */
+  function later(conflict: Conflict, base: ItemMap, local: ItemMap, remote: ItemMap) {
+    const result = run(base, local, remote);
+    const pending = pendingAfter([conflict], result, remote);
+    return { result, pending, outbound: outboundView(result.merged, pending) };
+  }
+
+  it('follows the remote, so a later edit there is not pushed over', () => {
+    const mine = bookmark('a', { title: 'Mine' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    // The other device was never asked anything, and goes on to annotate the bookmark.
+    const remote = itemMap(bookmark('a', { title: 'Theirs', note: 'Added later', rev: 5 }));
+
+    const { pending, outbound } = later(conflict, base, itemMap(mine), remote);
+
+    expect(outbound.get('a')).toEqual(remote.get('a'));
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.theirs).toEqual(remote.get('a'));
+    // "Keep mine" keeps what the vault holds: this device's title with the other device's note.
+    expect(pending[0]?.mine.title).toBe('Mine');
+    expect(noteOf(pending[0]!.mine)).toBe('Added later');
+    // What it is about, and when it was found, does not move.
+    expect(pending[0]?.fields).toEqual(['title']);
+    expect(pending[0]?.detectedAt).toBe(T0);
+    expect(pending[0]?.base).toEqual(bookmark('a'));
+  });
+
+  it('follows the remote through a change that is not an edit at all', () => {
+    const mine = bookmark('a', { title: 'Mine' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    const remote = itemMap(bookmark('a', { title: 'Theirs', openedAt: T0 + 9, openCount: 1 }));
+
+    const { outbound } = later(conflict, base, itemMap(mine), remote);
+    // Anything else would be a push, and the other device's next merge a push back, for ever.
+    expect(outbound.get('a')).toEqual(remote.get('a'));
+  });
+
+  it('drops a conflict the other side has come round on', () => {
+    const mine = bookmark('a', { title: 'Mine' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    const { pending } = later(conflict, base, itemMap(mine), itemMap(bookmark('a', { title: 'Mine' })));
+    expect(pending).toEqual([]);
+  });
+
+  it('drops it when the disputed field agrees, and lets this side’s own change beside it travel', () => {
+    const mine = bookmark('a', { title: 'Mine', url: 'https://moved.example/' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    const { pending, outbound } = later(
+      conflict,
+      base,
+      itemMap(mine),
+      itemMap(bookmark('a', { title: 'Mine' })),
+    );
+    expect(pending).toEqual([]);
+    const sent = outbound.get('a');
+    expect(sent?.type === 'bookmark' && sent.url).toBe('https://moved.example/');
+  });
+
+  it('drops an edit-versus-delete once both sides have deleted', () => {
+    const conflict: Conflict = {
+      id: 'a',
+      kind: 'edit-delete',
+      fields: [],
+      mine: bookmark('a', { title: 'Mine' }),
+      theirs: deleted(bookmark('a')),
+      base: bookmark('a'),
+      detectedAt: T0,
+    };
+    const { pending } = later(
+      conflict,
+      itemMap(conflict.theirs),
+      itemMap(deleted(bookmark('a', { title: 'Mine' }), T0 + 7)),
+      itemMap(conflict.theirs),
+    );
+    expect(pending).toEqual([]);
+  });
+
+  it('keeps an edit-versus-delete whose deleted side came back, rather than push its stale copy', () => {
+    // This device deleted; the other edited. The copy here never took that edit, so restoring it
+    // brings back the title from before — which, measured against the other side's version, looks
+    // like a change. Dropping the record would push it over the edit with nobody having chosen.
+    const theirs = bookmark('a', { title: 'Edited over there' });
+    const conflict: Conflict = {
+      id: 'a',
+      kind: 'edit-delete',
+      fields: [],
+      mine: deleted(bookmark('a')),
+      theirs,
+      base: bookmark('a'),
+      detectedAt: T0,
+    };
+    const { pending, outbound } = later(
+      conflict,
+      itemMap(theirs),
+      itemMap(bookmark('a', { updatedAt: T0 + 8 })),
+      itemMap(theirs),
+    );
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.mine.deleted).toBeUndefined();
+    expect(outbound.get('a')?.title).toBe('Edited over there');
+  });
+
+  it('lets a disagreement found by this merge replace the one that was waiting', () => {
+    const mine = bookmark('a', { title: 'Mine' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    const remote = itemMap(bookmark('a', { title: 'Theirs, again' }));
+    const { pending } = later({ ...conflict, detectedAt: T0 - 1 }, base, itemMap(mine), remote);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.detectedAt).toBe(CTX.now);
+    expect(pending[0]?.theirs.title).toBe('Theirs, again');
+  });
+
+  it('keeps holding the field a record was about when a disagreement on another replaces it', () => {
+    // Raised about the titles. The base holds theirs from then on, so the next merge reads this
+    // device's title as a change only it made, and what it raises is about the notes alone.
+    const mine = bookmark('a', { title: 'Mine' });
+    const { conflict, base } = titleConflict(mine, bookmark('a', { title: 'Theirs' }));
+    const second = later(
+      conflict,
+      base,
+      itemMap(bookmark('a', { title: 'Mine', note: 'My note' })),
+      itemMap(bookmark('a', { title: 'Theirs', note: 'Their note' })),
+    );
+    expect(second.pending).toHaveLength(1);
+    expect([...(second.pending[0]?.fields ?? [])].sort()).toEqual(['note', 'title']);
+
+    // The other side comes round on the note. Nobody has chosen between the titles.
+    const third = later(
+      second.pending[0]!,
+      second.outbound,
+      second.result.merged,
+      itemMap(bookmark('a', { title: 'Theirs', note: 'My note' })),
+    );
+    expect(third.pending).toHaveLength(1);
+    expect(third.outbound.get('a')?.title).toBe('Theirs');
+  });
+
+  it('keeps an undone edit-versus-delete one when the restored copy then disagrees on a field', () => {
+    const theirs = bookmark('a', { title: 'Edited over there', note: 'Their note' });
+    const conflict: Conflict = {
+      id: 'a',
+      kind: 'edit-delete',
+      fields: [],
+      mine: deleted(bookmark('a')),
+      theirs,
+      base: bookmark('a'),
+      detectedAt: T0,
+    };
+    // Restored here and renamed again there. Against the base — their version — the restored
+    // copy's missing note reads as this device's change, and only the titles disagree.
+    const renamed = bookmark('a', { title: 'Renamed again', note: 'Their note' });
+    const second = later(
+      conflict,
+      itemMap(theirs),
+      itemMap(bookmark('a', { updatedAt: T0 + 8 })),
+      itemMap(renamed),
+    );
+    expect(second.pending).toHaveLength(1);
+    expect(second.pending[0]?.kind).toBe('edit-delete');
+
+    // This device then takes the same title. Its note is still the one from before their edit.
+    const agreed = new Map(second.result.merged);
+    agreed.set('a', { ...item(second.result, 'a'), title: 'Renamed again' });
+    const third = later(second.pending[0]!, second.outbound, agreed, itemMap(renamed));
+    expect(third.pending).toHaveLength(1);
+    expect(noteOf(third.outbound.get('a')!)).toBe('Their note');
+  });
+
+  it('leaves an imported conflict exactly as it was — a file’s side is not on the remote', () => {
+    const imported: Conflict = {
+      id: 'a',
+      kind: 'add-add',
+      fields: ['title'],
+      mine: bookmark('a', { title: 'Mine' }),
+      theirs: bookmark('a', { title: 'From the file' }),
+      base: null,
+      detectedAt: T0,
+      origin: 'import',
+    };
+    const vault = itemMap(bookmark('a', { title: 'Mine' }));
+    const remote = itemMap(bookmark('a', { title: 'Mine', note: 'Unrelated' }));
+    expect(pendingAfter([imported], run(vault, vault, remote), remote)).toEqual([imported]);
+  });
+});
+
+describe('foldConflicts', () => {
+  const fromSync = (id: string, theirs: string, detectedAt = T0): Conflict => ({
+    id,
+    kind: 'field',
+    fields: ['title'],
+    mine: bookmark(id, { title: 'Mine' }),
+    theirs: bookmark(id, { title: theirs }),
+    base: bookmark(id),
+    detectedAt,
+  });
+  const fromFile = (id: string, theirs: string): Conflict => ({
+    ...fromSync(id, theirs),
+    kind: 'add-add',
+    base: null,
+    origin: 'import',
+  });
+  const summary = (conflicts: readonly Conflict[]) =>
+    conflicts.map(({ id, theirs, origin }) => `${id}:${theirs.title}:${origin ?? 'sync'}`);
+
+  it('lets the newer of two records about one bookmark stand, and keeps the rest, sorted', () => {
+    const folded = foldConflicts(
+      [fromSync('b', 'Older'), fromSync('c', 'Kept')],
+      [fromSync('b', 'Newer'), fromSync('a', 'New')],
+    );
+    expect(summary(folded)).toEqual(['a:New:sync', 'b:Newer:sync', 'c:Kept:sync']);
+  });
+
+  it('never lets a file’s record take the place of a sync record on the same bookmark', () => {
+    // The sync record is what keeps the other device's answer off the push. Swapped for the
+    // file's, this device's side goes out over that answer and the other device takes it as an
+    // edit — the version nobody chose between, gone from both.
+    const folded = foldConflicts([fromSync('a', 'Other device')], [fromFile('a', 'From the file')]);
+    expect(summary(folded)).toEqual(['a:Other device:sync']);
+    expect(outboundView(itemMap(bookmark('a', { title: 'Mine' })), folded).get('a')?.title).toBe(
+      'Other device',
+    );
+  });
+
+  it('carries the fields a replaced sync record was holding back into the one that replaces it', () => {
+    // The newer record was measured against a base that already held the other device's side, so
+    // it cannot see the older disagreement — this device's answer there reads as a plain edit.
+    const folded = foldConflicts(
+      [fromSync('a', 'Older')],
+      [{ ...fromSync('a', 'Newer'), fields: ['note'] }],
+    );
+    expect(summary(folded)).toEqual(['a:Newer:sync']);
+    expect(folded[0]?.fields).toEqual(['note', 'title']);
+  });
+
+  it('keeps an edit-versus-delete one, whichever side of the fold it is on', () => {
+    const editDelete: Conflict = { ...fromSync('a', 'Other device'), kind: 'edit-delete', fields: [] };
+    for (const [pending, fresh] of [
+      [editDelete, fromSync('a', 'Newer')],
+      [fromSync('a', 'Older'), { ...editDelete, detectedAt: T0 + 1 }],
+    ] as const) {
+      const [folded] = foldConflicts([pending], [fresh]);
+      expect(folded?.kind).toBe('edit-delete');
+      expect(folded?.fields).toEqual([]);
+      expect(folded?.theirs).toEqual(fresh.theirs);
+    }
+  });
+
+  it('lets a sync record replace a file’s, which protects nothing', () => {
+    const folded = foldConflicts(
+      [{ ...fromFile('a', 'From the file'), fields: ['url'] }],
+      [fromSync('a', 'Other device')],
+    );
+    expect(summary(folded)).toEqual(['a:Other device:sync']);
+    // And takes nothing from it: what a file disagreed about is not held back from any push.
+    expect(folded[0]?.fields).toEqual(['title']);
+  });
+
+  it('lets a second import replace the first one’s record', () => {
+    const folded = foldConflicts([fromFile('a', 'First file')], [fromFile('a', 'Second file')]);
+    expect(summary(folded)).toEqual(['a:Second file:import']);
+  });
+});
+
 describe('the origin of a conflict', () => {
   it('is absent for an ordinary sync merge', () => {
     const result = merge(
@@ -567,7 +881,7 @@ describe('the origin of a conflict', () => {
   });
 });
 
-/* ------------------------------------------------------------------ the four properties */
+/* ------------------------------------------------------------------ the properties */
 
 describe('properties', () => {
   it('is idempotent: merging a vault with itself changes nothing', () => {
@@ -629,6 +943,25 @@ describe('properties', () => {
             removedElsewhere(base, local, remote, candidate.id);
           expect(survived, `lost ${candidate.id} on iteration ${iteration}`).toBe(true);
         }
+      }
+    }
+  });
+
+  it('raises a conflict only where both sides changed the item', () => {
+    // Every conflict row of the §6.4 table has both sides changed. A side still holding exactly
+    // what the base holds asked for nothing, and a prompt about it is a question nobody posed —
+    // a tombstone both had agreed on, set against the other side's restore, was one.
+    const random = seededRandom(16_016);
+    for (let iteration = 0; iteration < 200; iteration++) {
+      const { base, local, remote } = randomScenario(random);
+      if (base === null) continue;
+      for (const conflict of run(base, local, remote).conflicts) {
+        const was = base.get(conflict.id);
+        if (was === undefined) continue;
+        expect(
+          edited(was, local.get(conflict.id)) && edited(was, remote.get(conflict.id)),
+          `${conflict.kind} on ${conflict.id}, iteration ${iteration}`,
+        ).toBe(true);
       }
     }
   });
@@ -706,11 +1039,15 @@ function randomScenario(random: () => number): {
 } {
   const pick = <T>(values: readonly T[]): T => values[Math.floor(random() * values.length)] as T;
 
-  const baseItems: VaultItem[] = IDS.filter(() => random() < 0.8).map((id) =>
-    random() < 0.25
-      ? folder(id, { title: pick(TITLES) })
-      : bookmark(id, { title: pick(TITLES), tags: TAG_POOL.filter(() => random() < 0.5) }),
-  );
+  const baseItems: VaultItem[] = IDS.filter(() => random() < 0.8).map((id) => {
+    const made =
+      random() < 0.25
+        ? folder(id, { title: pick(TITLES) })
+        : bookmark(id, { title: pick(TITLES), tags: TAG_POOL.filter(() => random() < 0.5) });
+    // A base that already holds deletions, so the undo path — a restore over a tombstone both
+    // sides had agreed on — is in the space being searched, not only fresh deletes.
+    return random() < 0.2 ? deleted(made) : made;
+  });
   const base = random() < 0.15 ? null : itemMap(...baseItems);
 
   const diverge = (): ItemMap => {
@@ -720,6 +1057,12 @@ function randomScenario(random: () => number): {
       const existing = items.get(id);
       if (existing === undefined) {
         if (roll < 0.3) items.set(id, bookmark(id, { title: pick(TITLES) }));
+        continue;
+      }
+      if (existing.deleted === true) {
+        // Nobody edits a tombstone: it is left alone, purged, or brought back.
+        if (roll < 0.15) items.delete(id);
+        else if (roll < 0.5) items.set(id, restored(existing, T0 + Math.floor(random() * 1_000)));
         continue;
       }
       if (roll < 0.15) items.delete(id);
@@ -740,4 +1083,12 @@ function randomScenario(random: () => number): {
   };
 
   return { base, local: diverge(), remote: diverge() };
+}
+
+/** A tombstone brought back, as `restoreItem` leaves it: same id, the deletion gone. */
+function restored(item: VaultItem, at: number): VaultItem {
+  const back: { -readonly [K in keyof VaultItem]: VaultItem[K] } = { ...item, updatedAt: at };
+  delete back.deleted;
+  delete back.deletedAt;
+  return back as VaultItem;
 }

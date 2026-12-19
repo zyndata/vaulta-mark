@@ -50,15 +50,17 @@ const BUSY_PHASES = new Set(['peeking', 'pulling', 'merging', 'pushing']);
 export function syncStatusButton(deps: SyncStatusDeps): HTMLElement {
   const status = deps.status;
   const busy = deps.busy === true || (status !== null && BUSY_PHASES.has(status.phase));
-  const failure = busy ? null : (status?.error ?? null);
+  const failure =
+    busy || status === null || status.error === null
+      ? null
+      : syncErrorText(status.error, status.providerId);
 
   const label = busy
     ? msg('syncBusy')
-    : failure !== null
-      ? syncErrorText(failure)
-      : status?.lastSyncedAt == null
+    : (failure ??
+      (status?.lastSyncedAt == null
         ? msg('syncNever')
-        : msg('syncLastSynced', [relativeTime(status.lastSyncedAt)]);
+        : msg('syncLastSynced', [relativeTime(status.lastSyncedAt)])));
 
   return h(
     'button',
@@ -66,7 +68,7 @@ export function syncStatusButton(deps: SyncStatusDeps): HTMLElement {
       type: 'button',
       class: `vm-sync${failure === null ? '' : ' vm-sync--error'}${busy ? ' vm-sync--busy' : ''}`,
       disabled: busy,
-      title: failure === null ? msg('syncNowButton') : syncErrorText(failure),
+      title: failure ?? msg('syncNowButton'),
       onclick: deps.onSyncNow,
     },
     label,
@@ -96,7 +98,7 @@ export function relativeTime(at: number, now: number = Date.now()): string {
 
 /* ------------------------------------------------------------------ the quota bar */
 
-/** Warn at 70 %, block new adds at 95 % (ARCHITECTURE §5.3). Mirrored from `storage/quota.ts`. */
+/** Warn at 70 %, and again at 95 % (ARCHITECTURE §5.3). Mirrored from `storage/quota.ts`. */
 const WARN_RATIO = 0.7;
 const BLOCK_RATIO = 0.95;
 
@@ -106,10 +108,19 @@ const BLOCK_RATIO = 0.95;
  * A bar rather than a number, because the number that matters is not "42 kB" but "how much room is
  * left" — and because the honest answer to a vault that is 96 % of the way through a hard ceiling
  * is a red bar, not a sentence someone has to parse.
+ *
+ * Red says "almost full", never "full": nothing is refused at 95 % (§5.3), and a push that no
+ * longer fits is reported by the sync status in its own words — next to this, so this then says
+ * nothing.
+ *
+ * The first warning is Chrome sync's alone. On Google Drive the figures are the whole account's:
+ * three quarters of fifteen gigabytes says nothing about the vault, and there is nowhere bigger to
+ * send anyone.
  */
 export function syncQuotaBar(status: SyncStatusResponse): HTMLElement {
   const ratio = status.quotaBytes === 0 ? 0 : status.usedBytes / status.quotaBytes;
-  const level = ratio >= BLOCK_RATIO ? 'full' : ratio >= WARN_RATIO ? 'warn' : 'ok';
+  const drive = status.providerId === 'drive';
+  const level = ratio >= BLOCK_RATIO ? 'full' : ratio >= WARN_RATIO && !drive ? 'warn' : 'ok';
 
   return h(
     'div',
@@ -138,12 +149,18 @@ export function syncQuotaBar(status: SyncStatusResponse): HTMLElement {
       { class: 'vm-small vm-muted' },
       msg('syncQuotaUsed', [storageSize(status.usedBytes), storageSize(status.quotaBytes)]),
     ),
-    level === 'ok'
+    level === 'ok' || status.error === 'QUOTA_EXCEEDED'
       ? null
       : h(
           'p',
           { class: `vm-notice${level === 'full' ? ' vm-notice--danger' : ''}` },
-          msg(level === 'full' ? 'syncQuotaFull' : 'syncQuotaWarn'),
+          msg(
+            level === 'warn'
+              ? 'syncQuotaWarn'
+              : drive
+                ? 'syncQuotaDriveAlmostFull'
+                : 'syncQuotaAlmostFull',
+          ),
         ),
   );
 }
@@ -294,11 +311,37 @@ function choice(labelKey: string, onClick: () => void): HTMLElement {
 }
 
 /** Which stored field a displayed row corresponds to, so the marking follows the merge engine. */
-const ROWS: readonly { readonly labelKey: string; readonly field: string; readonly read: (side: ConflictSide) => string }[] = [
-  { labelKey: 'conflictFieldUrl', field: 'url', read: (side) => side.url ?? '' },
-  { labelKey: 'conflictFieldNote', field: 'note', read: (side) => side.note },
-  { labelKey: 'conflictFieldTags', field: 'tags', read: (side) => side.tags.join(', ') },
-  { labelKey: 'conflictFieldFolder', field: 'parentId', read: (side) => side.folder },
+const ROWS: readonly {
+  readonly labelKey: string;
+  readonly field: string;
+  readonly read: (side: ConflictSide) => string;
+  /** What stands in for the value a side does not have. */
+  readonly emptyKey: string;
+}[] = [
+  {
+    labelKey: 'conflictFieldUrl',
+    field: 'url',
+    read: (side) => side.url ?? '',
+    emptyKey: 'conflictFieldEmpty',
+  },
+  {
+    labelKey: 'conflictFieldNote',
+    field: 'note',
+    read: (side) => side.note,
+    emptyKey: 'conflictFieldEmpty',
+  },
+  {
+    labelKey: 'conflictFieldTags',
+    field: 'tags',
+    read: (side) => side.tags.join(', '),
+    emptyKey: 'conflictFieldEmpty',
+  },
+  {
+    labelKey: 'conflictFieldFolder',
+    field: 'parentId',
+    read: (side) => side.folder,
+    emptyKey: 'detailAtTopLevel',
+  },
 ];
 
 function sideColumn(
@@ -319,8 +362,9 @@ function sideColumn(
     { class: 'vm-conflict-side' },
     h('h4', null, msg(headingKey)),
     field('conflictFieldTitle', side.title, disagreeing.has('title')),
-    ...ROWS.filter((row) => row.read(side) !== '').map((row) =>
-      field(row.labelKey, row.read(side), disagreeing.has(row.field)),
+    // A side with no folder, note or tags says so where that is the difference.
+    ...ROWS.filter((row) => row.read(side) !== '' || disagreeing.has(row.field)).map((row) =>
+      field(row.labelKey, row.read(side) || msg(row.emptyKey), disagreeing.has(row.field)),
     ),
   );
 }

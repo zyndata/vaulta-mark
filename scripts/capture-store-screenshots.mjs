@@ -39,6 +39,9 @@ const OUT = resolve(repoRoot, 'docs/store');
 const PASSWORD = 'correct horse battery staple';
 const CONFIRM_PHRASE = 'I understand';
 
+/** The page the toolbar popup is opened on for the second shot. Never in {@link SEED}. */
+const NOT_SAVED = { url: 'https://www.example.com/', title: 'Example' };
+
 /** The listing these pictures belong to. Matches `E2E_LANGUAGE` in test/e2e/harness.ts. */
 const LANGUAGE = 'en-US';
 
@@ -229,7 +232,7 @@ async function openExtensionPage(context, id, path, size, scheme = 'light') {
 }
 
 /**
- * Replace the two APIs a toolbar click would otherwise be needed for. Exactly the stand-in
+ * Replace the APIs a toolbar click would otherwise be needed for. Exactly the stand-in
  * `test/e2e/thumbs.spec.ts` uses, and for the same reason: Playwright drives pages, not chrome.
  *
  * @param {import('@playwright/test').Worker} worker
@@ -242,10 +245,15 @@ async function grantActiveTab(worker, tab, capture) {
       const target = /** @type {{ chrome: typeof chrome }} */ (
         /** @type {unknown} */ (globalThis)
       );
-      target.chrome.tabs.query = () =>
-        Promise.resolve(/** @type {chrome.tabs.Tab[]} */ (/** @type {unknown} */ ([
-          { id: 42, url: page.url, title: page.title, active: true },
-        ])));
+      const granted = /** @type {chrome.tabs.Tab} */ (
+        /** @type {unknown} */ ({ id: 42, url: page.url, title: page.title, active: true })
+      );
+      target.chrome.tabs.query = () => Promise.resolve([granted]);
+      // The capture goes back to the tab the add read, by id.
+      target.chrome.tabs.get = /** @type {typeof chrome.tabs.get} */ (
+        /** @type {unknown} */ ((/** @type {number} */ id) =>
+          id === granted.id ? Promise.resolve(granted) : Promise.reject(new Error('No tab.')))
+      );
       target.chrome.scripting.executeScript = /** @type {typeof chrome.scripting.executeScript} */ (
         /** @type {unknown} */ ((/** @type {{ func?: unknown }} */ options) =>
           Promise.resolve([{ frameId: 0, result: options.func === undefined ? undefined : result }]))
@@ -520,8 +528,9 @@ async function main() {
     await manager.close();
 
     /* ------------------------------------------------------- 2. the add flow */
-    // A vault with something in it, and the toolbar popup over it. The popup cannot read a tab
-    // here (no toolbar click, so no activeTab), which is why the shot is of the list it shows.
+    // A vault with something in it, and the toolbar popup over a page that is not in it yet: over one
+    // that is, the popup opens on "This page is already in your vault."
+    await grantActiveTab(worker, NOT_SAVED, null);
     const shot2 = await openExtensionPage(context, extensionId, 'popup.html', POPUP);
     await shot2.locator('.vm-row').first().waitFor();
     await shot2.waitForTimeout(400);

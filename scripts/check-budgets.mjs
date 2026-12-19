@@ -63,6 +63,11 @@ const distDir = resolve(repoRoot, 'dist');
  * use — an extension-origin read, not network traffic (`src/history/public-suffix.ts`). The worker
  * measured 178.8 KB afterwards, and the ceiling is now 220 KB: the same ~40 KB of room the 340 KB
  * number was drawn to leave, rather than a ceiling that has stopped being able to fail.
+ *
+ * **Raised to 225 KB on 2026-12-10, by the maintainer's decision.** The fixes from the review after
+ * 1.2.3 took the worker to 214.3 KB with about 5 KB of them still to land, one of them an image-header
+ * check chosen on purpose. Five more KB was preferred to dropping that check. Ratchet it back down
+ * when something large leaves the worker.
  */
 export const BUDGETS = {
   /** The whole package, zipped, as the Chrome Web Store receives it. */
@@ -70,7 +75,7 @@ export const BUDGETS = {
   /** Any one JavaScript file a *document* loads — what the browser parses before the page paints. */
   chunkBytes: 150 * 1024,
   /** The service worker, which is one un-split file carrying the feature set. */
-  workerBytes: 220 * 1024,
+  workerBytes: 225 * 1024,
 };
 
 /** The service worker's filename, fixed by `build/mv3-plugin.ts` and by the manifest. */

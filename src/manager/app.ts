@@ -11,18 +11,16 @@
  * and never torn down while the user is scrolling it.
  */
 
-import {
-  onBroadcast,
-  send,
-  type ConflictView,
-  type ErrorCode,
-  type FolderNode,
-  type ItemDetail,
-  type ListRow,
-  type StateResponse,
-  type SyncStatusResponse,
+import type {
+  ConflictView,
+  ErrorCode,
+  FolderNode,
+  ItemDetail,
+  ListRow,
+  StateResponse,
+  SyncStatusResponse,
 } from '../shared/messages.js';
-import { applyTheme, h, msg, qs, render } from '../ui/dom.js';
+import { applyTheme, h, msg, on, qs, render, renderKeepingFocus, unlisten } from '../ui/dom.js';
 import { forgetStoredIcons, useStoredIcons, type StoredIconLookup } from '../ui/favicon.js';
 import { errorText, syncErrorText } from '../ui/strings.js';
 import { normalizeTags } from '../vault/model.js';
@@ -31,6 +29,7 @@ import {
   DETAIL_WIDTH,
   ROOT_ID,
   SIDEBAR_WIDTH,
+  capturesPreviews,
   clampPaneWidth,
   type VaultSettings,
 } from '../vault/types.js';
@@ -42,13 +41,25 @@ import {
   dialogText,
   openDialog,
   promptText,
+  refuseDialogs,
 } from '../ui/dialog.js';
 import { plural } from '../ui/plural.js';
 import { qrPanel } from '../ui/qr.js';
-import { ThumbPopover, type ThumbData } from '../ui/thumb.js';
-import { detailPane } from './detail.js';
+import { ThumbPopover, releasePictures, type ThumbData } from '../ui/thumb.js';
+import { detailPane, dropAllEdits, dropEdits, editsIn } from './detail.js';
 import { duplicatesScreen } from './duplicates.js';
-import { ioScreen, paintProgress } from './io.js';
+import { ioScreen, paintProgress, refreshUndo } from './io.js';
+import {
+  after,
+  begin,
+  end,
+  ended,
+  liveRegion,
+  onBroadcast,
+  onDocument,
+  onEnd,
+  send,
+} from './life.js';
 import { BookmarkList } from './list.js';
 import { settingsScreen } from './settings.js';
 import { sidebar, tagQuery } from './sidebar.js';
@@ -57,10 +68,13 @@ import {
   canReorder,
   cursorRow,
   initialState,
+  placeAt,
   refreshAll,
   refreshDetail,
   refreshHistoryPresence,
+  refreshTree,
   refreshView,
+  relist,
   reorderParent,
   rowsOf,
   soleSelection,
@@ -74,11 +88,11 @@ const SEARCH_DEBOUNCE_MS = 120;
 /** How long the undo offer stays up after a delete, matching the popup. */
 const UNDO_MS = 8_000;
 
-/** How long a confirmation sits in the live region before it clears itself. */
-const STATUS_MS = 6_000;
-
 /** A dragged or arrowed column width settles before it is written to settings. */
 const WIDTH_SAVE_MS = 300;
+
+/** How often "Last synced 3 minutes ago" is worked out again. */
+const SYNC_LINE_MS = 60_000;
 
 export interface ManagerOptions {
   /**
@@ -94,6 +108,7 @@ export function mountManager(
   initial: StateResponse,
   options: ManagerOptions = {},
 ): void {
+  begin();
   const state: ManagerState = initialState();
   let settings: VaultSettings = initial.settings;
   // The sort order is a stored preference, so the manager opens the way it was left.
@@ -138,7 +153,8 @@ export function mountManager(
     'aria-label': msg('actionsLabel'),
   });
   const countSlot = h('p', { class: 'vm-count-line vm-small vm-muted', role: 'status' });
-  const emptySlot = h('p', { class: 'vm-list-empty vm-muted' });
+  // Focusable by script only, for the skip link: it stands where the list would be.
+  const emptySlot = h('p', { class: 'vm-list-empty vm-muted', tabindex: -1 });
   const toastSlot = h('div', { class: 'vm-toast-slot' });
   const syncSlot = h('div', { class: 'vm-sync-slot' });
   const bannerSlot = h('div', { class: 'vm-banner-slot' });
@@ -146,7 +162,7 @@ export function mountManager(
   const ioSlot = h('div', { class: 'vm-io-slot', hidden: true });
   const settingsSlot = h('div', { class: 'vm-settings-slot', hidden: true });
   const dupesSlot = h('div', { class: 'vm-dupes-slot', hidden: true });
-  const status = qs(document, '#vm-status');
+  const say = liveRegion(qs(document, '#vm-status'));
 
   /** The last status the worker reported. `null` until the first answer arrives. */
   let syncState: SyncStatusResponse | null = null;
@@ -256,7 +272,7 @@ export function mountManager(
     onDropInFolder: (folderId) => {
       void dropInFolder(folderId);
     },
-    reorderable: () => canReorder(state),
+    reorderable: (row) => canReorder(state) && row.type === draggingType,
     onDropAt: (index, placement) => {
       void dropAt(index, placement);
     },
@@ -321,17 +337,19 @@ export function mountManager(
    * Debounced because the events that change a width arrive by the dozen — a pointer move, a held
    * arrow key — and each write is a storage round trip the user is waiting on a repaint behind.
    */
-  let widthTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelWidthSave: (() => void) | null = null;
 
   function savePaneWidths(): void {
-    if (widthTimer !== null) clearTimeout(widthTimer);
-    widthTimer = setTimeout(() => {
-      widthTimer = null;
-      void send({
-        type: 'SET_SETTINGS',
-        settings: { sidebarWidth: settings.sidebarWidth, detailWidth: settings.detailWidth },
-      });
-    }, WIDTH_SAVE_MS);
+    cancelWidthSave?.();
+    cancelWidthSave = after(WIDTH_SAVE_MS, writePaneWidths);
+  }
+
+  function writePaneWidths(): void {
+    cancelWidthSave = null;
+    void send({
+      type: 'SET_SETTINGS',
+      settings: { sidebarWidth: settings.sidebarWidth, detailWidth: settings.detailWidth },
+    });
   }
 
   /**
@@ -356,7 +374,7 @@ export function mountManager(
     });
     resizers.set(pane, handle);
 
-    handle.addEventListener('pointerdown', (event: PointerEvent) => {
+    on(handle, 'pointerdown', (event: PointerEvent) => {
       // Pointer capture rather than listeners on the window: the pointer leaves a handle this
       // narrow on the first move, and the drag has to keep following it after it has.
       handle.setPointerCapture(event.pointerId);
@@ -364,7 +382,7 @@ export function mountManager(
       event.preventDefault();
     });
 
-    handle.addEventListener('pointermove', (event: PointerEvent) => {
+    on(handle, 'pointermove', (event: PointerEvent) => {
       if (!handle.hasPointerCapture(event.pointerId)) return;
       const box = layout.getBoundingClientRect();
       setPaneWidth(pane, pane === 'sidebar' ? event.clientX - box.left : box.right - event.clientX);
@@ -376,15 +394,15 @@ export function mountManager(
       handle.classList.remove('is-dragging');
       savePaneWidths();
     };
-    handle.addEventListener('pointerup', release);
-    handle.addEventListener('pointercancel', release);
+    on(handle, 'pointerup', release);
+    on(handle, 'pointercancel', release);
 
-    handle.addEventListener('dblclick', () => {
+    on(handle, 'dblclick', () => {
       setPaneWidth(pane, spec.bounds.initial);
       savePaneWidths();
     });
 
-    handle.addEventListener('keydown', (event: KeyboardEvent) => {
+    on(handle, 'keydown', (event: KeyboardEvent) => {
       // Right always means "the separator moves right", which grows the sidebar and shrinks the
       // detail pane. Anything else makes one of the two handles feel inverted.
       const step = (event.shiftKey ? 64 : 16) * (pane === 'sidebar' ? 1 : -1);
@@ -433,6 +451,11 @@ export function mountManager(
     fetch: async (id) => toThumbData(await send({ type: 'GET_THUMB', id })),
   });
 
+  // The card is beside the row it was opened on, and the rows move under it.
+  on(list.element, 'scroll', () => {
+    preview.close();
+  });
+
   /** A `THUMB` answer, or the shape "there is nothing here" when the worker refused. */
   function toThumbData(response: Awaited<ReturnType<typeof send>>): ThumbData {
     if (response.type !== 'THUMB')
@@ -468,36 +491,41 @@ export function mountManager(
       ),
       sortSlot,
       syncSlot,
+      // One thing to the line it is on: wrapped one at a time, they left Lock alone under the rest.
       h(
-        'button',
-        {
-          type: 'button',
-          class: 'vm-button vm-button--quiet vm-button--inline',
-          onclick: openIo,
-        },
-        msg('managerIoButton'),
-      ),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'vm-button vm-button--quiet vm-button--inline',
-          onclick: () => {
-            void openSettings();
+        'div',
+        { class: 'vm-topbar-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'vm-button vm-button--quiet vm-button--inline',
+            onclick: openIo,
           },
-        },
-        msg('managerSettingsButton'),
-      ),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'vm-button vm-button--danger vm-button--inline',
-          onclick: () => {
-            void send({ type: 'LOCK' });
+          msg('managerIoButton'),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'vm-button vm-button--quiet vm-button--inline',
+            onclick: () => {
+              void openSettings();
+            },
           },
-        },
-        msg('managerLockButton'),
+          msg('managerSettingsButton'),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'vm-button vm-button--danger vm-button--inline',
+            onclick: () => {
+              void send({ type: 'LOCK' });
+            },
+          },
+          msg('managerLockButton'),
+        ),
       ),
     ),
     bannerSlot,
@@ -511,12 +539,15 @@ export function mountManager(
 
   applyPaneWidths();
   paintSync();
+  keepSyncLine();
 
   /* ---------------------------------------------------------------- painting */
 
   function paintSidebar(): void {
-    render(
+    renderKeepingFocus(
       sidebarSlot,
+      // A folder that has gone hands the keyboard to the tree's tab stop.
+      () => sidebarSlot.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]'),
       sidebar({
         tree: state.tree,
         scope: state.scope,
@@ -524,6 +555,7 @@ export function mountManager(
         goTo: (scope) => {
           goTo(scope);
         },
+        repaint: paintSidebar,
         searchFor: (query) => {
           // The box is filled programmatically, so no `input` fires and no debounce is pending —
           // but one may be left over from typing a moment ago, and it must not overwrite this.
@@ -555,12 +587,6 @@ export function mountManager(
         onDropInFolder: (folderId) => {
           void dropInFolder(folderId);
         },
-        onDropBeside: (folderId, placement) => {
-          void dropBesideFolder(folderId, placement);
-        },
-        nudgeFolder: (folderId, step) => {
-          void nudgeFolder(folderId, step);
-        },
         onDragFolder: (folderId) => beginFolderDrag(folderId),
         deleteFolder: (folder) => {
           void deleteFolder(folder);
@@ -569,9 +595,41 @@ export function mountManager(
     );
   }
 
+  /**
+   * Draw the detail pane, unless it would come out the same.
+   *
+   * Most `VAULT_CHANGED`s are about some other bookmark — one added from the toolbar menu, a sync —
+   * and rebuilding for them threw away the field being typed in and fetched the preview again. A
+   * pane that is rebuilt hands its unsaved edits (`editsIn`) to the new one if it shows the same
+   * bookmark; those of a bookmark a change took out of the list wait for its next pane. Leaving the
+   * bookmark drops them: text typed and walked away from must not turn up over it an hour later.
+   */
   function paintDetail(): void {
-    render(
+    const inHistory = state.detail !== null && state.inHistory.has(state.detail.id);
+    const capturing = capturesPreviews(settings);
+    const drawn = JSON.stringify([state.detail, state.selection.size, inHistory, capturing]);
+    if (drawn === state.drawn) return;
+    state.drawn = drawn;
+    const typed = editsIn(detailSlot.firstElementChild);
+    if (typed !== undefined && state.taken.has(typed.id)) state.kept.set(typed.id, typed);
+    const id = state.detail?.id ?? '';
+    const edits = typed?.id === id ? typed : state.kept.get(id);
+    state.kept.delete(id);
+    // Not for a pane about to go: the list is read before the bookmark is, and what draws in between
+    // (the history warning) still has the one the list no longer holds.
+    if (state.selection.has(id)) state.taken.delete(id);
+    // A pressed button that is gone hands the keyboard to the list. A box being typed in that is
+    // gone — its bookmark moved or deleted elsewhere — leaves it on the pane: on the list, the next
+    // keys typed for the note would run its commands, and Enter would open another bookmark.
+    const typing = isTyping(document.activeElement);
+    renderKeepingFocus(
       detailSlot,
+      () => {
+        if (!typing) return list.element;
+        const pane = detailSlot.firstElementChild as HTMLElement | null;
+        pane?.setAttribute('tabindex', '-1');
+        return pane;
+      },
       detailPane({
         item: state.detail,
         selectionCount: state.selection.size,
@@ -580,6 +638,7 @@ export function mountManager(
         refreshPreview: (item) => {
           void refreshPreview(item);
         },
+        capturing,
         open: (id) => {
           void openItem(id);
         },
@@ -592,12 +651,27 @@ export function mountManager(
         deleteFolder: (item) => {
           void deleteFolder(item);
         },
-        inHistory: state.detail !== null && state.inHistory.has(state.detail.id),
+        inHistory,
         forgetHistory: (item) => {
           void forgetHistory(item);
         },
+        edits,
       }),
     );
+  }
+
+  /**
+   * These bookmarks were saved or deleted in this window, so what was typed for them is done with.
+   *
+   * After a Save the pane is drawn again even if the vault holds what it held: it shows what was
+   * made of the text — tracking parameters off, spaces trimmed — and not what was typed.
+   */
+  function forgetEdits(ids: readonly string[]): void {
+    for (const id of ids) state.kept.delete(id);
+    const pane = detailSlot.firstElementChild;
+    if (pane === null || !ids.includes(editsIn(pane)?.id ?? '')) return;
+    dropEdits(pane);
+    state.drawn = '';
   }
 
   function paintList(): void {
@@ -617,14 +691,16 @@ export function mountManager(
     // A ranked search has no sort order to choose, so the control says so rather than sitting there
     // doing nothing.
     const ranked = state.view?.ranked === true;
-    render(
+    renderKeepingFocus(
       sortSlot,
+      null,
       ranked ? h('p', { class: 'vm-small vm-muted' }, msg('managerSortRanked')) : sortSelect,
     );
     sortSelect.value = state.sort;
 
-    render(
+    renderKeepingFocus(
       crumbSlot,
+      () => list.element,
       ...(state.view?.path ?? []).flatMap((crumb, index) => [
         index === 0 ? null : h('span', { class: 'vm-crumb-sep', role: 'presentation' }, '/'),
         h(
@@ -662,15 +738,22 @@ export function mountManager(
   function paintActions(): void {
     const selected = state.selection.size;
     const sole = soleSelection(state);
-    render(
+    // A folder has no tags.
+    const withBookmark = rowsOf(state).some(
+      (row) => row.type === 'bookmark' && state.selection.has(row.id),
+    );
+    // A pressed button that now has nothing to do — "Clear selection", with nothing selected —
+    // hands the keyboard to the list it was acting on.
+    renderKeepingFocus(
       actionSlot,
+      () => list.element,
       action('actionOpen', selected !== 1 || sole?.type !== 'bookmark', () => {
         if (sole !== undefined) void openItem(sole.id);
       }),
       action('actionMove', selected === 0, () => {
         void moveSelection();
       }),
-      action('actionTag', selected === 0, () => {
+      action('actionTag', !withBookmark, () => {
         void tagSelection();
       }),
       action('actionDelete', selected === 0, () => {
@@ -708,63 +791,46 @@ export function mountManager(
     return msg('listEmptyVault');
   }
 
-  /**
-   * The page's live region: what just happened, or what just failed.
-   *
-   * It lives outside every pane on purpose. A confirmation shown inside the detail pane is written
-   * to an element that the reload triggered by the very action being confirmed has already
-   * replaced — so it never appears. This one survives, because nothing else rebuilds it.
-   *
-   * A confirmation clears itself; an error does not. "Renamed on 12 bookmarks" is worth a moment
-   * and then noise, while "that change was refused" should still be there when the user looks up
-   * from the thing that failed.
-   */
-  let statusTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function say(text: string, kind: 'info' | 'danger' = 'info'): void {
-    if (statusTimer !== null) clearTimeout(statusTimer);
-    render(
-      status,
-      h(
-        'p',
-        {
-          class: `vm-notice${kind === 'danger' ? ' vm-notice--danger' : ''}`,
-          role: kind === 'danger' ? 'alert' : 'status',
-        },
-        text,
-      ),
-    );
-    if (kind === 'danger') return;
-    statusTimer = setTimeout(() => {
-      statusTimer = null;
-      render(status);
-    }, STATUS_MS);
-  }
-
   function warn(code: ErrorCode): void {
     say(errorText(code), 'danger');
   }
 
   /* ---------------------------------------------------------------- sync */
 
+  function syncButton(): HTMLElement {
+    return syncStatusButton({
+      status: syncState,
+      busy: syncing,
+      onSyncNow: () => {
+        void runSync();
+      },
+    });
+  }
+
+  /**
+   * "Last synced 1 minute ago" is true for a minute, and the page stays open for hours.
+   *
+   * Only the words are changed, in the button that is there: whoever is on it stays on it, and the
+   * conflict banner, which is read out whenever it is drawn, is not drawn.
+   */
+  function keepSyncLine(): void {
+    after(SYNC_LINE_MS, () => {
+      const line = syncSlot.querySelector('button');
+      const words = syncButton().textContent;
+      if (line !== null && line.textContent !== words) line.textContent = words;
+      keepSyncLine();
+    });
+  }
+
   function paintSync(): void {
-    render(
-      syncSlot,
-      syncStatusButton({
-        status: syncState,
-        busy: syncing,
-        onSyncNow: () => {
-          void runSync();
-        },
-      }),
-    );
+    renderKeepingFocus(syncSlot, () => syncSlot.querySelector('button'), syncButton());
     const pending = syncState?.conflicts ?? 0;
     render(
       bannerSlot,
       pending === 0
         ? null
         : conflictBanner(pending, () => {
-            void showConflicts();
+            void showConflicts(true);
           }),
       incognitoNudge,
     );
@@ -799,7 +865,7 @@ export function mountManager(
     syncState = response;
     paintSync();
     if (response.error !== null) {
-      say(syncErrorText(response.error), 'danger');
+      say(syncErrorText(response.error, response.providerId), 'danger');
       return;
     }
     // Said out loud rather than left to the label. Two syncs a few seconds apart both leave it
@@ -814,11 +880,14 @@ export function mountManager(
    * A screen rather than a modal: settling a disagreement means reading two versions of a note and
    * possibly going to look at something else first, and a dialog that has to be dismissed to do
    * that is a dialog people dismiss without deciding.
+   *
+   * @param asked somebody pressed for it. Otherwise it follows an import or a conflict settled, which
+   *   has just said how it ended, and a lock must not put its refusal in that sentence's place.
    */
-  async function showConflicts(): Promise<void> {
+  async function showConflicts(asked = false): Promise<void> {
     const response = await send({ type: 'LIST_CONFLICTS' });
     if (response.type === 'ERROR') {
-      warn(response.code);
+      if (asked || !ended()) warn(response.code);
       return;
     }
     showScreen('conflicts');
@@ -1025,22 +1094,27 @@ export function mountManager(
   /* ---------------------------------------------------------------- dragging */
 
   /**
-   * The ids the drag in flight is carrying.
+   * What the drag in flight carries: folders only, bookmarks only, or `null` for both.
    *
-   * Held here rather than read back off the `DataTransfer`, because a drop target has to decide
-   * whether it can accept during `dragover`, and `dataTransfer.getData` is deliberately unreadable
-   * until the drop (`dnd.ts`). One drag at a time, so one variable.
+   * A position in the list is offered only beside a row of the same kind, because a folder listing
+   * draws its subfolders first whatever the order and a place across that line is one nothing
+   * could land in (ARCHITECTURE §5.1). A drag carrying both kinds is offered no position at all —
+   * only folders to drop into. Decided at the start of the drag rather than on every `dragover`.
    */
-  let dragging: readonly string[] = [];
+  let draggingType: ListRow['type'] | null = null;
 
   function beginDrag(index: number): readonly string[] {
-    const row = rowsOf(state)[index];
+    const rows = rowsOf(state);
+    const row = rows[index];
     if (row === undefined) return [];
     // Dragging a row that was not selected selects it first: a gesture whose scope is invisible
     // until it lands is one people have to undo to find out what it did.
     if (!state.selection.has(row.id)) selectAt(index, { toggle: false, range: false });
-    dragging = [...state.selection];
-    return dragging;
+    state.dragging = [...state.selection];
+    draggingType = rows.every((other) => !state.selection.has(other.id) || other.type === row.type)
+      ? row.type
+      : null;
+    return state.dragging;
   }
 
   /**
@@ -1052,8 +1126,9 @@ export function mountManager(
    * move bookmarks nobody was pointing at.
    */
   function beginFolderDrag(folderId: string): readonly string[] {
-    dragging = [folderId];
-    return dragging;
+    state.dragging = [folderId];
+    draggingType = 'folder';
+    return state.dragging;
   }
 
   /**
@@ -1063,21 +1138,21 @@ export function mountManager(
    * folder dropped into its own subtree would refuse the other thirty-nine moves in the same batch.
    */
   function acceptsDrop(folderId: string): boolean {
-    if (dragging.length === 0 || dragging.includes(folderId)) return false;
+    if (state.dragging.length === 0 || state.dragging.includes(folderId)) return false;
     const parents = new Map(
       (state.tree?.folders ?? []).map((folder) => [folder.id, folder.parentId]),
     );
     let at = parents.get(folderId);
     for (let depth = 0; at !== undefined && at !== ROOT_ID && depth <= parents.size; depth++) {
-      if (dragging.includes(at)) return false;
+      if (state.dragging.includes(at)) return false;
       at = parents.get(at);
     }
     return true;
   }
 
   async function dropInFolder(parentId: string): Promise<void> {
-    const ids = dragging;
-    dragging = [];
+    const ids = state.dragging;
+    state.dragging = [];
     if (ids.length === 0) return;
     const response = await send({ type: 'MOVE_ITEMS', ids, parentId });
     if (response.type === 'ERROR') {
@@ -1085,106 +1160,40 @@ export function mountManager(
       return;
     }
     await reloadAll();
-    say(plural('moved', response.count, [String(response.count)]));
+    // A count of 0 is a drop into the folder the items were already last in: nothing to confirm,
+    // and "Moved 0 items." in the status line reads as a confirmation all the same.
+    if (response.count > 0) say(plural('moved', response.count, [String(response.count)]));
   }
 
   /**
    * A drop between two rows: same folder or a different one, but to a *position*.
    *
-   * The anchor is the row the drop landed on, and `before` has to become "after the row above it",
-   * because the model positions by predecessor. Dropping above the first row therefore anchors on
-   * `null`, which `moveItem` reads as "put it first" — a distinct answer from omitting it, which
-   * appends.
-   *
-   * Rows that are themselves being dragged are skipped when looking upwards. Without that, dragging
+   * Only offered beside a row of the dragged items' own kind (`reorderable`), so the row the drop
+   * landed on says which side of the folders-first line it is, and `placeAt` names the position by
+   * a row of that kind. Rows that are themselves being dragged are skipped: without that, dragging
    * a block of three onto its own second row would anchor on a row that is about to move, and the
    * batch would land in an order nobody asked for.
    */
   async function dropAt(index: number, placement: 'before' | 'after'): Promise<void> {
-    const ids = dragging;
-    dragging = [];
+    const ids = state.dragging;
+    state.dragging = [];
     const parentId = reorderParent(state);
-    if (ids.length === 0 || parentId === null) return;
-
     const rows = rowsOf(state);
-    const moving = new Set(ids);
-    let at = placement === 'after' ? index : index - 1;
-    while (at >= 0 && moving.has(rows[at]?.id ?? '')) at--;
-    const afterId = at < 0 ? null : (rows[at]?.id ?? null);
+    const row = rows[index];
+    if (ids.length === 0 || parentId === null || row === undefined) return;
 
-    const response = await send({ type: 'MOVE_ITEMS', ids, parentId, afterId });
+    const place = placeAt(rows, placement === 'after' ? index + 1 : index, row.type, new Set(ids));
+    if (place === null) return;
+
+    const response = await send({ type: 'MOVE_ITEMS', ids, parentId, ...place });
     if (response.type === 'ERROR') {
       warn(response.code);
       return;
     }
     await reloadAll();
     reselect(ids);
-    say(plural('reorderMoved', response.count, [String(response.count)]));
-  }
-
-  /**
-   * A drop beside a folder in the sidebar tree: reorder among siblings, or re-parent to that level.
-   *
-   * The anchor's *parent* is the destination, which is what makes this both operations at once —
-   * dropping a top-level folder just below a nested one moves it into that nesting, at that
-   * position, which is the thing the insertion line was drawn between. The tree is the one place
-   * this is offered unconditionally: folders have always been in their own order, and there is no
-   * sort selector over the tree to disagree with.
-   */
-  async function dropBesideFolder(anchorId: string, placement: 'before' | 'after'): Promise<void> {
-    const ids = dragging;
-    dragging = [];
-    if (ids.length === 0) return;
-
-    const folders = state.tree?.folders ?? [];
-    const anchor = folders.find((folder) => folder.id === anchorId);
-    if (anchor === undefined) return;
-    // An anchor being dragged is no anchor: the position it names is about to stop existing.
-    if (ids.includes(anchorId)) return;
-
-    const siblings = folders.filter(
-      (folder) => folder.parentId === anchor.parentId && !ids.includes(folder.id),
-    );
-    const at = siblings.findIndex((folder) => folder.id === anchorId);
-    const target = placement === 'after' ? at : at - 1;
-    const afterId = target < 0 ? null : (siblings[target]?.id ?? null);
-
-    const response = await send({
-      type: 'MOVE_ITEMS',
-      ids,
-      parentId: anchor.parentId,
-      afterId,
-    });
-    if (response.type === 'ERROR') {
-      warn(response.code);
-      return;
-    }
-    await reloadAll();
-    say(plural('reorderMoved', response.count, [String(response.count)]));
-  }
-
-  /**
-   * Alt+Up / Alt+Down on a folder in the tree: one step among its siblings.
-   *
-   * Expressed as a drop beside its new neighbour rather than as a swap, so it goes through exactly
-   * the code the drag does — one `MOVE_ITEMS`, one revision, one thing to get right.
-   */
-  async function nudgeFolder(folderId: string, step: -1 | 1): Promise<void> {
-    const folders = state.tree?.folders ?? [];
-    const self = folders.find((folder) => folder.id === folderId);
-    if (self === undefined) return;
-    const siblings = folders.filter((folder) => folder.parentId === self.parentId);
-    const at = siblings.findIndex((folder) => folder.id === folderId);
-    const neighbour = siblings[at + step];
-    if (neighbour === undefined) return;
-
-    dragging = [folderId];
-    await dropBesideFolder(neighbour.id, step === -1 ? 'before' : 'after');
-    // The tree is rebuilt by `reloadAll`, so the focus has to be put back on the folder that moved
-    // or a second press goes nowhere — the same reason the list's nudge reselects.
-    layout
-      .querySelector<HTMLElement>(`[role="treeitem"][data-folder-id="${CSS.escape(folderId)}"]`)
-      ?.focus();
+    // Nothing to confirm when nothing moved — a drop back onto its own place (see `dropInFolder`).
+    if (response.count > 0) say(plural('reorderMoved', response.count, [String(response.count)]));
   }
 
   /**
@@ -1214,22 +1223,28 @@ export function mountManager(
     // The row the block would step over, which is also the one that has to be stepped *past*.
     const edge = step === -1 ? (chosen[0]?.index ?? 0) : (chosen.at(-1)?.index ?? 0);
     const target = edge + step;
-    if (target < 0 || target >= rows.length) return;
+    const over = rows[target];
+    // The end of the list, or the line between the folders and the bookmarks: a folder listing
+    // draws its subfolders first whatever the order, so a step across it would move nothing anyone
+    // could see. It stops there as it stops at the top.
+    if (over === undefined || over.type !== rows[edge]?.type) return;
 
-    // Going up: land after whatever precedes the row we are stepping over (`null` at the top).
-    // Going down: land after the row we are stepping over. Both are "the predecessor", counted
-    // from where the block ends up rather than from where it started.
-    const afterId = step === -1 ? (rows[target - 1]?.id ?? null) : (rows[target]?.id ?? null);
+    // Going up: land in front of the row being stepped over. Going down: land behind it — said as
+    // "before the next one of its kind" where there is one, for the reason `placeAt` gives.
     const ids = chosen.map(({ row }) => row.id);
+    const place = placeAt(rows, step === -1 ? target : target + 1, over.type, new Set(ids));
+    if (place === null) return;
 
-    const response = await send({ type: 'MOVE_ITEMS', ids, parentId, afterId });
+    const response = await send({ type: 'MOVE_ITEMS', ids, parentId, ...place });
     if (response.type === 'ERROR') {
       warn(response.code);
       return;
     }
     await reloadAll();
     reselect(ids);
-    say(plural('reorderMoved', ids.length, [String(ids.length)]));
+    // What the worker counted, not what was selected: a row already where the step puts it did
+    // not move, and a step that moved nothing says nothing (see `dropInFolder`).
+    if (response.count > 0) say(plural('reorderMoved', response.count, [String(response.count)]));
   }
 
   /**
@@ -1244,6 +1259,7 @@ export function mountManager(
     const rows = rowsOf(state);
     const first = rows.findIndex((row) => state.selection.has(row.id));
     state.cursor = first;
+    state.anchor = rows[first]?.id ?? null;
     afterSelectionChange();
     if (first >= 0) list.focus();
   }
@@ -1261,12 +1277,11 @@ export function mountManager(
         const inRange = rows[at];
         if (inRange !== undefined) state.selection.add(inRange.id);
       }
-    } else if (modifiers.toggle) {
-      if (state.selection.has(row.id)) state.selection.delete(row.id);
-      else state.selection.add(row.id);
     } else {
-      state.selection.clear();
-      state.selection.add(row.id);
+      if (!modifiers.toggle) state.selection.clear();
+      if (modifiers.toggle && state.selection.has(row.id)) state.selection.delete(row.id);
+      else state.selection.add(row.id);
+      state.anchor = row.id;
     }
     state.cursor = index;
     afterSelectionChange();
@@ -1276,17 +1291,33 @@ export function mountManager(
     list.setSelection(state.selection, state.cursor);
     paintCount();
     paintActions();
-    void refreshDetail(state).then(paintDetail);
+    void refreshDetail(state).then(() => {
+      paintDetail();
+    });
   }
 
-  function moveCursor(delta: number): void {
+  /**
+   * One row up or down, selecting it, or with `range` adding it to what is selected.
+   *
+   * A range goes out from its anchor and comes back to it: a step towards the anchor takes the row
+   * it leaves out of the selection, so a row too many is one press to undo.
+   */
+  function moveCursor(delta: number, range: boolean): void {
     const rows = rowsOf(state);
     if (rows.length === 0) return;
-    const next = Math.max(
-      0,
-      Math.min(rows.length - 1, (state.cursor < 0 ? -1 : state.cursor) + delta),
-    );
-    selectAt(next, { toggle: false, range: false });
+    const from = Math.max(-1, state.cursor);
+    const next = Math.max(0, Math.min(rows.length - 1, from + delta));
+    const leaving = rows[from];
+    if (range && leaving !== undefined) {
+      const held = rows.findIndex(({ id }) => id === state.anchor && state.selection.has(id));
+      const anchor = held < 0 ? from : held;
+      state.anchor = rows[anchor]?.id ?? null;
+      if (Math.abs(next - anchor) < Math.abs(from - anchor)) {
+        state.selection.delete(leaving.id);
+        state.cursor = next;
+      }
+    }
+    selectAt(next, { toggle: false, range });
   }
 
   /* ---------------------------------------------------------------- actions */
@@ -1417,6 +1448,7 @@ export function mountManager(
       warn(response.code);
       return;
     }
+    forgetEdits([item.id]);
     await reloadAll();
     say(msg('detailSaved'));
   }
@@ -1451,6 +1483,15 @@ export function mountManager(
     await reloadAll();
   }
 
+  /** Whether there is anything in a folder, another folder included. Yes, while nobody knows. */
+  function holdsSomething(folder: {
+    readonly id: string;
+    readonly descendants?: number | undefined;
+  }): boolean {
+    if ((folder.descendants ?? 0) > 0) return true;
+    return state.tree?.folders.some(({ parentId }) => parentId === folder.id) ?? true;
+  }
+
   /**
    * Delete a folder, having asked what happens to what is inside it.
    *
@@ -1468,23 +1509,41 @@ export function mountManager(
     readonly title: string;
     readonly descendants?: number | undefined;
   }): Promise<void> {
-    const mode = await chooseDialog<'reparent' | 'recursive'>({
-      heading: msg('folderDeleteHeading', [item.title]),
-      body: [dialogPlural('folderDeleteQuestion', item.descendants ?? 0, [String(item.descendants ?? 0)])],
-      choices: [
-        { label: msg('folderDeleteReparent'), value: 'reparent' },
-        { label: msg('folderDeleteRecursive'), value: 'recursive', danger: true },
-      ],
-    });
+    const heading = msg('folderDeleteHeading', [item.title]);
+    let mode: 'reparent' | 'recursive' | null;
+    if (holdsSomething(item)) {
+      mode = await chooseDialog<'reparent' | 'recursive'>({
+        heading,
+        body: [dialogPlural('folderDeleteQuestion', item.descendants ?? 0, [String(item.descendants ?? 0)])],
+        choices: [
+          { label: msg('folderDeleteReparent'), value: 'reparent' },
+          { label: msg('folderDeleteRecursive'), value: 'recursive', danger: true },
+        ],
+      });
+    } else {
+      // Nothing to ask about. And should another window put something in it while this one asks,
+      // that moves up a level: only an answer deletes a bookmark.
+      const confirmed = await confirmDialog({
+        heading,
+        body: [dialogText('listEmptyFolder')],
+        confirmLabel: msg('folderDelete'),
+        danger: true,
+      });
+      mode = confirmed ? 'reparent' : null;
+    }
     if (mode === null) return;
 
     const response = await send({ type: 'DELETE_FOLDER', id: item.id, mode });
     if (response.type === 'ERROR') warn(response.code);
-    // Standing inside a folder that no longer exists would leave the list permanently empty.
-    if (state.scope.kind === 'folder' && state.scope.folderId === item.id) {
-      state.scope = { kind: 'folder', folderId: ROOT_ID };
-    }
-    state.selection.clear();
+    else forgetEdits([item.id]);
+    // Standing inside a folder that no longer exists would leave the list permanently empty. The
+    // tree says which do, not the answer: an error can come after the change was made, from a write
+    // that failed or a worker that died. With no tree either, this folder is taken for deleted.
+    await refreshTree(state);
+    const { scope, tree } = state;
+    const open = scope.kind === 'folder' ? scope.folderId : ROOT_ID;
+    const gone = tree === null ? open === item.id : !tree.folders.some(({ id }) => id === open);
+    if (open !== ROOT_ID && gone) relist(state, { scope: { kind: 'folder', folderId: ROOT_ID } });
     await reloadAll();
   }
 
@@ -1605,9 +1664,11 @@ export function mountManager(
     if (response.type === 'ERROR') warn(response.code);
     else say(plural('tagDeleted', response.count, [String(response.count)]));
     // A tag filter that no longer matches anything would leave the list permanently empty, in the
-    // same way standing inside a deleted folder does.
-    if (state.query === tagQuery(tag)) {
-      state.query = '';
+    // same way standing inside a deleted folder does, and the tree says so here too.
+    await refreshTree(state);
+    const gone = state.tree?.tags.some((entry) => entry.tag === tag) !== true;
+    if (gone && state.query === tagQuery(tag)) {
+      relist(state, { query: '' });
       search.value = '';
     }
     await reloadAll();
@@ -1649,12 +1710,19 @@ export function mountManager(
     // focus without the user noticing — which no toast catches, because it is gone by the time
     // anyone looks up.
     const sole = soleSelection(state);
+    // A selected folder goes with everything in it, and the count in the heading is of the rows.
+    const withContents = rowsOf(state).some(
+      (row) => row.type === 'folder' && state.selection.has(row.id) && holdsSomething(row),
+    );
     const confirmed = await confirmDialog({
       heading:
         ids.length === 1 && sole !== undefined
           ? msg('deleteConfirmHeadingTitled', [sole.title])
           : plural('deleteConfirmHeading', ids.length, [String(ids.length)]),
-      body: [dialogText('deleteConfirmBody')],
+      body: [
+        ...(withContents ? [dialogText('deleteConfirmFolders')] : []),
+        dialogText('deleteConfirmBody'),
+      ],
       confirmLabel: msg('deleteConfirmButton'),
       danger: true,
     });
@@ -1670,8 +1738,8 @@ export function mountManager(
    * duplicates screen, because a second copy of this would be a second thing to keep atomic, and
    * the two would drift on the day one of them learned something the other did not.
    *
-   * The selection is cleared unconditionally: after a delete from the duplicates screen it holds
-   * ids the list behind may no longer have, and `refreshView` only prunes what it can still see.
+   * Only what was deleted leaves the selection: a delete from the duplicates screen is not about the
+   * row selected in the list behind it, which may have text typed into its pane.
    */
   async function removeWithUndo(ids: readonly string[]): Promise<boolean> {
     const response = await send({ type: 'DELETE_ITEMS', ids });
@@ -1679,7 +1747,8 @@ export function mountManager(
       warn(response.code);
       return false;
     }
-    state.selection.clear();
+    forgetEdits(ids);
+    for (const id of ids) state.selection.delete(id);
     await reloadAll();
 
     const toast = h(
@@ -1713,9 +1782,9 @@ export function mountManager(
       ),
     );
     render(toastSlot, toast);
-    setTimeout(() => {
+    after(UNDO_MS, () => {
       if (toast.isConnected) render(toastSlot);
-    }, UNDO_MS);
+    });
     return true;
   }
 
@@ -1727,7 +1796,7 @@ export function mountManager(
      * the switch because the two share a key and the modifier is the whole difference.
      *
      * Alt rather than Ctrl or Shift: Ctrl+Up/Down is "extend the cursor without the selection" in
-     * every list widget, Shift+Up/Down extends the selection and this list already does that, and
+     * every list widget, Shift+Up/Down extends the selection here as it does there, and
      * Alt+Up/Down is what every editor and file manager uses for exactly this. It is also the pair
      * the browser does not claim.
      */
@@ -1740,11 +1809,11 @@ export function mountManager(
     switch (event.key) {
       case 'j':
       case 'ArrowDown':
-        moveCursor(1);
+        moveCursor(1, event.shiftKey);
         break;
       case 'k':
       case 'ArrowUp':
-        moveCursor(-1);
+        moveCursor(-1, event.shiftKey);
         break;
       case 'Home':
         if (rowsOf(state).length > 0) selectAt(0, { toggle: false, range: false });
@@ -1796,18 +1865,17 @@ export function mountManager(
 
   /* ---------------------------------------------------------------- wiring */
 
-  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelSearch: (() => void) | null = null;
 
   function cancelSearchTimer(): void {
-    if (searchTimer === null) return;
-    clearTimeout(searchTimer);
-    searchTimer = null;
+    cancelSearch?.();
+    cancelSearch = null;
   }
 
-  search.addEventListener('input', () => {
+  on(search, 'input', () => {
     cancelSearchTimer();
-    searchTimer = setTimeout(() => {
-      searchTimer = null;
+    cancelSearch = after(SEARCH_DEBOUNCE_MS, () => {
+      cancelSearch = null;
       // **Only when the query actually changed.** A debounced handler fires a tenth of a second
       // after the last keystroke, by which time the user may already have clicked a row — and
       // clearing the selection then loses a selection nothing visible asked to lose. It is also
@@ -1816,24 +1884,45 @@ export function mountManager(
       state.query = search.value;
       state.selection.clear();
       state.cursor = -1;
+      // The box is above every screen and its answer is on one of them.
+      if (state.query.trim() !== '' && screen !== 'list') showScreen('list');
+      paintSidebar(); // which entry is marked depends on the query
       void reloadView();
-    }, SEARCH_DEBOUNCE_MS);
+    });
   });
-  search.addEventListener('keydown', (event: KeyboardEvent) => {
+  on(search, 'keydown', (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
     cancelSearchTimer();
     search.value = '';
     state.query = '';
+    paintSidebar();
     void reloadView();
   });
 
+  // The link past the toolbar and the sidebar is in manager.html, first in the document. On the page
+  // only while the list is: locked, or before there is a vault, it would lead nowhere.
+  const skip = document.querySelector<HTMLAnchorElement>('.vm-skip');
+  if (skip !== null) {
+    skip.hidden = false;
+    onEnd(() => {
+      skip.hidden = true;
+      unlisten(skip);
+    });
+    on(skip, 'click', (event) => {
+      event.preventDefault();
+      if (screen !== 'list') showScreen('list');
+      if (list.element.hidden) emptySlot.focus();
+      else list.focus();
+    });
+  }
+
   // A drag dropped on nothing still has to end. Without this the last drag's ids would still be
   // there for the next drop target that asked.
-  document.addEventListener('dragend', () => {
-    dragging = [];
+  onDocument('dragend', () => {
+    state.dragging = [];
   });
 
-  document.addEventListener('keydown', (event: KeyboardEvent) => {
+  onDocument('keydown', (event) => {
     // `/` focuses the search box — unless the user is typing into something, where a slash is a
     // slash.
     if (event.key !== '/' || isTyping(event.target)) return;
@@ -1856,7 +1945,7 @@ export function mountManager(
    * a half-typed password or a chosen file is not work worth trapping someone in a screen for, and
    * every one of these screens keeps its state in the vault rather than in the fields.
    */
-  document.addEventListener('keydown', (event: KeyboardEvent) => {
+  onDocument('keydown', (event) => {
     if (event.key !== 'Escape' || screen === 'list') return;
     if (document.querySelector('dialog[open]') !== null) return;
     event.preventDefault();
@@ -1866,7 +1955,6 @@ export function mountManager(
   onBroadcast((message) => {
     if (message.type === 'SETTINGS_CHANGED') {
       settings = message.settings;
-      applyTheme(settings.theme, document.documentElement);
       applyPaneWidths();
       return;
     }
@@ -1876,6 +1964,8 @@ export function mountManager(
       // usually the page the tab was sitting on — so this is exactly when the warning has to appear
       // without the window being reopened.
       void refreshHistory();
+      // An import in another tab ends the undo this screen may be offering (§11.1).
+      if (screen === 'io') refreshUndo(ioSlot);
       return;
     }
     if (message.type === 'SYNC_CHANGED') {
@@ -1889,16 +1979,40 @@ export function mountManager(
       if (screen === 'io') paintProgress(ioSlot, message.done, message.total);
       return;
     }
-    if (message.type === 'SESSION_LOCKED') {
-      // Nothing decrypted may stay on screen, and the manager cannot unlock — that is the popup's
-      // job, and it is one click away. The icon lookup goes with it: a locked vault has no key to
-      // open one with, and every answer from here on would be "unavailable".
-      forgetStoredIcons();
-      render(root, h('p', { class: 'vm-placeholder' }, msg('managerLocked')));
-    }
+    if (message.type === 'SESSION_LOCKED') unmount();
   });
 
+  /**
+   * The vault is locked: say so, and leave nothing else of the manager (ARCHITECTURE §7.4).
+   *
+   * It cannot unlock — that is the popup's job, and it is one click away — and a tab that is opened
+   * again after that starts from `manager.ts`. An open dialog is not under `root`; `manager.ts` takes
+   * those down, for every screen this tab can show.
+   *
+   * Once `end` has run nothing calls in here any more and all of this is garbage, unless a request is
+   * still being answered: what waits for it keeps every variable of `mountManager` until the answer
+   * comes, and Google's consent window can be open for minutes. So what they hold of the vault is
+   * emptied too: `state` here, and by `end` the elements, which have to be off the page by then.
+   */
+  function unmount(): void {
+    render(root, h('p', { class: 'vm-placeholder' }, msg('managerLocked')));
+    // A number about the window, not the vault; the timer it waits for is about to go.
+    if (cancelWidthSave !== null) writePaneWidths();
+    end();
+    Object.assign(state, initialState());
+  }
+
   useStoredIcons(storedIconLookup());
+  refuseDialogs(false);
+  onEnd(() => {
+    refuseDialogs(true);
+    list.destroy();
+    preview.destroy();
+    dropAllEdits();
+    // A locked vault has no key to open an icon with.
+    forgetStoredIcons();
+    releasePictures();
+  });
 
   applyTheme(settings.theme, document.documentElement);
   void reloadAll();

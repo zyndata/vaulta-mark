@@ -132,7 +132,7 @@ test('walks a fresh profile through setup, and then never appears again', async 
   ).toBeVisible();
   // The reason this screen is last, said on the screen: ticking the checkbox reloads the extension
   // and takes this tab down with it.
-  await expect(page.getByText(/closes this tab/)).toBeVisible();
+  await expect(page.getByText(/this tab closes/)).toBeVisible();
 
   /*
    * Step 1 is a button, and it really opens the page.

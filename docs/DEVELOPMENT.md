@@ -117,6 +117,17 @@ clock.advance(61_000); // the write-rate window slides
 Use `installChromeMock()` when the code under test reads the global `chrome` at import time (the
 service worker does), and remember `vi.resetModules()` so each test imports it fresh.
 
+**Each test has its own browser.** [`test/setup/own-browser.ts`](../test/setup/own-browser.ts) runs
+before every Vitest file and gives the global `chrome` per test: whatever a test started — a worker's
+timers, a sync still running — sees the browser that test installed, and is stopped when the test
+ends, so it cannot write into the next one's. There is nothing to call for that. Two things follow:
+
+- a write still on its timer when the test ends is never made. Where it has to be — a vault made once
+  in `beforeAll` and restored for every test — call `drainWorker()` from
+  [`test/helpers/worker.ts`](../test/helpers/worker.ts) first;
+- a test that takes `chrome` away assigns `undefined` (or calls `uninstallChromeMock()`). `delete`
+  would remove the property that does all this.
+
 Tests that touch the DOM opt into jsdom with a `@vitest-environment jsdom` docblock at the top of the
 file — the default environment is Node, because everything except `src/ui/**` runs without a document.
 
@@ -192,7 +203,8 @@ path is covered against a mocked `chrome.bookmarks` in
 `src/import/**`.
 
 On a profile with real bookmarks in it — several folders, at least one nested, and ideally something
-the vault will refuse such as a `javascript:` bookmarklet or a `file://` link:
+the vault will refuse such as a `javascript:` bookmarklet, a `file://` link or an address longer
+than 2,048 characters:
 
 1. Load `dist/` unpacked, create or unlock a vault, and open the manager → **Import & export** →
    *Import from this browser*.
@@ -208,8 +220,15 @@ the vault will refuse such as a `javascript:` bookmarklet or a `file://` link:
    read (INV-5).
 6. Now press *Delete the originals from Chrome*. Confirm, and check that exactly the ticked items are
    gone from `chrome://bookmarks` and nothing else is. Chrome refuses to delete its own permanent
-   folders, so a selection including *Bookmarks bar* should report those as failures and still
-   delete everything else.
+   folders, so a ticked *Bookmarks bar* is never asked for: everything inside it goes, the bar
+   itself stays, and no failure is reported. Tick the bar alone — and, separately, every bookmark in
+   it one by one, which ticks the bar too — and check the confirmation counts what is inside it.
+   Then tick the folder holding a bookmark the import skipped: pressing the button unticks that
+   bookmark and its folder, the confirmation says how many stay in Chrome, and after confirming
+   they are still in `chrome://bookmarks`. The same holds for two bookmarks of one web app that
+   differ only after a `#` that is not a route (`…/#inbox`, `…/#label/Receipts`): the import keeps
+   one and counts the other as a duplicate, and the deletion leaves that other in Chrome. Two
+   routes (`…/#/inbox`, `…/#/settings`) are two pages: both are imported, and both may go.
 7. Type one of the deleted bookmarks' addresses into the omnibox: it should no longer be suggested.
    That is the whole point of the second step, and the only way to see it is to look.
 8. Take the permission back on `chrome://extensions` and confirm the screen returns to step 2.
@@ -293,7 +312,10 @@ Then build, load `dist/` unpacked, and:
    sync — the refresh token is sealed under the vault key, so this must work only after unlocking.
 7. **Take it back.** Revoke VaultaMark from
    `myaccount.google.com` → *Data & privacy* → *Third-party apps*, then press *Sync now*. The status
-   must say sync needs you to sign in again, not fail silently.
+   must say Google Drive needs you to sign in again — on the toolbar too, with where to go — not
+   fail silently, and the Drive section must show *Sign in to Google again*. Press it: Google's
+   consent screen opens, and once it is accepted the error and the button go and *Sync now* works —
+   with the vault still on Drive. Repeat it on the other sign-in route of step 6.
 
 Write the result up in the commit message, as Phase 7's two-profile pass was.
 
@@ -367,10 +389,10 @@ Two profiles, Drive connected on both (§5.4), `dist/` loaded unpacked in each:
 7. **Refresh.** Select a bookmark → *Refresh preview and icon*. From the manager that re-reads
    Chrome's cache and then opens the page in incognito to finish the preview half; the icon half is
    silent about its outcome, so judge it by the row. When Chrome's cache has an icon it is stored.
-   When it does not, the stored copy is **removed** — a refresh writes down what is there now —
-   **unless the icon came from the page itself**, which since Phase 19 it may have (§5.5.2 below,
-   ARCHITECTURE §10.1). Those survive, because for a vault-only site Chrome's answer is empty
-   permanently and deleting on it would destroy the icon every single time.
+   When it does not, the stored copy **stays**, wherever it came from (ARCHITECTURE §10.1): Chrome's
+   globe is no information. Run this on profile B too, for a site B has never visited — the row must
+   keep its icon, and `stored icons` must not go down on either profile. Until that rule changed, a
+   refresh there deleted the host's icon from Drive for both.
 8. **Check nothing leaks.** `chrome://extensions` → service worker → Application → Storage: every
    `vm.icons.*` key is 22 characters of base64url that says nothing about a domain, and every value
    is base64 that does not begin `iVBOR`. `vm.iconsLru` holds the same names and no host.

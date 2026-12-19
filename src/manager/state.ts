@@ -15,16 +15,17 @@
  *   longer the latest is dropped. A slow search for `g` must not overwrite the results for `git`.
  */
 
-import {
-  send,
-  type ErrorCode,
-  type ItemDetail,
-  type ListRow,
-  type TreeResponse,
-  type ViewResponse,
+import type {
+  ErrorCode,
+  ItemDetail,
+  ListRow,
+  TreeResponse,
+  ViewResponse,
 } from '../shared/messages.js';
 import { DEFAULT_SORT, type SortKey } from '../vault/sort.js';
 import { ROOT_ID } from '../vault/types.js';
+import type { Edits } from './detail.js';
+import { send } from './life.js';
 
 /** Which of the sidebar's entries is active. */
 export type Scope =
@@ -33,6 +34,11 @@ export type Scope =
   /** Bookmarks carrying no tags, anywhere in the vault. */
   | { readonly kind: 'untagged' };
 
+/**
+ * Everything the manager knows of the vault. One object, because a lock puts it back whole to
+ * {@link initialState} (ARCHITECTURE §7.4): whatever else has to be remembered goes in here, and
+ * not into a variable beside it.
+ */
 export interface ManagerState {
   scope: Scope;
   query: string;
@@ -41,6 +47,8 @@ export interface ManagerState {
   selection: Set<string>;
   /** The keyboard cursor's row index, or `-1` when the list has no cursor yet. */
   cursor: number;
+  /** The row a Shift+arrow range is measured from, by its id. Means nothing while not selected. */
+  anchor: string | null;
   tree: TreeResponse | null;
   view: ViewResponse | null;
   detail: ItemDetail | null;
@@ -52,6 +60,28 @@ export interface ManagerState {
    * say, and a warning drawn on a guess is worse than no warning.
    */
   inHistory: ReadonlySet<string>;
+  /** The scope and search `view` answers, or the ones put in their place by {@link relist}. */
+  asked: string;
+  /**
+   * Selected rows that a change, whoever made it, took out of the list, until the detail pane shows
+   * them again: what was typed for one of them is kept (`paintDetail`). Not the ones the user left.
+   */
+  readonly taken: Set<string>;
+  /** What the detail pane on screen was drawn from. */
+  drawn: string;
+  /**
+   * What was typed for a bookmark and not saved when a change took it out of the list, by its id,
+   * until its pane is drawn again. In this page's memory only (ACCESSIBILITY §2.3).
+   */
+  readonly kept: Map<string, Edits>;
+  /**
+   * The ids the drag in flight is carrying.
+   *
+   * Held here rather than read back off the `DataTransfer`, because a drop target has to decide
+   * whether it can accept during `dragover`, and `dataTransfer.getData` is deliberately unreadable
+   * until the drop (`dnd.ts`). One drag at a time, so one field.
+   */
+  dragging: readonly string[];
   /** The last thing that went wrong, for the status line. */
   error: ErrorCode | null;
 }
@@ -63,10 +93,16 @@ export function initialState(): ManagerState {
     sort: DEFAULT_SORT,
     selection: new Set(),
     cursor: -1,
+    anchor: null,
     tree: null,
     view: null,
     detail: null,
     inHistory: new Set(),
+    asked: '',
+    taken: new Set(),
+    drawn: '',
+    kept: new Map(),
+    dragging: [],
     error: null,
   };
 }
@@ -107,6 +143,31 @@ export function reorderParent(state: ManagerState): string | null {
   return canReorder(state) && state.scope.kind === 'folder' ? state.scope.folderId : null;
 }
 
+/**
+ * Where a block of `type` rows lands when it is put at `gap`, between rows `gap - 1` and `gap` —
+ * said the way `MOVE_ITEMS` takes it, or `null` when nothing of its kind is left but the block.
+ *
+ * A folder listing draws its subfolders first whatever their order keys say, and the two kinds
+ * share one key order, so the row drawn above the first bookmark is a folder whose key can be
+ * anywhere among the bookmarks'. Naming a position by the row above made the first bookmark slot
+ * "after the last folder" — a place nobody could see. So a position is named by a row of the
+ * block's **own kind**: before the next one, or, at the end of its kind, after the last one
+ * (ARCHITECTURE §5.1). Rows that are moving are skipped: a position named by a row that is about
+ * to move is no position.
+ */
+export function placeAt(
+  rows: readonly ListRow[],
+  gap: number,
+  type: ListRow['type'],
+  moving: ReadonlySet<string>,
+): { readonly beforeId: string } | { readonly afterId: string } | null {
+  const fits = (row: ListRow): boolean => row.type === type && !moving.has(row.id);
+  const next = rows.slice(gap).find(fits);
+  if (next !== undefined) return { beforeId: next.id };
+  const previous = rows.slice(0, gap).findLast(fits);
+  return previous === undefined ? null : { afterId: previous.id };
+}
+
 /** The one selected row, or `undefined` when zero or many are selected. */
 export function soleSelection(state: ManagerState): ListRow | undefined {
   if (state.selection.size !== 1) return undefined;
@@ -135,6 +196,23 @@ export async function refreshTree(state: ManagerState): Promise<void> {
   state.tree = response;
 }
 
+/** What the list is of. */
+function question(state: ManagerState): string {
+  return JSON.stringify([state.scope, state.query.trim()]);
+}
+
+/**
+ * List something else, because a change has left nothing to list here: the folder or the tag is
+ * gone. A selected row that is not in that list was taken by the change; the user did not leave it.
+ */
+export function relist(
+  state: ManagerState,
+  to: Partial<Pick<ManagerState, 'scope' | 'query'>>,
+): void {
+  Object.assign(state, to);
+  state.asked = question(state);
+}
+
 /**
  * The token guarding against an out-of-order answer.
  *
@@ -147,6 +225,7 @@ let latestView = 0;
 export async function refreshView(state: ManagerState): Promise<void> {
   const token = ++latestView;
   const query = state.query.trim();
+  const asked = question(state);
   const response = await send({
     type: 'LIST_VIEW',
     sort: state.sort,
@@ -167,11 +246,19 @@ export async function refreshView(state: ManagerState): Promise<void> {
   state.error = null;
   state.view = response;
 
+  // A row missing from the answer to another question was left behind by the user's own search; from
+  // the answer to the same one, a change took it, announced or not: the vault answers with what a
+  // sync merged a little before the sync says so.
+  const taking = asked === state.asked;
+  state.asked = asked;
+
   // A selection survives a re-render only as far as the rows do. Keeping ids that are no longer on
   // screen would let a bulk delete reach bookmarks the user can no longer see.
   const present = new Set(response.items.map((row) => row.id));
   for (const id of state.selection) {
-    if (!present.has(id)) state.selection.delete(id);
+    if (present.has(id)) continue;
+    state.selection.delete(id);
+    if (taking) state.taken.add(id);
   }
   if (state.cursor >= response.items.length) state.cursor = response.items.length - 1;
 }
@@ -201,4 +288,6 @@ export async function refreshDetail(state: ManagerState): Promise<void> {
   // Only write it back if the selection has not moved on while the round trip was in flight.
   if (response.type === 'ERROR' || soleSelection(state)?.id !== sole.id) return;
   state.detail = response.item;
+  // Deleted since the list was answered: the announcement is on its way, and the pane empties now.
+  if (response.item === null) state.taken.add(sole.id);
 }

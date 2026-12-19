@@ -77,6 +77,23 @@ export async function openBucket(
   return parseRawPayload(utf8Decode(json));
 }
 
+/**
+ * Open one bucket without an expected tag, and answer with the tag its plaintext has.
+ *
+ * For a repair at unlock (ARCHITECTURE §5.4.2), which needs to know what a stored bucket's header
+ * entry *should* say rather than whether it says it. Computed over the decrypted bytes as they are,
+ * exactly as {@link openBucket} checks them.
+ */
+export async function openBucketWithTag(
+  itemsKey: CryptoKey,
+  hmacKey: CryptoKey,
+  index: number,
+  sealed: Bytes,
+): Promise<{ readonly payload: RawPayload; readonly tag: string }> {
+  const json = await gunzip(unpad(await open(itemsKey, sealed, bucketAad(index))));
+  return { payload: parseRawPayload(utf8Decode(json)), tag: await bucketTagOf(hmacKey, json) };
+}
+
 /** The header tag for a payload, without sealing it. Used to decide whether a write is needed. */
 export async function bucketTag(hmacKey: CryptoKey, payload: BucketPayload): Promise<string> {
   return bucketTagOf(hmacKey, utf8(canonicalJson(payload)));

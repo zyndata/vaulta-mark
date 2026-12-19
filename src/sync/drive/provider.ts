@@ -34,9 +34,24 @@ import {
   type RemoteStamp,
   type SyncProvider,
 } from '../provider.js';
-import { DriveApi, FOLDER_MIME, type DriveFile } from './api.js';
+import {
+  DriveApi,
+  FILE_MIME,
+  FOLDER_MIME,
+  NotFound,
+  type DriveFile,
+  type UploadRequest,
+} from './api.js';
 import { DriveAuth } from './auth.js';
 import { decodeVault, encodeVault } from './container.js';
+import {
+  clearOnDrive,
+  clearPushStarted,
+  forgetOnDrive,
+  noteOnDrive,
+  onDriveEpoch,
+  writePushStarted,
+} from '../../storage/local.js';
 import { patchDriveRecord, readDriveRecord } from './record.js';
 
 /** §13.3. Ordinary, user-visible names — the file is meant to be findable and copyable. */
@@ -72,6 +87,8 @@ export interface DriveSyncProviderOptions {
   readonly api?: DriveApi;
   /** The unlocked vault's cipher, for the sealed refresh token. `null` while locked. */
   readonly cipher?: () => Promise<VaultCipher | null>;
+  /** The session's lock check as this provider's work began, for the token cache (§5.5). */
+  readonly sessionWrites?: () => boolean;
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -95,6 +112,7 @@ export class DriveSyncProvider implements SyncProvider {
       options.auth ??
       new DriveAuth({
         ...(options.cipher === undefined ? {} : { cipher: options.cipher }),
+        ...(options.sessionWrites === undefined ? {} : { sessionWrites: options.sessionWrites }),
         ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
         ...(options.now === undefined ? {} : { now: options.now }),
       });
@@ -136,7 +154,7 @@ export class DriveSyncProvider implements SyncProvider {
   async pullLight(): Promise<EncryptedVault | null> {
     const file = await this.#vaultFile();
     if (file === null) return null;
-    const bytes = await this.#api.download(file.id);
+    const bytes = await this.#api.download(file.id, DRIVE_MAX_LIGHT_BYTES);
     if (bytes === null) return null;
     return decodeVault(bytes);
   }
@@ -160,21 +178,39 @@ export class DriveSyncProvider implements SyncProvider {
       vmSchema: String(vault.header.schemaVersion),
     };
 
+    // One request, but not one that cannot be cut short: an upload that dies half way can leave the
+    // new `appProperties` over a truncated body. The revision in them, on a file one `version` past
+    // the one replaced here, is how this install knows the file is its own to finish (§6.3).
+    await writePushStarted(
+      {
+        providerId: this.id,
+        over: currentStamp?.contentHash ?? null,
+        overVersion: current?.version ?? null,
+        rev: vault.header.vaultRev,
+        touched: [],
+      },
+      vault.header.kdf.salt,
+    );
     const written =
       current === null
-        ? await this.#api.upload(null, {
-            name: VAULT_FILE_NAME,
-            parents: [await this.#folderId()],
-            mimeType: 'application/octet-stream',
-            appProperties,
-            media,
-          })
+        ? await this.#create(
+            () => this.#folderId(),
+            { name: VAULT_FILE_NAME, mimeType: FILE_MIME, appProperties, media },
+            // The folder went while this was creating, and whoever deleted it may have made a new
+            // one with their file in it already: a second file beside it would fork the vault in
+            // silence (§13.6). The precondition is asked again, against wherever a file now is.
+            async () => {
+              const found = await this.#vaultFile();
+              if (found !== null) throw new PreconditionFailed(stampOf(found, this.#now()));
+            },
+          )
         : await this.#api.upload(current.id, {
             appProperties,
             media,
             ...(current.etag === undefined ? {} : { etag: current.etag }),
           });
 
+    await clearPushStarted();
     await patchDriveRecord({
       fileId: written.id,
       ...(written.webViewLink === undefined ? {} : { webViewLink: written.webViewLink }),
@@ -184,38 +220,55 @@ export class DriveSyncProvider implements SyncProvider {
 
   /* ---------------------------------------------------------------- the heavy tier */
 
+  /*
+   * Every request below that Drive answers with bytes — an upload it accepted, a download it served —
+   * is noted locally as the digest of those bytes, one key per entry (`vm.thumbsOnDrive.<itemId>`,
+   * `vm.iconsOnDrive.<name>`, §13.3), and an entry is forgotten before its file is deleted. That
+   * record is the only thing that lets a repair short of room tell a cached copy Drive can give back
+   * from one only this computer has (§5.4.2). Each request takes `onDriveEpoch()` before its first round trip, so that a disconnect
+   * landing while it is out — a reconnection after it included — leaves no note behind it.
+   */
+
   async getThumb(itemId: string): Promise<Uint8Array | null> {
+    const since = onDriveEpoch();
     const file = await this.#thumbFile(itemId);
     if (file === null) return null;
-    return await this.#api.download(file.id);
+    const bytes = await this.#api.download(file.id);
+    if (bytes !== null) await noteOnDrive('thumb', itemId, bytes, since);
+    return bytes;
   }
 
   async putThumb(itemId: string, blob: Uint8Array): Promise<void> {
+    const since = onDriveEpoch();
     const existing = await this.#thumbFile(itemId);
     const media = new Uint8Array(blob);
     const appProperties = { vmItem: itemId };
     if (existing === null) {
-      await this.#api.upload(null, {
+      await this.#create(() => this.#thumbsFolderId(), {
         name: thumbFileName(itemId),
-        parents: [await this.#thumbsFolderId()],
-        mimeType: 'application/octet-stream',
+        mimeType: FILE_MIME,
         appProperties,
         media,
       });
-      return;
+    } else {
+      await this.#api.upload(existing.id, { appProperties, media });
     }
-    await this.#api.upload(existing.id, { appProperties, media });
+    await noteOnDrive('thumb', itemId, media, since);
   }
 
   async deleteThumb(itemId: string): Promise<void> {
+    await forgetOnDrive('thumb', itemId);
     const file = await this.#thumbFile(itemId);
     if (file !== null) await this.#api.remove(file.id);
   }
 
   async getIcon(name: string): Promise<Uint8Array | null> {
+    const since = onDriveEpoch();
     const file = await this.#iconFile(name);
     if (file === null) return null;
-    return await this.#api.download(file.id);
+    const bytes = await this.#api.download(file.id);
+    if (bytes !== null) await noteOnDrive('icon', name, bytes, since);
+    return bytes;
   }
 
   /**
@@ -226,23 +279,25 @@ export class DriveSyncProvider implements SyncProvider {
    * the file name is careful not to say.
    */
   async putIcon(name: string, blob: Uint8Array): Promise<void> {
+    const since = onDriveEpoch();
     const existing = await this.#iconFile(name);
     const media = new Uint8Array(blob);
     const appProperties = { vmIcon: name };
     if (existing === null) {
-      await this.#api.upload(null, {
+      await this.#create(() => this.#iconsFolderId(), {
         name: iconFileName(name),
-        parents: [await this.#iconsFolderId()],
-        mimeType: 'application/octet-stream',
+        mimeType: FILE_MIME,
         appProperties,
         media,
       });
-      return;
+    } else {
+      await this.#api.upload(existing.id, { appProperties, media });
     }
-    await this.#api.upload(existing.id, { appProperties, media });
+    await noteOnDrive('icon', name, media, since);
   }
 
   async deleteIcon(name: string): Promise<void> {
+    await forgetOnDrive('icon', name);
     const file = await this.#iconFile(name);
     if (file !== null) await this.#api.remove(file.id);
   }
@@ -279,6 +334,8 @@ export class DriveSyncProvider implements SyncProvider {
 
   /** The explicit second step: remove the folder we created. Only ever from a confirmed choice. */
   async deleteRemote(): Promise<void> {
+    // Before anything is deleted: a record that outlived the files would name bytes nobody has.
+    await clearOnDrive();
     const record = await readDriveRecord();
     const folderId = record.folderId ?? (await this.#findFolder())?.id ?? null;
     if (folderId !== null) await this.#api.remove(folderId);
@@ -290,24 +347,38 @@ export class DriveSyncProvider implements SyncProvider {
     });
   }
 
+  /**
+   * Remove the vault file and nothing beside it (§6.3): the way a copy waited on for a day goes.
+   * The connection stays, and the next push creates the file again in the same folder.
+   */
+  async deleteLight(): Promise<void> {
+    const file = await this.#vaultFile();
+    if (file !== null) await this.#api.remove(file.id);
+    await patchDriveRecord({ fileId: null });
+  }
+
   /* ---------------------------------------------------------------- locating things */
 
   /**
    * The vault file, by cached id where we have one.
    *
-   * The cached id is checked rather than trusted: a user can delete the file from Drive, and the id
-   * we remember then names something that is not there. A `null` from the metadata read falls
-   * through to a search by name, and a search that finds nothing means "no remote yet" — which is
-   * the same state a fresh install is in, and is handled by creating one.
+   * The cached id is checked rather than trusted: a user can delete the file from Drive, or bin it,
+   * and the id we remember then names something that is not there, or that Drive still serves from
+   * the bin. Either falls through to a search by name, and a search that finds nothing means "no
+   * remote yet" — which is the same state a fresh install is in, and is handled by creating one.
+   *
+   * The cached folder is checked only then, in one request (§13.6): gone or binned, it is forgotten
+   * and the file searched for anywhere — another computer may have made a new folder, and its file,
+   * when it is another vault's, has to be found to be seen as one.
    */
   async #vaultFile(): Promise<DriveFile | null> {
     const record = await readDriveRecord();
     if (record.fileId !== null) {
       const known = await this.#api.metadata(record.fileId);
-      if (known !== null) return known;
+      if (known !== null && known.trashed !== true) return known;
       await patchDriveRecord({ fileId: null });
     }
-    const found = await this.#search(VAULT_FILE_NAME, record.folderId);
+    const found = await this.#find(VAULT_FILE_NAME, record.folderId);
     if (found !== null) {
       await patchDriveRecord({
         fileId: found.id,
@@ -317,14 +388,63 @@ export class DriveSyncProvider implements SyncProvider {
     return found;
   }
 
+  /**
+   * Create a file in the folder `parent` finds — once more, in one found or made afresh, when Drive
+   * answers that folder is not there (§13.6). Deleted since its id was cached, it would otherwise
+   * refuse every create for good. `before` runs ahead of that second create, and a second refusal
+   * is the caller's.
+   */
+  async #create(
+    parent: () => Promise<string>,
+    request: UploadRequest,
+    before?: () => Promise<void>,
+  ): Promise<DriveFile> {
+    const create = async (): Promise<DriveFile> =>
+      await this.#api.upload(null, { ...request, parents: [await parent()] });
+    try {
+      return await create();
+    } catch (error) {
+      if (!(error instanceof NotFound)) throw error;
+      await this.#forgetFolders();
+      await before?.();
+      return await create();
+    }
+  }
+
+  /**
+   * A cached folder is gone or in the bin (§13.6): the VaultaMark folder, whose subfolders went with
+   * it, or one of those. Every id goes, and so does what this computer noted Drive held in them
+   * (§13.3) — forgotten first, so no note in flight lands after.
+   */
+  async #forgetFolders(): Promise<void> {
+    await clearOnDrive();
+    await patchDriveRecord({ folderId: null, thumbsFolderId: null, iconsFolderId: null });
+  }
+
   async #thumbFile(itemId: string): Promise<DriveFile | null> {
     const record = await readDriveRecord();
-    return await this.#search(thumbFileName(itemId), record.thumbsFolderId);
+    return await this.#find(thumbFileName(itemId), record.thumbsFolderId);
   }
 
   async #iconFile(name: string): Promise<DriveFile | null> {
     const record = await readDriveRecord();
-    return await this.#search(iconFileName(name), record.iconsFolderId);
+    return await this.#find(iconFileName(name), record.iconsFolderId);
+  }
+
+  /**
+   * A file, by name, in the folder whose id is cached — the vault file's, or a picture's or an
+   * icon's subfolder. Found nowhere there, the folder is checked in one request (§13.6): gone or in
+   * the bin, it is forgotten, and the file searched for anywhere. A subfolder binned on its own was
+   * never noticed before — Drive takes a create into the bin — so every new preview and icon went
+   * there with it.
+   */
+  async #find(name: string, folderId: string | null): Promise<DriveFile | null> {
+    const found = await this.#search(name, folderId);
+    if (found !== null || folderId === null) return found;
+    const folder = await this.#api.metadata(folderId, 'id,trashed');
+    if (folder !== null && folder.trashed !== true) return null;
+    await this.#forgetFolders();
+    return await this.#search(name, null);
   }
 
   async #search(name: string, parentId: string | null): Promise<DriveFile | null> {
@@ -385,17 +505,22 @@ export class DriveSyncProvider implements SyncProvider {
  * `appProperties.vmRev` is the authority on the revision, because it is what *we* wrote alongside
  * the bytes; `md5Checksum` is the content hash, and is Drive's own, computed over the file it
  * actually holds. A file with no `vmRev` was not written by us and is not a vault we can reason
- * about — which the missing checksum makes the engine treat as a remote to repair.
+ * about: `CorruptRemote`, which the engine reports and writes nothing over (§6.3). It carries
+ * Drive's change count and checksum in place of the stamp it cannot have, which is what the day's
+ * wait before such a copy may be replaced is kept against.
  */
 export function stampOf(file: DriveFile, modifiedAt: number): RemoteStamp {
   const rev = Number(file.appProperties?.['vmRev'] ?? Number.NaN);
   if (!Number.isFinite(rev)) {
-    throw new CorruptRemote('The Drive vault file carries no VaultaMark revision.');
+    throw new CorruptRemote('The Drive vault file carries no VaultaMark revision.', {
+      fingerprint: `${file.version ?? ''}:${file.md5Checksum ?? ''}`,
+    });
   }
   return {
     vaultRev: rev,
     contentHash: file.md5Checksum ?? '',
     modifiedAt: file.modifiedTime === undefined ? modifiedAt : Date.parse(file.modifiedTime),
+    ...(file.version === undefined ? {} : { version: file.version }),
   };
 }
 

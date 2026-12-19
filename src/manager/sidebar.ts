@@ -23,10 +23,11 @@
  * plaintext by design. The two built-in filters below need nothing persisted.
  */
 
-import { h, msg, render } from '../ui/dom.js';
+import { h, msg, on, render } from '../ui/dom.js';
+import { plural } from '../ui/plural.js';
 import type { FolderNode, TagCount, TreeResponse } from '../shared/messages.js';
 import { ROOT_ID } from '../vault/types.js';
-import { dropZone, reorderZone, startItemDrag, type DropPlacement } from './dnd.js';
+import { dropZone, startItemDrag } from './dnd.js';
 import type { Scope } from './state.js';
 
 export interface SidebarDeps {
@@ -34,6 +35,13 @@ export interface SidebarDeps {
   readonly scope: Scope;
   readonly query: string;
   readonly goTo: (scope: Scope) => void;
+  /**
+   * Draw the sidebar again: a folder was opened or closed, and nothing else changed.
+   *
+   * Not {@link goTo} with the folder already open, which is what it was: that is a navigation, and
+   * navigating drops the selection, the search and what is typed in the detail pane.
+   */
+  readonly repaint: () => void;
   readonly searchFor: (query: string) => void;
   readonly newFolder: () => void;
   /** The pencil beside a tag: rename it everywhere, or take it off everything. */
@@ -51,18 +59,15 @@ export interface SidebarDeps {
   readonly editFolder: (folder: FolderNode) => void;
   /** Whether the drag in flight may land in this folder. `ROOT_ID` is the top level. */
   readonly acceptsDrop: (folderId: string) => boolean;
-  readonly onDropInFolder: (folderId: string) => void;
   /**
-   * Put the drag in flight beside `folderId` rather than inside it — a folder reordered among its
-   * siblings, or re-parented to the level the anchor is on (Phase 12).
+   * Put the drag in flight into `folderId`.
    *
-   * The tree offers this whatever the list is sorted by. The list's sort order is a property of
-   * the *list*, and the tree has always been in the folders' own order; a folder tree that
-   * rearranged itself by date would be a different product.
+   * The tree's only drop. It is drawn A–Z at every level whatever the list is sorted by
+   * (`buildTree`), so a place *beside* a folder is one it could never show — a drop between two rows
+   * and Alt+Up/Down here once moved the folder's order key while the tree stayed exactly as it was.
+   * A folder's place among its siblings is set in the list, under "My own order" (ARCHITECTURE §5.1).
    */
-  readonly onDropBeside: (folderId: string, placement: 'before' | 'after') => void;
-  /** Alt+Up / Alt+Down on a focused folder: one step among its siblings. */
-  readonly nudgeFolder: (folderId: string, step: -1 | 1) => void;
+  readonly onDropInFolder: (folderId: string) => void;
   /** A folder has started being dragged. Returns the ids the drag carries, or none to refuse it. */
   readonly onDragFolder: (folderId: string) => readonly string[];
   /** Delete the folder, having asked what happens to what is inside it. */
@@ -179,7 +184,15 @@ function folderTree(deps: SidebarDeps, folders: readonly FolderNode[]): HTMLElem
   const rendered = [...root.querySelectorAll<HTMLElement>('[role="treeitem"]')];
   if (!rendered.some((item) => item.tabIndex === 0)) rendered[0]?.setAttribute('tabindex', '0');
 
-  root.addEventListener('keydown', (event: KeyboardEvent) => {
+  // Then the stop follows the focus, however it got there: an arrow key, a click, or a repaint
+  // putting it back on a folder that is not the open one (`renderKeepingFocus`).
+  on(root, 'focusin', (event: FocusEvent) => {
+    const focused = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]');
+    if (focused === null) return;
+    for (const item of root.querySelectorAll<HTMLElement>('[role="treeitem"]')) item.tabIndex = -1;
+    focused.tabIndex = 0;
+  });
+  on(root, 'keydown', (event: KeyboardEvent) => {
     onTreeKeydown(event, deps, byId);
   });
   return root;
@@ -217,7 +230,7 @@ function treeItem(
             // The row navigates; the twisty only opens. Without this the two fight over one click.
             event.stopPropagation();
             toggle(node.id);
-            deps.goTo(deps.scope);
+            deps.repaint();
           },
         },
         open ? '▾' : '▸',
@@ -264,12 +277,16 @@ function treeItem(
     // draggable at all. The list's rows spell it the same way, for the same reason.
     { class: 'vm-tree-row', draggable: 'true' },
     twisty,
-    h('span', { class: 'vm-tree-title' }, node.title),
+    // The whole name for the pointer, where the column cuts it: the tag rows have a tooltip too.
+    h('span', { class: 'vm-tree-title', title: node.title }, node.title),
+    // A space for the text, not the layout: whitespace between flex items is not rendered, but
+    // without it the row's text reads "Kitchen2", which no accessible name can contain.
+    ' ',
     h('span', { class: 'vm-count vm-small vm-muted' }, String(node.descendants)),
     edit,
   );
 
-  row.addEventListener('dragstart', (event: DragEvent) => {
+  on(row, 'dragstart', (event: DragEvent) => {
     // `preventDefault` on a refusal, because the default action of `dragstart` is to *start* the
     // drag: returning without it would begin a drag carrying no payload, which every drop target
     // would then decline for the wrong reason.
@@ -283,11 +300,15 @@ function treeItem(
       role: 'treeitem',
       // Explicit, so the pencil's own label does not become part of the folder's name. See the note
       // at the top of this file; the count is in the label because it used to be in the name.
-      'aria-label': msg('navFolderLabel', [node.title, String(node.descendants)]),
+      // Name, comma, numeral — the visible text word for word (see `countedLabel`).
+      'aria-label': countedLabel(node.title, node.descendants),
       'aria-level': level,
       'aria-selected': selected ? 'true' : 'false',
       tabindex: selected ? 0 : -1,
       ...(hasChildren ? { 'aria-expanded': open ? 'true' : 'false' } : {}),
+      // The folder's id: what the keyboard handler acts on, and what a repaint finds the focused
+      // row by — its label carries the count, which the change being drawn may have moved.
+      'data-key': node.id,
       onclick: (event: Event) => {
         event.stopPropagation();
         deps.goTo({ kind: 'folder', folderId: node.id });
@@ -295,22 +316,17 @@ function treeItem(
     },
     row,
   );
-  item.dataset['folderId'] = node.id;
 
   /*
-   * The zone is on the `li`, which contains its children's rows when it is open — so the
-   * `stopPropagation` inside `reorderZone` matters here more than anywhere: without it a drop on a
-   * nested row would be answered by every ancestor as well, and the outermost would win.
+   * The zone is on the row, not the `li`, for the reason the drag handle is: an open folder's `li`
+   * contains its children's rows. A child that refuses the drag — the folder being dragged, or one
+   * inside it — would otherwise pass the refusal up to its parent's `li`, which accepts, and the
+   * drop would move the folder into the place it already is.
    */
-  reorderZone(item, {
-    placements: (): readonly DropPlacement[] => [
-      'before',
-      'after',
-      ...(deps.acceptsDrop(node.id) ? (['into'] as const) : []),
-    ],
-    onDrop: (placement) => {
-      if (placement === 'into') deps.onDropInFolder(node.id);
-      else deps.onDropBeside(node.id, placement);
+  dropZone(row, {
+    accepts: () => deps.acceptsDrop(node.id),
+    onDrop: () => {
+      deps.onDropInFolder(node.id);
     },
   });
 
@@ -327,9 +343,10 @@ function toggle(id: string): void {
  * Arrow-key navigation, as the tree pattern prescribes — plus Delete.
  *
  * Right opens a closed folder and steps into an open one; Left closes an open folder and steps out
- * of a closed one. Up and Down walk the items that are actually visible, which is what
- * `querySelectorAll` over the rendered tree gives us for free — a collapsed subtree is not in the
- * DOM, so it cannot be stepped onto.
+ * of a closed one. Neither goes to the folder, so the list and the detail pane stay as they are. Up
+ * and Down walk the items that are actually visible, which is what `querySelectorAll` over the
+ * rendered tree gives us for free — a collapsed subtree is not in the DOM, so it cannot be stepped
+ * onto.
  *
  * **Delete acts on the focused folder, not on the current one.** They are usually the same, because
  * arrowing onto a folder does not navigate into it and clicking one does both — but "the folder the
@@ -351,26 +368,12 @@ function onTreeKeydown(
   const index = visible.indexOf(current);
   const isOpen = current.getAttribute('aria-expanded') === 'true';
   const hasChildren = current.hasAttribute('aria-expanded');
-  const id = current.dataset['folderId'];
+  const id = current.dataset['key'];
 
+  // The roving stop moves with the focus (`focusin`, above).
   const focusAt = (next: number): void => {
-    const target = visible[Math.max(0, Math.min(visible.length - 1, next))];
-    if (target === undefined) return;
-    for (const item of visible) item.tabIndex = -1;
-    target.tabIndex = 0;
-    target.focus();
+    visible[Math.max(0, Math.min(visible.length - 1, next))]?.focus();
   };
-
-  /*
-   * Alt+Up / Alt+Down move the folder among its siblings — the keyboard equivalent of dragging it
-   * in the tree, and the same pair the list uses for the same thing (`onListKey` in `app.ts`).
-   * Checked before the switch because unmodified they move the focus instead.
-   */
-  if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && id !== undefined) {
-    deps.nudgeFolder(id, event.key === 'ArrowUp' ? -1 : 1);
-    event.preventDefault();
-    return;
-  }
 
   switch (event.key) {
     case 'ArrowDown':
@@ -388,13 +391,13 @@ function onTreeKeydown(
     case 'ArrowRight':
       if (hasChildren && !isOpen && id !== undefined) {
         toggle(id);
-        current.click();
+        deps.repaint();
       } else if (isOpen) focusAt(index + 1);
       break;
     case 'ArrowLeft':
       if (isOpen && id !== undefined) {
         toggle(id);
-        current.click();
+        deps.repaint();
       } else {
         const level = Number(current.getAttribute('aria-level'));
         for (let back = index - 1; back >= 0; back--) {
@@ -454,6 +457,20 @@ function buildTree(folders: readonly FolderNode[]): TreeNode[] {
   return roots;
 }
 
+/**
+ * The accessible name of a row that shows a name and a count: "Kitchen, 2 bookmarks".
+ *
+ * It has to **contain what is on screen** — the name, then the numeral — or speech control cannot
+ * reach the row by what it says (WCAG 2.5.3, axe's `label-content-name-mismatch`). That is why the
+ * count stays a numeral in every plural form and only a comma sits between the two: "Kitchen (2)"
+ * failed once axe 4.14 began reading a parenthesis as an aside, and "Show bookmarks tagged dinner"
+ * never said "1" at all. The words after the number are what "(2)" left ambiguous: a folder called
+ * "Kitchen 2" holding five bookmarks read "Kitchen 2 (5)".
+ */
+function countedLabel(name: string, count: number): string {
+  return plural('navCountedLabel', count, [name, String(count)]);
+}
+
 /* ------------------------------------------------------------------ tags */
 
 function tagList(deps: SidebarDeps, tags: readonly TagCount[]): HTMLElement {
@@ -472,12 +489,16 @@ function tagList(deps: SidebarDeps, tags: readonly TagCount[]): HTMLElement {
           {
             type: 'button',
             class: `vm-tag${deps.query === tagQuery(entry.tag) ? ' is-current' : ''}`,
-            'aria-label': msg('tagFilterBy', [entry.tag]),
+            // The name is what the button shows; what pressing it does rides as the description,
+            // which a screen reader reads after the name and a pointer gets as a tooltip.
+            'aria-label': countedLabel(entry.tag, entry.count),
+            title: msg('tagFilterBy', [entry.tag]),
             onclick: () => {
               deps.searchFor(tagQuery(entry.tag));
             },
           },
           h('span', { class: 'vm-tag-name' }, entry.tag),
+          ' ', // see the folder row: "dinner 1", not "dinner1"
           h('span', { class: 'vm-count vm-small vm-muted' }, String(entry.count)),
         ),
         h(
@@ -521,6 +542,8 @@ function navButton(
       type: 'button',
       class: `vm-nav-button${current ? ' is-current' : ''}`,
       'aria-current': current ? 'true' : false,
+      // The label without the count, which is how a repaint finds this button again.
+      'data-key': label,
       onclick: onClick,
     },
     h('span', null, label),

@@ -27,6 +27,7 @@ import {
   DETAIL_WIDTH,
   SIDEBAR_WIDTH,
   clampPaneWidth,
+  isPopupView,
   isToolbarIconId,
   normalizeToolbarTitle,
   type VaultSettings,
@@ -56,7 +57,11 @@ export interface UnlockRequest {
 
 export interface LockRequest {
   readonly type: 'LOCK';
-  /** Panic-lock: drop the key immediately instead of flushing pending writes first. */
+  /**
+   * Panic-lock: drop the key immediately instead of flushing pending writes first, then close every
+   * page of ours that is in a tab (ARCHITECTURE §7.4) — the asking page included, so its answer may
+   * never arrive.
+   */
   readonly panic?: boolean;
 }
 
@@ -80,6 +85,11 @@ export interface SetSettingsRequest {
  */
 export interface AddActiveTabRequest {
   readonly type: 'ADD_ACTIVE_TAB';
+  /**
+   * The folder to save into — the one the quick menu's folder view is showing (ARCHITECTURE §19).
+   * Absent means the top level, which is where every other entry point saves.
+   */
+  readonly parentId?: string;
 }
 
 /** Vault a URL the user pointed at — the "Add link to VaultaMark" context-menu entry. */
@@ -145,6 +155,22 @@ export interface ListViewRequest {
   readonly untagged?: boolean;
 }
 
+/**
+ * One folder's contents, for the quick menu's folder view (ARCHITECTURE §19).
+ *
+ * A `LIST_VIEW` with two differences that are the reason it is a message of its own: the worker
+ * remembers which folder was shown until the vault locks, so the next popup opens where this one
+ * was left, and an absent `folderId` means "that one" rather than the top level. A folder that has
+ * gone in the meantime — deleted here, or by a sync — is answered with the top level, not an error:
+ * the popup asked for a place to look, and the top level is always one.
+ *
+ * Sorted by the manager's own sort order, read in the worker, so the two lists agree.
+ */
+export interface BrowseFolderRequest {
+  readonly type: 'BROWSE_FOLDER';
+  readonly folderId?: string;
+}
+
 /** One item in full, for the detail pane. The only message that carries a note. */
 export interface GetItemRequest {
   readonly type: 'GET_ITEM';
@@ -193,6 +219,16 @@ export interface MoveItemsRequest {
   readonly ids: readonly string[];
   readonly parentId: string;
   readonly afterId?: string | null;
+  /**
+   * The sibling the selection lands immediately *before* — the other way of naming a position, so
+   * never sent with `afterId`.
+   *
+   * The manager's list draws a folder's subfolders first whatever their order keys say, so the row
+   * drawn above the first bookmark is a folder whose key can sit anywhere among the bookmarks'.
+   * "After it" was a position nobody could see; "before the first bookmark" is the one they meant
+   * (ARCHITECTURE §5.1). Internal to one install: this request never leaves the browser.
+   */
+  readonly beforeId?: string;
 }
 
 /** Delete a folder. The caller must say what happens to what is inside it; there is no default. */
@@ -279,12 +315,22 @@ export interface DestroyVaultRequest {
 /**
  * Put this vault in the sync area, over whatever is there.
  *
- * The escape from `VAULT_MISMATCH`. Answers with the sync status the run ended at, so the screen
- * that asked can say whether it worked without a second round trip.
+ * The escape from `VAULT_MISMATCH`, and from a copy of this vault that has stayed unfinished or
+ * unreadable for a day (ARCHITECTURE §6.3). Answers with the sync status the run ended at, so the
+ * screen that asked can say whether it worked without a second round trip.
  */
 export interface ReplaceRemoteVaultRequest {
   readonly type: 'REPLACE_REMOTE_VAULT';
+  /**
+   * Which of the two offers was confirmed. Not defaulted: each confirmation says what its own
+   * replace discards — another vault's only synced copy, or whatever an unfinished upload of this
+   * one carried — and the worker replaces only when it finds that same situation again. A page drawn
+   * before the copy turned into the other must not have it do what nobody was told about.
+   */
+  readonly offer: ReplaceOffer;
 }
+
+export type ReplaceOffer = 'mismatch' | 'waited-out';
 
 /**
  * Take the synced vault, and let this profile's own go.
@@ -336,6 +382,9 @@ export interface GetThumbRequest {
  * injection into a single page, fetched concurrently; the separate *Use this page's icon* message
  * this replaces meant a second injection for a second button that named the same gesture. The
  * answer says what became of each ({@link ThumbResponse.icon}).
+ *
+ * A bookmark the vault does not hold — never did, or holds only as a tombstone — is answered
+ * `ITEM_NOT_FOUND` before the page is touched, the answer {@link OpenItemRequest} gets.
  */
 export interface RefreshThumbRequest {
   readonly type: 'REFRESH_THUMB';
@@ -470,6 +519,17 @@ export interface DisconnectDriveRequest {
   readonly type: 'DISCONNECT_DRIVE';
   /** Also delete the folder in Drive. Default false: those files are the user's, not ours. */
   readonly deleteRemote?: boolean;
+}
+
+/**
+ * Sign in to Google again, with the vault staying on Drive (§13.2).
+ *
+ * The way back from `AUTH_REQUIRED`, which nothing else on the Drive path offers: every sync is
+ * non-interactive by design, and the connect is a migration. Like the connect, it is sent after the
+ * page has asked for the optional permissions in the click.
+ */
+export interface ReauthorizeDriveRequest {
+  readonly type: 'REAUTHORIZE_DRIVE';
 }
 
 /* --- import and export (Phase 8) ------------------------------------------- */
@@ -619,6 +679,7 @@ export type Request =
   | LookupActiveTabRequest
   | GetTreeRequest
   | ListViewRequest
+  | BrowseFolderRequest
   | ListDuplicatesRequest
   | GetItemRequest
   | CreateFolderRequest
@@ -650,6 +711,7 @@ export type Request =
   | GetDiagnosticsRequest
   | ConnectDriveRequest
   | DisconnectDriveRequest
+  | ReauthorizeDriveRequest
   | GetOnboardingRequest
   | SetOnboardingRequest
   | PreviewHistoryCleanupRequest
@@ -702,6 +764,18 @@ export interface OkResponse {
 }
 
 /**
+ * The vault opened, after it was repaired: an interrupted save of 1.2.3 or earlier had left it
+ * impossible to open (ARCHITECTURE §5.4.2). The unlock form's one sentence about it.
+ */
+export interface RepairedResponse {
+  readonly type: 'REPAIRED';
+  /** A part of the vault was not there to repair, and was rebuilt as empty: items may be missing. */
+  readonly missing: boolean;
+  /** Cached pictures and icons were removed to make room for the repair. */
+  readonly evicted: boolean;
+}
+
+/**
  * The vault is gone from this profile. `remoteRemoved` says what happened to the synced copy.
  *
  * Three states, and the screen says a different sentence for each: `true` (it was removed), `false`
@@ -748,6 +822,14 @@ export interface ItemSummary {
    * same source as {@link ListRow.hasPreview}.
    */
   readonly hasPreview: boolean;
+  /**
+   * The folders the bookmark is in, outermost first, by title. Absent at the top level.
+   *
+   * Only `LIST_ITEMS` sets it: the quick menu prints it beside the address, so a search across the
+   * whole vault says where each result lives (ARCHITECTURE §19). Titles rather than crumbs because
+   * nothing on that line is a link — going to the folder is what the Folders tab is for.
+   */
+  readonly folder?: readonly string[];
 }
 
 export interface AddedResponse {
@@ -818,7 +900,36 @@ export interface ThumbResponse {
    * offered nothing this vault can keep; `'unavailable'` — this tier keeps no icons at all.
    */
   readonly icon?: 'stored' | 'none' | 'unavailable';
+
+  /**
+   * What the picture half of a refresh came to (§14.5). Absent for {@link GetThumbRequest}.
+   *
+   * Carried because {@link state} cannot say it: a refresh that could not fetch the page's picture
+   * keeps the old one and still answers `ready`, and one that never reached the page answers
+   * whatever was there before. See {@link PreviewCapture}.
+   */
+  readonly capture?: PreviewCapture;
 }
+
+/**
+ * What one capture came to, in the words the popup is written against (§14.5):
+ *
+ * - `stored` — the page's picture is the stored one now;
+ * - `none` — the page declares no picture, and any stored one is gone;
+ * - `blocked` — it declares one, and the fetch in the page failed; whatever was stored stays;
+ * - `refused` — it declares one this vault will not keep, or that could not be stored; same;
+ * - `unread` — the page could not be read at all, so nothing was written;
+ * - `offline` — Drive is the provider and could not be reached, so nothing was asked;
+ * - `off` — this tier keeps no pictures (§14.4).
+ */
+export type PreviewCapture =
+  | 'stored'
+  | 'none'
+  | 'blocked'
+  | 'refused'
+  | 'unread'
+  | 'offline'
+  | 'off';
 
 /**
  * One host's stored icon.
@@ -841,6 +952,11 @@ export interface ItemsResponse {
   readonly items: readonly ItemSummary[];
   /** How many matched before `limit` was applied, so the list can say "showing 20 of 143". */
   readonly total: number;
+  /**
+   * The folded free-text terms the query came down to, for marking them in the titles — the same
+   * field, from the same parser, as {@link ViewResponse.terms}. Empty when nothing was searched for.
+   */
+  readonly terms: readonly string[];
 }
 
 export interface OpenedResponse {
@@ -1040,7 +1156,7 @@ export interface ConflictSide {
   readonly tags: readonly string[];
   /** Title of the containing folder, or an empty string at the top level. */
   readonly folder: string;
-  /** This side deleted the item. The other side, by definition, did not. */
+  /** This side deleted the item, or the vault here no longer holds it. */
   readonly deleted: boolean;
   readonly updatedAt: number;
 }
@@ -1080,6 +1196,16 @@ export interface SyncStatusResponse {
   readonly retryAfterMs: number | null;
   readonly usedBytes: number;
   readonly quotaBytes: number;
+  /**
+   * The synced copy has been unfinished or unreadable, unchanged, for a day, and may be replaced
+   * with this computer's (§6.3). The worker checks again when asked; this only decides the offer.
+   */
+  readonly waitedOut: boolean;
+  /**
+   * The error is `VAULT_MISMATCH`, read off another vault's copy that is not whole yet (§6.3):
+   * using it here cannot work until it is, so only the overwrite is offered (§6.5.1).
+   */
+  readonly incomplete: boolean;
 }
 
 /** Why a sync failed, as a code. Same reasoning as {@link ErrorCode}. */
@@ -1092,6 +1218,7 @@ export type SyncErrorCode =
   | 'PRECONDITION_FAILED'
   | 'VAULT_LOCKED'
   | 'VAULT_MISMATCH'
+  | 'REMOTE_UNFINISHED'
   | 'UNKNOWN';
 
 /* --- import and export (Phase 8) ------------------------------------------- */
@@ -1140,6 +1267,9 @@ export interface ImportResultResponse {
   readonly type: 'IMPORT_RESULT';
   readonly mode: 'merge' | 'replace';
   readonly total: number;
+  /** Live bookmarks afterwards: what a replace restored. */
+  readonly bookmarks: number;
+  /** Live bookmarks a merge brought in. */
   readonly added: number;
   readonly updated: number;
   readonly conflicts: number;
@@ -1173,15 +1303,26 @@ export interface NativeImportResponse {
   readonly type: 'NATIVE_IMPORT';
   readonly bookmarks: number;
   readonly folders: number;
+  /** Bookmarks not copied as duplicates by the key, the held-back ones in `skippedIds` included. */
   readonly duplicates: number;
-  /** Bookmarks whose URL the vault will not store — `javascript:`, `file:`, a Chrome page. */
+  /**
+   * Bookmarks whose URL the vault will not store — `javascript:`, `file:`, a Chrome page, or one
+   * longer than the limit (ARCHITECTURE §3.5).
+   */
   readonly skipped: number;
+  /**
+   * Their Chrome ids, and those of the duplicates whose address the vault does not hold (another
+   * anchor of a page it holds). Deleting the originals leaves these in Chrome (ARCHITECTURE §11.1).
+   * So `skippedIds.length - skipped` is how many duplicates were held back, which the manager
+   * says apart from the ones in the vault.
+   */
+  readonly skippedIds: readonly string[];
 }
 
 export interface NativeDeleteResponse {
   readonly type: 'NATIVE_DELETE';
   readonly removed: number;
-  /** Chrome refused these — its permanent folders cannot be deleted. */
+  /** Chrome refused these: already deleted elsewhere, or managed by an administrator. */
   readonly failed: number;
 }
 
@@ -1217,15 +1358,41 @@ export interface DiagnosticsResponse {
   readonly diagnostics: Diagnostics;
 }
 
+/**
+ * The outcome of signing in to Google again (§13.2).
+ *
+ * `ok` says Google handed a token over. What the sync after it found reaches every open page as
+ * `SYNC_CHANGED`, as any sync's does, and is not repeated here.
+ */
+export interface DriveSignInResponse {
+  readonly type: 'DRIVE_SIGN_IN';
+  readonly ok: boolean;
+  /** Why not: no network, or no grant — refused, the window closed, or Drive is not in force. */
+  readonly reason?: 'auth' | 'offline';
+}
+
 /** The outcome of a provider migration (§6.6). `ok: false` means nothing was flipped. */
 export interface MigrationResponse {
   readonly type: 'MIGRATION';
   readonly ok: boolean;
   readonly providerId: 'chrome' | 'drive';
-  readonly reason?: 'locked' | 'auth' | 'offline' | 'too-large' | 'mismatch' | 'verify' | 'unknown';
+  readonly reason?:
+    | 'locked'
+    | 'auth'
+    | 'offline'
+    | 'too-large'
+    | 'mismatch'
+    | 'unfinished'
+    | 'unreadable'
+    | 'verify'
+    | 'unknown';
   /** Roughly how many bookmarks Chrome sync would hold, when the answer is `too-large`. */
   readonly fits?: number;
   readonly items?: number;
+  /** `too-large` only: `items` counts this vault together with the one already in Chrome sync. */
+  readonly joined?: boolean;
+  /** Failures only: the vault found in the target was merged into this one first, and stays. */
+  readonly merged?: boolean;
 }
 
 /* --- onboarding and history hygiene (Phase 9) ------------------------------ */
@@ -1291,15 +1458,29 @@ export interface ErrorResponse {
 export type ErrorCode =
   /** The master password is wrong. A normal, expected user event. */
   | 'WRONG_PASSWORD'
+  /**
+   * The same, on a computer whose own password change another computer's replaced before it was
+   * synced (ARCHITECTURE §6.3): the password to use is the one set there.
+   */
+  | 'PASSWORD_CHANGED_ELSEWHERE'
   /** Below `MIN_PASSWORD_LENGTH`, refused at vault creation and at password change. */
   | 'PASSWORD_TOO_SHORT'
   /** Authenticated data did not authenticate. A restore-from-backup situation. */
   | 'CORRUPT_VAULT'
+  /** The file picked for an import is damaged or not ours (§11.1). Says nothing about the vault. */
+  | 'FILE_DAMAGED'
+  /** The right password, and a vault on this computer that cannot be repaired (§5.4.2). */
+  | 'VAULT_DAMAGED'
+  /** The right password, and a repair that could be made and could not be written (§5.4.2). */
+  | 'VAULT_REPAIR_FAILED'
   /** The vault was written by a newer VaultaMark. Update, do not downgrade. */
   | 'UNSUPPORTED_SCHEMA'
   /** The operation needs an unlocked vault and the vault is locked. */
   | 'VAULT_LOCKED'
-  /** `CREATE_VAULT` on a profile that already has one, or `UNLOCK` on one that has none. */
+  /**
+   * `CREATE_VAULT` on a profile that already has one, `UNLOCK` on one that has none, or
+   * `ROLLBACK_IMPORT` with no undo left on offer.
+   */
   | 'VAULT_STATE'
   /** The vault has no item with that id — a stale list, or an undo of an already-purged delete. */
   | 'ITEM_NOT_FOUND'
@@ -1313,6 +1494,8 @@ export type ErrorCode =
   | 'URL_LOCAL_FILE'
   /** Any other scheme we refuse to store: `javascript:`, `data:`, `blob:`, and the long tail. */
   | 'URL_UNSUPPORTED_SCHEME'
+  /** An address longer than `MAX_URL_LENGTH` once stored. Refused, never cut. */
+  | 'URL_TOO_LONG'
   /** A sync operation failed. What went wrong is in the sync status, not in this code. */
   | 'SYNC_FAILED'
   /** Reading the browser's bookmarks needs the optional `bookmarks` permission, and it is not on. */
@@ -1328,7 +1511,7 @@ export interface ResponseMap {
   readonly PING: PongResponse;
   readonly GET_STATE: StateResponse;
   readonly CREATE_VAULT: OkResponse;
-  readonly UNLOCK: OkResponse;
+  readonly UNLOCK: OkResponse | RepairedResponse;
   readonly LOCK: OkResponse;
   readonly TOUCH: TouchedResponse;
   readonly GET_SETTINGS: SettingsResponse;
@@ -1347,6 +1530,7 @@ export interface ResponseMap {
   readonly LOOKUP_ACTIVE_TAB: ActiveTabResponse;
   readonly GET_TREE: TreeResponse;
   readonly LIST_VIEW: ViewResponse;
+  readonly BROWSE_FOLDER: ViewResponse;
   readonly LIST_DUPLICATES: DuplicatesResponse;
   readonly GET_ITEM: ItemResponse;
   readonly CREATE_FOLDER: CreatedResponse;
@@ -1378,6 +1562,7 @@ export interface ResponseMap {
   readonly GET_DIAGNOSTICS: DiagnosticsResponse;
   readonly CONNECT_DRIVE: MigrationResponse;
   readonly DISCONNECT_DRIVE: MigrationResponse;
+  readonly REAUTHORIZE_DRIVE: DriveSignInResponse;
   readonly GET_ONBOARDING: OnboardingResponse;
   readonly SET_ONBOARDING: OnboardingResponse;
   readonly PREVIEW_HISTORY_CLEANUP: HistoryPreviewResponse;
@@ -1512,7 +1697,11 @@ export function parseRequest(raw: unknown): Request | null {
       const settings = parseSettingsPatch(raw['settings']);
       return settings === null ? null : { type, settings };
     }
-    case 'ADD_ACTIVE_TAB':
+    case 'ADD_ACTIVE_TAB': {
+      const parentId = raw['parentId'];
+      if (parentId === undefined) return { type };
+      return isNonEmptyString(parentId) ? { type, parentId } : null;
+    }
     case 'LOOKUP_ACTIVE_TAB':
       return { type };
     case 'GET_ICON':
@@ -1573,12 +1762,16 @@ export function parseRequest(raw: unknown): Request | null {
     case 'ROLLBACK_IMPORT':
     case 'NATIVE_TREE':
     case 'GET_DRIVE_STATE':
+    case 'REAUTHORIZE_DRIVE':
     case 'GET_DIAGNOSTICS':
     case 'GET_ONBOARDING':
     case 'PREVIEW_HISTORY_CLEANUP':
     case 'HISTORY_PRESENCE':
-    case 'REPLACE_REMOTE_VAULT':
       return { type };
+    case 'REPLACE_REMOTE_VAULT': {
+      const offer = raw['offer'];
+      return offer === 'mismatch' || offer === 'waited-out' ? { type, offer } : null;
+    }
     case 'CLEAR_VAULTED_HISTORY': {
       const domains = raw['domains'];
       if (domains === undefined) return { type };
@@ -1617,14 +1810,15 @@ export function parseRequest(raw: unknown): Request | null {
     case 'PREVIEW_IMPORT': {
       const file = raw['file'];
       const password = raw['password'];
-      if (!isNonEmptyString(file) || typeof password !== 'string') return null;
+      // An empty file is a download that never began, and the importer says so (§11.1).
+      if (typeof file !== 'string' || typeof password !== 'string') return null;
       return { type, file, password };
     }
     case 'IMPORT_VAULT': {
       const file = raw['file'];
       const password = raw['password'];
       const mode = raw['mode'];
-      if (!isNonEmptyString(file) || typeof password !== 'string') return null;
+      if (typeof file !== 'string' || typeof password !== 'string') return null;
       if (mode !== 'merge' && mode !== 'replace') return null;
       return { type, file, password, mode };
     }
@@ -1660,6 +1854,11 @@ export function parseRequest(raw: unknown): Request | null {
         ...(untagged === undefined ? {} : { untagged }),
       };
     }
+    case 'BROWSE_FOLDER': {
+      const folderId = raw['folderId'];
+      if (folderId === undefined) return { type };
+      return isNonEmptyString(folderId) ? { type, folderId } : null;
+    }
     case 'GET_ITEM':
     case 'GET_THUMB':
     case 'FORGET_ITEM_HISTORY':
@@ -1684,7 +1883,15 @@ export function parseRequest(raw: unknown): Request | null {
       const ids = parseIdList(raw['ids']);
       const parentId = raw['parentId'];
       const afterId = raw['afterId'];
+      const beforeId = raw['beforeId'];
       if (ids === null || !isNonEmptyString(parentId)) return null;
+      // One position at a time: an "after" and a "before" together could disagree, and neither is
+      // obviously the one meant.
+      if (beforeId !== undefined) {
+        return afterId === undefined && isNonEmptyString(beforeId)
+          ? { type, ids, parentId, beforeId }
+          : null;
+      }
       // Three distinct answers, and the parser has to keep them apart: absent means "append",
       // `null` means "first", and a string means "after that one". Collapsing absent into `null`
       // would silently turn every drop onto a folder into a drop at the top of it.
@@ -1923,45 +2130,77 @@ export function parseSettingsPatch(raw: unknown): SettingsPatch | null {
     patch.detailWidth = clampPaneWidth(detailWidth, DETAIL_WIDTH);
   }
 
+  const popupView = raw['popupView'];
+  if (popupView !== undefined) {
+    if (!isPopupView(popupView)) return null;
+    patch.popupView = popupView;
+  }
+
   return patch;
 }
 
-const RESPONSE_TYPES: ReadonlySet<string> = new Set([
-  'PONG',
-  'STATE',
-  'OK',
-  'SETTINGS',
-  'TOUCHED',
-  'ADDED',
-  'ITEMS',
-  'OPENED',
-  'INCOGNITO_ACCESS_STATE',
-  'THUMB',
-  'ICON',
-  'TREE',
-  'VIEW',
-  'DUPLICATES',
-  'ITEM',
-  'CREATED',
-  'COUNT',
-  'SYNC_STATUS',
-  'CONFLICTS',
-  'FILE',
-  'IMPORT_PREVIEW',
-  'IMPORT_RESULT',
-  'ROLLBACK',
-  'NATIVE_TREE_STATE',
-  'NATIVE_IMPORT',
-  'NATIVE_DELETE',
-  'ONBOARDING',
-  'HISTORY_PREVIEW',
-  'HISTORY_PRESENCE',
-  'DRIVE_STATE',
-  'DIAGNOSTICS',
-  'MIGRATION',
-  'DESTROYED',
-  'ERROR',
-]);
+/**
+ * The runtime set of a union's `type` names, from a `Record` the compiler holds to the union.
+ *
+ * A list would be a second copy that nothing keeps in step with the first, and a name missing from
+ * one of these sets fails silently and completely: the parser drops a message the worker sent
+ * perfectly well. Given the union as `T`, a name left out is a compile error, and so is a name the
+ * union does not have.
+ *
+ * Marked free of side effects because the service worker never parses a response or a broadcast.
+ * A `new Set` of literals is something the bundler can see is unused and drop; one built by a call
+ * it cannot see into, it keeps — in the bundle with the least room to spare.
+ */
+/* @__NO_SIDE_EFFECTS__ */
+function namesOf<T extends string>(names: Record<T, true>): ReadonlySet<string> {
+  return new Set(Object.keys(names));
+}
+
+/**
+ * Every response type, as `parseResponse` checks a reply against it.
+ *
+ * `ACTIVE_TAB` was never in the list this replaced, so every answer to `LOOKUP_ACTIVE_TAB` reached
+ * the popup as ERROR/UNKNOWN and the "already in your vault" notice it exists for never appeared.
+ */
+const RESPONSE_TYPES = namesOf<Response['type']>({
+  PONG: true,
+  STATE: true,
+  OK: true,
+  REPAIRED: true,
+  SETTINGS: true,
+  TOUCHED: true,
+  ADDED: true,
+  ACTIVE_TAB: true,
+  ITEMS: true,
+  OPENED: true,
+  INCOGNITO_ACCESS_STATE: true,
+  THUMB: true,
+  ICON: true,
+  TREE: true,
+  VIEW: true,
+  DUPLICATES: true,
+  ITEM: true,
+  CREATED: true,
+  COUNT: true,
+  SYNC_STATUS: true,
+  CONFLICTS: true,
+  FILE: true,
+  IMPORT_PREVIEW: true,
+  IMPORT_RESULT: true,
+  ROLLBACK: true,
+  NATIVE_TREE_STATE: true,
+  NATIVE_IMPORT: true,
+  NATIVE_DELETE: true,
+  ONBOARDING: true,
+  HISTORY_PREVIEW: true,
+  HISTORY_PRESENCE: true,
+  DRIVE_STATE: true,
+  DIAGNOSTICS: true,
+  MIGRATION: true,
+  DRIVE_SIGN_IN: true,
+  DESTROYED: true,
+  ERROR: true,
+});
 
 /** Narrow a reply from the service worker. Shallow: it is our own worker on the other end. */
 export function parseResponse(raw: unknown): Response | null {
@@ -1974,14 +2213,21 @@ export function parseResponse(raw: unknown): Response | null {
   return raw as unknown as Response;
 }
 
-const BROADCAST_TYPES: ReadonlySet<string> = new Set([
-  'SESSION_LOCKED',
-  'SESSION_UNLOCKED',
-  'SETTINGS_CHANGED',
-  'VAULT_CHANGED',
-  'SYNC_CHANGED',
-  'IO_PROGRESS',
-]);
+/**
+ * Every broadcast type, as `parseBroadcast` checks a message against it.
+ *
+ * `MIGRATION_PROGRESS` was never in the list this replaced, so settings' Drive progress line — the
+ * whole of what that broadcast was added for — stayed on its first sentence through every upload.
+ */
+const BROADCAST_TYPES = namesOf<Broadcast['type']>({
+  SESSION_LOCKED: true,
+  SESSION_UNLOCKED: true,
+  SETTINGS_CHANGED: true,
+  VAULT_CHANGED: true,
+  SYNC_CHANGED: true,
+  IO_PROGRESS: true,
+  MIGRATION_PROGRESS: true,
+});
 
 export function parseBroadcast(raw: unknown): Broadcast | null {
   if (!isRecord(raw)) return null;
@@ -2031,7 +2277,12 @@ export function onRequest(handler: (request: Request) => Promise<Response>): voi
   });
 }
 
-/** Service worker → every open extension page. Nothing listening is the normal case. */
+/**
+ * Service worker → every open extension page. Nothing listening is the normal case.
+ *
+ * Never rejects. It settles once every open page has taken the message, which one that is busy can
+ * put off for as long as it likes: work that must not wait for a page does not await this.
+ */
 export async function broadcast(message: Broadcast): Promise<void> {
   try {
     await chrome.runtime.sendMessage(message);

@@ -180,6 +180,17 @@ describe('the rows themselves', () => {
     expect(withUrl).toHaveLength(4);
   });
 
+  it('has the whole of an address to hover over, as the row cuts it short', () => {
+    const tree = nativeTree(NODES, new Set());
+    const cut = [...tree.querySelectorAll<HTMLElement>('.vm-native-url')];
+    expect(cut.map((address) => address.title)).toEqual([
+      'https://example.com/',
+      'https://example.com/spec',
+      'https://example.com/notes',
+      'https://elsewhere.test/',
+    ]);
+  });
+
   it('puts titles in as text, never as markup', () => {
     const hostile: readonly NativeNodeView[] = [
       { id: 'x', title: '<img src=x onerror=alert(1)>', url: 'https://example.com/' },

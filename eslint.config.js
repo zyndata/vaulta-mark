@@ -56,6 +56,17 @@ const SUBTLE_BAN = {
   message: 'crypto.subtle is confined to src/crypto/**. Call the module that wraps the primitive.',
 };
 
+// What a lock ends in the manager: a listener on an element, and a timer (ARCHITECTURE §7.4).
+const LISTENER_BAN = {
+  selector:
+    "MemberExpression[property.name='addEventListener'], " +
+    'AssignmentExpression[left.property.name=/^on(?!ce$|e$|ly$)[a-z]+$/]',
+  message:
+    'Use `on` from ui/dom.ts, or `onDocument` from life.ts: a lock ends it (ARCHITECTURE §7.4).',
+};
+const TIMERS = ['setTimeout', 'setInterval', 'requestAnimationFrame', 'requestIdleCallback'];
+const TIMER_MESSAGE = 'Use `after` from life.ts: a lock ends it (ARCHITECTURE §7.4).';
+
 export default tseslint.config(
   {
     ignores: [
@@ -100,6 +111,74 @@ export default tseslint.config(
         BOOKMARKS_BAN,
         ABSOLUTE_URL_BAN,
         SUBTLE_BAN,
+      ],
+    },
+  },
+
+  /**
+   * The manager is taken down when the vault locks, and `life.ts` is what takes it down (ARCHITECTURE
+   * §7.4): a listener, a timer or a request set up past it keeps what it can reach in memory for as
+   * long as the locked tab is open. The other two screens of that page are not the manager's.
+   *
+   * By the name of the method and not by what it is called on, so `window.setTimeout`, a listener on
+   * `document.body` and one on `chrome.runtime.onMessage` are refused as well. The widgets in
+   * `src/ui/` are drawn in the manager too, so their listeners go the same way.
+   */
+  {
+    files: ['src/manager/**/*.ts'],
+    ignores: ['src/manager/life.ts', 'src/manager/manager.ts', 'src/manager/onboarding/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          name: '../shared/messages.js',
+          importNames: ['send', 'onBroadcast'],
+          message: 'Use the ones in life.ts: a lock ends them (ARCHITECTURE §7.4).',
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        ...TIMERS.map((name) => ({ name, message: TIMER_MESSAGE })),
+      ],
+      'no-restricted-syntax': [
+        'error',
+        ...REMOTE_CODE_BANS,
+        BOOKMARKS_BAN,
+        ABSOLUTE_URL_BAN,
+        SUBTLE_BAN,
+        LISTENER_BAN,
+        {
+          selector: "MemberExpression[property.name='addListener']",
+          message: 'Use `onBroadcast` from life.ts: a lock ends it (ARCHITECTURE §7.4).',
+        },
+        {
+          selector: `MemberExpression[property.name=/^(${TIMERS.join('|')})$/]`,
+          message: TIMER_MESSAGE,
+        },
+        {
+          selector: 'MemberExpression[property.name=/^(sendMessage|connect)$/]',
+          message: 'Use `send` from life.ts: a lock ends it (ARCHITECTURE §7.4).',
+        },
+        {
+          selector:
+            'NewExpression[callee.name=/Observer$/], NewExpression[callee.property.name=/Observer$/]',
+          message: 'Set it up in life.ts, where a lock ends it (ARCHITECTURE §7.4).',
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/ui/**/*.ts'],
+    // `dom.ts` is where they are set up, and the list takes its own down (`destroy`).
+    ignores: ['src/ui/dom.ts', 'src/ui/virtual-list.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...REMOTE_CODE_BANS,
+        BOOKMARKS_BAN,
+        ABSOLUTE_URL_BAN,
+        SUBTLE_BAN,
+        LISTENER_BAN,
       ],
     },
   },

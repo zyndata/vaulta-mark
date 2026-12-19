@@ -15,10 +15,11 @@
  */
 
 import { hasHistoryPermission } from '../../history/cleanup.js';
-import { send } from '../../shared/messages.js';
+import { onBroadcast, send, type ErrorCode } from '../../shared/messages.js';
+import { adoptVaultForm } from '../../ui/adopt-form.js';
 import { incognitoSteps } from '../../ui/incognito-prompt.js';
 import { createVaultForm } from '../../ui/create-form.js';
-import { h, msg, render } from '../../ui/dom.js';
+import { h, msg, render, renderKeepingFocus } from '../../ui/dom.js';
 import { historyCleanupPanel } from '../../ui/history-cleanup.js';
 import { errorText } from '../../ui/strings.js';
 import {
@@ -51,6 +52,15 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
 
   /** `chrome://extensions/?id=…`, from the worker — only it knows the extension id. */
   let settingsUrl = '';
+
+  /** No vault here, but one in the sync area: step 2 asks for its password (ARCHITECTURE §6.5.1). */
+  let adoptable = false;
+  /** They were offered that vault and want one of their own here instead. */
+  let separate = false;
+  /** Drive is the tier in use: setup can be replayed by someone who has long connected it. */
+  let drive = false;
+  /** Re-check was pressed. Until then nothing was looked for, so nothing is "still off". */
+  let rechecked = false;
 
   const body = h('div', { class: 'vm-onboarding-body' });
   const dots = h('ol', { class: 'vm-onboarding-dots', 'aria-hidden': 'true' });
@@ -101,12 +111,37 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
 
   void refresh();
 
+  /*
+   * A lock takes down what the flow drew from the vault (ARCHITECTURE §12.5): step 4's dry run
+   * lists vaulted sites, and it stayed on screen over a locked vault. Repainting the step puts that
+   * panel back to its first state; its dialogs are closed by the page (`manager.ts`). Synchronous,
+   * so the list is gone in the tick the broadcast arrives, not after a round trip to the worker.
+   *
+   * And either end of a session can be about the vault step 2 is asking for: made or joined in the
+   * popup, or destroyed in the manager, while this tab was open.
+   */
+  onBroadcast((message) => {
+    if (message.type === 'SESSION_LOCKED') paint();
+    else if (message.type !== 'SESSION_UNLOCKED') return;
+    if (stepAt(progress.step) === 'password') void refresh();
+  });
+
   /* ---------------------------------------------------------------- the shell */
 
   function say(text: string | null, kind: 'info' | 'danger' = 'info'): void {
     status.textContent = text ?? '';
     status.hidden = text === null;
     status.classList.toggle('vm-notice--danger', kind === 'danger');
+  }
+
+  /** What the worker knows about the vault and the sync tier. */
+  async function readState(): Promise<void> {
+    const state = await send({ type: 'GET_STATE' });
+    if (state.type === 'ERROR') return;
+    progress.vaultExists = state.exists;
+    adoptable = state.adoptable;
+    separate &&= adoptable;
+    drive = state.settings.providerId === 'drive';
   }
 
   /**
@@ -117,9 +152,7 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
    * Chrome afresh on every repaint would make the button meaningless.
    */
   async function refresh(): Promise<void> {
-    const state = await send({ type: 'GET_STATE' });
-    if (state.type !== 'ERROR') progress.vaultExists = state.exists;
-
+    await readState();
     const access = await send({ type: 'INCOGNITO_ACCESS' });
     if (access.type !== 'ERROR') {
       progress.incognitoAllowed = access.allowed;
@@ -154,9 +187,8 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
 
   /** Why Next did nothing. Only the two gated steps can produce this. */
   function blockedMessageKey(): string {
-    return stepAt(progress.step) === 'password'
-      ? 'onboardingNeedsVault'
-      : 'onboardingNeedsIncognito';
+    if (stepAt(progress.step) !== 'password') return 'onboardingNeedsIncognito';
+    return adoptable && !separate ? 'onboardingNeedsAdopt' : 'onboardingNeedsVault';
   }
 
   function paint(): void {
@@ -179,7 +211,8 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
     // still `canAdvance` — this only decides how the refusal reads.
     nextButton.classList.toggle('vm-button--quiet', !canAdvance(progress));
 
-    render(body, screenFor(step));
+    // Re-check is pressed until it has nothing left to find, and then it goes. Finish is next.
+    renderKeepingFocus(body, step === 'incognito' ? () => nextButton : null, screenFor(step));
   }
 
   function screenFor(step: ReturnType<typeof stepAt>): HTMLElement {
@@ -219,11 +252,13 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
   /* ---------------------------------------------------------------- 2. the password */
 
   /**
-   * Create the vault, behind the typed no-recovery acknowledgement.
+   * Create the vault, behind the typed no-recovery acknowledgement — or join the one that Chrome has
+   * synced here, with the password it has.
    *
-   * The gate is `progress.vaultExists`, not "the form said it was done": the only thing that can set
-   * it is a `CREATE_VAULT` that succeeded, and the only thing that can send one is a form whose
-   * phrase matched. There is no code path from Next to step 3 that does not go through a real vault.
+   * The gate is `progress.vaultExists`, not "the form said it was done": the only things that can set
+   * it are a `CREATE_VAULT` that succeeded, which only a form whose phrase matched can send, and a
+   * vault opened with its own password. There is no code path from Next to step 3 that does not go
+   * through a real vault.
    */
   function passwordStep(): HTMLElement {
     if (progress.vaultExists) {
@@ -236,28 +271,80 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
       );
     }
 
+    if (adoptable && !separate) {
+      return h(
+        'div',
+        { class: 'vm-onboarding-step' },
+        h('h2', null, msg('adoptFieldPassword')),
+        adoptVaultForm({
+          unlock: join,
+          onAdopted: () => void vaultReady(),
+          onSeparate: () => {
+            separate = true;
+            say(null);
+            paint();
+          },
+        }),
+      );
+    }
+
     return h(
       'div',
       { class: 'vm-onboarding-step' },
       h('h2', null, msg('onboardingPasswordHeading')),
       createVaultForm({
         introKey: 'onboardingPasswordBody',
-        create: async (password) => {
-          const response = await send({ type: 'CREATE_VAULT', password });
-          return response.type === 'ERROR' ? response.code : null;
-        },
-        onCreated: () => {
-          void (async () => {
-            progress.vaultExists = true;
-            say(msg('onboardingPasswordDone'));
-            // Straight on rather than waiting for a second click. The vault exists, the gate is
-            // open, and a wizard that makes you press Next after the thing you came for already
-            // happened is one that looks broken.
-            await goTo(next(progress));
-          })();
-        },
+        create,
+        onCreated: () => void vaultReady(),
+        ...(separate
+          ? {
+              separate,
+              onBack: () => {
+                separate = false;
+                say(null);
+                paint();
+              },
+            }
+          : {}),
       }),
     );
+  }
+
+  async function join(password: string): Promise<ErrorCode | null> {
+    const response = await send({ type: 'UNLOCK', password });
+    if (response.type !== 'ERROR') return null;
+    if (response.code === 'VAULT_STATE') {
+      // Nothing here to open any more: the synced copy was deleted from another computer. Said in
+      // the status line, because the form that would say it goes with the offer.
+      say(errorText(response.code), 'danger');
+      await refresh();
+    }
+    return response.code;
+  }
+
+  async function create(password: string): Promise<ErrorCode | null> {
+    if (!separate) {
+      // A synced vault can arrive while this form is being filled in, and no broadcast says so. A
+      // second vault beside it is made only by somebody who was asked.
+      await readState();
+      if (adoptable) {
+        paint();
+        return 'VAULT_STATE';
+      }
+    }
+    const response = await send({ type: 'CREATE_VAULT', password });
+    return response.type === 'ERROR' ? response.code : null;
+  }
+
+  /**
+   * There is a vault now: straight on, rather than waiting for a second click. The gate is open, and
+   * a wizard that makes you press Next after the thing you came for already happened is one that
+   * looks broken. Not if they have moved on by themselves: the page hears of the vault, and opens
+   * the gate, a moment before the form has its answer.
+   */
+  async function vaultReady(): Promise<void> {
+    progress.vaultExists = true;
+    if (stepAt(progress.step) === 'password') await goTo(next(progress));
   }
 
   /* ---------------------------------------------------------------- 3. the sync tier */
@@ -270,7 +357,8 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
    * sync believing it is the only option and then finds their vault capped at a thousand bookmarks
    * (PLAN §9 Phase 9 asks for exactly this). Since Phase 10 it is something they can switch on the
    * same day — the badge says "Optional", not "coming later" — and the way to it is Settings → Sync,
-   * which is what the two lines under the table say.
+   * which is what the two lines under the table say. The badges follow the tier in use, because the
+   * guide can be replayed by somebody on Drive.
    */
   function syncStep(): HTMLElement {
     const cell = (key: string): HTMLElement => h('td', null, msg(key));
@@ -294,14 +382,18 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
               { scope: 'col' },
               msg('onboardingSyncChrome'),
               ' ',
-              h('span', { class: 'vm-badge' }, msg('onboardingSyncDefault')),
+              drive ? null : h('span', { class: 'vm-badge' }, msg('onboardingSyncDefault')),
             ),
             h(
               'th',
               { scope: 'col' },
               msg('onboardingSyncDrive'),
               ' ',
-              h('span', { class: 'vm-badge' }, msg('onboardingSyncLater')),
+              h(
+                'span',
+                { class: 'vm-badge' },
+                msg(drive ? 'onboardingSyncDriveActive' : 'onboardingSyncLater'),
+              ),
             ),
           ),
         ),
@@ -338,7 +430,7 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
           ),
         ),
       ),
-      h('p', { class: 'vm-notice' }, msg('onboardingSyncActive')),
+      drive ? null : h('p', { class: 'vm-notice' }, msg('onboardingSyncActive')),
       h('p', { class: 'vm-small vm-muted' }, msg('onboardingSyncChangeLater')),
     );
   }
@@ -406,6 +498,7 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
     const result = h('p', {
       class: `vm-notice${allowed ? ' vm-notice--ok' : ' vm-notice--warning'}`,
       role: 'status',
+      hidden: !allowed && !rechecked,
     });
     result.textContent = msg(allowed ? 'incognitoNowOn' : 'incognitoStillOff');
 
@@ -416,12 +509,13 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
         class: 'vm-button',
         onclick: () => {
           void (async () => {
-            const rechecked = await send({ type: 'INCOGNITO_ACCESS', recheck: true });
-            if (rechecked.type === 'ERROR') {
-              say(errorText(rechecked.code), 'danger');
+            const access = await send({ type: 'INCOGNITO_ACCESS', recheck: true });
+            if (access.type === 'ERROR') {
+              say(errorText(access.code), 'danger');
               return;
             }
-            progress.incognitoAllowed = rechecked.allowed;
+            progress.incognitoAllowed = access.allowed;
+            rechecked = true;
             paint();
           })();
         },
@@ -455,16 +549,19 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
       h('h2', null, msg('incognitoHeading')),
       h('p', null, msg('incognitoWhy')),
       // The same three steps as the guided prompt, from the same function: two screens asking for
-      // the same thing in two sets of words is how one of them ends up out of date.
-      incognitoSteps(() => {
-        void chrome.tabs.create({ url: settingsUrl });
-      }),
+      // the same thing in two sets of words is how one of them ends up out of date. And, like
+      // there, gone with their button once there is nothing left to switch on.
+      allowed
+        ? null
+        : incognitoSteps(() => {
+            void chrome.tabs.create({ url: settingsUrl });
+          }),
       // Said before the thing happens, because it looks exactly like a crash otherwise: ticking the
       // checkbox reloads the extension and Chrome closes every page it has open, this tab included.
       // Only worth saying while the toggle is still off — afterwards this tab is already gone.
       allowed ? null : h('p', { class: 'vm-small vm-muted' }, msg('onboardingIncognitoTabCloses')),
       result,
-      h('div', { class: 'vm-onboarding-actions' }, recheck, allowed ? null : skip),
+      allowed ? null : h('div', { class: 'vm-onboarding-actions' }, recheck, skip),
       // Only worth saying while it is still off — after that the nudge is not coming.
       allowed ? null : h('p', { class: 'vm-small vm-muted' }, msg('onboardingIncognitoSkipHint')),
     );

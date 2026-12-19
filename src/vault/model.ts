@@ -173,30 +173,70 @@ const TRACKING_PARAMS: readonly string[] = [
   '_hsmi',
 ];
 
-/** Drop campaign parameters, and the `?` with them when nothing else was in the query. */
+/**
+ * Whether a query parameter is one of the above. Case-sensitive, as `searchParams.delete` is.
+ *
+ * For the history match (`history/match.ts`, §12.6), which has to undo exactly this strip on both
+ * sides of a comparison — so it asks this list rather than keeping one of its own.
+ */
+export function isTrackingParam(name: string): boolean {
+  return TRACKING_PARAMS.includes(name);
+}
+
+/**
+ * Drop campaign parameters, and the `?` with them when nothing else was in the query.
+ *
+ * The rest of the query is kept character for character (§3.5). Not through `searchParams`, whose
+ * every `delete` re-serializes the whole query form-encoded: that made an address longer than it
+ * was (`:` → `%3A`), turned a legacy encoding's bytes into U+FFFD, and broke a forum's `;`. A pair
+ * goes by its name decoded as `URLSearchParams` decodes it; a name that does not decode is no name
+ * on the list.
+ */
 export function withoutTrackingParams(url: URL | string): string {
-  const parsed = typeof url === 'string' ? new URL(url) : new URL(url.href);
-  for (const name of TRACKING_PARAMS) parsed.searchParams.delete(name);
-  // `searchParams` leaves a bare "?" behind once it has deleted the last parameter.
-  if ([...parsed.searchParams].length === 0) parsed.search = '';
+  const parsed = new URL(url);
+  const kept = parsed.search
+    .slice(1)
+    .split('&')
+    .filter((pair) => {
+      const name = pair.split('=', 1)[0] ?? '';
+      try {
+        return !isTrackingParam(decodeURIComponent(name.replaceAll('+', ' ')));
+      } catch {
+        return true;
+      }
+    });
+  // With its own "?", which the setter takes off — so a query that starts with one keeps it.
+  parsed.search = kept.some((pair) => pair !== '') ? `?${kept.join('&')}` : '';
   return parsed.href;
 }
 
 /**
- * The key two bookmarks share when they are "the same page": scheme, host, path, sorted query.
- * Fragment dropped.
+ * The key two bookmarks share when they are "the same page": scheme, host, path, sorted query, and
+ * the fragment only when it is a route (§3.5.1).
+ *
+ * A route — `#/…` or `#!…` — is how a single-page app names its screens, so `#/inbox` and
+ * `#/settings` are two pages; it is kept as written, its case and any `?` or `#` in it included.
+ * Any other fragment is a place on one page and is dropped. An empty route (`#/`, `#!`, `#!/`) is
+ * no fragment, as an empty `#` is, so an app's root and its `#/` stay one page.
  *
  * Computed on demand for duplicate detection and **never stored** — a second normalization of the
  * same URL sitting in the ciphertext would be redundant bytes and a second thing to migrate.
+ *
+ * `withFragment` keeps any fragment on the end, for the one question that is about the address
+ * rather than the page: may Chrome's copy of a duplicate be deleted (§11.1)? An app may route by a
+ * fragment that is not a route here (`#inbox`), and there the fragment is the page. Two addresses
+ * that are one with it are always one page without it.
  */
-export function duplicateKeyOf(url: string): string {
+export function duplicateKeyOf(url: string, withFragment = false): string {
   try {
     const parsed = new URL(url);
+    const hash = /^#(?:\/|!\/?)$/.test(parsed.hash) ? '' : parsed.hash;
+    const fragment = withFragment || /^#[/!]/.test(hash) ? hash : '';
     parsed.hash = '';
     parsed.searchParams.sort();
     // A trailing slash on a bare origin and its absence name the same page to every server.
     if (parsed.pathname === '/') parsed.pathname = '';
-    return parsed.href;
+    return parsed.href + fragment;
   } catch {
     return url.trim().toLowerCase();
   }

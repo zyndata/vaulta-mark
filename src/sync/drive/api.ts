@@ -18,18 +18,20 @@
  *   retrying in lockstep*.
  * - **A failed `fetch` is {@link Offline}, not an error.** `fetch` rejects with a `TypeError` for
  *   a dropped connection, a DNS failure and a blocked request alike; none of them is something the
- *   user did, and all of them resolve themselves.
+ *   user did, and all of them resolve themselves. A request past its deadline is one more of them:
+ *   one Drive never answers would otherwise hold its sync, and everything waiting for that sync to
+ *   end, for good.
  */
 
 import type { Bytes } from '../../crypto/codec.js';
 import {
   AuthRequired,
-  CorruptRemote,
   Offline,
   PreconditionFailed,
   QuotaExceeded,
   RateLimited,
   SyncError,
+  UnexpectedResponse,
 } from '../provider.js';
 import type { DriveAuth } from './auth.js';
 
@@ -39,13 +41,32 @@ const ABOUT_ENDPOINT = 'https://www.googleapis.com/drive/v3/about';
 
 export const FOLDER_MIME = 'application/vnd.google-apps.folder';
 
+/** The type every file this extension creates has, and so the one Drive serves their bytes under. */
+export const FILE_MIME = 'application/octet-stream';
+
 /** §13.6. Base 1 s, cap 60 s, six attempts. */
 export const BACKOFF_BASE_MS = 1_000;
 export const BACKOFF_CAP_MS = 60_000;
 export const MAX_ATTEMPTS = 6;
 
-/** The metadata projection every read asks for. Four values, ~300 bytes (§13.4). */
-export const STAMP_FIELDS = 'id,modifiedTime,version,md5Checksum,appProperties,webViewLink';
+/**
+ * §13.6. A minute per attempt, from sending to the last byte of the answer, and a second more for
+ * every 64 KB the request may carry — what 512 kbit/s moves in that second. Generous on purpose: a
+ * deadline that cut a slow upload short would fail it at every trigger, for good.
+ */
+export const REQUEST_TIMEOUT_MS = 60_000;
+
+function deadlineFor(bytes: number): number {
+  return REQUEST_TIMEOUT_MS + Math.ceil(bytes / 65_536) * 1_000;
+}
+
+const offline = (cause: unknown): Offline => new Offline('Could not reach Google Drive.', { cause });
+
+/**
+ * The metadata projection every read asks for, ~300 bytes (§13.4). `trashed` because Drive still
+ * serves a file in the bin by id, and one synced into there is a fork nobody sees (§13.6).
+ */
+export const STAMP_FIELDS = 'id,modifiedTime,version,md5Checksum,appProperties,webViewLink,trashed';
 
 export interface DriveFile {
   readonly id: string;
@@ -56,6 +77,8 @@ export interface DriveFile {
   readonly md5Checksum?: string;
   readonly appProperties?: Readonly<Record<string, string>>;
   readonly webViewLink?: string;
+  /** In the bin — put there itself, or inside a folder that was. */
+  readonly trashed?: boolean;
   /** Not part of the resource: the `ETag` response header, when Drive sent one. */
   readonly etag?: string;
 }
@@ -188,24 +211,49 @@ export class DriveApi {
       (fileId === null
         ? `${UPLOAD_ENDPOINT}${query}`
         : `${UPLOAD_ENDPOINT}/${encodeURIComponent(fileId)}${query}`) + '&uploadType=multipart';
-    return await this.#file(url, {
-      method: fileId === null ? 'POST' : 'PATCH',
-      headers: { ...headers, 'Content-Type': `multipart/related; boundary=${boundary}` },
-      body,
-    });
+    return await this.#file(
+      url,
+      {
+        method: fileId === null ? 'POST' : 'PATCH',
+        headers: { ...headers, 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body,
+      },
+      request.media.byteLength,
+    );
   }
 
-  /** The payload. The only call in this file that moves more than a few hundred bytes. */
-  async download(fileId: string): Promise<Bytes | null> {
+  /**
+   * The payload. The only call in this file that moves more than a few hundred bytes.
+   *
+   * Not JSON, so a page answered in Drive's place is told apart by what it says it is: Drive serves
+   * a file's bytes under the type the file was created with, and {@link FILE_MIME} is the only one
+   * this extension creates. Handed on, a proxy's page read as a synced copy nobody could open — which
+   * the engine reports as damaged (§6.3, §13.6). No type at all claims nothing else, and is left to
+   * the reader.
+   *
+   * `upTo` is the most the file may be, for its deadline: its size is not known before it arrives.
+   */
+  async download(fileId: string, upTo = 0): Promise<Bytes | null> {
+    let response: Response;
     try {
-      const response = await this.#request(
+      response = await this.#request(
         `${FILES_ENDPOINT}/${encodeURIComponent(fileId)}?alt=media`,
         { method: 'GET' },
+        upTo,
       );
-      return new Uint8Array(await response.arrayBuffer());
     } catch (error) {
       if (error instanceof NotFound) return null;
       throw error;
+    }
+    const type = response.headers.get('Content-Type');
+    if (type !== null && type.split(';')[0]?.trim().toLowerCase() !== FILE_MIME) {
+      throw new UnexpectedResponse('Drive answered a download with something that is not the file.');
+    }
+    try {
+      return new Uint8Array(await response.arrayBuffer());
+    } catch (cause) {
+      // The bytes stopped arriving: the connection dropped, or the deadline passed.
+      throw offline(cause);
     }
   }
 
@@ -231,19 +279,26 @@ export class DriveApi {
    * the only precondition token the API offers — so it is carried on the object rather than being
    * thrown away with the response, and `pushLight` sends it back as `If-Match` (§13.5).
    */
-  async #file(url: string, init: RequestInit): Promise<DriveFile> {
-    const { body, response } = await this.#read(url, init);
+  async #file(url: string, init: RequestInit, bytes = 0): Promise<DriveFile> {
+    const { body, response } = await this.#read(url, init, bytes);
     const etag = response.headers.get('ETag');
     return { ...(body as DriveFile), ...(etag === null ? {} : { etag }) };
   }
 
-  async #read(url: string, init: RequestInit): Promise<{ body: unknown; response: Response }> {
-    const response = await this.#request(url, init);
+  async #read(
+    url: string,
+    init: RequestInit,
+    bytes = 0,
+  ): Promise<{ body: unknown; response: Response }> {
+    const response = await this.#request(url, init, bytes);
     if (response.status === 204) return { body: {}, response };
     try {
       return { body: await response.json(), response };
     } catch (cause) {
-      throw new CorruptRemote('Drive answered with something that is not JSON.', { cause });
+      // Arrived whole and not JSON: not Drive's answer at all, most likely — a proxy's or a captive
+      // portal's page. Anything else stopped arriving, which is no connection, not a strange answer.
+      if (!(cause instanceof SyntaxError)) throw offline(cause);
+      throw new UnexpectedResponse('Drive answered with something that is not JSON.', { cause });
     }
   }
 
@@ -253,8 +308,11 @@ export class DriveApi {
    * The `401` path is separate from the backoff loop on purpose: a rejected token is not congestion
    * and waiting does not help it. It gets exactly one refresh and one retry, and then it is an
    * {@link AuthRequired} the user can act on.
+   *
+   * Each attempt has its own deadline (§13.6), which also covers the reading of its body: `bytes`
+   * is what the request may carry.
    */
-  async #request(url: string, init: RequestInit): Promise<Response> {
+  async #request(url: string, init: RequestInit, bytes = 0): Promise<Response> {
     let refreshed = false;
 
     for (let attempt = 0; ; attempt++) {
@@ -264,9 +322,13 @@ export class DriveApi {
 
       let response: Response;
       try {
-        response = await this.#fetch(url, { ...init, headers });
+        response = await this.#fetch(url, {
+          ...init,
+          headers,
+          signal: AbortSignal.timeout(deadlineFor(bytes)),
+        });
       } catch (cause) {
-        throw new Offline('Could not reach Google Drive.', { cause });
+        throw offline(cause);
       }
 
       if (response.ok) return response;
@@ -309,17 +371,22 @@ interface Failure {
 }
 
 async function describe(response: Response): Promise<Failure> {
+  let body: unknown;
   try {
-    const body = (await response.json()) as {
-      error?: { message?: string; errors?: { reason?: string }[] };
-    };
-    return {
-      reason: body.error?.errors?.[0]?.reason ?? '',
-      message: body.error?.message ?? response.statusText,
-    };
-  } catch {
-    return { reason: '', message: response.statusText };
+    body = await response.json();
+  } catch (cause) {
+    // A refusal's reason is in its body. One that stopped arriving said nothing, and its status
+    // alone would misname it — a 403 as a sign-in to redo, a 404 as no remote (§13.6).
+    if (!(cause instanceof SyntaxError)) throw offline(cause);
   }
+  // Boxed, so JSON that is not an object (`null`, a string) reads as no reason given.
+  const { error } = Object(body) as {
+    error?: { message?: string; errors?: { reason?: string }[] } | null;
+  };
+  return {
+    reason: error?.errors?.[0]?.reason ?? '',
+    message: error?.message ?? response.statusText,
+  };
 }
 
 const RATE_LIMIT_REASONS = new Set([
@@ -343,7 +410,9 @@ function toSyncError(status: number, failure: Failure): SyncError {
   }
   if (status === 429) return new RateLimited(BACKOFF_CAP_MS);
   if (status >= 500) return new RateLimited(BACKOFF_CAP_MS);
-  return new CorruptRemote(`Drive refused the request: ${String(status)} ${failure.message}`);
+  // A statement about the request, not about the vault file — which is what `CorruptRemote` is, and
+  // what the engine reports as a damaged copy, never written over unasked (§6.3, §13.6).
+  return new UnexpectedResponse(`Drive refused the request: ${String(status)} ${failure.message}`);
 }
 
 /**
@@ -361,7 +430,7 @@ function multipart(
   return new Blob([
     `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
     JSON.stringify(metadata),
-    `\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
+    `\r\n--${boundary}\r\nContent-Type: ${FILE_MIME}\r\n\r\n`,
     media,
     `\r\n--${boundary}--\r\n`,
   ]);

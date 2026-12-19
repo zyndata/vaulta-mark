@@ -74,11 +74,18 @@ export type ConflictKind =
 export interface Conflict {
   readonly id: string;
   readonly kind: ConflictKind;
-  /** The fields that disagree. Empty for `edit-delete`, where the whole item is the disagreement. */
+  /**
+   * The fields that disagree, including those of an earlier record on the item that this one
+   * replaced ({@link foldConflicts}). Empty for `edit-delete`, where the whole item is the
+   * disagreement.
+   */
   readonly fields: readonly ConflictField[];
   /** This device's version — the one the merged vault provisionally holds. */
   readonly mine: VaultItem;
-  /** The other device's version. Left untouched on the remote until this is resolved. */
+  /**
+   * The other device's version, as the remote holds it now: every merge brings it up to date (see
+   * {@link pendingAfter}). Left untouched on the remote until this is resolved.
+   */
   readonly theirs: VaultItem;
   /** The last version both sides agreed on, or `null` for an `add-add`. */
   readonly base: VaultItem | null;
@@ -88,8 +95,9 @@ export interface Conflict {
   /**
    * Where the other side came from. Absent means a sync peer; `'import'` means a `.vmv` file.
    *
-   * It changes nothing about how the conflict is merged or shown, and exactly one thing about what
-   * is pushed — see {@link outboundView}.
+   * It changes nothing about how the conflict is merged or shown, and two things about what is
+   * pushed: whether the item is held back ({@link outboundView}), and that a file's record never
+   * takes the place of a sync record that is holding one back ({@link foldConflicts}).
    */
   readonly origin?: 'import';
 }
@@ -192,10 +200,20 @@ function bothPresent(
 
   if (localDeleted !== remoteDeleted) {
     const live = localDeleted ? remote : local;
+    const dead = localDeleted ? local : remote;
     // A delete propagates when the other side left the item alone. When it did not, discarding
     // either answer is a decision only the user gets to make (§6.4).
     if (base !== undefined && !edited(base, live)) {
       return { item: tombstoned(mergeFields(base, local, remote).item, local, remote), conflict: null };
+    }
+    // And the mirror of it: the base is already the tombstone, the deleted side still holds exactly
+    // that, and the other side brought the item back — an undo that reached one device after the
+    // delete had reached both. Nobody deleted anything here, so there is nothing to weigh the
+    // restore against. A field merge cannot disagree with a side equal to the base; it can only
+    // refuse a type change, which falls through to the prompt.
+    if (base !== undefined && !edited(base, dead)) {
+      const restore = mergeFields(base, local, remote);
+      if (restore.fields.length === 0) return { item: restore.item, conflict: null };
     }
     return {
       item: local,
@@ -443,8 +461,10 @@ function tombstoned(item: VaultItem, local: VaultItem, remote: VaultItem): Vault
  * Neither is a conflict — nobody disagreed about anything — but both leave live items that no
  * folder listing can reach, and an item nobody can find is lost as surely as one that was dropped.
  * They come back to the top level, where they are visible and can be filed again.
+ *
+ * Exported for a replace import, which takes a file's tree as the file has it (ARCHITECTURE §11.1).
  */
-function reattachOrphans(merged: Map<string, VaultItem>): void {
+export function reattachOrphans(merged: Map<string, VaultItem>): void {
   for (const [id, item] of merged) {
     if (isDeleted(item) || item.parentId === ROOT_ID) continue;
     if (reachesRoot(merged, item)) continue;
@@ -489,6 +509,116 @@ export function outboundView(items: ItemMap, conflicts: readonly Conflict[]): It
   const out = new Map(items);
   for (const conflict of remoteSided) out.set(conflict.id, conflict.theirs);
   return out;
+}
+
+/* ------------------------------------------------------------------ what stays pending */
+
+/**
+ * The conflicts still waiting after a sync merge: those already pending, brought up to date with
+ * the two sides just merged, and any the merge found itself.
+ *
+ * A record is not a snapshot to keep as it was taken. Its `theirs` is what {@link outboundView}
+ * puts back on the remote, so it has to be what the remote holds **now**: the other device was
+ * never asked anything and goes on using the bookmark — a note, a new address, merely an open —
+ * and a record still holding the version from before that pushes it back over the change, on every
+ * sync, for as long as the banner is up. Its `mine` becomes what the merged vault holds, which is
+ * what "keep mine" keeps. A disagreement that has gone away on its own is dropped rather than asked
+ * about. Only sync records move: an imported file's side is not on the remote and does not change.
+ */
+export function pendingAfter(
+  pending: readonly Conflict[],
+  result: MergeResult,
+  remote: ItemMap,
+): Conflict[] {
+  const carried: Conflict[] = [];
+  for (const conflict of pending) {
+    const mine = result.merged.get(conflict.id);
+    const theirs = remote.get(conflict.id);
+    if (conflict.origin !== undefined || theirs === undefined) {
+      carried.push(conflict);
+    } else if (mine === undefined || !settled(conflict, mine, theirs)) {
+      // This side may be gone from the vault (§6.5); the other is on the remote all the same.
+      carried.push({ ...conflict, mine: mine ?? conflict.mine, theirs });
+    }
+  }
+  return foldConflicts(carried, result.conflicts);
+}
+
+/**
+ * Whether the two sides now agree on everything a record was about.
+ *
+ * Both deleted settles anything. An edit-versus-delete whose sides are both live again does **not**
+ * settle: this device's copy of an item it had deleted never took the other side's edits, so the
+ * merged copy can hold values from before them that the merge reads as changes — and pushing that
+ * would undo the other device's edit without anyone having chosen to.
+ */
+function settled(conflict: Conflict, mine: VaultItem, theirs: VaultItem): boolean {
+  if (isDeleted(mine) && isDeleted(theirs)) return true;
+  if (isDeleted(mine) || isDeleted(theirs) || conflict.kind === 'edit-delete') return false;
+  return conflict.fields.every((field) => valueOf(mine, field) === valueOf(theirs, field));
+}
+
+function valueOf(item: VaultItem, field: ConflictField): string {
+  switch (field) {
+    case 'type':
+      return item.type;
+    case 'url':
+      return isBookmark(item) ? item.url : '';
+    case 'note':
+      return noteOf(item);
+    default:
+      return item[field];
+  }
+}
+
+/**
+ * Fold freshly detected conflicts into the ones already waiting — after a sync merge, and after a
+ * merge import.
+ *
+ * Keyed by item id, newest wins: a second disagreement about the same bookmark supersedes the
+ * first, because its two sides are the vault and the remote as they are now. But a sync record
+ * that supersedes another also takes over what that one was holding back ({@link succeeding}).
+ *
+ * And a file's record never takes a sync record's place. They are not two measurements of one
+ * disagreement but two different ones, and only the sync record keeps the other device's answer
+ * off the push ({@link outboundView}) — with the file's in its place, this device's side goes out
+ * over that answer, the other device takes it as an edit, and the version nobody chose between is
+ * gone from both. The file is still on disk; importing it again once the sync conflict is settled
+ * offers it.
+ */
+export function foldConflicts(
+  pending: readonly Conflict[],
+  fresh: readonly Conflict[],
+): Conflict[] {
+  const byId = new Map(pending.map((conflict) => [conflict.id, conflict]));
+  for (const conflict of fresh) {
+    const waiting = byId.get(conflict.id);
+    if (waiting === undefined || waiting.origin !== undefined) {
+      byId.set(conflict.id, conflict);
+    } else if (conflict.origin === undefined) {
+      byId.set(conflict.id, succeeding(waiting, conflict));
+    }
+  }
+  return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * A sync record found on an item another one was already holding back.
+ *
+ * The merge that found it could not see the older disagreement. The base has held the other
+ * device's side since then, so this device's provisional answer reads as a change only it made,
+ * and the new record names only what disagrees on top of that. {@link settled} compares the two
+ * sides on the fields a record names and no others, so the older record's carry over — or the
+ * newer disagreement going away would drop the record while the older one still stands, and this
+ * device's side of it would go out as an ordinary edit. An edit-versus-delete stays one for the
+ * same reason it is never settled while both sides are live: the copy that was deleted is stale in
+ * ways no list of fields names.
+ */
+function succeeding(waiting: Conflict, fresh: Conflict): Conflict {
+  if (waiting.kind === 'edit-delete' || fresh.kind === 'edit-delete') {
+    return { ...fresh, kind: 'edit-delete', fields: [] };
+  }
+  return { ...fresh, fields: [...new Set([...fresh.fields, ...waiting.fields])] };
 }
 
 /* ------------------------------------------------------------------ comparisons */

@@ -2,7 +2,7 @@
  * The Drive file's own format.
  *
  * Everything that can be wrong with these bytes has to come back as `CorruptRemote`, because that
- * is the error the engine repairs by pushing its own copy — and because a file somebody opened and
+ * is the error the engine writes nothing over and waits on — and because a file somebody opened and
  * edited by hand must not be reported to them as "your vault is damaged".
  */
 

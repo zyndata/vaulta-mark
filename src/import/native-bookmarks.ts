@@ -17,8 +17,9 @@
  * Everything read here is hostile in the ordinary sense: a bookmark title can be anything, a URL can
  * be a `javascript:` payload someone saved in 2013, and the tree can be deeper than any tree a
  * person built by hand. Titles are taken as text and never as markup; URLs go through the same
- * allowlist as every other way into the vault (`background/add.ts`), so an import cannot put
- * something in the vault that the add button would have refused.
+ * gate as every other way into the vault (`background/add.ts`) — the scheme allowlist and the limit
+ * on an address's length alike — so an import cannot put something in the vault that the add
+ * button would have refused (§3.5).
  */
 
 import { vaultableUrl } from '../background/add.js';
@@ -49,10 +50,24 @@ export interface NativeImportResult {
   readonly bookmarks: number;
   /** Folders **created**. One the vault already had under the same parent is reused, not counted. */
   readonly folders: number;
-  /** Selected bookmarks the vault already held, matched by `duplicateKeyOf`. */
+  /**
+   * Selected bookmarks not copied because the vault, or this import a moment earlier, already held
+   * the page by `duplicateKeyOf`. Counts the ones held back in `skippedIds` too, whose own address
+   * the vault does not hold.
+   */
   readonly duplicates: number;
-  /** Selected bookmarks whose URL the vault will not store — `javascript:`, `file:`, `chrome:`. */
+  /**
+   * Selected bookmarks whose URL the vault will not store — `javascript:`, `file:`, `chrome:`, or
+   * an address longer than the limit (§3.5).
+   */
   readonly skipped: number;
+  /**
+   * The Chrome ids of those, and of every duplicate whose address the vault does not hold — the
+   * same page by the key, which drops a fragment that is not a route, but another fragment of it,
+   * which an app may route by (`#inbox`) — in tree order. The vault has no copy of them, so the
+   * deletion of the originals that follows must leave them in Chrome (§11.1).
+   */
+  readonly skippedIds: readonly string[];
 }
 
 /* ------------------------------------------------------------------ the permission */
@@ -179,6 +194,14 @@ export function expandSelection(
  * went to `removeTree` unpruned would delete the folder and then ask Chrome to delete each of its
  * children again. Every one of those answers with a throw, and the caller counts throws as failures:
  * "removed 1, 20 could not be removed" for a deletion that removed all twenty-one.
+ *
+ * **The top level is never named.** Those are Chrome's own folders — {@link readNativeTree} promotes
+ * them — and Chrome refuses `removeTree` on every one of them, so pruning a ticked "Bookmarks bar"
+ * down to the bar alone sent the one id that cannot be deleted and none of the hundreds that could.
+ * The picker ticks a folder whenever all of its contents are ticked, so that was not a corner: it was
+ * "delete my whole bar", and the last bookmark in a built-in folder could not be deleted at all. A
+ * ticked built-in folder stands for its contents instead, each taken whole. Structural rather than a
+ * check on `folderType`, which Chrome only reports from 134 and the floor is 116.
  */
 export function topmostSelection(
   nodes: readonly NativeNode[],
@@ -186,14 +209,14 @@ export function topmostSelection(
 ): string[] {
   const wanted = new Set(selected);
   const out: string[] = [];
-  const walk = (list: readonly NativeNode[]): void => {
+  const walk = (list: readonly NativeNode[], whole: boolean): void => {
     for (const node of list) {
       // Taken, and its subtree left alone: `removeTree` takes the children with it.
-      if (wanted.has(node.id)) out.push(node.id);
-      else walk(node.children ?? []);
+      if (whole || wanted.has(node.id)) out.push(node.id);
+      else walk(node.children ?? [], false);
     }
   };
-  walk(nodes);
+  for (const root of nodes) walk(root.children ?? [], wanted.has(root.id));
   return out;
 }
 
@@ -234,6 +257,7 @@ export async function importNative(
   const wanted = expandSelection(nodes, selection);
   const items = repo.items();
   const existing = duplicateKeys(items);
+  const held = duplicateKeys(items, true);
   const foldersByPlace = folderIndex(items);
 
   const inputs: AddItemInput[] = [];
@@ -241,6 +265,7 @@ export async function importNative(
   let folders = 0;
   let duplicates = 0;
   let skipped = 0;
+  const skippedIds: string[] = [];
 
   // Chrome ids are strings; vault ids are UUIDs. This maps one to the other for the nodes that
   // become folders, so a child can name the parent that was created a moment earlier in the batch.
@@ -278,19 +303,27 @@ export async function importNative(
             : { stripTrackingParams: options.stripTrackingParams }),
         });
       } catch {
-        // A scheme the vault will not store. Counted and reported, never silently dropped: the
-        // number is how a user finds out that four of their bookmarks did not come across.
+        // A scheme the vault will not store, or an address longer than it takes (§3.5). Counted
+        // and reported, never silently dropped: the number is how a user finds out that four of
+        // their bookmarks did not come across.
         skipped += 1;
+        skippedIds.push(node.id);
         continue;
       }
 
       const key = duplicateKeyOf(url);
+      const address = duplicateKeyOf(url, true);
       if (existing.has(key)) {
         duplicates += 1;
+        // The same page by the key, but the vault holds another fragment of it: for an app that
+        // routes by one that is not a route to the key (`#inbox`), another page. Chrome's copy is
+        // the only one there is (§11.1).
+        if (!held.has(address)) skippedIds.push(node.id);
         continue;
       }
-      // Added to the set as we go, so a tree containing the same page twice imports it once.
+      // Added to the sets as we go, so a tree containing the same page twice imports it once.
       existing.add(key);
+      held.add(address);
       inputs.push({ type: 'bookmark', url, title: node.title, parentId });
       bookmarks += 1;
     }
@@ -303,17 +336,18 @@ export async function importNative(
     await repo.apply(mutations);
     await repo.flush();
   }
-  return { bookmarks, folders, duplicates, skipped };
+  return { bookmarks, folders, duplicates, skipped, skippedIds };
 }
 
 /** How often the progress callback fires while walking the tree. */
 const PROGRESS_EVERY = 100;
 
-function duplicateKeys(items: ItemMap): Set<string> {
+/** Every live bookmark's `duplicateKeyOf`, with its fragment or without. */
+function duplicateKeys(items: ItemMap, withFragment?: boolean): Set<string> {
   const keys = new Set<string>();
   for (const item of items.values()) {
     if (isDeleted(item) || isFolder(item)) continue;
-    keys.add(duplicateKeyOf(item.url));
+    keys.add(duplicateKeyOf(item.url, withFragment));
   }
   return keys;
 }
@@ -360,8 +394,10 @@ function folderKey(parentId: string, title: string): string {
  * there is no undo for this one. Chrome's own trash is not ours to restore from.
  *
  * Failures are counted rather than thrown. Chrome refuses to remove its permanent folders
- * ("Bookmarks bar" and friends), and one refusal in the middle of four hundred deletions must not
- * abandon the other three hundred and ninety-nine.
+ * ("Bookmarks bar" and friends — {@link topmostSelection} never names one) and anything an
+ * administrator manages, and a bookmark deleted elsewhere since the tree was read is not there to
+ * remove. One refusal in the middle of four hundred deletions must not abandon the other three
+ * hundred and ninety-nine.
  */
 export async function deleteNative(
   ids: readonly string[],

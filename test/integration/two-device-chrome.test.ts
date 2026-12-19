@@ -24,6 +24,7 @@ let now: () => number = () => Date.now();
 
 describeTwoDeviceSync({
   name: 'chrome.storage.sync',
+  cannotRead: 'REMOTE_UNFINISHED',
 
   reset(clock) {
     now = () => clock.now();
@@ -67,5 +68,42 @@ describeTwoDeviceSync({
     } finally {
       area.set = original;
     }
+  },
+
+  /**
+   * Hold the next header write until `meanwhile` has run.
+   *
+   * What another profile sees while a push replicates: the parts have reached it and the header
+   * has not. One-shot, and released before `meanwhile` starts, so a push made inside it goes
+   * through untouched.
+   */
+  midway(meanwhile) {
+    const area = cloud.chrome.storage.sync as unknown as {
+      set: (items: Record<string, unknown>) => Promise<void>;
+    };
+    const original = area.set;
+    area.set = async (items) => {
+      if ('vm.s.meta' in items) {
+        area.set = original;
+        await meanwhile();
+      }
+      await original(items);
+    };
+  },
+
+  /** The push's first write — a `set` or, for one that only removes, a `remove` — is refused. */
+  dropNextPush() {
+    const area = cloud.chrome.storage.sync as unknown as {
+      set: (items: Record<string, unknown>) => Promise<void>;
+      remove: (keys: string | string[]) => Promise<void>;
+    };
+    const { set, remove } = area;
+    const refuse = (): Promise<never> => {
+      area.set = set;
+      area.remove = remove;
+      return Promise.reject(new Error('the network is down'));
+    };
+    area.set = refuse;
+    area.remove = refuse;
   },
 });

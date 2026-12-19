@@ -6,12 +6,13 @@
  * asserts directly.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { utf8, utf8Decode, type Bytes } from '../../../../src/crypto/codec.js';
 import {
   BACKOFF_CAP_MS,
   DriveApi,
+  FOLDER_MIME,
   MAX_ATTEMPTS,
   NotFound,
   STAMP_FIELDS,
@@ -19,11 +20,14 @@ import {
 import { DriveAuth } from '../../../../src/sync/drive/auth.js';
 import {
   AuthRequired,
+  CorruptRemote,
   Offline,
   PreconditionFailed,
   QuotaExceeded,
   RateLimited,
+  UnexpectedResponse,
 } from '../../../../src/sync/provider.js';
+import { cutOff, fakeDeadlines, silentFetch, type Deadlines } from '../../../helpers/deadlines.js';
 import { DriveMock } from '../../../mocks/drive.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../../mocks/chrome.js';
 
@@ -165,6 +169,108 @@ describe('failures', () => {
     await expect(api().account()).rejects.toBeInstanceOf(QuotaExceeded);
   });
 
+  /*
+   * A refusal's reason is read out of whatever came back whole. A body that is not Drive's error
+   * object names no reason, and the refusal goes by its status; it arrived, so it is no sign of a
+   * connection that dropped.
+   */
+  it.each([
+    ['null', 'null'],
+    ['a string', '"rateLimitExceeded"'],
+    ['a number', '403'],
+    ['an array', '[{"reason":"rateLimitExceeded"}]'],
+    ['an error that is null', '{"error":null}'],
+    ['a list of reasons that is a string', '{"error":{"errors":"rateLimitExceeded"}}'],
+    ['a list of reasons holding null', '{"error":{"errors":[null]}}'],
+    ['a reason that is not a string', '{"error":{"errors":[{"reason":{}}]}}'],
+    ['a message that is not a string', '{"error":{"message":{"x":1}}}'],
+    ['empty', ''],
+    ['a proxy’s page', '<html>Sign in to this network</html>'],
+  ])('reads a 403 whose body is %s by its status alone', async (_what, text) => {
+    const client = new DriveApi({
+      auth: new DriveAuth({ clientId: 'test-client', fetch: drive.fetch }),
+      fetch: () =>
+        Promise.resolve(
+          new Response(text, { status: 403, headers: { 'Content-Type': 'application/json' } }),
+        ),
+      sleep: (ms) => {
+        waits.push(ms);
+        return Promise.resolve();
+      },
+    });
+    await expect(client.account()).rejects.toBeInstanceOf(AuthRequired);
+    expect(waits).toEqual([]);
+  });
+
+  /*
+   * `CorruptRemote` is what the engine reads as a synced copy nobody can read, and waits on for the
+   * computer whose upload it was (§6.3). A refusal this client has no other name for, and an answer
+   * that is not Drive's at all, say something about the request — nothing about that copy.
+   */
+  it('reports a refusal it has no other name for as an unexpected answer, not as a damaged copy', async () => {
+    drive.fail({ status: 400 });
+    const error: unknown = await api()
+      .account()
+      .catch((caught: unknown) => caught);
+    expect(error).not.toBeInstanceOf(CorruptRemote);
+    expect(error).toBeInstanceOf(UnexpectedResponse);
+  });
+
+  it('reports an answer that is not JSON the same way: a proxy’s page is not the synced copy', async () => {
+    const portal: typeof fetch = () =>
+      Promise.resolve(new Response('<html>Sign in to this network</html>', { status: 200 }));
+    const client = new DriveApi({
+      auth: new DriveAuth({ clientId: 'test-client', fetch: drive.fetch }),
+      fetch: portal,
+      sleep: () => Promise.resolve(),
+    });
+    const error: unknown = await client.account().catch((caught: unknown) => caught);
+    expect(error).not.toBeInstanceOf(CorruptRemote);
+    expect(error).toBeInstanceOf(UnexpectedResponse);
+  });
+
+  /*
+   * A download is not JSON, so a page in Drive's place has to be told apart by what it says it is:
+   * Drive serves a file's bytes under the type the file was created with, and every file this
+   * extension creates is `application/octet-stream`.
+   */
+  it('reports a download that says it is something other than the file the same way', async () => {
+    const file = await api().upload(null, { name: 'x', mimeType: 'application/octet-stream', media: utf8('one') });
+    for (const contentType of ['text/html; charset=utf-8', 'application/json', 'text/plain']) {
+      const proxy: typeof fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!url.includes('alt=media')) return drive.fetch(input, init);
+        return Promise.resolve(
+          new Response('<html>Blocked</html>', { status: 200, headers: { 'Content-Type': contentType } }),
+        );
+      };
+      const client = new DriveApi({
+        auth: new DriveAuth({ clientId: 'test-client', fetch: drive.fetch }),
+        fetch: proxy,
+        sleep: () => Promise.resolve(),
+      });
+      const error: unknown = await client.download(file.id).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(UnexpectedResponse);
+    }
+  });
+
+  it('takes a download served as the file, or as nothing in particular, for the file', async () => {
+    const bytes = new Uint8Array([0, 1, 2, 250]);
+    const file = await api().upload(null, { name: 'x', mimeType: 'application/octet-stream', media: bytes });
+    expect([...((await api().download(file.id)) ?? [])]).toEqual([...bytes]);
+
+    // A body of bytes with no type given is sent with none, which is what a gateway that strips it does.
+    for (const headers of [{ 'Content-Type': 'Application/Octet-Stream; charset=binary' }, {}]) {
+      const served: typeof fetch = () => Promise.resolve(new Response(bytes.slice(), { status: 200, headers }));
+      const client = new DriveApi({
+        auth: new DriveAuth({ clientId: 'test-client', fetch: drive.fetch }),
+        fetch: served,
+        sleep: () => Promise.resolve(),
+      });
+      expect([...((await client.download(file.id)) ?? [])]).toEqual([...bytes]);
+    }
+  });
+
   it('reports a 412 as a precondition failure, which is what re-enters the merge', async () => {
     const created = await api().upload(null, { name: 'x', media: utf8('one') });
     await expect(
@@ -193,4 +299,121 @@ describe('failures', () => {
   it('reports a 404 as its own thing, so callers can treat it as "not yet"', async () => {
     await expect(api().upload('missing', { media: utf8('x') })).rejects.toBeInstanceOf(NotFound);
   });
+});
+
+/*
+ * §13.6: a request Drive never answers used to hold its sync for good, and with it whatever waits
+ * for the sync in flight — a migration, a conflict answer, a destroy, an adoption.
+ */
+describe('deadlines', () => {
+  let deadlines: Deadlines;
+
+  beforeEach(() => {
+    deadlines = fakeDeadlines();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function client(fetch: typeof globalThis.fetch): DriveApi {
+    return new DriveApi({
+      auth: new DriveAuth({ clientId: 'test-client', fetch: drive.fetch }),
+      fetch,
+      sleep: () => Promise.resolve(),
+    });
+  }
+
+  it('gives up a request that is never answered at a minute, as a dropped connection', async () => {
+    const sent: AbortSignal[] = [];
+    const pending = client(silentFetch(sent))
+      .account()
+      .catch((caught: unknown) => caught);
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    const [signal] = sent;
+    if (signal === undefined) throw new Error('nothing sent');
+    expect(deadlines.of(signal)).toBe(60_000);
+
+    deadlines.expire(signal);
+    expect(await pending).toBeInstanceOf(Offline);
+  });
+
+  it('gives a request that carries a file a second more for every 64 KB of it', async () => {
+    const asked: number[] = [];
+    const recording = client((input, init) => {
+      asked.push(deadlines.of(init?.signal) ?? -1);
+      return drive.fetch(input, init);
+    });
+
+    const file = await recording.upload(null, { name: 'x', media: new Uint8Array(200 * 1024) });
+    await recording.upload(null, { name: 'folder', mimeType: FOLDER_MIME });
+    await recording.metadata(file.id);
+    await recording.download(file.id);
+    // The vault file's size is not known before it arrives: its download is given the most the
+    // light tier may take on Drive.
+    await recording.download(file.id, 50 * 1024 * 1024);
+    expect(asked).toEqual([64_000, 60_000, 60_000, 60_000, 860_000]);
+  });
+
+  it('gives every attempt a deadline of its own', async () => {
+    const sent: AbortSignal[] = [];
+    drive.fail({ status: 503 });
+    await client((input, init) => {
+      if (init?.signal != null) sent.push(init.signal);
+      return drive.fetch(input, init);
+    }).account();
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).not.toBe(sent[1]);
+    expect(sent.map((signal) => deadlines.of(signal))).toEqual([60_000, 60_000]);
+  });
+
+  /*
+   * A body that stops arriving is not a page in Drive's place: nothing arrived to be read as one.
+   * Only an answer that came whole and is not JSON says something other than "no connection".
+   */
+  it.each([
+    ['the deadline passed', new DOMException('The operation timed out.', 'TimeoutError')],
+    ['the connection dropped', new TypeError('network error')],
+  ])('takes an answer cut off because %s for a dropped connection', async (_why, reason) => {
+    const listed: unknown = await client(() =>
+      Promise.resolve(cutOff(reason, { 'Content-Type': 'application/json' })),
+    )
+      .list("name = 'x'")
+      .catch((caught: unknown) => caught);
+    expect(listed).toBeInstanceOf(Offline);
+
+    const downloaded: unknown = await client(() =>
+      Promise.resolve(cutOff(reason, { 'Content-Type': 'application/octet-stream' })),
+    )
+      .download('file-1')
+      .catch((caught: unknown) => caught);
+    expect(downloaded).toBeInstanceOf(Offline);
+  });
+
+  /*
+   * A refusal says what it is in its body, and one that stopped arriving said nothing. Read by its
+   * status alone, a cut-off 403 asked the user to sign in again, a cut-off 404 was a vault file that
+   * is not there, and a cut-off 500 was tried five more times as congestion.
+   */
+  const cutOffRefusals = [400, 401, 403, 404, 409, 500].flatMap((status) =>
+    [
+      ['the deadline passed', new DOMException('The operation timed out.', 'TimeoutError')],
+      ['the connection dropped', new TypeError('network error')],
+    ].map(([why, reason]) => [status, why, reason] as [number, string, Error]),
+  );
+  it.each(cutOffRefusals)(
+    'takes a %i cut off because %s for a dropped connection, not for what its status says',
+    async (status, _why, reason) => {
+      const refusing = client(() =>
+        Promise.resolve(cutOff(reason, { 'Content-Type': 'application/json' }, status)),
+      );
+      const outcome = (request: Promise<unknown>): Promise<unknown> =>
+        request.catch((caught: unknown) => caught);
+      expect(await outcome(refusing.account())).toBeInstanceOf(Offline);
+      expect(await outcome(refusing.metadata('file-1'))).toBeInstanceOf(Offline);
+      expect(await outcome(refusing.download('file-1'))).toBeInstanceOf(Offline);
+    },
+  );
 });

@@ -5,7 +5,7 @@ title: Privacy Policy
 # VaultaMark Privacy Policy
 
 **Applies to:** the VaultaMark Chrome extension (all versions)
-**Last updated:** 2026-08-24
+**Last updated:** 2026-12-19
 
 *Published at <https://zyndata.github.io/vaulta-mark/PRIVACY>, which is the URL given to the Chrome
 Web Store and must stay stable across releases. GitHub Pages serves it from this file on the `main`
@@ -128,15 +128,15 @@ three delete **real browsing history** — not merely entries related to VaultaM
   site name before deleting anything, because Chrome's history search matches on substrings and
   would otherwise return a stranger's site whose name happens to contain yours.
 - **Clear on lock.** The same cleanup, run automatically each time the vault locks, without asking.
-- **Quick-close (Ctrl+Shift+X).** Closes the current tab and deletes that site's history in one
-  keystroke. This one is deliberately *not* limited to sites in your vault, and it says so where it
-  is switched on.
+- **Quick-close.** Closes the current tab and deletes that site's history in one keystroke. Which
+  keys it uses is listed in Settings, under *Keyboard shortcuts*. This one is deliberately *not*
+  limited to sites in your vault, and it says so where it is switched on.
 
 There is a fourth thing VaultaMark cannot do for you: Chrome's own **"Autocomplete searches and
 URLs"** setting sends what you type to your default search engine and can suggest addresses from
-signals no extension can see. The setup guide and Settings → Privacy explain it and give you the
-address of the Chrome setting page. Extensions are not permitted to open or change Chrome's settings
-pages, so this one is yours to do, and we say so rather than leaving you to assume it is handled.
+signals no extension can see. VaultaMark can neither read nor change that setting, so switching it
+off is yours to do, and we say so rather than leaving you to assume it is handled. You will find it
+in Chrome at `chrome://settings/?search=autocomplete`.
 
 ## Incognito windows
 

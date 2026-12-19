@@ -155,6 +155,97 @@ describe('duplicateKeyOf', () => {
   it('falls back to a folded literal for an unparseable URL', () => {
     expect(duplicateKeyOf(' Weird Thing ')).toBe('weird thing');
   });
+
+  it('keeps the fragment when asked, after the same normalization', () => {
+    expect(duplicateKeyOf('https://app.example/?b=1&a=2#/inbox', true)).toBe(
+      duplicateKeyOf('https://app.example?a=2&b=1#/inbox', true),
+    );
+    expect(duplicateKeyOf('https://app.example/#/inbox', true)).not.toBe(
+      duplicateKeyOf('https://app.example/#/settings', true),
+    );
+    // An empty `#` is no fragment at all.
+    expect(duplicateKeyOf('https://example.com/e#', true)).toBe(duplicateKeyOf('https://example.com/e', true));
+  });
+
+  /*
+   * Which fragments are part of the page (ARCHITECTURE §3.5.1). A route — `#/…` or `#!…` — is how a
+   * single-page app names its screens, so it stays in the key as written; any other fragment is a
+   * place on one page and goes. Every fragment below came from a page, so each row is also a shape
+   * someone could hand the key on purpose. `true` where the two are one page.
+   */
+  const FRAGMENTS: readonly (readonly [string, string, string, boolean])[] = [
+    ['two routes', 'https://app.example/#/inbox', 'https://app.example/#/settings', false],
+    ['two hashbang routes', 'https://app.example/#!/inbox', 'https://app.example/#!/settings', false],
+    ['two hashbang routes without the slash', 'https://app.example/#!inbox', 'https://app.example/#!settings', false],
+    ['a route and the page under it', 'https://app.example/#/inbox', 'https://app.example/', false],
+    ['the same route twice', 'https://app.example/#/inbox', 'https://app.example/#/inbox', true],
+    ['a route, and the same behind a hashbang', 'https://app.example/#/inbox', 'https://app.example/#!/inbox', false],
+    ['two anchors', 'https://example.com/guide#install', 'https://example.com/guide#usage', true],
+    ['an anchor and none', 'https://example.com/guide#install', 'https://example.com/guide', true],
+    ['an anchor naming a mail label', 'https://mail.example/u/0/#inbox', 'https://mail.example/u/0/#label/Receipts', true],
+    ['an empty route', 'https://app.example/#/', 'https://app.example/', true],
+    ['an empty hashbang', 'https://app.example/#!', 'https://app.example/', true],
+    ['an empty hashbang route', 'https://app.example/#!/', 'https://app.example/', true],
+    ['two empty routes', 'https://app.example/#/', 'https://app.example/#!/', true],
+    ['a bare #', 'https://example.com/e#', 'https://example.com/e', true],
+    ['a route on a bare origin, with and without its slash', 'https://app.example#/inbox', 'https://app.example/#/inbox', true],
+    ['an escaped # in the path is the path', 'https://app.example/%23/inbox', 'https://app.example/%23/settings', false],
+    ['an escaped # in the path is not a route', 'https://app.example/%23/inbox', 'https://app.example/#/inbox', false],
+    ['an anchor after an escaped # in the path', 'https://app.example/%23/inbox#top', 'https://app.example/%23/inbox', true],
+    ['an escaped / after the # is an anchor', 'https://app.example/#%2Finbox', 'https://app.example/#%2Fsettings', true],
+    ['a space before the / is an anchor', 'https://app.example/# /inbox', 'https://app.example/', true],
+    [
+      'routes behind a tracking parameter in the query',
+      'https://app.example/?utm_source=mail#/inbox',
+      'https://app.example/?utm_source=mail#/settings',
+      false,
+    ],
+    ['a route keeps its case', 'https://app.example/#/Inbox', 'https://app.example/#/inbox', false],
+    ['an anchor’s case is dropped with it', 'https://example.com/guide#Install', 'https://example.com/guide#install', true],
+    ['a route’s own query', 'https://app.example/#/search?q=a', 'https://app.example/#/search?q=b', false],
+    ['a route’s own query, and none', 'https://app.example/#/search?q=a', 'https://app.example/#/search', false],
+    ['a route’s own query is not sorted', 'https://app.example/#/s?y=1&x=2', 'https://app.example/#/s?x=2&y=1', false],
+    ['the address’s query is sorted under a route', 'https://app.example/?b=1&a=2#/s', 'https://app.example/?a=2&b=1#/s', true],
+    ['a # inside a route', 'https://app.example/#/doc#install', 'https://app.example/#/doc#usage', false],
+    ['a # inside a route, and none', 'https://app.example/#/doc#install', 'https://app.example/#/doc', false],
+    ['the parser’s own escaping of a route', 'https://app.example/#/a b', 'https://app.example/#/a%20b', true],
+    ['a control character in a route, escaped', 'https://app.example/#/a\u0001b', 'https://app.example/#/a%01b', true],
+    ['a tab or a newline in a route, removed', 'https://app.example/#/in\tbo\nx', 'https://app.example/#/inbox', true],
+  ];
+
+  for (const [name, a, b, same] of FRAGMENTS) {
+    it(`${same ? 'one page' : 'two pages'}: ${name}`, () => {
+      if (same) expect(duplicateKeyOf(a)).toBe(duplicateKeyOf(b));
+      else expect(duplicateKeyOf(a)).not.toBe(duplicateKeyOf(b));
+    });
+  }
+
+  it('keeps a route as written, once', () => {
+    expect(duplicateKeyOf('https://app.example/?b=1&a=2#/Search?q=x#top')).toBe(
+      'https://app.example/?a=2&b=1#/Search?q=x#top',
+    );
+    // With the fragment asked for, a route is not added a second time.
+    expect(duplicateKeyOf('https://app.example/#!/inbox', true)).toBe(duplicateKeyOf('https://app.example/#!/inbox'));
+  });
+
+  it('adds nothing for an empty route when asked for the fragment either', () => {
+    for (const empty of ['#/', '#!', '#!/']) {
+      expect(duplicateKeyOf(`https://app.example/${empty}`, true)).toBe(duplicateKeyOf('https://app.example/', true));
+    }
+  });
+
+  it('never calls two addresses one when it would call their pages two', () => {
+    // The deletion of the originals asks the address and the import asks the page: an address the
+    // vault holds has to be a page it holds, or a bookmark could be counted as held and lost.
+    const urls = FRAGMENTS.flatMap(([, a, b]) => [a, b]);
+    for (const a of urls) {
+      for (const b of urls) {
+        if (duplicateKeyOf(a, true) === duplicateKeyOf(b, true)) {
+          expect(duplicateKeyOf(a)).toBe(duplicateKeyOf(b));
+        }
+      }
+    }
+  });
 });
 
 describe('addItem', () => {

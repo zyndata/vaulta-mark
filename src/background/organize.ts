@@ -34,6 +34,7 @@ import {
 } from '../shared/messages.js';
 import {
   allTags,
+  applyMutations,
   countsByFolder,
   deleteFolderMutations,
   listChildren,
@@ -47,6 +48,7 @@ import {
   type Mutation,
 } from '../vault/model.js';
 import { duplicateCount, duplicateGroups } from '../vault/duplicates.js';
+import { InvalidMutationError } from '../vault/errors.js';
 import { isEmptyQuery, parseQuery } from '../vault/search.js';
 import { DEFAULT_SORT, sortItems, type SortKey } from '../vault/sort.js';
 import {
@@ -110,6 +112,33 @@ export async function tree(): Promise<TreeResponse> {
   // request of its own so the sidebar can say there is something to clean without the user having
   // gone looking — which is the only reason the feature gets found at all.
   return { type: 'TREE', folders, tags, total, untagged, duplicates: duplicateCount(items) };
+}
+
+/**
+ * One folder of the quick menu's folder view, and remember it until the vault locks (ARCHITECTURE
+ * §19).
+ *
+ * `folderId` absent means the folder this session last showed. Whichever was asked for, a folder
+ * that is not a live folder any more — deleted in the manager, or by a sync, since the popup drew
+ * it — is answered with the top level: the popup asked for somewhere to look, and an error would
+ * leave it nowhere. The breadcrumbs say which folder the answer is about, so the popup never has to
+ * guess.
+ *
+ * Sorted the way the manager is, folders first, by the setting rather than by anything the popup
+ * says: the quick menu has no sort control, and two lists of the same folder in two orders would
+ * read as two different folders.
+ */
+export async function browse(folderId?: string): Promise<ViewResponse> {
+  const generation = session.currentLockGeneration();
+  const repo = await requireVault();
+  const wanted = folderId ?? (await session.popupFolder()) ?? ROOT_ID;
+  const item = wanted === ROOT_ID ? undefined : repo.getItem(wanted);
+  const shown = item !== undefined && isFolder(item) && !isDeleted(item) ? item.id : ROOT_ID;
+
+  const { sortBy } = await session.settings();
+  const view = await listView({ folderId: shown, sort: sortBy });
+  await session.rememberPopupFolder(shown, generation);
+  return view;
 }
 
 /**
@@ -237,12 +266,19 @@ export async function createFolder(title: string, parentId?: string): Promise<st
 export async function editItem(id: string, patch: ItemEdit): Promise<void> {
   const repo = await requireVault();
   const settings = await session.settings();
-  const url =
-    patch.url === undefined
-      ? undefined
-      : vaultableUrl(patch.url, { stripTrackingParams: settings.stripTrackingParams });
-
   const before = repo.getItem(id);
+  const stored = before !== undefined && isBookmark(before) ? before.url : undefined;
+  // The detail pane sends the address back with every save. The one stored is no address edit:
+  // stripped or measured again, a note's save rewrote it and dropped its preview (§3.5, §14).
+  const url =
+    patch.url === undefined || normalizeUrl(patch.url) === stored
+      ? undefined
+      : vaultableUrl(patch.url, {
+          stripTrackingParams: settings.stripTrackingParams,
+          // An address already longer than the limit may stay, or get shorter (§3.5).
+          ...(stored === undefined ? {} : { replacing: stored }),
+        });
+
   const staleThumb =
     url !== undefined &&
     before !== undefined &&
@@ -269,21 +305,47 @@ export async function editItem(id: string, patch: ItemEdit): Promise<void> {
  * after `afterId`, because `moveItem` inserts *immediately* after its anchor — so a shared anchor
  * would reverse the selection, and a five-bookmark drag would arrive upside down. Chaining keeps
  * the order they were displayed in, which is the order the person could see when they picked them up.
+ *
+ * `beforeId` becomes the `afterId` it means — whatever precedes it in key order, `null` when nothing
+ * does — counted without the items being moved, which are about to stop being there.
+ *
+ * A move among items already in `parentId` that leaves it drawn as it was is not made, and counts 0
+ * (ARCHITECTURE §5.1). `moveItem`'s own check compares keys, and the key minted for the same place
+ * often differs from the one there: a deleted neighbour leaves a gap, and a subfolder's key can sit
+ * among the bookmarks' where the folders-first listing never shows it. Those moves wrote a revision
+ * and synced it, and the manager said "Moved." over a list that had not changed.
  */
 export async function moveItems(
   ids: readonly string[],
   parentId: string,
-  afterId?: string | null,
+  at: { readonly afterId?: string | null; readonly beforeId?: string } = {},
 ): Promise<number> {
   const repo = await requireVault();
-  let anchor = afterId;
+  const items = repo.items();
+  let anchor = at.afterId;
+  if (at.beforeId !== undefined) {
+    const moving = new Set(ids);
+    const siblings = listChildren(items, parentId).filter((item) => !moving.has(item.id));
+    const index = siblings.findIndex((item) => item.id === at.beforeId);
+    if (index < 0) {
+      throw new InvalidMutationError(`Item ${at.beforeId} is not a live child of ${parentId}.`);
+    }
+    anchor = siblings[index - 1]?.id ?? null;
+  }
   const mutations: Mutation[] = ids.map((id) => {
     const mutation: Mutation =
       anchor === undefined ? { kind: 'move', id, parentId } : { kind: 'move', id, parentId, afterId: anchor };
     anchor = id;
     return mutation;
   });
-  return (await commit(repo, mutations)).length;
+  const drawn = (map: ItemMap): string =>
+    sortItems(listChildren(map, parentId), 'manual', { foldersFirst: true })
+      .map((item) => item.id)
+      .join();
+  const still =
+    ids.every((id) => items.get(id)?.parentId === parentId) &&
+    drawn(applyMutations(items, mutations, { now: 0, rev: 0 }).items) === drawn(items);
+  return (await commit(repo, still ? [] : mutations)).length;
 }
 
 /** Delete a folder, either with everything in it or after lifting its children to its parent. */
@@ -324,7 +386,8 @@ export async function deleteTag(tag: string): Promise<number> {
  *
  * A URL the add pipeline would refuse today (an import from somewhere else, a scheme since removed
  * from the allowlist) is skipped rather than rewritten: this is a tidy-up, and it has no business
- * being the thing that discovers a bookmark is unopenable.
+ * being the thing that discovers a bookmark is unopenable. Its length is the exception — the strip
+ * only ever shortens, so an address saved before the limit is cleaned like any other (§3.5).
  */
 function trackedCandidates(items: ItemMap): { readonly id: string; readonly url: string }[] {
   const candidates: { id: string; url: string }[] = [];
@@ -332,7 +395,7 @@ function trackedCandidates(items: ItemMap): { readonly id: string; readonly url:
     if (isDeleted(item) || !isBookmark(item)) continue;
     let cleaned: string;
     try {
-      cleaned = vaultableUrl(item.url, { stripTrackingParams: true });
+      cleaned = vaultableUrl(item.url, { stripTrackingParams: true, replacing: item.url });
     } catch {
       continue;
     }

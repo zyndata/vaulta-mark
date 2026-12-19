@@ -11,9 +11,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { VaultRepository } from '../../../src/storage/repo.js';
-import { ROOT_ID } from '../../../src/vault/types.js';
+import { ROOT_ID, type VaultItem } from '../../../src/vault/types.js';
 import { parseVmv } from '../../../src/io/import-encrypted.js';
 import { exportVault, serializeVmv } from '../../../src/io/export-encrypted.js';
+import { LOCAL_CHANGE_DEBOUNCE_MS } from '../../../src/sync/engine.js';
 import {
   installChromeMock,
   uninstallChromeMock,
@@ -199,12 +200,81 @@ describe('importing', () => {
     ).resolves.toEqual({ type: 'ERROR', code: 'WRONG_PASSWORD' });
   }, 60_000);
 
-  it('reports an unreadable file as corrupt', async () => {
+  /*
+   * A file the import refuses is the file's fault and nobody else's (§11.1). It used to be answered
+   * with CORRUPT_VAULT, which a page puts as "The vault data on this device is damaged. Restore a
+   * backup to recover it." — to someone restoring a backup into a vault with nothing wrong with it.
+   */
+  const ITEM = {
+    id: 'crafted',
+    type: 'bookmark',
+    parentId: ROOT_ID,
+    title: 'Crafted',
+    url: 'https://file.test/',
+    createdAt: 1,
+    updatedAt: 1,
+    order: 'a1',
+    rev: 1,
+  } as const;
+  const altered = async (change: (file: Record<string, unknown>) => void): Promise<string> => {
+    const file = JSON.parse(await backup('empty', [])) as Record<string, unknown>;
+    change(file);
+    return JSON.stringify(file);
+  };
+
+  it.each<[string, () => Promise<string>]>([
+    ['something that is not JSON', () => Promise.resolve('not a backup')],
+    ['an empty file', () => Promise.resolve('')],
+    ['another program’s JSON', () => Promise.resolve('{"roots":{},"version":1}')],
+    ['a download cut short', async () => (await backup('empty', [])).slice(0, -40)],
+    ['a file claiming our magic and nothing else', () => Promise.resolve('{"magic":"VAULTAMARK-EXPORT"}')],
+    ['a sync file with no bucket table', () => Promise.resolve('{"v":1,"header":{},"buckets":{}}')],
+    ['a payload altered after it was sealed', () => altered((file) => (file['payload'] = 'AAAA'))],
+    [
+      'a wrapped key of the wrong length',
+      () => altered((file) => (file['wrappedKey'] = { iv: 'AAAA', ct: 'AAAA' })),
+    ],
+    [
+      'an item VaultaMark would not write',
+      () => backup('wrong-shape', [{ ...ITEM, tags: 5 } as unknown as VaultItem]),
+    ],
+    [
+      'a bookmark that is a script',
+      () => backup('script', [{ ...ITEM, url: 'java\tscript:alert(1)' }]),
+    ],
+  ])('says of %s that the file is damaged, not the vault', async (_label, file) => {
     await unlock();
+    const request = { file: await file(), password: PASSWORD };
+    const refused = { type: 'ERROR', code: 'FILE_DAMAGED' };
+    await expect(mock.sendMessage({ type: 'PREVIEW_IMPORT', ...request })).resolves.toEqual(refused);
+    for (const mode of ['merge', 'replace']) {
+      await expect(
+        mock.sendMessage({ type: 'IMPORT_VAULT', ...request, mode }),
+      ).resolves.toEqual(refused);
+    }
+    // Refused before anything was written: no undo of a replace that never happened.
+    await expect(mock.sendMessage({ type: 'GET_ROLLBACK' })).resolves.toMatchObject({
+      available: false,
+    });
+  }, 60_000);
+
+  it('still says a file from a newer VaultaMark is newer', async () => {
+    await unlock();
+    const file = await altered((raw) => (raw['schemaVersion'] = 99));
     await expect(
-      mock.sendMessage({ type: 'PREVIEW_IMPORT', file: 'not a backup', password: PASSWORD }),
+      mock.sendMessage({ type: 'PREVIEW_IMPORT', file, password: PASSWORD }),
+    ).resolves.toEqual({ type: 'ERROR', code: 'UNSUPPORTED_SCHEMA' });
+  }, 60_000);
+
+  it('still says the vault is damaged when that is what the import ran into', async () => {
+    // The file is fine; the conflicts waiting on this computer, which a merge adds to, do not open.
+    await unlock();
+    const file = await backup('empty', []);
+    await chrome.storage.local.set({ 'vm.conflicts': 'AAAA' });
+    await expect(
+      mock.sendMessage({ type: 'IMPORT_VAULT', file, password: PASSWORD, mode: 'merge' }),
     ).resolves.toEqual({ type: 'ERROR', code: 'CORRUPT_VAULT' });
-  }, 30_000);
+  }, 60_000);
 
   it('applies a merge and tells open pages the vault changed', async () => {
     await unlock();
@@ -234,6 +304,32 @@ describe('importing', () => {
     expect(seen).toContainEqual({ type: 'VAULT_CHANGED' });
   }, 60_000);
 
+  it('restores an address longer than the add limit exactly as it was saved', async () => {
+    // A backup is a vault, not a page: what it holds was saved, perhaps before the limit existed, and
+    // a restore that dropped or refused it would not be one (ARCHITECTURE §11.1).
+    await unlock();
+    const url = `https://grafana.example.com/d/abc?${'var-host=a&'.repeat(300)}from=now-1h`;
+    const file = await backup('long-address', [
+      {
+        id: 'long-address',
+        type: 'bookmark',
+        parentId: ROOT_ID,
+        title: 'Dashboard',
+        url,
+        createdAt: 1,
+        updatedAt: 1,
+        order: 'a1',
+        rev: 1,
+      },
+    ]);
+
+    const result = await mock.sendMessage({ type: 'IMPORT_VAULT', file, password: PASSWORD, mode: 'merge' });
+    expect(result).toMatchObject({ type: 'IMPORT_RESULT', added: 1 });
+    await expect(mock.sendMessage({ type: 'GET_ITEM', id: 'long-address' })).resolves.toMatchObject({
+      item: { url },
+    });
+  }, 60_000);
+
   it('offers an undo after a replace, and spends it', async () => {
     await unlock();
     const file = await backup('empty', []);
@@ -258,6 +354,165 @@ describe('importing', () => {
     await expect(mock.sendMessage({ type: 'GET_ROLLBACK' })).resolves.toMatchObject({
       available: false,
     });
+  }, 60_000);
+});
+
+describe('the undo of a replace', () => {
+  /*
+   * How long the snapshot behind it lives (§11.1). Only a look at the offer used to delete an
+   * expired one, and only the Import/Export screen looks: an undo nobody went back for — the
+   * likeliest kind — stayed on disk for good, a sealed copy of the vault the replace removed, past
+   * its 24 hours and past the tombstone purge. And a later import left it on offer as the undo of
+   * "the last import", which restoring it would have taken away too.
+   */
+  const DAY = 24 * 60 * 60 * 1000;
+  let emptyFile: Promise<string> | null = null;
+
+  async function replaceThenAge(expiresIn: number): Promise<void> {
+    // The alarm is armed by `onInstalled`/`onStartup`, not by the first message.
+    mock.triggerInstalled('update');
+    await unlock();
+    emptyFile ??= exportVault([], PASSWORD, { version: '1.0.0' }).then(serializeVmv);
+    const file = await emptyFile;
+    await mock.sendMessage({ type: 'IMPORT_VAULT', file, password: PASSWORD, mode: 'replace' });
+    expect(await chrome.storage.local.get('vm.rollback')).not.toEqual({});
+    const now = Date.now();
+    await chrome.storage.local.set({
+      'vm.rollbackMeta': { createdAt: now + expiresIn - DAY, expiresAt: now + expiresIn },
+    });
+  }
+
+  const stored = async () =>
+    Object.keys(await chrome.storage.local.get(['vm.rollback', 'vm.rollbackMeta'])).sort();
+
+  it.each([
+    ['unlocked', false],
+    ['locked', true],
+  ])('is deleted by the housekeeping alarm once expired, with the vault %s', async (_, lock) => {
+    await replaceThenAge(-60_000);
+    if (lock) await mock.sendMessage({ type: 'LOCK' });
+    mock.triggerAlarm('vm.housekeeping');
+    await vi.waitFor(
+      async () => {
+        expect(await stored()).toEqual([]);
+      },
+      { timeout: 10_000 },
+    );
+  }, 60_000);
+
+  it('is given up by a copy from Chrome that comes after it', async () => {
+    // The undo offers the vault from before *the last* import; restoring the replace's snapshot now
+    // would take the copy away too.
+    await replaceThenAge(60 * 60_000);
+    await expect(mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] })).resolves.toMatchObject({
+      bookmarks: 1,
+    });
+    await expect(mock.sendMessage({ type: 'GET_ROLLBACK' })).resolves.toMatchObject({
+      available: false,
+    });
+    expect(await stored()).toEqual([]);
+  }, 60_000);
+
+  it('is given up by a copy from Chrome that finds everything already there', async () => {
+    // Still an import, and "the vault from before the last import" is still not the replace's.
+    mock.triggerInstalled('update');
+    await unlock();
+    await mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] });
+    const backup = (await mock.sendMessage({
+      type: 'EXPORT_VAULT',
+      password: PASSWORD,
+      mode: 'custom',
+    })) as { text: string };
+    await mock.sendMessage({
+      type: 'IMPORT_VAULT',
+      file: backup.text,
+      password: PASSWORD,
+      mode: 'replace',
+    });
+    expect(await stored()).toEqual(['vm.rollback', 'vm.rollbackMeta']);
+
+    /** Copy the same bookmark in again, and say what that set going. */
+    const copyAgain = async (): Promise<{ told: number; syncs: number }> => {
+      const seen = mock.observeMessages();
+      const timers = vi.spyOn(globalThis, 'setTimeout');
+      await expect(mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] })).resolves.toMatchObject({
+        bookmarks: 0,
+        folders: 0,
+        duplicates: 1,
+      });
+      const syncs = timers.mock.calls.filter(([, wait]) => wait === LOCAL_CHANGE_DEBOUNCE_MS).length;
+      timers.mockRestore();
+      const told = seen.filter((message) => (message as { type: string }).type === 'VAULT_CHANGED');
+      return { told: told.length, syncs };
+    };
+
+    // Another tab may be offering the undo, and VAULT_CHANGED is what it asks again on. The vault
+    // itself is as it was, so there is nothing to send — and nobody to tell, once there is no undo.
+    await expect(copyAgain()).resolves.toEqual({ told: 1, syncs: 0 });
+    expect(await stored()).toEqual([]);
+    await expect(copyAgain()).resolves.toEqual({ told: 0, syncs: 0 });
+  }, 60_000);
+
+  it('is kept by the housekeeping alarm while its day lasts', async () => {
+    await replaceThenAge(60 * 60_000);
+    await mock.sendMessage({ type: 'LOCK' });
+    // The same module instance the alarm reaches, so the run can be awaited to its end.
+    const session = await import('../../../src/background/session.js');
+    await session.housekeep();
+    expect(await stored()).toEqual(['vm.rollback', 'vm.rollbackMeta']);
+  }, 60_000);
+
+  /*
+   * An undo pressed after its snapshot is gone. The offer stays on a screen that does not know —
+   * another tab ran the import that gave it up, or the screen was left open past the day — and the
+   * press used to answer CORRUPT_VAULT, which a page puts as "The vault data on this device is
+   * damaged. Restore a backup to recover it.": false, and its advice is the very replace the undo
+   * exists to guard against. The vault is fine; there is no undo left, and the answer says that.
+   */
+  it.each([
+    [
+      'a merge',
+      async () => {
+        await replaceThenAge(60 * 60_000);
+        const file = await (emptyFile ??= exportVault([], PASSWORD, { version: '1.0.0' }).then(
+          serializeVmv,
+        ));
+        await mock.sendMessage({ type: 'IMPORT_VAULT', file, password: PASSWORD, mode: 'merge' });
+      },
+    ],
+    [
+      'a copy from Chrome',
+      async () => {
+        await replaceThenAge(60 * 60_000);
+        await mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] });
+      },
+    ],
+    [
+      'the end of its day',
+      async () => {
+        await replaceThenAge(-60_000);
+      },
+    ],
+    [
+      // Its note left without the copy it describes. Both are written in one `set` and removed in
+      // one `remove`, so only storage lost outside the extension gets here — and the vault is as
+      // fine as in the cases above: what is gone is the undo.
+      'the loss of its saved copy',
+      async () => {
+        await replaceThenAge(60 * 60_000);
+        await chrome.storage.local.remove('vm.rollback');
+      },
+    ],
+  ])('pressed after %s, says there is nothing to undo and changes nothing', async (_, gone) => {
+    await gone();
+    const before = await mock.sendMessage({ type: 'GET_TREE' });
+
+    await expect(mock.sendMessage({ type: 'ROLLBACK_IMPORT' })).resolves.toEqual({
+      type: 'ERROR',
+      code: 'VAULT_STATE',
+    });
+    await expect(mock.sendMessage({ type: 'GET_TREE' })).resolves.toEqual(before);
+    expect(await stored()).toEqual([]);
   }, 60_000);
 });
 
@@ -295,6 +550,32 @@ describe('native bookmarks', () => {
     // The import is a read. Deleting is a different message, sent by a different button, behind a
     // different confirmation.
     expect(mock.removedBookmarks).toEqual([]);
+  }, 60_000);
+
+  it('tells open pages once about an import that brought something in, and sends it', async () => {
+    await unlock();
+    const seen = mock.observeMessages();
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    await expect(mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] })).resolves.toMatchObject({
+      bookmarks: 1,
+    });
+    expect(timers.mock.calls.map(([, wait]) => wait)).toContain(LOCAL_CHANGE_DEBOUNCE_MS);
+    expect(seen.filter((message) => (message as { type: string }).type === 'VAULT_CHANGED')).toHaveLength(1);
+  }, 60_000);
+
+  it('names the Chrome bookmarks it skipped, so deleting the originals can leave them', async () => {
+    await unlock();
+    mock.bookmarkRoots[0]?.children?.[0]?.children?.push(
+      { id: '11', title: 'Bookmarklet', url: 'javascript:void(0)' },
+      { id: '12', title: 'Too long', url: `https://long.test/${'a'.repeat(2_048)}` },
+    );
+    const result = await mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['1'] });
+    expect(result).toMatchObject({
+      type: 'NATIVE_IMPORT',
+      bookmarks: 1,
+      skipped: 2,
+      skippedIds: ['11', '12'],
+    });
   }, 60_000);
 
   it('deletes only when told to, and only what it was told', async () => {

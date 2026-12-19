@@ -16,7 +16,7 @@
 
 import { MIN_PASSWORD_LENGTH, estimateStrength, passwordLength } from '../crypto/password.js';
 import type { ErrorCode } from '../shared/messages.js';
-import { h, matchesPhrase, msg, render } from './dom.js';
+import { h, matchesPhrase, msg, on, render } from './dom.js';
 import { WARNING_KEYS, errorText } from './strings.js';
 
 export interface CreateFormOptions {
@@ -42,9 +42,10 @@ export function createVaultForm(options: CreateFormOptions): HTMLFormElement {
   const confirm = h('input', { type: 'password', autocomplete: 'new-password' });
   const phrase = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
 
+  // An empty score, not '0': that is the worst password's, and draws its red bar.
   const meter = h(
     'div',
-    { class: 'vm-meter', 'data-score': '0', 'aria-hidden': 'true' },
+    { class: 'vm-meter', 'data-score': '', 'aria-hidden': 'true' },
     ...Array.from({ length: 5 }, () => h('span')),
   );
   const strength = h('p', { class: 'vm-small vm-muted', role: 'status' });
@@ -95,7 +96,7 @@ export function createVaultForm(options: CreateFormOptions): HTMLFormElement {
     const token = ++latest;
     const typed = password.value;
     if (typed.length === 0) {
-      meter.setAttribute('data-score', '0');
+      meter.setAttribute('data-score', '');
       strength.textContent = '';
       render(warnings);
       acceptable = false;
@@ -115,6 +116,11 @@ export function createVaultForm(options: CreateFormOptions): HTMLFormElement {
     refreshSubmit();
   }
 
+  /** A sentence that appears above the button pushes it down, out of the popup's view. */
+  function keepSubmitInView(): void {
+    submit.scrollIntoView({ block: 'nearest' });
+  }
+
   async function submitCreate(): Promise<void> {
     if (submit.disabled) return;
     // Below "good" the flow asks a second time; it never refuses. Nobody is blocked from their own
@@ -123,6 +129,7 @@ export function createVaultForm(options: CreateFormOptions): HTMLFormElement {
       weakAcknowledged = true;
       show(weak, msg('createWeakConfirm'));
       refreshSubmit();
+      keepSubmitInView();
       return;
     }
     submit.disabled = true;
@@ -131,6 +138,7 @@ export function createVaultForm(options: CreateFormOptions): HTMLFormElement {
     if (failure !== null) {
       show(error, errorText(failure));
       refreshSubmit();
+      keepSubmitInView();
       return;
     }
     password.value = '';
@@ -138,12 +146,12 @@ export function createVaultForm(options: CreateFormOptions): HTMLFormElement {
     options.onCreated();
   }
 
-  password.addEventListener('input', () => {
+  on(password, 'input', () => {
     void refreshStrength();
     refreshSubmit();
   });
-  confirm.addEventListener('input', refreshSubmit);
-  phrase.addEventListener('input', refreshSubmit);
+  on(confirm, 'input', refreshSubmit);
+  on(phrase, 'input', refreshSubmit);
 
   refreshSubmit();
 

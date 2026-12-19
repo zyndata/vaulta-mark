@@ -26,7 +26,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { countsLine, knownLine } from '../../../src/manager/io.js';
+import { countsLine, importedLine, knownLine } from '../../../src/manager/io.js';
+import { SHIPPED_LOCALES, type ShippedLocale } from '../../../src/ui/plural.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
 const MESSAGES = JSON.parse(
@@ -123,6 +124,92 @@ describe('knownLine', () => {
       const message = MESSAGES[key]?.message;
       expect(message, key).toBeDefined();
       expect(message?.includes('$COUNT$'), key).toBe(hasCount);
+    }
+  });
+});
+
+/*
+ * The sentence after an import. A merge reports the bookmarks it brought in; a replace reports the
+ * bookmarks it restored, because a restore of the vault's own backup brings in nothing new and used
+ * to be announced as "Imported 0 bookmarks".
+ */
+describe('importedLine', () => {
+  it.each([
+    ['merge', 1, 9, 'ioImportDoneAdded_one'],
+    ['merge', 0, 9, 'ioImportDoneAdded_other'],
+    ['replace', 0, 1, 'ioImportDoneRestored_one'],
+    ['replace', 0, 28, 'ioImportDoneRestored_other'],
+  ] as const)('a %s adding %i, leaving %i bookmarks, reads from %s', (mode, added, n, key) => {
+    installChromeMock();
+    expect(importedLine({ mode, added, bookmarks: n })).toBe(key);
+  });
+
+  it.each([
+    [1, 'ioImportDoneRestored_one'],
+    [3, 'ioImportDoneRestored_few'],
+    [5, 'ioImportDoneRestored_many'],
+    [22, 'ioImportDoneRestored_few'],
+  ])('in Polish, %i restored reads from %s', (bookmarks, key) => {
+    installChromeMock({ uiLanguage: 'pl-PL' });
+    expect(importedLine({ mode: 'replace', added: 0, bookmarks })).toBe(key);
+  });
+
+  it('names only strings that exist, carrying the number in the forms that have one', () => {
+    installChromeMock();
+    for (const [mode, count, placeholder] of [
+      ['merge', 1, null],
+      ['merge', 7, '$ADDED$'],
+      ['replace', 1, null],
+      ['replace', 7, '$RESTORED$'],
+    ] as const) {
+      const key = importedLine({ mode, added: count, bookmarks: count });
+      const message = MESSAGES[key]?.message;
+      expect(message, key).toBeDefined();
+      if (placeholder !== null) expect(message, key).toContain(placeholder);
+    }
+  });
+});
+
+/*
+ * The undo a replace is sold on, in the two places it is promised: the mode chooser and the typed
+ * confirmation. Any later import gives that undo up (ARCHITECTURE §11.1), so "for 24 hours" alone
+ * promised a way back that a merge or a copy from Chrome ten minutes later takes away — in the
+ * dialogs where someone decides whether to throw a vault away. No behaviour test can see a sentence
+ * outliving its rule, so the sentences are read here: each has to name both ends of the undo.
+ */
+describe('the undo promised before a replace', () => {
+  const BOTH_ENDS: Record<ShippedLocale, RegExp> = {
+    en: /\b24 hours\b.*\bnext import\b/u,
+    pl: /\b24 godziny\b.*\bnastępnego importu\b/u,
+  };
+
+  it.each(
+    SHIPPED_LOCALES.flatMap((locale) =>
+      ['ioPreviewReplaceExplained', 'importReplaceUndo'].map((key) => [locale, key] as const),
+    ),
+  )('in %s, %s ends it after 24 hours or at the next import', (locale, key) => {
+    const catalogue = JSON.parse(
+      readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+    ) as Record<string, { message: string } | undefined>;
+    expect(catalogue[key]?.message).toMatch(BOTH_ENDS[locale]);
+  });
+});
+
+/*
+ * What the deletion of the originals says it keeps back in Chrome (§11.1). Two kinds of bookmark are
+ * in that number: ones the vault refuses, and ones the summary a moment earlier counted apart as a
+ * saved page with another anchor. "Skipped by the import" described the first kind only; what both
+ * have in common, and why both stay, is that the vault has no exact copy of them.
+ */
+describe('the line about originals that stay in Chrome', () => {
+  it.each(SHIPPED_LOCALES.map((locale) => [locale]))('gives the reason true of all of them, in %s', (locale) => {
+    const messages = JSON.parse(
+      readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+    ) as Record<string, { message: string }>;
+    const family = Object.entries(messages).filter(([key]) => key.startsWith('ioNativeDeleteKept_'));
+    expect(family.length).toBeGreaterThan(1);
+    for (const [key, { message }] of family) {
+      expect(message, key).toMatch(locale === 'pl' ? /bez dokładnej kopii w sejfie/u : /no exact copy in the vault/u);
     }
   });
 });

@@ -113,6 +113,10 @@ body {
   font:
     14px/1.5 system-ui,
     sans-serif;
+  /* A page's title and what a person searches for may have nowhere to break — a file name, a run of
+     one letter — and both are shown in notices, dialog headings and empty lists. Inherited, so none
+     of those has to ask for it; a row that ends in an ellipsis does not wrap and keeps it. */
+  overflow-wrap: break-word;
 }
 
 *:focus-visible {
@@ -130,6 +134,14 @@ body {
  * keeps that pixel from occupying a line of its own in a flex column. `white-space: nowrap` stops a
  * sentence wrapping inside a 1px box, which some engines then read a word at a time.
  */
+/* A search hit in a row's title (`ui/highlight.ts`), the same in the manager and the quick menu. */
+.vm-row mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--vm-warning);
+  color: var(--vm-bg);
+}
+
 .vm-visually-hidden {
   position: absolute;
   width: 1px;
@@ -193,6 +205,12 @@ body {
   font: inherit;
 }
 
+/* Example text is text: Chrome's own grey for it is under 4.5:1 on the dark theme's fields. */
+::placeholder {
+  color: var(--vm-muted);
+  opacity: 1;
+}
+
 .vm-checkbox {
   display: flex;
   gap: 0.5rem;
@@ -245,6 +263,12 @@ body {
   width: auto;
   padding: 0.2rem 0.55rem;
   font-size: 0.8125rem;
+}
+
+/* The other way out of a form, under the button that submits it ("Create a separate vault instead").
+   Only there: the rows of buttons in a footer or a dialog are not a form's own children. */
+form > .vm-button + .vm-button--inline {
+  margin-top: 0.5rem;
 }
 
 /*
@@ -383,6 +407,24 @@ body {
   border-left-color: var(--vm-ok);
 }
 
+/*
+ * A notice with a button beside its sentence. The sentence and the button are separate elements with
+ * no space between them in the markup, so without a gap they touch. The gap is this box's and not a
+ * margin on the button, which would stay behind as an indent once the button wraps onto a line of
+ * its own — and in a longer language it does.
+ */
+.vm-notice--actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+}
+
+/* `display: flex` above beats the UA's `[hidden]`, so it has to be spelled out. */
+.vm-notice--actions[hidden] {
+  display: none;
+}
+
 .vm-notice p {
   margin: 0 0 0.35rem;
 }
@@ -418,6 +460,38 @@ body {
 .vm-meter[data-score='3'] span:nth-child(-n + 4),
 .vm-meter[data-score='4'] span {
   background: var(--vm-ok);
+}
+
+/* What the meter says in words, and the warnings under it, sit tight under the field they describe. */
+.vm-field + .vm-meter {
+  margin-top: -0.5rem;
+}
+
+.vm-meter + p {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.vm-warnings {
+  margin: 0 0 0.75rem;
+  padding-left: 1.1rem;
+}
+
+.vm-warnings:empty {
+  display: none;
+}
+
+/* Why the button above it cannot be pressed yet. */
+.vm-blocked {
+  margin: 0.5rem 0 0;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------ a line between two halves */
+
+.vm-rule {
+  margin: 1rem 0 0.875rem;
+  border: 0;
+  border-top: 1px solid var(--vm-border);
 }
 
 /* ------------------------------------------------------------------ the undo window */
@@ -521,6 +595,11 @@ body {
 
 .vm-dialog-body p {
   margin: 0 0 0.5rem;
+}
+
+/* Under a field, where the rule above would leave it touching. A hint that stands alone keeps it. */
+.vm-dialog-body .vm-field .vm-hint {
+  margin: 0.4rem 0 0;
 }
 
 .vm-dialog-invalid {
@@ -694,12 +773,14 @@ body {
   display: block;
   max-width: 100%;
   height: auto;
+  /* Whole, where `ui/thumb.ts` has given it less height than its width asks for. */
+  object-fit: contain;
   border-radius: var(--vm-radius);
   background: var(--vm-surface);
 }
 
 /*
- * "Preview stored in Drive" and "no preview available".
+ * "The preview picture is not on this computer" and "no preview available".
  *
  * A sentence in the muted colour, not a warning and not an empty box with a broken-image glyph in
  * it: an item whose picture is on another machine is a perfectly healthy item.

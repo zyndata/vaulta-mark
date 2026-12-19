@@ -81,7 +81,7 @@ describe('projectSyncUsage', () => {
     expect(projection.parts).toBe(1);
   });
 
-  it('warns at 70 % and blocks at 95 %', () => {
+  it('warns at 70 % and again, as full, at 95 %', () => {
     const atWarn = Math.ceil(((SYNC_QUOTA_BYTES * WARN_RATIO) / 16) * 0.75);
     const warn = projectSyncUsage(
       HEADER,

@@ -24,14 +24,27 @@ import { DriveMock } from '../mocks/drive.js';
 import { describeTwoDeviceSync } from '../helpers/two-device.js';
 
 let drive: DriveMock;
+let dropNext = false;
 let now: () => number = () => Date.now();
+
+/** Drive, unless the next upload is to fail the way an unreachable network fails it. */
+const reachable: typeof fetch = (input, init) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  if (dropNext && url.includes('/upload/')) {
+    dropNext = false;
+    return Promise.reject(new TypeError('Failed to fetch'));
+  }
+  return drive.fetch(input, init);
+};
 
 describeTwoDeviceSync({
   name: 'Google Drive',
+  cannotRead: 'CORRUPT_REMOTE',
 
   reset(clock) {
     now = () => clock.now();
     drive = new DriveMock({ now });
+    dropNext = false;
   },
 
   attach() {
@@ -43,9 +56,13 @@ describeTwoDeviceSync({
     const auth = new DriveAuth({ clientId: 'test-client', fetch: drive.fetch, now });
     return new DriveSyncProvider({
       auth,
-      api: new DriveApi({ auth, fetch: drive.fetch, sleep: () => Promise.resolve() }),
+      api: new DriveApi({ auth, fetch: reachable, sleep: () => Promise.resolve() }),
       now,
     });
+  },
+
+  dropNextPush() {
+    dropNext = true;
   },
 
   remoteFingerprint() {

@@ -20,13 +20,15 @@
  *   expire while a sync is in flight and re-prompting for that would be absurd.
  * - **No network is {@link Offline}, not {@link AuthRequired}.** They look identical from a failed
  *   `fetch` and mean completely different things to the user: one resolves itself, the other needs
- *   them to do something.
+ *   them to do something. The same goes for a token endpoint that is busy or failing: only Google
+ *   saying the grant is gone costs the refresh token (§13.2).
  */
 
 import { toBase64Url, utf8, type Bytes } from '../../crypto/codec.js';
 import { sha256 } from '../../crypto/hash.js';
 import type { VaultCipher } from '../../storage/repo.js';
-import { AuthRequired, Offline } from '../provider.js';
+import { AuthRequired, Offline, RateLimited, UnexpectedResponse } from '../provider.js';
+import { REQUEST_TIMEOUT_MS } from './api.js';
 import {
   clearAccessToken,
   openRefreshToken,
@@ -48,6 +50,12 @@ export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const REVOKE_ENDPOINT = 'https://accounts.google.com/o/oauth2/revoke';
+
+/**
+ * The token endpoint's `error` values that mean the grant itself is gone (RFC 6749 §5.2): withdrawn
+ * on the account page, aged out, or issued to a client that no longer exists. Nothing else is.
+ */
+const GRANT_GONE = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client']);
 
 /** The optional permissions Drive sync needs. Requested together, in context, never at install. */
 export const DRIVE_PERMISSIONS: chrome.permissions.Permissions = {
@@ -80,10 +88,15 @@ export interface DriveAuthOptions {
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
   readonly randomBytes?: (count: number) => Bytes;
+  /**
+   * The session's lock check, taken when the work this token is for began (§5.5). `false` once a
+   * lock has begun since: a token fetched then is used, and not cached in the area the lock emptied.
+   */
+  readonly sessionWrites?: () => boolean;
 }
 
 export interface TokenOptions {
-  /** Allow a consent screen. False everywhere except the connect button (§13.2). */
+  /** Allow a consent screen. False everywhere but the connect and sign-in-again buttons (§13.2). */
   readonly interactive?: boolean;
 }
 
@@ -93,6 +106,7 @@ export class DriveAuth {
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
   readonly #randomBytes: (count: number) => Bytes;
+  readonly #sessionWrites: () => boolean;
 
   constructor(options: DriveAuthOptions = {}) {
     this.#clientId = options.clientId ?? manifestClientId();
@@ -101,6 +115,7 @@ export class DriveAuth {
     this.#now = options.now ?? (() => Date.now());
     this.#randomBytes =
       options.randomBytes ?? ((count) => crypto.getRandomValues(new Uint8Array(count)));
+    this.#sessionWrites = options.sessionWrites ?? (() => true);
   }
 
   /** Whether this build was given an OAuth client at all. False in a source build with no `.env`. */
@@ -152,6 +167,7 @@ export class DriveAuth {
       try {
         await this.#fetch(`${REVOKE_ENDPOINT}?token=${encodeURIComponent(cached.token)}`, {
           method: 'POST',
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
       } catch {
         // Offline, or the token had already expired. Either way it is not ours any more.
@@ -203,7 +219,7 @@ export class DriveAuth {
     }
     // Chrome does not say how long its token is good for. An hour is Google's standard lifetime,
     // and being wrong costs one 401 and one retry, which is a path that has to work anyway.
-    await writeAccessToken({ token, expiresAt: this.#now() + 3_600_000 });
+    await this.#keep(token, 3_600);
     return token;
   }
 
@@ -229,12 +245,12 @@ export class DriveAuth {
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
     });
-    // Anything but a token back means Google no longer accepts this grant — the user revoked
-    // access from their account page, or it aged out. Dropping it turns the next interactive call
-    // into a clean re-consent instead of an error nobody can act on. {@link Offline} is deliberately
-    // *not* caught: a refresh that failed because there is no network has a perfectly good token
-    // behind it, and throwing it away would mean a consent screen every time a train enters a
-    // tunnel.
+    // `null` is Google saying it no longer accepts this grant — the user revoked access from their
+    // account page, or it aged out. Dropping it turns the next interactive call into a clean
+    // re-consent instead of an error nobody can act on. Everything else `#postToken` throws, and
+    // none of it is caught here: a refresh that failed for want of a network, or on a minute of
+    // 503s at Google's end, has a perfectly good token behind it, and throwing it away would mean
+    // a consent screen every time a train enters a tunnel (§13.2).
     const response = await this.#postToken(body);
     if (response === null) {
       await patchDriveRecord({ refreshToken: null });
@@ -293,20 +309,40 @@ export class DriveAuth {
     return await this.#store(response, await this.#cipher());
   }
 
-  /** POST to the token endpoint. `null` for a refusal; {@link Offline} for no network. */
+  /**
+   * POST to the token endpoint.
+   *
+   * `null` only when Google says the grant is gone (§13.2) — what the caller drops the refresh
+   * token for. Every other failure is thrown as one the next sync retries with the same token: a
+   * busy or failing endpoint is {@link RateLimited}, no network or a page that is not Google's
+   * answer is {@link Offline}, and any other refusal is {@link UnexpectedResponse}.
+   */
   async #postToken(body: URLSearchParams): Promise<TokenResponse | null> {
     let response: Response;
+    let parsed: Partial<TokenResponse> & { readonly error?: unknown };
     try {
       response = await this.#fetch(TOKEN_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
+      // Boxed, so JSON that is not an object (`null`, a string) reads as no token and no refusal.
+      parsed = Object(await response.json()) as typeof parsed;
     } catch (cause) {
+      // No network, no answer by the deadline (§13.6), or a proxy's or a captive portal's page where
+      // Google's answer should be.
       throw new Offline('Could not reach the Google token endpoint.', { cause });
     }
-    if (!response.ok) return null;
-    const parsed = (await response.json()) as Partial<TokenResponse>;
+    const { status } = response;
+    if (!response.ok) {
+      if ((status === 400 || status === 401) && GRANT_GONE.has(String(parsed.error))) return null;
+      if (status === 408 || status === 429 || status >= 500) {
+        const stated = Number(response.headers.get('Retry-After') ?? Number.NaN);
+        throw new RateLimited(stated >= 0 ? Math.min(stated, 60) * 1_000 : 60_000);
+      }
+      throw new UnexpectedResponse(`The Google token endpoint refused: ${String(status)}`);
+    }
     if (typeof parsed.access_token !== 'string' || parsed.access_token === '') return null;
     return {
       access_token: parsed.access_token,
@@ -323,14 +359,17 @@ export class DriveAuth {
    * of writing it plainly to `storage.local` is exactly the outcome §13.2 rules out.
    */
   async #store(response: TokenResponse, cipher: VaultCipher | null): Promise<string> {
-    await writeAccessToken({
-      token: response.access_token,
-      expiresAt: this.#now() + response.expires_in * 1_000,
-    });
+    await this.#keep(response.access_token, response.expires_in);
     if (response.refresh_token !== undefined && cipher !== null) {
       await patchDriveRecord({ refreshToken: await sealRefreshToken(cipher, response.refresh_token) });
     }
     return response.access_token;
+  }
+
+  /** Cache an access token for `seconds` — unless a lock has emptied the session area since. */
+  async #keep(token: string, seconds: number): Promise<void> {
+    const expiresAt = this.#now() + seconds * 1_000;
+    if (this.#sessionWrites()) await writeAccessToken({ token, expiresAt });
   }
 }
 

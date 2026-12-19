@@ -10,6 +10,8 @@
  * button to the deletion would still look right in a screenshot.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -109,15 +111,43 @@ describe('before the permission is granted', () => {
     expect(has(panel, 'historyCheckButton')).toBe(true);
   });
 
-  it('says so and stops when the request is refused', async () => {
-    const d = deps({ granted: false, request: vi.fn(() => Promise.resolve(false)) });
+  it('says so when the request is refused, and goes on offering to ask', async () => {
+    // The sentence used to take the place of the button, and the only way back to it was to leave
+    // the screen — in onboarding, to a screen that may never be seen again.
+    const answers = [false, false, true];
+    const d = deps({ granted: false, request: vi.fn(() => Promise.resolve(answers.shift() === true)) });
     const panel = historyCleanupPanel(d);
+
+    for (let refusals = 0; refusals < 2; refusals++) {
+      press(panel, 'historyGrantButton');
+      await settle();
+      expect(panel.querySelectorAll('[role="alert"]')).toHaveLength(1);
+      expect(has(panel, 'historyRefused')).toBe(true);
+      expect(has(panel, 'historyPermissionExplained')).toBe(true);
+    }
+    expect(d.preview).not.toHaveBeenCalled();
 
     press(panel, 'historyGrantButton');
     await settle();
+    expect(has(panel, 'historyRefused')).toBe(false);
+    expect(has(panel, 'historyGrantButton')).toBe(false);
+    expect(has(panel, 'historyCheckButton')).toBe(true);
+  });
 
-    expect(has(panel, 'historyRefused')).toBe(true);
-    expect(d.preview).not.toHaveBeenCalled();
+  it('leaves the keyboard on the button there is, whichever way it is answered', async () => {
+    const answers = [false, true];
+    const panel = historyCleanupPanel(
+      deps({ granted: false, request: () => Promise.resolve(answers.shift() === true) }),
+    );
+    document.body.append(panel);
+    panel.querySelector('button')?.focus();
+
+    press(panel, 'historyGrantButton');
+    await settle();
+    expect(document.activeElement?.textContent).toBe('historyGrantButton');
+    press(panel, 'historyGrantButton');
+    await settle();
+    expect(document.activeElement?.textContent).toBe('historyCheckButton');
   });
 });
 
@@ -153,8 +183,47 @@ describe('the dry run', () => {
     press(panel, 'historyCheckButton');
     await settle();
 
-    expect(has(panel, 'historyDryRunNothing')).toBe(true);
+    expect(has(panel, 'historyDryRunNothing_other')).toBe(true);
     expect(has(panel, 'historyClearButton')).toBe(false);
+  });
+
+  /*
+   * "Nothing to remove" counts the sites it looked at, so it is a counted sentence like the rest
+   * (ARCHITECTURE §18.2). Read from the real catalogues, because the mock answers with keys and the
+   * defect was in the words: "None of the 1 sites", "Żadna z 1 witryn". A vault with no site to
+   * look for — onboarding offers this panel before anything is saved — gets a sentence with no
+   * count at all.
+   */
+  it.each([
+    ['en', 0, 'Nothing to remove. Your vault has no sites to check.'],
+    ['en', 1, "Nothing to remove. The one site in your vault has nothing in Chrome's history."],
+    ['en', 3, "Nothing to remove. None of the 3 sites in your vault has anything in Chrome's history."],
+    ['pl', 0, 'Nie ma czego usuwać. W Twoim sejfie nie ma witryn do sprawdzenia.'],
+    ['pl', 1, 'Nie ma czego usuwać. Jedyna witryna w Twoim sejfie nie ma nic w historii Chrome.'],
+    ['pl', 2, 'Nie ma czego usuwać. Żadna z 2 witryn w Twoim sejfie nie ma nic w historii Chrome.'],
+    ['pl', 5, 'Nie ma czego usuwać. Żadna z 5 witryn w Twoim sejfie nie ma nic w historii Chrome.'],
+    ['pl', 22, 'Nie ma czego usuwać. Żadna z 22 witryn w Twoim sejfie nie ma nic w historii Chrome.'],
+  ])('says nothing was found in a sentence that agrees with the count (%s, %i)', async (
+    locale,
+    searched,
+    sentence,
+  ) => {
+    uninstallChromeMock();
+    const mock = installChromeMock({ uiLanguage: locale });
+    const messages = JSON.parse(
+      readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+    ) as Record<string, { message: string } | undefined>;
+    mock.chrome.i18n.getMessage = (key: string, substitutions?: string | (string | number)[]) => {
+      const values = typeof substitutions === 'string' ? [substitutions] : (substitutions ?? []);
+      return (messages[key]?.message ?? '').replace(/\$DOMAINS\$/gu, String(values[0] ?? ''));
+    };
+    const empty: CleanupPreview = { granted: true, searched, entries: 0, domains: [] };
+    const panel = historyCleanupPanel(deps({ preview: vi.fn(() => Promise.resolve(empty)) }));
+
+    press(panel, messages['historyCheckButton']?.message ?? '');
+    await settle();
+
+    expect(panel.querySelector('[role="status"]')?.textContent).toBe(sentence);
   });
 
   it('goes back to asking for the permission if it was revoked since mount', async () => {
@@ -177,6 +246,22 @@ describe('the dry run', () => {
 
     expect(has(panel, 'historyCheckFailed')).toBe(true);
     expect(d.clear).not.toHaveBeenCalled();
+  });
+
+  it('can be asked for again after a failure, which then goes', async () => {
+    const answers = [null, PREVIEW];
+    const panel = historyCleanupPanel(
+      deps({ preview: vi.fn(() => Promise.resolve(answers.shift() ?? null)) }),
+    );
+
+    press(panel, 'historyCheckButton');
+    await settle();
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe('historyCheckFailed');
+
+    press(panel, 'historyCheckButton');
+    await settle();
+    expect(has(panel, 'historyCheckFailed')).toBe(false);
+    expect(has(panel, 'historyClearButton')).toBe(true);
   });
 });
 
@@ -319,5 +404,6 @@ describe('deleting', () => {
     await settle();
 
     expect(has(panel, 'historyCheckFailed')).toBe(true);
+    expect(has(panel, 'historyCheckButton')).toBe(true);
   });
 });

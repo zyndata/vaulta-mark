@@ -110,11 +110,12 @@ function parseConflicts(raw: unknown): Conflict[] {
   for (const entry of list) {
     if (entry === null || typeof entry !== 'object') continue;
     const record = entry as Partial<Conflict>;
+    const theirs = readSide(record.theirs);
     if (
       typeof record.id !== 'string' ||
       !isConflictKind(record.kind) ||
       !isItem(record.mine) ||
-      !isItem(record.theirs) ||
+      theirs === null ||
       typeof record.detectedAt !== 'number'
     ) {
       continue;
@@ -126,7 +127,7 @@ function parseConflicts(raw: unknown): Conflict[] {
         ? (record.fields.filter((field) => typeof field === 'string') as ConflictField[])
         : [],
       mine: record.mine,
-      theirs: record.theirs,
+      theirs,
       base: isItem(record.base) ? record.base : null,
       detectedAt: record.detectedAt,
       ...(typeof record.remoteDevice === 'string' ? { remoteDevice: record.remoteDevice } : {}),
@@ -136,6 +137,23 @@ function parseConflicts(raw: unknown): Conflict[] {
     });
   }
   return out;
+}
+
+/**
+ * The other side of a record, read as a vault reads an item (§3.3): tidied where it has to be, and
+ * `null` where it is left out. Answered "keep theirs" it goes into this vault, and the next unlock
+ * would leave it out again — or, under the root's id, everything at the top level would hang off it
+ * until then. With it left out there is nothing to choose, so the record is dropped.
+ *
+ * Only this side. A record whose `mine` is left out still holds back, and still offers, the other
+ * device's bookmark (§6.5).
+ */
+function readSide(raw: unknown): VaultItem | null {
+  try {
+    return migrate({ items: [raw] }, SCHEMA_VERSION).items[0] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function isConflictKind(value: unknown): value is ConflictKind {

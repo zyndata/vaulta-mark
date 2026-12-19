@@ -38,7 +38,6 @@ import type { VaultRepository } from '../storage/repo.js';
 import type { SyncProvider } from '../sync/provider.js';
 import {
   classifyIcon,
-  dropIcons,
   hasIcon,
   iconHost,
   loadIcon,
@@ -55,7 +54,8 @@ import {
   markIconMissing,
   resetIconMisses,
 } from './icon-cache.js';
-import { activeProvider, capturePageIcon } from './thumbs.js';
+import { sessionWriteGuard } from './session.js';
+import { activeProvider, capturePageIcon, undoOnOffer } from './thumbs.js';
 
 /**
  * The size asked of `_favicon/`, which must match `DEFAULT_FAVICON_SIZE` in `ui/favicon.ts`.
@@ -86,7 +86,10 @@ const PLACEHOLDER_PAGE_URL = 'about:blank';
  */
 let placeholder: Promise<Bytes | null> | null = null;
 
-/** Forget what this worker has learned. Tests only; the worker's own lifetime does it for free. */
+/**
+ * Forget what this worker has learned. Tests only: the placeholder is the browser's and outlives any
+ * vault, and the session forgets the misses itself whenever the open vault goes.
+ */
 export function resetIconState(): void {
   placeholder = null;
   resetIconMisses();
@@ -127,8 +130,18 @@ export async function captureOnAdd(
  *
  * `available: false` is the tier gate, and it is what stops a Chrome-tier profile paying a message
  * per host forever: the page is told once that there are no stored icons here and stops asking.
+ *
+ * `open` is the session's lock check, taken before the caller asked for `repo` (§5.5, §10.1). A miss
+ * is a host, which a lock forgets with the key; one found after a lock began is not noted, as the
+ * lock has already emptied the set it would go into. The default takes it now, which is right only
+ * for a caller that did not wait for `repo`: taken after that wait, the check could postdate an
+ * adoption's proof while `repo` is the vault that adoption is replacing.
  */
-export async function iconFor(repo: VaultRepository, url: string): Promise<IconResponse> {
+export async function iconFor(
+  repo: VaultRepository,
+  url: string,
+  open: () => boolean = sessionWriteGuard(),
+): Promise<IconResponse> {
   const provider = await activeProvider();
   if (!hasHeavyTier(provider)) return { type: 'ICON', url, image: null, available: false };
 
@@ -150,33 +163,37 @@ export async function iconFor(repo: VaultRepository, url: string): Promise<IconR
 
   if (iconKnownMissing(host)) return answer(url, null);
   const stored = await loadIcon(deps, host);
-  if (stored === null) markIconMissing(host);
+  if (stored === null && open()) markIconMissing(host);
   return answer(url, stored?.bytes ?? null);
 }
 
 /**
- * Work out what this host's icon is now, and write that down — including an absence.
+ * Work out what this host's icon is now, and write that down when something real answers.
  *
  * A refresh is the user saying "this is what the icon is now", so it is the path that replaces; the
  * alternative is a button that reports nothing and leaves the old picture on screen, which is how
  * the thumbnail refresh was reported as broken (§14.5).
  *
- * **What it is allowed to destroy changed in Phase 19, and that is the defect this exists to
- * avoid.** Until then a Chrome miss dropped the stored icon, deliberately — "including that it is
- * nothing". With page-sourced icons in the store that rule deletes good data every time it runs: a
- * vault-only site is by definition one the regular profile has never visited, so `_favicon/` will
- * answer with the globe for it for ever. So the order is the page, then Chrome, then *keep what we
- * have if the page put it there*:
+ * **It never clears one.** Until Phase 19 a Chrome miss dropped the stored icon, "including that it
+ * is nothing", and Phase 19 spared only the icons the page had supplied. But `_favicon/` answers
+ * with the globe for every host *this* profile has not visited, and on a second computer that is
+ * every host in the vault — the icon came from the first computer's Chrome. The manager's button
+ * reaches nothing else, so it deleted the host's icon from Drive for every computer. A globe is no
+ * information, not evidence of an absence (§10.1, §14.5), so the order is the page, then Chrome,
+ * then *keep what we have*:
  *
  * 1. The page, when the active tab is on this bookmark — it is the authority on its own icon, and
  *    `_favicon/` is a cache of what some earlier visit saw. The manager's own tab is never the
  *    bookmark's page, so from there this step is a no-op and step 2 is what runs; the popup reaches
  *    the page half through `background/thumbs.ts` instead, on the preview's injection.
  * 2. Chrome, unchanged: a real answer is stored and returned.
- * 3. Neither: a `chrome`-sourced icon is cleared, which is the original behaviour and the case it
- *    was written for. A **`page`-sourced icon is kept**, because nothing here contradicts it.
+ * 3. Neither: whatever is stored stays, and is the answer — as it is for a row's own question.
  */
-export async function refreshIcon(repo: VaultRepository, url: string): Promise<IconResponse> {
+export async function refreshIcon(
+  repo: VaultRepository,
+  url: string,
+  open: () => boolean = sessionWriteGuard(), // as in `iconFor`
+): Promise<IconResponse> {
   const provider = await activeProvider();
   if (!hasHeavyTier(provider)) return { type: 'ICON', url, image: null, available: false };
 
@@ -194,11 +211,8 @@ export async function refreshIcon(repo: VaultRepository, url: string): Promise<I
   }
 
   const stored = await loadIcon(deps, host);
-  if (stored?.source === 'page') return answer(url, stored.bytes);
-
-  await dropIcons(deps, [host]);
-  markIconMissing(host);
-  return answer(url, null);
+  if (stored === null && open()) markIconMissing(host);
+  return answer(url, stored?.bytes ?? null);
 }
 
 /** Store one host's icon and answer with it. The tail every capturing path here shares. */
@@ -221,17 +235,22 @@ async function keep(
  * a delete is a tombstone with an undo behind it, and a purge is the point at which the item is
  * really gone. The comparison is over *hosts*, which is a step further than the thumbnail sweep
  * goes — a host leaves the vault when its last bookmark does, and no delete ever mentions one.
+ * Nothing is dropped while *Undo the import* is on offer, as there (`undoOnOffer`), nor after the
+ * vault has changed under the sweep.
  */
 export async function sweepOrphans(repo: VaultRepository): Promise<readonly string[]> {
   const provider = await activeProvider();
   const deps = storeDeps(repo, provider);
   const hosts = new Set<string>();
-  for (const item of repo.items().values()) {
+  const items = repo.items();
+  for (const item of items.values()) {
     if (!isBookmark(item)) continue;
     const host = iconHost(item.url);
     if (host !== null) hosts.add(host);
   }
-  return await sweepIcons(deps, hosts);
+  if (await undoOnOffer(repo)) return [];
+  // Every write makes a new map, and reading it throws on a locked vault.
+  return await sweepIcons(deps, hosts, () => repo.items() === items);
 }
 
 /** What one capture attempt came to. Reported to tests and to nobody else. */

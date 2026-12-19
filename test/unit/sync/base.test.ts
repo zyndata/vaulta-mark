@@ -13,7 +13,7 @@ import { LOCAL_KEYS } from '../../../src/storage/local.js';
 import { VaultRepository, type VaultCipher } from '../../../src/storage/repo.js';
 import { clearBase, loadBase, loadConflicts, saveBase, saveConflicts } from '../../../src/sync/base.js';
 import type { Conflict } from '../../../src/sync/merge.js';
-import type { BaseMeta } from '../../../src/vault/types.js';
+import { ROOT_ID, type BaseMeta } from '../../../src/vault/types.js';
 import { T0, bookmark, folder, itemMap } from '../../helpers/items.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
@@ -83,6 +83,14 @@ describe('the merge base', () => {
     const text = storedText();
     expect(text).toContain(LOCAL_KEYS.base);
     for (const secret of SECRETS) expect(text).not.toContain(secret);
+  });
+
+  it('is read without a bookmark whose address is a script, as the vault beside it is', async () => {
+    // Left in here and out of both vaults, it would read as deleted on both and settle the same; left
+    // in here and kept by the other computer, as an edit. Every read agrees instead (§3.3).
+    const evil = bookmark('evil', { url: ' javascript:alert(1)' });
+    await saveBase(cipher, itemMap(bookmark('a'), evil), META);
+    expect([...(await loadBase(cipher))!.keys()]).toEqual(['a']);
   });
 
   it('is forgotten on request, bookkeeping and all', async () => {
@@ -160,6 +168,45 @@ describe('pending conflicts', () => {
     expect(loaded.map((entry) => entry.id)).toEqual(['ok']);
     expect(loaded[0]?.fields).toEqual([]);
     expect(loaded[0]?.base).toBeNull();
+  });
+
+  it('drops a record whose other side is a script or a page of its own, and keeps the rest', async () => {
+    // What an earlier version's merge import of a crafted file left waiting. A vault leaves such a
+    // bookmark out when it is read (§3.3); answered "keep theirs", this would put it back in one.
+    const evil = (id: string, url: string): Conflict => ({
+      ...conflict(id),
+      theirs: bookmark(id, { url }),
+    });
+    await saveConflicts(cipher, [
+      evil('script', 'java\tscript:alert(1)'),
+      evil('page', 'Data:text/html,x'),
+      evil('file', 'file:///C:/notes.html'),
+      // This device's side is the one left out: the other is still a bookmark, and still the answer.
+      { ...conflict('mine'), mine: bookmark('mine', { url: 'javascript:alert(1)' }) },
+      { ...conflict('folder'), mine: folder('folder'), theirs: folder('folder', { title: 'data:' }) },
+    ]);
+    expect((await loadConflicts(cipher)).map((entry) => entry.id)).toEqual(['file', 'mine', 'folder']);
+  });
+
+  it('reads the other side as a vault reads an item: one it leaves out has no record to answer', async () => {
+    // The same import of a crafted file, on items no vault holds (§3.3) or holds tidied. One put in
+    // as it stands would be out again at the next unlock — and under the root's id everything at the
+    // top level hangs off it until then.
+    const other = (id: string, theirs: Record<string, unknown>): Conflict => ({
+      ...conflict('x'),
+      id,
+      theirs: { ...bookmark(id), ...theirs },
+    });
+    await saveConflicts(cipher, [
+      other(ROOT_ID, { type: 'folder', url: undefined }),
+      other('', {}),
+      other('no-url', { url: undefined }),
+      other('tidied', { title: 'Theirs', tags: 5, note: {}, order: '' }),
+    ]);
+
+    const loaded = await loadConflicts(cipher);
+    expect(loaded.map((entry) => entry.id)).toEqual(['tidied']);
+    expect(loaded[0]?.theirs).toEqual(bookmark('tidied', { title: 'Theirs' }));
   });
 
   it('reports a file that is not a conflict file at all', async () => {

@@ -61,21 +61,28 @@ export function sniffImageType(bytes: Bytes): string {
   return '';
 }
 
+/** Every `blob:` URL made here and not let go of yet. */
+const objectUrls = new Set<string>();
+
+/** Let go of every picture at once, for a page told that the vault is locked (§7.4). */
+export function releasePictures(): void {
+  for (const url of objectUrls) URL.revokeObjectURL(url);
+  objectUrls.clear();
+}
+
 /** A `blob:` URL for base64url bytes, and the way to let go of it. */
 export function thumbObjectUrl(image: string): { readonly url: string; revoke: () => void } {
   const bytes = fromBase64Url(image);
   const type = sniffImageType(bytes);
   const blob = new Blob([bytes], ...(type === '' ? [] : [{ type }]));
   const url = URL.createObjectURL(blob);
-  let revoked = false;
+  objectUrls.add(url);
   return {
     url,
     revoke: () => {
       // Idempotent: a card can be closed by a click, by a second hover and by the list rebuilding
       // underneath it, and two of those routinely happen in the same frame.
-      if (revoked) return;
-      revoked = true;
-      URL.revokeObjectURL(url);
+      if (objectUrls.delete(url)) URL.revokeObjectURL(url);
     },
   };
 }
@@ -93,8 +100,10 @@ export interface PreviewCard {
  *
  * `width`/`height` are set as attributes even when there is no image, so the box is the right shape
  * before anything loads and stays the right shape when nothing does — the "no layout shift" half of
- * §14.5's graceful absence. `remote` is a note, not an error: the picture exists, it is in Drive,
- * and this machine is not connected to it.
+ * §14.5's graceful absence. `remote` is a note, not an error: the picture exists and this computer
+ * does not hold it. The note says only that, never where the picture is — on the Chrome tier a
+ * preview kept on one computer only has no Drive copy at all, and on Drive the record can name a
+ * picture Drive does not have yet — so one sentence is true whatever the provider.
  *
  * **The text is not a caption for the image, and is shown without one.** `og:title` and
  * `og:description` are what the page publishes about itself — the same two fields a chat client
@@ -129,12 +138,12 @@ export function previewCard(data: ThumbData): PreviewCard {
   const absent = h(
     'p',
     { class: 'vm-thumb-absent vm-small vm-muted' },
-    msg(data.state === 'remote' ? 'thumbInDrive' : 'thumbNone'),
+    msg(data.state === 'remote' ? 'thumbNotHere' : 'thumbNone'),
   );
   if (text === null) return { element: absent, release: () => undefined };
 
-  // Text but no picture. The note still appears when the picture is *elsewhere* — "it is in Drive"
-  // is information — but not when there never was one, where it would contradict the card above it.
+  // Text but no picture. The note still appears when the picture is *elsewhere* — "it is not on this
+  // computer" is information — but not when there never was one, where it would contradict the card.
   return {
     element: h(
       'figure',
@@ -227,6 +236,11 @@ export class ThumbPopover {
   }
 
   async open(anchor: HTMLElement, id: string, pinned: boolean): Promise<void> {
+    // Whatever opens now, a hover still waiting out its delay is for a card nobody wants any more:
+    // left to run, it replaces a card pinned inside the delay with an unpinned one, which the
+    // pointer leaving then puts away. Safe for the hover's own open — it clears the timer first.
+    if (this.#hoverTimer !== null) clearTimeout(this.#hoverTimer);
+    this.#hoverTimer = null;
     // The generation is claimed *after* the close, because `close()` bumps it too — taking one
     // first and then closing would leave every open cancelling itself before it painted.
     this.close();
@@ -273,21 +287,35 @@ export class ThumbPopover {
 export function position(card: HTMLElement, anchor: HTMLElement, host: HTMLElement): void {
   const box = anchor.getBoundingClientRect();
   const frame = host.getBoundingClientRect();
-  const size = card.getBoundingClientRect();
+  let size = card.getBoundingClientRect();
+
+  // Below the row if it fits, above it if it does not, and the larger of the two if it fits on
+  // neither. Never overlapping the row itself: the card is a preview of what is under the pointer,
+  // and covering it is how a hover preview becomes a flickering loop of enter and leave events.
+  const below = box.bottom - frame.top + 6;
+  const roomBelow = frame.height - below;
+  const roomAbove = box.top - frame.top - 6 - 8;
+  const under = size.height <= roomBelow || roomBelow > roomAbove;
+
+  // What is still too tall gives way in the picture, the one part that can. Its box has its size
+  // before its bytes are decoded (`previewCard` writes it on the tag), so measuring now is enough.
+  const excess = size.height - (under ? roomBelow : roomAbove);
+  const picture = card.querySelector('img');
+  if (excess > 0 && picture !== null) {
+    const height = picture.getBoundingClientRect().height - excess;
+    picture.style.maxHeight = `${String(Math.max(0, Math.floor(height)))}px`;
+    size = card.getBoundingClientRect();
+  }
 
   const left = Math.min(
     Math.max(8, box.left - frame.left),
     Math.max(8, frame.width - size.width - 8),
   );
-  // Below the row if it fits, above it if it does not. Never overlapping the row itself: the card is
-  // a preview of what is under the pointer, and covering it is how a hover preview becomes a
-  // flickering loop of enter and leave events.
-  const below = box.bottom - frame.top + 6;
-  const above = box.top - frame.top - size.height - 6;
-  const top = below + size.height <= frame.height ? below : Math.max(8, above);
+  const top = under ? below : Math.max(8, box.top - frame.top - size.height - 6);
 
   card.style.left = `${String(Math.round(left))}px`;
-  card.style.top = `${String(Math.round(top))}px`;
+  // Down, never up: half a pixel past the host's edge is enough for the popup to grow a scrollbar.
+  card.style.top = `${String(Math.floor(top))}px`;
 }
 
 /** The detail pane's inline preview: the picture and, under it, whatever the card said. */

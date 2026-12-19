@@ -19,9 +19,9 @@
  * gesture is unavailable to a keyboard and awkward on a list five thousand rows long.
  */
 
-import { h, msg } from '../ui/dom.js';
+import { h, msg, on } from '../ui/dom.js';
 import { displayHost, faviconImage } from '../ui/favicon.js';
-import { matchRanges } from '../vault/search.js';
+import { highlight } from '../ui/highlight.js';
 import { VirtualList } from '../ui/virtual-list.js';
 import { reorderZone, startItemDrag, type DropPlacement } from './dnd.js';
 import type { ListRow } from '../shared/messages.js';
@@ -54,13 +54,15 @@ export interface ListDeps {
   readonly acceptsDrop: (folderId: string) => boolean;
   readonly onDropInFolder: (folderId: string) => void;
   /**
-   * Whether a *position* is something this view can show (Phase 12).
+   * Whether a *position* beside this row is something this view can show (Phase 12).
    *
    * False under every derived sort order and in every cross-folder view — a search, a tag filter,
    * "Untagged" — where a drop between two rows would rearrange nothing anybody could see. The rows
-   * then offer folders and nothing else, exactly as they did before reordering existed.
+   * then offer folders and nothing else, exactly as they did before reordering existed. False too
+   * beside a row of the other kind than the drag's: a folder listing draws its subfolders first
+   * whatever the order, so a bookmark has no place among them, nor a folder among the bookmarks.
    */
-  readonly reorderable: () => boolean;
+  readonly reorderable: (row: ListRow) => boolean;
   /** Put the drag in flight immediately before or after the row at `index`. */
   readonly onDropAt: (index: number, placement: 'before' | 'after') => void;
   /** The eye was clicked: pin this row's preview, or put it away (§14.5). */
@@ -115,7 +117,7 @@ export class BookmarkList {
       renderRow: (row, index) => this.#renderRow(row, index),
     });
     this.element = this.#list.element;
-    this.element.addEventListener('keydown', (event) => {
+    on(this.element, 'keydown', (event) => {
       deps.onKey(event);
     });
   }
@@ -167,6 +169,7 @@ export class BookmarkList {
   }
 
   destroy(): void {
+    this.setRows([], []);
     this.#list.destroy();
   }
 
@@ -182,7 +185,7 @@ export class BookmarkList {
       'aria-selected': selected ? 'true' : 'false',
     });
 
-    element.addEventListener('mousedown', (event: MouseEvent) => {
+    on(element, 'mousedown', (event: MouseEvent) => {
       // Deliberately *not* `preventDefault()`: that would stop the listbox taking focus, and a
       // listbox without focus is one where Delete deletes nothing and the arrow keys only scroll.
       // The text selection a shift-click would otherwise paint is handled by `user-select: none`
@@ -195,7 +198,7 @@ export class BookmarkList {
       this.#pendingCollapse = null;
       this.#deps.onSelect(index, { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey });
     });
-    element.addEventListener('mouseup', (event: MouseEvent) => {
+    on(element, 'mouseup', (event: MouseEvent) => {
       if (this.#pendingCollapse === index) {
         this.#pendingCollapse = null;
         this.#deps.onSelect(index, { toggle: false, range: false });
@@ -221,7 +224,7 @@ export class BookmarkList {
       this.#deps.onActivate(row);
     });
 
-    element.addEventListener('dragstart', (event: DragEvent) => {
+    on(element, 'dragstart', (event: DragEvent) => {
       // The drag won the race against `mouseup`, so the selection it started from is the one to
       // carry — and the collapse it was holding is now the wrong answer.
       this.#pendingCollapse = null;
@@ -230,14 +233,15 @@ export class BookmarkList {
 
     /*
      * One zone per row, asked afresh on every `dragover` what it can accept — a folder in a
-     * manually ordered listing answers all three placements, a bookmark in the same listing answers
-     * two, and a folder under "newest first" answers only `into`.
+     * manually ordered listing answers all three placements to a drag of folders, a bookmark in the
+     * same listing answers two to a drag of bookmarks, and a folder under "newest first" answers
+     * only `into`.
      */
     reorderZone(element, {
       placements: (): readonly DropPlacement[] => {
         const into: DropPlacement[] =
           row.type === 'folder' && this.#deps.acceptsDrop(row.id) ? ['into'] : [];
-        return this.#deps.reorderable() ? ['before', 'after', ...into] : into;
+        return this.#deps.reorderable(row) ? ['before', 'after', ...into] : into;
       },
       onDrop: (placement) => {
         if (placement === 'into') this.#deps.onDropInFolder(row.id);
@@ -246,10 +250,10 @@ export class BookmarkList {
     });
 
     if (row.hasPreview) {
-      element.addEventListener('mouseenter', () => {
+      on(element, 'mouseenter', () => {
         this.#deps.onHover(row, element);
       });
-      element.addEventListener('mouseleave', () => {
+      on(element, 'mouseleave', () => {
         this.#deps.onHoverEnd();
       });
     }
@@ -316,14 +320,14 @@ export class BookmarkList {
       { class: 'vm-row-eye is-present', title: msg('listHasThumb'), 'aria-hidden': 'true' },
       '👁',
     );
-    eye.addEventListener('mousedown', (event: MouseEvent) => {
+    on(eye, 'mousedown', (event: MouseEvent) => {
       event.stopPropagation();
       event.preventDefault();
     });
-    eye.addEventListener('mouseup', (event: MouseEvent) => {
+    on(eye, 'mouseup', (event: MouseEvent) => {
       event.stopPropagation();
     });
-    eye.addEventListener('click', (event: MouseEvent) => {
+    on(eye, 'click', (event: MouseEvent) => {
       event.stopPropagation();
       this.#deps.onPreview(row, anchor);
     });
@@ -331,36 +335,25 @@ export class BookmarkList {
   }
 }
 
-/** Wrap every match in `<mark>`, leaving the rest of the string as text nodes. */
-export function highlight(text: string, terms: readonly string[]): (Node | string)[] {
-  const ranges = matchRanges(text, terms);
-  if (ranges.length === 0) return [text];
-
-  const out: (Node | string)[] = [];
-  let at = 0;
-  for (const range of ranges) {
-    if (range.start > at) out.push(text.slice(at, range.start));
-    out.push(h('mark', null, text.slice(range.start, range.end)));
-    at = range.end;
-  }
-  if (at < text.length) out.push(text.slice(at));
-  return out;
-}
-
 /**
  * The tags on a row, trimmed to what fits.
  *
  * A bookmark may carry 32 tags and a row is one line; showing all of them would push the title off
- * the screen for the benefit of the one bookmark that has them. The detail pane shows the rest.
+ * the screen for the benefit of the one bookmark that has them. Two, because three shared so little
+ * room that none could be read. The detail pane shows the rest.
  */
 function tagChips(tags: readonly string[]): HTMLElement {
-  const shown = tags.slice(0, 3);
+  const shown = tags.slice(0, 2);
   return h(
     'span',
     { class: 'vm-row-tags' },
     ...shown.map((tag) => h('span', { class: 'vm-chip vm-chip--small' }, tag)),
     tags.length > shown.length
-      ? h('span', { class: 'vm-chip vm-chip--small vm-muted' }, `+${String(tags.length - shown.length)}`)
+      ? h(
+          'span',
+          { class: 'vm-chip vm-chip--small vm-chip--more vm-muted' },
+          `+${String(tags.length - shown.length)}`,
+        )
       : null,
   );
 }

@@ -11,9 +11,9 @@
  * Two normalizations already existed before this file, and the phase's real work was choosing
  * between them and writing the choice down (ARCHITECTURE §3.5):
  *
- * - `duplicateKeyOf` — scheme, host, path, sorted query, fragment dropped. This is what
- *   `background/add.ts` checks a new bookmark against, and what the native-bookmark import counts
- *   with.
+ * - `duplicateKeyOf` — scheme, host, path, sorted query, a fragment dropped unless it is a route
+ *   (`#/…`, `#!…`: a page of a single-page app). This is what `background/add.ts` checks a new
+ *   bookmark against, and what the native-bookmark import counts with.
  * - the same, **preceded by the tracking-parameter strip**. This is what this file uses.
  *
  * So `example.com/a` and `example.com/a?utm_source=x` are one address here and two at add time,
@@ -53,8 +53,8 @@ export interface DuplicateGroup {
 export function duplicateKey(url: string): string {
   try {
     // The strip is skipped outright when there is no query to strip, which is most bookmarks. It
-    // is the expensive half — `URLSearchParams.delete` re-serializes the URL on every call, and
-    // there are twenty-three names to try — and this runs over the whole vault on every `GET_TREE`.
+    // is the expensive half — a second parse and a decode of every parameter name — and this runs
+    // over the whole vault on every `GET_TREE`.
     return duplicateKeyOf(url.includes('?') ? withoutTrackingParams(url) : url);
   } catch {
     return duplicateKeyOf(url);

@@ -11,13 +11,22 @@
  */
 
 import { MIN_PASSWORD_LENGTH, type PasswordWarning } from '../crypto/password.js';
-import type { ErrorCode, LockReason, SyncErrorCode } from '../shared/messages.js';
+import type {
+  ErrorCode,
+  LockReason,
+  SyncErrorCode,
+  SyncStatusResponse,
+} from '../shared/messages.js';
 import { msg } from './dom.js';
 
 export const ERROR_KEYS: Record<ErrorCode, string> = {
   WRONG_PASSWORD: 'errorWrongPassword',
+  PASSWORD_CHANGED_ELSEWHERE: 'errorPasswordChangedElsewhere',
   PASSWORD_TOO_SHORT: 'errorPasswordTooShort',
   CORRUPT_VAULT: 'errorCorruptVault',
+  FILE_DAMAGED: 'errorFileDamaged',
+  VAULT_DAMAGED: 'errorVaultDamaged',
+  VAULT_REPAIR_FAILED: 'errorVaultRepairFailed',
   UNSUPPORTED_SCHEMA: 'errorUnsupportedSchema',
   VAULT_LOCKED: 'errorVaultLocked',
   VAULT_STATE: 'errorVaultState',
@@ -27,6 +36,7 @@ export const ERROR_KEYS: Record<ErrorCode, string> = {
   URL_INTERNAL_PAGE: 'errorUrlInternalPage',
   URL_LOCAL_FILE: 'errorUrlLocalFile',
   URL_UNSUPPORTED_SCHEME: 'errorUrlUnsupportedScheme',
+  URL_TOO_LONG: 'errorUrlTooLong',
   SYNC_FAILED: 'errorSyncFailed',
   BOOKMARKS_PERMISSION: 'errorBookmarksPermission',
   HISTORY_PERMISSION: 'errorHistoryPermission',
@@ -51,10 +61,20 @@ export const SYNC_ERROR_KEYS: Record<SyncErrorCode, string> = {
   PRECONDITION_FAILED: 'syncErrorPreconditionFailed',
   VAULT_LOCKED: 'syncErrorVaultLocked',
   VAULT_MISMATCH: 'syncErrorVaultMismatch',
+  REMOTE_UNFINISHED: 'syncErrorRemoteUnfinished',
   UNKNOWN: 'syncErrorUnknown',
 };
 
-export function syncErrorText(code: SyncErrorCode): string {
+/**
+ * @param provider the backend the error is about, from the same status. A full one is the error the
+ *   two do not share an answer to: room is made in Chrome sync by deleting bookmarks or connecting
+ *   Drive, and on Drive, where the limit is the whole account's, by neither.
+ */
+export function syncErrorText(
+  code: SyncErrorCode,
+  provider: SyncStatusResponse['providerId'],
+): string {
+  if (code === 'QUOTA_EXCEEDED' && provider === 'drive') return msg('syncErrorDriveFull');
   return msg(SYNC_ERROR_KEYS[code]);
 }
 

@@ -16,9 +16,13 @@
  * derivation (the worker rehydrates from the DEK exactly as it does after MV3 kills it).
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stubPublicSuffixAsset } from '../../helpers/psl.js';
+import { drainWorker } from '../../helpers/worker.js';
 import {
   installChromeMock,
   uninstallChromeMock,
@@ -58,8 +62,11 @@ beforeAll(async () => {
     const items = (await send({ type: 'LIST_ITEMS' }))['items'] as unknown[];
     expect(items).toHaveLength(VAULTED.length);
   });
+  await drainWorker();
   seededLocal = mock.storage.local.snapshot();
   seededSession = mock.storage.session.snapshot();
+  mock.terminateWorker();
+  uninstallChromeMock();
 });
 
 afterAll(() => {
@@ -77,7 +84,8 @@ beforeEach(async () => {
   await startWorker();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await drainWorker();
   uninstallChromeMock();
   vi.unstubAllGlobals();
 });
@@ -277,6 +285,36 @@ describe('which bookmarks are still in history', () => {
     expect((await presence())['ids']).toEqual([]);
   });
 
+  it('counts a visit to a page named by its query, when the visit carried tracking parameters too', async () => {
+    // Saved with the default settings, so the vault holds `?id=5` and history holds the address as
+    // it was opened. Comparing the queries as they stand calls this page unvisited for ever.
+    const visited = 'https://shop.example.com/product.php?id=5&utm_source=newsletter';
+    await send({ type: 'ADD_URL', url: visited, title: 'Product' });
+    mock.historyEntries.push({ url: visited });
+    const ids = await idsByUrl();
+
+    expect(ids.has('https://shop.example.com/product.php?id=5')).toBe(true);
+    expect((await presence())['ids']).toEqual([ids.get('https://shop.example.com/product.php?id=5')]);
+  });
+
+  it('does not call a page visited because other pages behind the same address are', async () => {
+    // The bookmark is the forum's front page, never opened in this profile. Its topics are.
+    await send({ type: 'ADD_URL', url: 'https://forum.example.org/index.php', title: 'Forum' });
+    mock.historyEntries.push(
+      { url: 'https://forum.example.org/index.php?topic=101' },
+      { url: 'https://forum.example.org/index.php?topic=202&action=post' },
+    );
+
+    expect((await presence())['ids']).toEqual([]);
+  });
+
+  it('does not call one route of a web app visited because another route of it is', async () => {
+    await send({ type: 'ADD_URL', url: 'https://mail.example.com/#/inbox', title: 'Inbox' });
+    mock.historyEntries.push({ url: 'https://mail.example.com/#/settings' });
+
+    expect((await presence())['ids']).toEqual([]);
+  });
+
   it('answers granted: false rather than throwing when the permission is absent', async () => {
     seedHistory();
     mock.grantedPermissions.delete('history');
@@ -327,6 +365,74 @@ describe('forgetting one bookmark', () => {
     expect(mock.historyEntries.map((entry) => entry.url)).toEqual([
       'https://example.com/recipes-archive',
     ]);
+  });
+
+  it('takes a visit whose query carried tracking parameters beside the one that names the page', async () => {
+    const visited = 'https://shop.example.com/product.php?id=5&utm_source=newsletter';
+    await send({ type: 'ADD_URL', url: visited, title: 'Product' });
+    mock.historyEntries.push({ url: visited }, { url: 'https://shop.example.com/product.php?id=6' });
+
+    const answer = await send({
+      type: 'FORGET_ITEM_HISTORY',
+      id: await idOf('https://shop.example.com/product.php?id=5'),
+    });
+    expect(answer).toEqual({ type: 'COUNT', count: 1 });
+    expect(mock.deletedHistory).toEqual([visited]);
+  });
+
+  it('leaves the other pages behind a bookmark with no query alone', async () => {
+    // The confirmation says "other pages on the same site are not touched". A forum's topics, a
+    // site's searches and a profile page are other pages, whatever script serves them.
+    await send({ type: 'ADD_URL', url: 'https://forum.example.org/index.php', title: 'Forum' });
+    mock.historyEntries.push(
+      { url: 'https://forum.example.org/index.php?topic=101' },
+      { url: 'https://forum.example.org/index.php?topic=202&action=post' },
+      { url: 'https://forum.example.org/index.php?action=profile;u=7' },
+      { url: 'https://forum.example.org/other.php' },
+    );
+
+    const answer = await send({
+      type: 'FORGET_ITEM_HISTORY',
+      id: await idOf('https://forum.example.org/index.php'),
+    });
+    expect(answer).toEqual({ type: 'COUNT', count: 0 });
+    expect(mock.deletedHistory).toEqual([]);
+    expect(mock.historyEntries).toHaveLength(4);
+  });
+
+  it('leaves the visits to another route of the same web app alone', async () => {
+    // Two screens of one single-page app are two bookmarks (§3.5.1). Forgetting one under its
+    // title deleted the other's visits, and the app's own front page, as the same page.
+    await send({ type: 'ADD_URL', url: 'https://mail.example.com/#/inbox', title: 'Inbox' });
+    await send({ type: 'ADD_URL', url: 'https://mail.example.com/#/settings', title: 'Settings' });
+    mock.historyEntries.push(
+      { url: 'https://mail.example.com/#/inbox' },
+      { url: 'https://mail.example.com/?utm_source=mail#/inbox' },
+      { url: 'https://mail.example.com/#/settings' },
+      { url: 'https://mail.example.com/' },
+    );
+
+    const answer = await send({
+      type: 'FORGET_ITEM_HISTORY',
+      id: await idOf('https://mail.example.com/#/inbox'),
+    });
+    expect(answer).toEqual({ type: 'COUNT', count: 2 });
+    expect(mock.historyEntries.map((entry) => entry.url)).toEqual([
+      'https://mail.example.com/#/settings',
+      'https://mail.example.com/',
+    ]);
+  });
+
+  it('tells apart two searches a site encoded in a legacy single-byte encoding', async () => {
+    // `%B1` is `ą` and `%EA` is `ę` in ISO-8859-2; decoded as UTF-8 both are U+FFFD.
+    const mine = 'https://sklep.example.pl/szukaj.php?q=%B1';
+    const other = 'https://sklep.example.pl/szukaj.php?q=%EA';
+    await send({ type: 'ADD_URL', url: `${mine}&utm_source=mail`, title: 'Szukaj' });
+    mock.historyEntries.push({ url: `${mine}&utm_source=mail` }, { url: other });
+
+    const answer = await send({ type: 'FORGET_ITEM_HISTORY', id: await idOf(mine) });
+    expect(answer).toEqual({ type: 'COUNT', count: 1 });
+    expect(mock.deletedHistory).toEqual([`${mine}&utm_source=mail`]);
   });
 
   it('searches only the domain of the bookmark it was asked about', async () => {
@@ -383,6 +489,46 @@ describe('on lock', () => {
     expect([...mock.deletedHistory].sort()).toEqual([...IN_SCOPE].sort());
   });
 
+  it('clears every vaulted domain when the lock lands while an unlock is opening the session', async () => {
+    // The lock button pressed as the vault opened. The unlock gives way (§5.5); the vault it had
+    // opened is the one this lock took, and its cleanup reads it after the unlock has answered.
+    await send({ type: 'SET_SETTINGS', settings: { clearHistoryOnLock: true } });
+    await send({ type: 'LOCK', panic: true });
+    seedHistory();
+
+    let locked: Promise<Record<string, unknown>> | undefined;
+    let entered!: () => void;
+    const inCleanup = new Promise<void>((resolve) => (entered = resolve));
+    const local = chrome.storage.local as unknown as { get: (keys?: unknown) => Promise<unknown> };
+    const get = local.get.bind(local);
+    vi.spyOn(local, 'get').mockImplementation(async (keys?: unknown) => {
+      if (locked === undefined && new Error().stack?.includes('startSession') === true) {
+        locked = send({ type: 'LOCK' });
+        await inCleanup;
+      }
+      return await get(keys);
+    });
+    const permissions = chrome.permissions as unknown as {
+      contains: (request: { permissions?: string[] }) => Promise<boolean>;
+    };
+    const contains = permissions.contains.bind(permissions);
+    vi.spyOn(permissions, 'contains').mockImplementation(async (request) => {
+      if (locked !== undefined && request.permissions?.includes('history') === true) {
+        entered();
+        // The cleanup's own round trips, which in Chrome outlast what is left of the unlock.
+        await unlocked;
+      }
+      return await contains(request);
+    });
+
+    const unlocked = send({ type: 'UNLOCK', password: PASSWORD });
+    expect(await unlocked).toMatchObject({ type: 'ERROR', code: 'VAULT_LOCKED' });
+    expect(await locked).toEqual({ type: 'OK' });
+
+    expect([...mock.deletedHistory].sort()).toEqual([...IN_SCOPE].sort());
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+
   it('does not run on a panic-lock — the key goes first', async () => {
     seedHistory();
     await send({ type: 'SET_SETTINGS', settings: { clearHistoryOnLock: true } });
@@ -413,6 +559,109 @@ describe('on lock', () => {
 
     expect(await send({ type: 'LOCK' })).toEqual({ type: 'OK' });
     expect((await send({ type: 'GET_STATE' }))['locked']).toBe(true);
+  });
+});
+
+/*
+ * "Clear this site from my history afterwards" says the site goes the next time the vault locks.
+ * A session can end with no lock at all — Chrome closed, the extension updated — and the session
+ * area goes with it; a panic lock skips the drain on purpose. The queue's sealed copy in
+ * `storage.local` is what keeps the promise across all three, drained after the next unlock (§9).
+ */
+describe('the history queue, when the session ends before a lock drains it', () => {
+  const RECIPES = ['https://example.com/other-page', 'https://example.com/recipes'];
+
+  /** Open the vaulted recipes page in a normal window, with the history box ticked. */
+  async function openTicked(): Promise<void> {
+    const items = (await send({ type: 'LIST_ITEMS' }))['items'] as { id: string; url: string }[];
+    const recipes = items.find((item) => item.url === 'https://example.com/recipes');
+    expect(
+      await send({ type: 'OPEN_ITEM', id: recipes?.id, force: true, clearHistoryAfter: true }),
+    ).toEqual({ type: 'OPENED', status: 'normal' });
+  }
+
+  /** What Chrome closing does to the extension: the session area goes, and the worker with it. */
+  async function chromeRestarts(): Promise<void> {
+    await mock.storage.session.clear();
+    await startWorker();
+  }
+
+  it('keeps the queued site on disk only sealed', async () => {
+    await openTicked();
+    const local = mock.storage.local.snapshot();
+    expect(local['vm.historyQueue']).toEqual(expect.any(String));
+    expect(JSON.stringify(local)).not.toContain('example.com');
+  });
+
+  it('clears the site after the next unlock when Chrome closed first', async () => {
+    seedHistory();
+    await openTicked();
+    await chromeRestarts();
+    expect(mock.deletedHistory).toEqual([]);
+
+    expect(await send({ type: 'UNLOCK', password: PASSWORD })).toEqual({ type: 'OK' });
+    await vi.waitFor(() => {
+      expect([...mock.deletedHistory].sort()).toEqual(RECIPES);
+    });
+    await vi.waitFor(() => {
+      expect(mock.storage.local.snapshot()['vm.historyQueue']).toBeUndefined();
+    });
+  });
+
+  it('clears the site after the next unlock when a panic lock skipped the drain', async () => {
+    seedHistory();
+    await openTicked();
+    await send({ type: 'LOCK', panic: true });
+    expect(mock.deletedHistory).toEqual([]);
+
+    await send({ type: 'UNLOCK', password: PASSWORD });
+    await vi.waitFor(() => {
+      expect([...mock.deletedHistory].sort()).toEqual(RECIPES);
+    });
+  });
+
+  /*
+   * The hint under the checkbox is the promise these tests hold the worker to. A session can end
+   * without the lock's drain — Chrome closing, an update, the panic lock — and the site then waits
+   * for the next unlock, so the hint has to say that, in every language VaultaMark ships in. It
+   * named the panic lock until the maintainer shortened it to what holds for all three.
+   */
+  it.each([
+    ['en', 'at the latest after the next unlock'],
+    ['pl', 'najpóźniej po następnym odblokowaniu'],
+  ])('is described by the hint under the checkbox (%s)', (locale, promise) => {
+    const messages = JSON.parse(
+      readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+    ) as Record<string, { message: string } | undefined>;
+    expect(messages['incognitoFallbackClearHistoryHint']?.message).toContain(promise);
+  });
+
+  it('drains both copies at an ordinary lock, and leaves neither behind', async () => {
+    seedHistory();
+    await openTicked();
+    await send({ type: 'LOCK' });
+
+    expect([...mock.deletedHistory].sort()).toEqual(RECIPES);
+    expect(mock.storage.local.snapshot()['vm.historyQueue']).toBeUndefined();
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+
+  it('leaves the site for the next lock when the unlock has no history access', async () => {
+    seedHistory();
+    await openTicked();
+    await chromeRestarts();
+    mock.grantedPermissions.delete('history');
+
+    await send({ type: 'UNLOCK', password: PASSWORD });
+    mock.grantedPermissions.add('history');
+    await send({ type: 'LOCK' });
+    expect([...mock.deletedHistory].sort()).toEqual(RECIPES);
+  });
+
+  it('is erased with the vault', async () => {
+    await openTicked();
+    await send({ type: 'DESTROY_VAULT', deleteRemote: false });
+    expect(mock.storage.local.snapshot()['vm.historyQueue']).toBeUndefined();
   });
 });
 

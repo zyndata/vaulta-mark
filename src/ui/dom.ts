@@ -21,6 +21,36 @@ type Listener = (event: Event) => void;
  */
 export type Attrs = Record<string, string | number | boolean | Listener | undefined>;
 
+/** The listeners on each element, for {@link unlisten}. */
+const listeners = new WeakMap<Element, [type: string, handler: Listener][]>();
+
+/**
+ * Listen on an element.
+ *
+ * The way to do it on anything drawn from the vault, and what `h` does with an `onclick`: a listener
+ * holds whatever it was written over, and only one set up here can be taken off again when the page
+ * has to let go of what it drew. Written down rather than tied to one `AbortSignal` for them all,
+ * which was measured to make each repaint of the list a tenth slower.
+ */
+export function on<K extends keyof HTMLElementEventMap>(
+  element: HTMLElement,
+  type: K,
+  handler: (event: HTMLElementEventMap[K]) => void,
+): void {
+  element.addEventListener(type, handler);
+  const own = listeners.get(element);
+  if (own === undefined) listeners.set(element, [[type, handler as Listener]]);
+  else own.push([type, handler as Listener]);
+}
+
+/** Take every listener off an element that was set up here (§7.4). */
+export function unlisten(element: Element): void {
+  for (const [type, handler] of listeners.get(element) ?? []) {
+    element.removeEventListener(type, handler);
+  }
+  listeners.delete(element);
+}
+
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   attrs?: Attrs | null,
@@ -30,7 +60,8 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   for (const [name, value] of Object.entries(attrs ?? {})) {
     if (value === undefined || value === false) continue;
     if (typeof value === 'function') {
-      element.addEventListener(name.replace(/^on/, '').toLowerCase(), value);
+      const type = name.replace(/^on/, '').toLowerCase();
+      on(element, type as keyof HTMLElementEventMap, value);
       continue;
     }
     element.setAttribute(name, value === true ? '' : String(value));
@@ -51,6 +82,45 @@ export function append(parent: ParentNode, ...children: Child[]): void {
 export function render(parent: ParentNode, ...children: Child[]): void {
   parent.replaceChildren();
   append(parent, ...children);
+}
+
+/**
+ * {@link render}, leaving the keyboard where it was.
+ *
+ * A browser hands the focus of a removed element to `<body>`, so a region rebuilt under the
+ * keyboard left the next key going nowhere — → on a folder rebuilt the tree, and ↓ after it did
+ * nothing. The focused element is found again in the new content by what it *is*: its `data-key`,
+ * its `id`, its `name`, its `title`, its `aria-label`, or else its text — not by its place, which a
+ * new sibling above it moves. Where nothing matches, or the match is now disabled, `fallback` gets it.
+ * The caret goes back too, for a text field the user was typing in.
+ */
+export function renderKeepingFocus(
+  parent: HTMLElement,
+  fallback: (() => HTMLElement | null) | null,
+  ...children: Child[]
+): void {
+  const was = document.activeElement as HTMLInputElement | null;
+  const inside = was !== null && parent.contains(was);
+  render(parent, ...children);
+  if (!inside || document.activeElement === was) return;
+  const key = focusKey(was);
+  const next =
+    [...parent.querySelectorAll<HTMLInputElement>(was.tagName)].find(
+      (element) => !element.disabled && focusKey(element) === key,
+    ) ?? fallback?.();
+  next?.focus();
+  // Only a text box has a caret: `selectionStart` is `null` on other inputs and absent elsewhere,
+  // and setting one there throws.
+  if (next === was || next?.tagName !== was.tagName || typeof was.selectionStart !== 'number') return;
+  (next as HTMLInputElement).setSelectionRange(was.selectionStart, was.selectionEnd);
+  next.scrollTop = was.scrollTop;
+}
+
+function focusKey(element: Element): string {
+  const named = ['data-key', 'id', 'name', 'title', 'aria-label']
+    .map((attribute) => element.getAttribute(attribute))
+    .find((value) => value !== null);
+  return named ?? element.textContent;
 }
 
 /**

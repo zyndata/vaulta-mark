@@ -76,6 +76,35 @@ async function rebuildMenus(): Promise<void> {
   });
 }
 
+/**
+ * Longest selection taken as a link's title: the ceiling `content/og.ts` puts on an `og:title`.
+ * In UTF-16 units, as that one is.
+ */
+const MAX_LINK_TITLE = 300;
+
+/**
+ * The selection cleaned into a title, or `undefined` for none (ARCHITECTURE §3.5).
+ *
+ * `selectionText` is not the link's text. Chrome sends the whole frame selection whenever the
+ * right-click lands inside one — the link's own text only when that is all that happens to be
+ * selected — and the page chooses what is selected, can hide the highlight, and is not cut short by
+ * anything on Chrome's side. So it is page input: format characters (zero-width, direction
+ * overrides) go, whitespace and control characters collapse to single spaces, and what is still
+ * longer than a title is no title at all, which leaves `titleFor` to fall back to the host. Dropped
+ * rather than cut: the first few hundred characters of a selected paragraph make no better a title
+ * than that.
+ *
+ * Here and not in `vault/model.ts`, so a title from an import, a sync or the user's own typing is
+ * never cut on its way in.
+ */
+function linkTitle(selection: string | undefined): string | undefined {
+  const text = selection
+    ?.replace(/\p{Cf}/gu, '')
+    .replace(/[\s\p{Cc}]+/gu, ' ')
+    .trim();
+  return text === undefined || text === '' || text.length > MAX_LINK_TITLE ? undefined : text;
+}
+
 /** Dispatch one click. Unknown ids are ignored — a menu from a previous version can still fire. */
 export async function handleMenuClick(
   info: chrome.contextMenus.OnClickData,
@@ -84,9 +113,7 @@ export async function handleMenuClick(
   if (info.menuItemId === MENU_IDS.addLink) {
     const url = info.linkUrl;
     if (url === undefined || url === '') return;
-    // `selectionText` is the link's own text when the user right-clicked a link inside a selection;
-    // it is the closest thing to a title Chrome gives us here, and the page never sees it.
-    await deps.addUrl(url, info.selectionText);
+    await deps.addUrl(url, linkTitle(info.selectionText));
     return;
   }
   if (info.menuItemId === MENU_IDS.addPage) await deps.addActiveTab();

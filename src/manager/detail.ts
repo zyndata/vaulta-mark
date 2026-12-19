@@ -5,6 +5,15 @@
  * pane that saved as you typed would be pleasant right up to the first time someone selected the
  * wrong row and started typing over a note — and there is no version history to get it back from.
  *
+ * So what is typed and not yet saved outlives a repaint it did not ask for. The pane is rebuilt
+ * whenever the bookmark changes — in another window, by a sync, by a preview refresh — and a
+ * rebuild used to refill every field from the vault, over a note half-written into it, which Save
+ * then wrote back as it had been. The pane being replaced hands over what was typed into it
+ * (`editsIn`), and the new one lays that over the item field by field: a field the user changed
+ * keeps their text, the caret with it, and a field they left alone shows the change. Only over the
+ * same item: when a change takes the bookmark out of the list the pane empties, and the manager
+ * keeps the edits for the next time that bookmark is shown (`paintDetail` in `app.ts`).
+ *
  * The tag input is a chip field rather than a comma-separated string, because tags are normalized
  * on the way in (lowercased, whitespace collapsed, deduped) and a text box would show the user
  * something different from what was stored the moment they pressed Save.
@@ -13,7 +22,7 @@
  * here, so there is one place to learn rather than two.
  */
 
-import { h, msg, render } from '../ui/dom.js';
+import { h, msg, on, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import { inlinePreview, type ThumbData } from '../ui/thumb.js';
 import type { ItemDetail } from '../shared/messages.js';
@@ -39,6 +48,14 @@ export interface DetailDeps {
    * whole answer, on the site it existed for, was a paragraph telling you to press the first one.
    */
   readonly refreshPreview: (item: ItemDetail) => void;
+  /**
+   * Whether this device captures previews at all (§14.4) — `capturesPreviews` over the settings.
+   *
+   * Where it does not, the refresh is not offered here: the button can only open the page and name
+   * the popup's *Refresh preview and icon* as the step that finishes the job, and the popup offers
+   * no such button on that tier, because there is nothing it could capture.
+   */
+  readonly capturing: boolean;
   readonly save: (patch: {
     title: string;
     url?: string;
@@ -64,6 +81,38 @@ export interface DetailDeps {
   readonly inHistory: boolean;
   /** Delete this one page's history entries. Confirms and reports; the pane only offers it. */
   readonly forgetHistory: (item: ItemDetail) => void;
+  /** What was typed for this item and not saved: in the pane this one replaces, or an earlier one. */
+  readonly edits?: Edits | undefined;
+}
+
+/** What was typed into a pane and not saved: each field that differs from the item it showed. */
+export interface Edits {
+  readonly id: string;
+  readonly title?: string;
+  readonly url?: string;
+  readonly note?: string;
+  readonly tags?: readonly string[];
+  /** A tag typed into the chip box and not yet made a chip. */
+  readonly tag: string;
+}
+
+let editReaders = new WeakMap<Element, () => Edits>();
+
+/** The unsaved edits in `pane`: `undefined` when nothing was typed, or `detailPane` did not build it. */
+export function editsIn(pane: Element | null): Edits | undefined {
+  const edits = pane === null ? undefined : editReaders.get(pane)?.();
+  // The id and the tag box are always in it.
+  return edits?.tag === '' && Object.keys(edits).length === 2 ? undefined : edits;
+}
+
+/** What is in `pane` is done with — saved, or deleted: it is nobody's edit any more. */
+export function dropEdits(pane: Element): void {
+  editReaders.delete(pane);
+}
+
+/** So is what is in any pane, on the page or off it: each reader holds the bookmark it compares with. */
+export function dropAllEdits(): void {
+  editReaders = new WeakMap();
 }
 
 export function detailPane(deps: DetailDeps): HTMLElement {
@@ -85,16 +134,24 @@ export function detailPane(deps: DetailDeps): HTMLElement {
 
   const item = deps.item;
   const isFolder = item.type === 'folder';
+  const kept = deps.edits?.id === item.id ? deps.edits : undefined;
 
-  const title = h('input', { type: 'text', value: item.title, autocomplete: 'off' });
+  // Named so a repaint can find the one the keyboard was in (`renderKeepingFocus`).
+  const title = h('input', {
+    type: 'text',
+    name: 'title',
+    value: kept?.title ?? item.title,
+    autocomplete: 'off',
+  });
   const url = h('input', {
     type: 'text',
-    value: item.url ?? '',
+    name: 'url',
+    value: kept?.url ?? item.url ?? '',
     autocomplete: 'off',
     spellcheck: 'false',
   });
-  const note = h('textarea', { rows: 6, maxlength: MAX_NOTE_LENGTH });
-  note.value = item.note;
+  const note = h('textarea', { name: 'note', rows: 6, maxlength: MAX_NOTE_LENGTH });
+  note.value = kept?.note ?? item.note;
 
   const counter = h('p', { class: 'vm-hint vm-small vm-muted' });
   const updateCounter = (): void => {
@@ -103,11 +160,23 @@ export function detailPane(deps: DetailDeps): HTMLElement {
       String(MAX_NOTE_LENGTH),
     ]);
   };
-  note.addEventListener('input', updateCounter);
+  on(note, 'input', updateCounter);
   updateCounter();
 
-  const tags = tagField(item.tags);
+  const tags = tagField(kept?.tags ?? item.tags, kept?.tag);
   const save = h('button', { class: 'vm-button', type: 'submit' }, msg('detailSave'));
+
+  editReaders.set(aside, () => {
+    const chips = tags.value();
+    return {
+      id: item.id,
+      ...(title.value === item.title ? {} : { title: title.value }),
+      ...(url.value === (item.url ?? '') ? {} : { url: url.value }),
+      ...(note.value === item.note ? {} : { note: note.value }),
+      ...(chips.join('\n') === item.tags.join('\n') ? {} : { tags: chips }),
+      tag: tags.typed(),
+    };
+  });
 
   const form = h(
     'form',
@@ -117,6 +186,8 @@ export function detailPane(deps: DetailDeps): HTMLElement {
         event.preventDefault();
         void (async () => {
           save.disabled = true;
+          // Before the tags are read: the press that took the focus out of the box left it as typed.
+          tags.commit();
           const next = tags.value();
           // The outcome is reported through the page's live region, not from here: a successful
           // save reloads the vault, and reloading rebuilds this pane — so anything written to an
@@ -284,18 +355,22 @@ function previewSection(item: ItemDetail, deps: DetailDeps): HTMLElement {
     { class: 'vm-detail-preview' },
     h('h3', { class: 'vm-small' }, msg('thumbHeading')),
     slot,
-    h('p', { class: 'vm-hint vm-small vm-muted' }, msg('thumbRefreshExplain')),
-    h(
-      'button',
-      {
-        type: 'button',
-        class: 'vm-button vm-button--quiet vm-button--inline',
-        onclick: () => {
-          deps.refreshPreview(item);
-        },
-      },
-      msg('thumbRefresh'),
-    ),
+    deps.capturing
+      ? h('p', { class: 'vm-hint vm-small vm-muted' }, msg('thumbRefreshExplain'))
+      : null,
+    deps.capturing
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'vm-button vm-button--quiet vm-button--inline',
+            onclick: () => {
+              deps.refreshPreview(item);
+            },
+          },
+          msg('thumbRefresh'),
+        )
+      : null,
   );
 }
 
@@ -308,6 +383,10 @@ function field(labelKey: string, control: HTMLElement, extra?: HTMLElement): HTM
 interface TagField {
   readonly element: HTMLElement;
   value(): string[];
+  /** What is in the box and not yet a chip. */
+  typed(): string;
+  /** Make a chip of what is in the box. */
+  commit(): void;
 }
 
 /**
@@ -318,13 +397,14 @@ interface TagField {
  * the model — the field only trims and drops duplicates, so what is shown here is what will be
  * stored, without re-implementing the rules in a second place.
  */
-function tagField(initial: readonly string[]): TagField {
+function tagField(initial: readonly string[], typed = ''): TagField {
   let tags = [...initial];
 
   const chips = h('span', { class: 'vm-chips' });
   const input = h('input', {
     type: 'text',
     class: 'vm-chip-input',
+    value: typed,
     autocomplete: 'off',
     spellcheck: 'false',
     placeholder: msg('detailTagsPlaceholder'),
@@ -366,7 +446,7 @@ function tagField(initial: readonly string[]): TagField {
     paint();
   };
 
-  input.addEventListener('keydown', (event: KeyboardEvent) => {
+  on(input, 'keydown', (event: KeyboardEvent) => {
     if (event.key === 'Enter' || event.key === ',') {
       // Enter inside a form submits it; committing a tag is not submitting the item.
       event.preventDefault();
@@ -378,11 +458,20 @@ function tagField(initial: readonly string[]): TagField {
       paint();
     }
   });
-  // A tag typed and left uncommitted when the user reaches for Save should still count.
-  input.addEventListener('blur', commit);
+  /*
+   * A tag typed and walked away from still counts — except to press a button. The focus leaves the
+   * box as the mouse goes *down*, and a new chip moves everything under it: the button was gone by
+   * the time the mouse came up, and the press did nothing. Save makes the chip itself; after any
+   * other button the tag is still in the box.
+   */
+  on(input, 'blur', (event: FocusEvent) => {
+    if (!(event.relatedTarget instanceof HTMLButtonElement)) commit();
+  });
 
   return {
     element: h('span', { class: 'vm-tag-field' }, chips, input),
     value: () => [...tags],
+    typed: () => input.value,
+    commit,
   };
 }

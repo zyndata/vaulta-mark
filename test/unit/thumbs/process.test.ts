@@ -28,7 +28,27 @@ import {
   type DecodedImage,
   type ImageOps,
 } from '../../../src/thumbs/process.js';
-import { ThumbRejected, type RejectReason } from '../../../src/thumbs/validate.js';
+import { MAX_DIMENSION, ThumbRejected, type RejectReason } from '../../../src/thumbs/validate.js';
+import {
+  JFIF,
+  avif,
+  avifSequence,
+  bmp,
+  box,
+  bytes,
+  gif,
+  ico,
+  ispe,
+  itemMeta,
+  jpeg,
+  jxl,
+  largeBox,
+  png,
+  sof,
+  tkhd,
+  u32be,
+  webpExtended,
+} from '../../helpers/image-headers.js';
 
 interface EncodeCall {
   readonly width: number;
@@ -367,5 +387,80 @@ describe('processIcon', () => {
       })),
     );
     expect(closed.value).toBe(true);
+  });
+});
+
+/* --------------------------------------------- the header check (§14.2, "Header dimensions") */
+
+describe('the header check before the decode', () => {
+  // Each declares past the limit over a body of a few bytes. In Chromium the decode of such a file
+  // is what costs the time and the memory — half a second and a 20,000² bitmap for the GIF
+  // (2026-12-10) — so the assertion that matters is that the decoder is never asked.
+  const BOMBS = [
+    ['PNG', png(20_000, 20_000)],
+    ['GIF', gif(20_000, 20_000, { width: 10, height: 10 })],
+    ['JPEG', jpeg(JFIF, sof(MAX_DIMENSION + 1, 300))],
+    ['BMP', bmp(MAX_DIMENSION + 1, MAX_DIMENSION + 1)],
+    ['WebP', webpExtended(20_000, 20_000)],
+    ['AVIF', avif(ispe(20_000, 20_000))],
+    // Decoded at its track's size; its item says 64².
+    ['AVIF image sequence', avifSequence(ispe(64, 64), tkhd(20_000, 20_000))],
+    // A page can write any box with a 64-bit size, and the decoder reads it.
+    ['AVIF (a 64-bit meta box)', bytes(box('ftyp', 'avif', u32be(0)), largeBox('meta', [0, 0, 0, 0], ispe(20_000, 1)))],
+    ['AVIF image sequence (a 64-bit moov box)', bytes(box('ftyp', 'avis', u32be(0)), itemMeta([ispe(64, 64)]), largeBox('moov', tkhd(20_000, 1)))],
+    ['JPEG XL', bytes(jxl(20_000, 20_000))],
+  ] as const;
+
+  /** A decoder that would happily answer, and records whether it was asked. */
+  function watchedOps(width: number, height: number) {
+    const inner = fakeOps({ width, height, scale: 1 / 1_000_000 });
+    const decode = vi.fn((...args: Parameters<ImageOps['decode']>) => inner.decode(...args));
+    return { ops: { decode } satisfies ImageOps, decode };
+  }
+
+  it.each(BOMBS)('refuses a %s preview that declares a bomb, without decoding it', async (_label, input) => {
+    const { ops, decode } = watchedOps(10, 10);
+    expect(await reasonOf(() => processThumb(input, 'image/png', ops))).toBe('dimensions');
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it.each(BOMBS)('refuses a %s icon that declares a bomb, without decoding it', async (_label, input) => {
+    const { ops, decode } = watchedOps(10, 10);
+    expect(await reasonOf(() => processIcon(input, 'image/x-icon', ops))).toBe('dimensions');
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it('goes by the bytes, not by the type the page declared — so does the decoder', async () => {
+    const { ops, decode } = watchedOps(10, 10);
+    expect(await reasonOf(() => processThumb(png(20_000, 20_000), 'image/jpeg', ops))).toBe('dimensions');
+    expect(
+      await reasonOf(() => processThumb(gif(20_000, 1, { width: 1, height: 1 }), 'image/avif', ops)),
+    ).toBe('dimensions');
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it('sends a header at the limit on to the decoder', async () => {
+    const { ops, decode } = watchedOps(MAX_DIMENSION, 5_000);
+    const result = await processThumb(png(MAX_DIMENSION, 5_000), 'image/png', ops);
+    expect(decode).toHaveBeenCalledOnce();
+    expect(result.width).toBe(THUMB_MAX_EDGE);
+  });
+
+  it.each([
+    ['an ICO, whose frame Chrome holds to its directory', ico(png(20_000, 20_000))],
+    ['a PNG cut off before its size', png(20_000, 20_000).subarray(0, 20)],
+    ['bytes in no format it reads', SOME_BYTES],
+  ])('sends %s on to the decoder, as before', async (_label, input) => {
+    const { ops, decode } = watchedOps(32, 32);
+    await processIcon(input, 'image/x-icon', ops);
+    expect(decode).toHaveBeenCalledOnce();
+  });
+
+  it('still refuses a decoded bitmap past the limit, whatever its header said', async () => {
+    // AVIF carries its size again inside the compressed stream, and the decoded bitmap is the
+    // authoritative answer (§14.2): the header check is an early refusal, not a replacement.
+    const { ops, decode } = watchedOps(20_000, 480);
+    expect(await reasonOf(() => processThumb(png(640, 480), 'image/png', ops))).toBe('dimensions');
+    expect(decode).toHaveBeenCalledOnce();
   });
 });

@@ -20,8 +20,8 @@
  * visited these sites every row still renders exactly as it did.
  */
 
-import { fromBase64Url } from '../crypto/codec.js';
-import { sniffImageType } from './thumb.js';
+import { on } from './dom.js';
+import { thumbObjectUrl } from './thumb.js';
 
 /** Default favicon edge, in CSS pixels. 32 covers a 16 px row on a 2× display. */
 export const DEFAULT_FAVICON_SIZE = 32;
@@ -96,9 +96,10 @@ export function letterAvatar(pageUrl: string): HTMLElement {
   avatar.textContent = avatarLetter(host);
   // Only the colour is set here; `.vm-avatar` in styles.css owns the geometry, so the fallback and
   // the real favicon are the same size by construction rather than by two numbers agreeing.
-  // 55 %/42 % keeps every hue dark enough for white text at 4.5:1 — the hash picks the hue, never
-  // the contrast.
-  avatar.style.background = `hsl(${hostHue(host)} 55% 42%)`;
+  // At 38 % every hue is dark enough for the white letter: 3:1, what a graphic is held to, and not
+  // the 4.5:1 of text, because the row says the site in words beside it. The hash picks the hue,
+  // never the contrast.
+  avatar.style.background = `hsl(${hostHue(host)} 55% 38%)`;
   return avatar;
 }
 
@@ -192,7 +193,7 @@ export function faviconImage(
   img.decoding = 'async';
   img.loading = 'lazy';
   img.src = faviconUrl(pageUrl, size);
-  img.addEventListener('error', () => {
+  on(img, 'error', () => {
     img.replaceWith(letterAvatar(pageUrl));
   });
   void showStoredIcon(img, pageUrl);
@@ -213,14 +214,8 @@ export function faviconImage(
 async function showStoredIcon(img: HTMLImageElement, pageUrl: string): Promise<void> {
   const image = await storedIconFor(pageUrl);
   if (image === null) return;
-  const bytes = fromBase64Url(image);
-  const type = sniffImageType(bytes);
-  const url = URL.createObjectURL(new Blob([bytes], ...(type === '' ? [] : [{ type }])));
-  img.addEventListener('load', () => {
-    URL.revokeObjectURL(url);
-  });
-  img.addEventListener('error', () => {
-    URL.revokeObjectURL(url);
-  });
+  const { url, revoke } = thumbObjectUrl(image);
+  on(img, 'load', revoke);
+  on(img, 'error', revoke);
   img.src = url;
 }

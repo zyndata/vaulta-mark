@@ -11,14 +11,18 @@
  *
  * 1. **Refused, or accepted.** `chrome://`, our own pages, `about:`, `file://` and the long tail of
  *    schemes whose "bookmark" is a payload rather than a destination are rejected with a reason the
- *    UI can explain. A vault entry that cannot be reopened later is worse than a refusal now.
+ *    UI can explain. A vault entry that cannot be reopened later is worse than a refusal now. So is
+ *    an address longer than {@link MAX_URL_LENGTH}, which a page can make big enough to fill the
+ *    sync tier on its own.
  * 2. **Normalized** by `vault/model.ts` (§3.5), plus the tracking-parameter strip, which is **on by
  *    default**: every parameter in the list below is a campaign or click identifier that no site
  *    resolves a page by, and leaving them on makes the same article saved from two newsletters look
  *    like two different bookmarks.
- * 3. **Checked against what is already there** by `duplicateKeyOf` — same page, different fragment
- *    or query order, counts as the same page. A duplicate is not an error: the answer is "you
- *    already have this, want to open it?", which the caller gets as `status: 'duplicate'`.
+ * 3. **Checked against what is already there** by `duplicateKeyOf` — same page, different anchor
+ *    or query order, counts as the same page; another route (`#/…`, `#!…`) of a web app does not
+ *    (§3.5.1). A duplicate is not an error: the answer is "you already have this, want to open
+ *    it?", which the caller gets as `status: 'duplicate'` — before the length is measured, so a
+ *    page saved before the limit existed is still found.
  */
 
 import type { ItemSummary } from '../shared/messages.js';
@@ -54,9 +58,32 @@ const INTERNAL_SCHEMES: ReadonlySet<string> = new Set([
   'moz-extension:',
 ]);
 
-export interface AddOptions {
+/**
+ * Longest address the vault takes, counted as it would be stored (§3.5).
+ *
+ * Chosen from the sync tier, not from the web: a bookmark with an address this long of the least
+ * compressible characters a URL can carry still fits in one `storage.sync` part with room to
+ * spare, and inside the 5 % between §5.3's second warning and the quota. A page decides how long
+ * a link is, and Chrome lets it be 2 MB.
+ */
+export const MAX_URL_LENGTH = 2_048;
+
+/** What `allowedUrl` is asked to do besides refusing what it must. */
+export interface UrlOptions {
   /** From `VaultSettings.stripTrackingParams`. On by default (§3.5). */
   readonly stripTrackingParams?: boolean;
+}
+
+/** What `vaultableUrl` is asked to do besides refusing what it must. */
+export interface EditOptions extends UrlOptions {
+  /**
+   * The address an edit replaces. It may be kept, or shortened, at any length: it was saved before
+   * the limit, restored or synced, and refusing it would lock its bookmark against every edit.
+   */
+  readonly replacing?: string;
+}
+
+export interface AddOptions extends UrlOptions {
   readonly parentId?: string;
 }
 
@@ -82,8 +109,22 @@ export interface TabInfo {
  * because a *stored* bookmark should come back exactly as it was saved, but a string arriving from
  * a tab that `URL` cannot parse has no scheme we could have checked, and letting it through would
  * be an allowlist with a hole in it.
+ *
+ * The length is checked last, on what would be stored: `URL` percent-encodes, so a short string can
+ * make a long address, and the strip can bring a long one back under. Refused, never cut — any part
+ * of an address may be the part that matters.
  */
-export function vaultableUrl(raw: string, options: AddOptions = {}): string {
+export function vaultableUrl(raw: string, options: EditOptions = {}): string {
+  return withinLimit(allowedUrl(raw, options), options.replacing);
+}
+
+/**
+ * {@link vaultableUrl} without the length limit: the scheme allowlist and the normalization.
+ *
+ * For a question that stores nothing — is this page saved already? — whose answer must not depend
+ * on whether the page could be saved today (§3.5).
+ */
+export function allowedUrl(raw: string, options: UrlOptions = {}): string {
   const trimmed = raw.trim();
   let parsed: URL;
   try {
@@ -100,6 +141,14 @@ export function vaultableUrl(raw: string, options: AddOptions = {}): string {
   return normalizeUrl(
     options.stripTrackingParams === true ? withoutTrackingParams(parsed) : parsed.href,
   );
+}
+
+/** `url`, or `too-long` if it is longer than both the limit and the address it replaces. */
+function withinLimit(url: string, replacing?: string): string {
+  if (url.length > Math.max(MAX_URL_LENGTH, replacing?.length ?? 0)) {
+    throw new UnsupportedUrlError('too-long');
+  }
+  return url;
 }
 
 /**
@@ -153,10 +202,13 @@ export async function addUrl(
   tab: TabInfo,
   options: AddOptions = {},
 ): Promise<AddResult> {
-  const url = vaultableUrl(tab.url, options);
+  const url = allowedUrl(tab.url, options);
 
+  // Looked for before the length is: a page saved before the limit, restored or synced is saved,
+  // and "already saved" is where the popup offers to refresh it (§3.5).
   const existing = findDuplicate(repo.getAll(), url);
   if (existing !== undefined) return { status: 'duplicate', item: summarize(existing) };
+  withinLimit(url);
 
   const changed = await repo.apply([
     {

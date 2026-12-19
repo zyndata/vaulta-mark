@@ -61,14 +61,20 @@ export type AadPurpose =
    * `storage.local` is a standing grant on the user's Drive that outlives the browser session,
    * and sealing it under `k_items` makes an unlocked vault the precondition for using it.
    */
-  | 'oauth';
+  | 'oauth'
+  /**
+   * The hosts queued for a history cleanup by the normal-window fallback (ARCHITECTURE §9), kept on
+   * disk so the promise outlives Chrome closing before the vault locks. Vault content, so sealed;
+   * like `'icon'`, a new purpose and no `SCHEMA_VERSION` bump.
+   */
+  | 'history';
 
 /**
  * The associated data bound to a sealed blob.
  *
  * `id` distinguishes slots within a purpose: the bucket index for `bucket`, the item id for
  * `thumb`, the keyed host name for `icon`, the empty string for the singletons (`base`, `export`,
- * `conflicts`, `rollback`, `oauth`).
+ * `conflicts`, `rollback`, `oauth`, `history`).
  */
 export interface Aad {
   readonly v: number;

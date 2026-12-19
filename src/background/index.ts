@@ -27,9 +27,12 @@ import {
 } from '../shared/messages.js';
 import type { OnboardingRecord } from '../vault/types.js';
 import {
+  DamagedFileError,
   InvalidMutationError,
   ItemNotFoundError,
+  PasswordChangedElsewhereError,
   UnsupportedUrlError,
+  VaultDamagedError,
   VaultLockedError,
   VaultStateError,
   WeakPasswordError,
@@ -40,7 +43,7 @@ import { NoActiveTabError } from './add.js';
 import { scheduleToolbarAppearance } from './appearance.js';
 import { armHousekeeping, registerLifecycleListeners } from './autolock.js';
 import { clearBadge, flashBadge, type BadgeKind } from './badge.js';
-import { registerCommandListener } from './commands.js';
+import { closeExtensionTabs, registerCommandListener } from './commands.js';
 import { installContextMenus, registerContextMenuListener } from './contextmenu.js';
 import * as diagnostics from './diagnostics.js';
 import * as history from './history.js';
@@ -52,7 +55,14 @@ import * as session from './session.js';
 import * as syncing from './syncing.js';
 import * as thumbs from './thumbs.js';
 import { configureSync, probe, scheduleProbe, syncNow } from '../sync/engine.js';
-import { CorruptRemote, PreconditionFailed, QuotaExceeded, RateLimited } from '../sync/provider.js';
+import {
+  CorruptRemote,
+  PreconditionFailed,
+  QuotaExceeded,
+  RateLimited,
+  RemoteUnfinished,
+  UnexpectedResponse,
+} from '../sync/provider.js';
 
 /**
  * Map a thrown error onto its wire code.
@@ -62,9 +72,17 @@ import { CorruptRemote, PreconditionFailed, QuotaExceeded, RateLimited } from '.
  * crosses the boundary as a code and is reassembled into a localized message by the UI.
  */
 export function toErrorCode(error: unknown): ErrorCode {
+  // Before its parent class, as below: the form says why the password is refused (§6.3).
+  if (error instanceof PasswordChangedElsewhereError) return 'PASSWORD_CHANGED_ELSEWHERE';
   if (error instanceof WrongPasswordError) return 'WRONG_PASSWORD';
   if (error instanceof WeakPasswordError) return 'PASSWORD_TOO_SHORT';
   if (error instanceof UnsupportedSchemaError) return 'UNSUPPORTED_SCHEMA';
+  // Before its parent class: the unlock form says which of the two it is (§5.4.2).
+  if (error instanceof VaultDamagedError) {
+    return error.repairable ? 'VAULT_REPAIR_FAILED' : 'VAULT_DAMAGED';
+  }
+  // Likewise: a damaged file is not a damaged vault (§11.1).
+  if (error instanceof DamagedFileError) return 'FILE_DAMAGED';
   if (error instanceof CorruptVaultError) return 'CORRUPT_VAULT';
   if (error instanceof VaultLockedError) return 'VAULT_LOCKED';
   if (error instanceof VaultStateError) return 'VAULT_STATE';
@@ -80,7 +98,9 @@ export function toErrorCode(error: unknown): ErrorCode {
     error instanceof QuotaExceeded ||
     error instanceof RateLimited ||
     error instanceof PreconditionFailed ||
-    error instanceof CorruptRemote
+    error instanceof CorruptRemote ||
+    error instanceof RemoteUnfinished ||
+    error instanceof UnexpectedResponse
   ) {
     return 'SYNC_FAILED';
   }
@@ -101,6 +121,7 @@ const URL_ERROR_CODES = {
   'internal-page': 'URL_INTERNAL_PAGE',
   'local-file': 'URL_LOCAL_FILE',
   'unsupported-scheme': 'URL_UNSUPPORTED_SCHEME',
+  'too-long': 'URL_TOO_LONG',
 } as const satisfies Record<UnsupportedUrlError['reason'], ErrorCode>;
 
 /** Route one validated request. Never throws: every failure becomes an `ERROR` response. */
@@ -125,13 +146,16 @@ export async function handleRequest(request: Request): Promise<Response> {
       case 'CREATE_VAULT':
         await session.createVault(request.password);
         return { type: 'OK' };
-      case 'UNLOCK':
-        await session.unlock(request.password);
-        return { type: 'OK' };
+      case 'UNLOCK': {
+        const { repaired } = await session.unlock(request.password);
+        // "Clear this site afterwards" that the last session ended without clearing (§9).
+        void history.drainAfterUnlock();
+        return repaired === null
+          ? { type: 'OK' }
+          : { type: 'REPAIRED', missing: repaired.missing, evicted: repaired.evicted };
+      }
       case 'LOCK':
-        await session.lock(
-          request.panic === true ? { reason: 'panic', flush: false } : { reason: 'manual' },
-        );
+        await (request.panic === true ? panicLock() : session.lock({ reason: 'manual' }));
         return { type: 'OK' };
       case 'TOUCH':
         return { type: 'TOUCHED', unlockedUntil: await session.touch() };
@@ -143,7 +167,7 @@ export async function handleRequest(request: Request): Promise<Response> {
         // The offer is read *before* the add, because a successful capture would be the thing that
         // makes it stop applying — and the popup asks about the next page, not this one.
         const offer = await items.thumbnailOffer();
-        const result = await items.addActiveTab();
+        const result = await items.addActiveTab(request.parentId);
         return {
           type: 'ADDED',
           status: result.status,
@@ -170,7 +194,7 @@ export async function handleRequest(request: Request): Promise<Response> {
           ...(request.query === undefined ? {} : { query: request.query }),
           ...(request.limit === undefined ? {} : { limit: request.limit }),
         });
-        return { type: 'ITEMS', items: result.items, total: result.total };
+        return { type: 'ITEMS', items: result.items, total: result.total, terms: result.terms };
       }
       case 'OPEN_ITEM':
         return {
@@ -201,6 +225,8 @@ export async function handleRequest(request: Request): Promise<Response> {
           ...(request.sort === undefined ? {} : { sort: request.sort }),
           ...(request.untagged === undefined ? {} : { untagged: request.untagged }),
         });
+      case 'BROWSE_FOLDER':
+        return await organize.browse(request.folderId);
       case 'LIST_DUPLICATES':
         return await organize.duplicates();
       case 'GET_ITEM':
@@ -216,14 +242,9 @@ export async function handleRequest(request: Request): Promise<Response> {
       case 'MOVE_ITEMS':
         return {
           type: 'COUNT',
-          // Spread rather than passed straight through: `afterId` absent and `afterId: null` are
-          // "append" and "put it first", and `exactOptionalPropertyTypes` is what keeps the two
-          // from collapsing into one on the way past.
-          count: await organize.moveItems(
-            request.ids,
-            request.parentId,
-            ...(request.afterId === undefined ? [] : ([request.afterId] as const)),
-          ),
+          // The request is the position: `afterId` absent and `afterId: null` are "append" and
+          // "put it first", and handing the parsed object over keeps the two from collapsing.
+          count: await organize.moveItems(request.ids, request.parentId, request),
         };
       case 'DELETE_FOLDER':
         await organize.deleteFolder(request.id, request.mode);
@@ -251,10 +272,11 @@ export async function handleRequest(request: Request): Promise<Response> {
         // The synced copy goes first, and has to: on Drive the file ids and the sealed refresh token
         // live under `vm.drive` in `storage.local`, which the local erase removes along with
         // everything else. Doing it the other way round would leave a folder in the user's Drive
-        // that nothing here could still find.
-        const remoteRemoved =
-          request.deleteRemote === false ? null : await syncing.destroyRemoteVault();
-        await session.destroyVault();
+        // that nothing here could still find. Handed to the destroy rather than run before it, so
+        // a locked vault is refused before its synced copy is touched.
+        const remoteRemoved = await session.destroyVault(async () =>
+          request.deleteRemote === false ? null : await syncing.destroyRemoteVault(),
+        );
         return { type: 'DESTROYED', remoteRemoved };
       }
 
@@ -271,7 +293,7 @@ export async function handleRequest(request: Request): Promise<Response> {
           count: await syncing.resolve(request.ids, request.resolution),
         };
       case 'REPLACE_REMOTE_VAULT':
-        return await syncing.replaceRemoteVault();
+        return await syncing.replaceRemoteVault(request.offer);
       case 'ADOPT_REMOTE_VAULT':
         return await syncing.adoptRemoteVault(request.password, request.from);
 
@@ -287,6 +309,8 @@ export async function handleRequest(request: Request): Promise<Response> {
         return await syncing.connectDrive(request.replaceExisting ?? false);
       case 'DISCONNECT_DRIVE':
         return await syncing.disconnectDrive(request.deleteRemote ?? false);
+      case 'REAUTHORIZE_DRIVE':
+        return await syncing.reauthorizeDrive();
 
       /* ---- import and export (Phase 8) ---- */
       case 'EXPORT_VAULT':
@@ -344,6 +368,7 @@ configureSync({
   onSettingsChanged: () => session.settingsArrived(),
   onStatus: (status) =>
     broadcast({ type: 'SYNC_CHANGED', status: { type: 'SYNC_STATUS', ...status } }),
+  sessionWrites: () => session.sessionWriteGuard(),
 });
 
 /**
@@ -352,7 +377,8 @@ configureSync({
  * This is the whole of "zero-configuration sync": Chrome replicates the area between the profile's
  * devices and tells us it changed, so there is nothing to poll and nothing to configure. Filtered
  * to our own keys, because the area is shared with nothing but is still worth being explicit about,
- * and ignored while locked — there is no key to merge with, and the next unlock syncs anyway.
+ * and a no-op while locked — there is no key to merge with. Unlocking syncs (§13.4), which is what
+ * takes in a change that arrived meanwhile.
  */
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'sync') return;
@@ -365,10 +391,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
  *
  * Chrome sync tells us when its area changed; Drive does not, and there is nothing to subscribe to.
  * The answer is not polling but *asking whenever the browser was going to wake us anyway* — this
- * module being evaluated at all means a cold worker just started, `chrome.runtime.onStartup` means
- * the browser did, and `chrome.idle` reporting `active` means the machine came back. Each is a
- * metadata-only `peek()`, and {@link probe} allows at most one a minute across all of them, so a
- * busy morning costs one request rather than forty.
+ * module being evaluated at all means a cold worker just started, and `chrome.idle` reporting
+ * `active` means the machine came back. Each is a metadata-only `peek()`, and {@link probe} allows
+ * at most one a minute across all of them, so a busy morning costs one request rather than forty.
+ * The unlock probes too (`session.unlock`), and is the one that matters after a browser start.
  *
  * Deferred rather than awaited: the cold-start budget is measured to the first handled message
  * (§7.2), and a network round trip must not be in front of it.
@@ -402,9 +428,10 @@ registerLifecycleListeners({
  * Add from an entry point that has no window to answer in.
  *
  * The keyboard shortcut and the context menu both land here. Their only channel back to the user is
- * the toolbar badge, so every outcome — including the failures — gets a glyph. Nothing is logged:
- * the failure paths carry the URL that failed, which is exactly the thing that must never reach a
- * console (INV-6's spirit, and the "never log a URL" rule).
+ * the toolbar button, so every outcome — including the failures — gets a glyph, and an address too
+ * long to save gets its sentence in the tooltip as well (§16.3). Nothing is logged: the failure
+ * paths carry the URL that failed, which is exactly the thing that must never reach a console
+ * (INV-6's spirit, and the "never log a URL" rule).
  */
 async function addFromGesture(
   add: () => Promise<{ status: 'added' | 'duplicate' }>,
@@ -413,13 +440,30 @@ async function addFromGesture(
   try {
     kind = (await add()).status === 'duplicate' ? 'duplicate' : 'added';
   } catch (error) {
-    kind = toErrorCode(error) === 'VAULT_LOCKED' ? 'locked' : 'refused';
+    const code = toErrorCode(error);
+    kind = code === 'VAULT_LOCKED' ? 'locked' : code === 'URL_TOO_LONG' ? 'tooLong' : 'refused';
   }
   await flashBadge(kind);
 }
 
+/**
+ * The panic lock, from the shortcut or from `LOCK { panic: true }` (ARCHITECTURE §7.4).
+ *
+ * The key first and untouched by anything below — `lock()` clears the session and tells every page
+ * before it returns — and only then every tab of ours. `finally`, because a lock that failed is
+ * the one whose pages most need to go; `closeExtensionTabs` never throws, so the lock's own error
+ * is what reaches the caller.
+ */
+async function panicLock(): Promise<void> {
+  try {
+    await session.lock({ reason: 'panic', flush: false });
+  } finally {
+    await closeExtensionTabs();
+  }
+}
+
 registerCommandListener({
-  lock: (reason) => session.lock({ reason, flush: reason !== 'panic' }),
+  lock: (reason) => (reason === 'panic' ? panicLock() : session.lock({ reason })),
   touch: () => session.touch(),
   addActiveTab: () => addFromGesture(() => items.addActiveTab()),
   quickClose: () => quickCloseFromGesture(),
@@ -487,9 +531,10 @@ function onStart(): void {
     await armHousekeeping();
     await installContextMenus();
     await clearBadge();
-    // A browser that was closed for a week is the most likely moment for the remote to be ahead.
-    // Forced past the probe interval, because a browser start is not one wake among many.
-    void probe(true);
+    // No probe here, though a browser closed for a week is the likeliest moment for the remote to
+    // be ahead: `storage.session` does not survive a start, an install or an update, so the vault is
+    // always locked at this point and a probe has no key to sync with. The unlock is where that
+    // week's changes are taken in (§13.4).
   })();
 }
 

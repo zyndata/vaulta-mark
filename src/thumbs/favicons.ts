@@ -22,8 +22,11 @@ import type { Bytes } from '../crypto/codec.js';
 import { equalBytes } from '../crypto/hash.js';
 import {
   deleteIcons,
-  iconBytesInUse,
+  fitCaches,
+  forgetOnDrive,
+  keepCaptured,
   listIconNames,
+  listOnDrive,
   readIcon,
   readIconsLru,
   writeIcon,
@@ -31,10 +34,11 @@ import {
 } from '../storage/local.js';
 import type { IconCipher } from '../storage/repo.js';
 import type { SyncProvider } from '../sync/provider.js';
-import { hasHeavyTier, type DeferUpload } from './store.js';
+import { dropOrphans, hasHeavyTier, type DeferUpload } from './store.js';
 
 /**
- * How much of `storage.local` the icon cache may take (§5.1).
+ * The most of `storage.local` the icon cache may take (§5.1) — less, when the room the vault leaves
+ * the two caches is smaller.
  *
  * 1 MB beside the thumbnail cache's 8, and its own cache rather than a share of one: an evicted
  * picture costs one round trip for one item, while an evicted icon costs one for every row on that
@@ -59,9 +63,8 @@ export const MAX_ICON_BYTES = 64 * 1024;
  *
  * `chrome` is `_favicon/` — the browser's own database, free to read and stored exactly as returned.
  * `page` is Phase 19's: the bytes the page itself served for `tab.favIconUrl`, fetched in page
- * context and put through `processIcon`. The distinction is not bookkeeping — it decides what a
- * refresh is allowed to destroy, because a Chrome miss is permanent for a site the user only ever
- * opens through the vault.
+ * context and put through `processIcon`. It decided what a refresh was allowed to destroy until a
+ * refresh stopped destroying anything (§10.1); it is still written, and read, so a later rule can ask.
  */
 export type IconSource = 'chrome' | 'page';
 
@@ -101,8 +104,7 @@ export function frameIcon(source: IconSource, bytes: Bytes): Bytes {
  *
  * An unframed blob — or one carrying a source byte this build does not know — is `chrome` with the
  * bytes as they are. Both are the same judgement: this is an older or stranger writer's icon, it is
- * a cache of something re-capturable, and treating it as the browser's own is the reading that
- * cannot lose anything a refresh would then delete.
+ * a cache of something re-capturable, and the browser's own is the plainer reading of the two.
  */
 export function unframeIcon(stored: Bytes): { readonly source: IconSource; readonly bytes: Bytes } {
   const framed =
@@ -187,8 +189,10 @@ export async function saveIcon(
 ): Promise<{ readonly name: string; readonly pushed: boolean }> {
   const name = await deps.cipher.name(host);
   const sealed = await deps.cipher.seal(name, frameIcon(source, bytes));
-  await writeIcon(name, sealed);
-  await touchIcon(deps, name);
+  await keepCaptured(async () => {
+    await writeIcon(name, sealed, deps.cipher.epoch);
+    await touchIcon(deps, name);
+  });
   await evictIcons();
 
   const provider = deps.provider;
@@ -228,7 +232,7 @@ export async function loadIcon(deps: IconStoreDeps, host: string): Promise<Store
   if (cached !== null) {
     const bytes = await openQuietly(deps, name, cached);
     if (bytes !== null) {
-      await touchIcon(deps, name);
+      await touchIcon(deps, name).catch(() => undefined);
       return unframeIcon(bytes);
     }
     // Sealed bytes that will not open belong to another vault, or to an older schema (§10.1). Drop
@@ -253,9 +257,11 @@ export async function loadIcon(deps: IconStoreDeps, host: string): Promise<Store
   const bytes = await openQuietly(deps, name, fetched);
   if (bytes === null) return null;
 
-  await writeIcon(name, fetched);
-  await touchIcon(deps, name);
-  await evictIcons();
+  // Kept if it can be, as a picture is (§14.6): the row is drawn now, the cache is for the next.
+  await writeIcon(name, fetched, deps.cipher.epoch)
+    .then(() => touchIcon(deps, name))
+    .catch(() => undefined);
+  await evictIcons().catch(() => undefined);
   return unframeIcon(bytes);
 }
 
@@ -274,15 +280,6 @@ export async function hasIcon(deps: IconStoreDeps, host: string): Promise<boolea
 export async function dropIcons(deps: IconStoreDeps, hosts: readonly string[]): Promise<void> {
   if (hosts.length === 0) return;
   const names = await Promise.all(hosts.map((host) => deps.cipher.name(host)));
-  await dropIconsByName(deps, names);
-}
-
-/** The same, for names already derived — which is what the sweep has in hand. */
-export async function dropIconsByName(
-  deps: IconStoreDeps,
-  names: readonly string[],
-): Promise<void> {
-  if (names.length === 0) return;
   await deleteIcons(names);
   if (!hasHeavyTier(deps.provider)) return;
   for (const name of names) {
@@ -301,46 +298,51 @@ export async function dropIconsByName(
  * By comparison rather than by list, and that is not an optimisation: a **host** leaves the vault
  * when its last bookmark does, and no delete ever mentions a host. The same walk catches what a
  * merge, an import or a rollback left behind.
+ *
+ * What Drive is on record as holding is compared too, and not only for the icons stored here: one
+ * the cap evicted before its host left leaves an entry nothing else would ever forget (§14.6).
+ *
+ * `unchanged` answers whether the vault still holds the items `liveHosts` was read from, and throws
+ * once it is locked. It is asked after every wait. Any change ends the sweep, as a host that came back
+ * cannot be told without keying them all again; and the cipher's keys outlive a lock, after which no
+ * host may be named with them, nor anything deleted.
  */
 export async function sweepIcons(
   deps: IconStoreDeps,
   liveHosts: Iterable<string>,
+  unchanged: () => boolean,
 ): Promise<readonly string[]> {
   const stored = await listIconNames();
-  if (stored.length === 0) return [];
+  const noted = await listOnDrive('icon');
+  if (stored.length === 0 && noted.length === 0) return [];
   const live = new Set<string>();
-  for (const host of new Set(liveHosts)) live.add(await deps.cipher.name(host));
-  const orphans = stored.filter((name) => !live.has(name));
-  if (orphans.length === 0) return [];
-  await dropIconsByName(deps, orphans);
-  return orphans;
+  for (const host of new Set(liveHosts)) {
+    if (!unchanged()) return [];
+    live.add(await deps.cipher.name(host));
+  }
+  const gone = (name: string): boolean => unchanged() && !live.has(name);
+  const onDrive = (drive: SyncProvider, name: string): Promise<void> => drive.deleteIcon(name);
+  const dropped = await dropOrphans(stored, gone, deps.provider, onDrive, deleteIcons);
+  const left = noted.filter(gone);
+  if (left.length > 0) await forgetOnDrive('icon', ...left);
+  return dropped;
 }
 
 /** Record that an icon was shown. The whole of the LRU's input. */
 export async function touchIcon(deps: IconStoreDeps, name: string): Promise<void> {
   const lru = await readIconsLru();
   lru[name] = (deps.now ?? Date.now)();
-  await writeIconsLru(lru);
+  await writeIconsLru(lru, deps.cipher.epoch);
 }
 
-/** Bring the icon cache back under its cap, least-recently-shown first. */
+/**
+ * Bring the icon cache back under its cap and the room the vault leaves it (§5.1),
+ * least-recently-shown first — and the pictures under what the room leaves beside the icons, since
+ * pictures give way first. Local only: Drive is the system of record, which is what makes the cap
+ * safe to enforce.
+ */
 export async function evictIcons(cap: number = ICON_CACHE_BYTES): Promise<readonly string[]> {
-  const names = await listIconNames();
-  let used = await iconBytesInUse(names);
-  if (used <= cap) return [];
-
-  const lru = await readIconsLru();
-  const oldestFirst = [...names].sort((a, b) => (lru[a] ?? 0) - (lru[b] ?? 0));
-
-  const evicted: string[] = [];
-  for (const name of oldestFirst) {
-    if (used <= cap) break;
-    used -= await iconBytesInUse([name]);
-    evicted.push(name);
-  }
-  // Local only: Drive is the system of record, which is what makes the cap safe to enforce.
-  await deleteIcons(evicted);
-  return evicted;
+  return (await fitCaches({ icon: cap })).icon;
 }
 
 async function openQuietly(

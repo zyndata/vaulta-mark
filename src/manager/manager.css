@@ -50,11 +50,24 @@ body.vm-manager {
   color: var(--vm-muted);
 }
 
+/* The one message that is the whole page: VaultaMark is not answering. */
+#vm-root > .vm-notice {
+  margin: 2rem;
+}
+
 /* ------------------------------------------------------------------ top bar */
 
+/*
+ * It wraps. What fits one line in English at 1024 px does not in Polish, and a sync error is a
+ * sentence in either: on one line it pushed Settings and Lock out of the window, and Lock has to be
+ * reachable whatever went wrong. A second line ends where the first does, so Lock stays in the
+ * corner it is looked for in.
+ */
 .vm-topbar {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--vm-gap);
+  justify-content: flex-end;
   align-items: center;
   flex: none;
   padding: 0.6rem 1rem;
@@ -67,9 +80,10 @@ body.vm-manager {
   font-size: 1.0625rem;
 }
 
+/* The basis is what it wraps at: the box at its narrowest, and the hint. */
 .vm-search-slot {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 17rem;
   gap: 0.5rem;
   align-items: baseline;
   min-width: 0;
@@ -88,8 +102,18 @@ body.vm-manager {
   font: inherit;
 }
 
+/* The box gives, and the hint beside it stays on one line. */
+.vm-search-slot > :not(.vm-search) {
+  flex: none;
+}
+
 .vm-sort {
   flex: none;
+}
+
+/* "Sorted by best match." takes the list's place in a search, and no more height than it had. */
+.vm-sort p {
+  margin: 0;
 }
 
 .vm-sort select {
@@ -101,6 +125,21 @@ body.vm-manager {
   font: inherit;
 }
 
+/* Wide enough for "Last synced 3 minutes ago"; an error wraps in it (`.vm-sync`). */
+.vm-sync-slot {
+  max-width: 20rem;
+}
+
+.vm-topbar-actions {
+  display: flex;
+  flex: none;
+  gap: var(--vm-gap);
+}
+
+.vm-topbar-actions .vm-button {
+  white-space: nowrap;
+}
+
 /* ------------------------------------------------------------------ layout */
 
 /*
@@ -110,12 +149,16 @@ body.vm-manager {
  *
  * The fallbacks are the defaults in `vault/types.ts`. They matter for the moment before the script
  * runs, and they are the reason a stylesheet-only reader can still see how wide the columns are.
+ *
+ * A width is what its column gets when there is room for it. Two columns dragged wide on a large
+ * screen used to leave the list nothing in a smaller window, so each gives way down to its own
+ * smallest width (the same file again) before the list goes below 16rem.
  */
 .vm-layout {
   display: grid;
   grid-template-columns:
-    var(--vm-sidebar-width, 16.5rem) auto minmax(0, 1fr)
-    auto var(--vm-detail-width, 24rem);
+    minmax(10rem, var(--vm-sidebar-width, 16.5rem)) auto minmax(16rem, 1fr)
+    auto minmax(15rem, var(--vm-detail-width, 24rem));
   flex: 1 1 auto;
   min-height: 0;
   /* The containing block for the floating preview card, which has to be free to sit outside the
@@ -301,7 +344,7 @@ body.vm-manager {
 }
 
 .vm-nav-button:hover,
-.vm-tree-item:hover > .vm-tree-row,
+.vm-tree-row:hover,
 .vm-tag:hover {
   background: var(--vm-surface);
 }
@@ -316,6 +359,18 @@ body.vm-manager {
 
 .vm-tree-item {
   cursor: pointer;
+}
+
+/*
+ * The focus is on the item, and an open folder's item holds every row under it: its ring went round
+ * the whole branch. It is drawn on the folder's own row, as the hover above is.
+ */
+.vm-tree-item:focus-visible {
+  outline: none;
+}
+
+.vm-tree-item:focus-visible > .vm-tree-row {
+  outline: var(--vm-focus);
 }
 
 /*
@@ -502,7 +557,7 @@ body.vm-manager {
  */
 .vm-row.is-drop-target,
 .vm-nav-button.is-drop-target,
-.vm-tree-item.is-drop-target > .vm-tree-row {
+.vm-tree-row.is-drop-target {
   outline: 2px dashed var(--vm-accent);
   outline-offset: -2px;
   background: var(--vm-surface);
@@ -528,14 +583,6 @@ body.vm-manager {
   box-shadow: inset 0 -2px 0 0 var(--vm-accent);
 }
 
-.vm-tree-item.is-drop-before > .vm-tree-row {
-  box-shadow: inset 0 2px 0 0 var(--vm-accent);
-}
-
-.vm-tree-item.is-drop-after > .vm-tree-row {
-  box-shadow: inset 0 -2px 0 0 var(--vm-accent);
-}
-
 .vm-row-folder {
   flex: none;
   width: 16px;
@@ -557,18 +604,11 @@ body.vm-manager {
   white-space: nowrap;
 }
 
-.vm-row mark {
-  padding: 0 1px;
-  border-radius: 2px;
-  background: var(--vm-warning);
-  color: var(--vm-bg);
-}
-
 .vm-row-tags {
   display: flex;
   flex: none;
   gap: 0.2rem;
-  max-width: 12rem;
+  max-width: min(12rem, 35%);
   overflow: hidden;
 }
 
@@ -640,11 +680,24 @@ body.vm-manager {
   white-space: nowrap;
 }
 
+/* In the pane a tag may be as long as a tag can be: it wraps, or its remove button is out of reach. */
+.vm-detail .vm-chip {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .vm-chip--small {
   max-width: 6rem;
   overflow: hidden;
   text-overflow: ellipsis;
   display: inline-block;
+}
+
+/* "+3" is a number, and half of it is another one: the tags beside it give way. */
+.vm-chip--more {
+  flex: none;
 }
 
 .vm-chip-remove {
@@ -734,7 +787,8 @@ body.vm-manager {
 .vm-toast-slot {
   position: fixed;
   left: 50%;
-  bottom: 1rem;
+  /* Above the status line, which says what was just done while this offers to undo it. */
+  bottom: 3.25rem;
   transform: translateX(-50%);
   z-index: 5;
 }
@@ -758,6 +812,12 @@ body.vm-manager {
   margin: 2rem;
 }
 
+/* The page itself does not scroll, and the prompt is taller than a short window: its last button, the
+   one that opens the bookmark anyway, was out of reach there. */
+#vm-root:has(> .vm-guide) {
+  overflow-y: auto;
+}
+
 .vm-guide h2 {
   margin: 1rem 0 0.5rem;
   font-size: 1.125rem;
@@ -772,6 +832,11 @@ body.vm-manager {
   width: auto;
 }
 
+/* Close to the checkbox it explains, and clear of the button after it. */
+.vm-guide .vm-hint {
+  margin: -0.4rem 0 var(--vm-gap);
+}
+
 .vm-steps {
   margin: 0 0 1rem;
   padding-left: 1.25rem;
@@ -779,6 +844,11 @@ body.vm-manager {
 
 .vm-steps li {
   margin-bottom: 0.5rem;
+}
+
+/* In a line of text, and on a line of its own wherever the sentence before it is long. */
+.vm-steps .vm-button {
+  margin-block: 0.25rem;
 }
 
 .vm-address {
@@ -844,7 +914,7 @@ body.vm-manager {
   color: var(--vm-muted);
   font: inherit;
   font-size: 0.8125rem;
-  white-space: nowrap;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -870,6 +940,10 @@ body.vm-manager {
 .vm-quota {
   display: grid;
   gap: 0.35rem;
+}
+
+.vm-quota > p {
+  margin: 0;
 }
 
 .vm-quota-track {
@@ -1087,6 +1161,7 @@ body.vm-manager {
  * still have its title where the eye expects it, not pushed off the right edge.
  */
 .vm-native-tree {
+  box-sizing: border-box;
   width: 100%;
   max-height: 22rem;
   overflow-y: auto;
@@ -1199,8 +1274,11 @@ body.vm-manager {
  * A card, not a rule-separated band. `.vm-settings-section` in `ui/styles.css` is a top border, which
  * is right for one narrow column in the popup and wrong for two side by side: two stacks of
  * horizontal rules read as one table with nothing in the cells.
+ *
+ * `relative` for the lines in it that have nothing to say yet, below.
  */
 .vm-settings-page .vm-settings-section {
+  position: relative;
   display: grid;
   gap: 0.85rem;
   align-content: start;
@@ -1221,10 +1299,22 @@ body.vm-manager {
  * A toggle is a label and the sentence under it, and `.vm-checkbox`'s bottom margin put more space
  * between those two than between one toggle and the next — so the hint for "Reuse the incognito
  * window" read as the introduction to "Remove tracking parameters". The section's gap now separates
- * the controls, and each control holds its own explanation close.
+ * the controls, and each control holds its own explanation close. So whatever joins the section's
+ * grid leaves its own margins behind: a paragraph or an `h4` that kept the browser's stood twice as
+ * far from its neighbours as everything else in the card.
  */
-.vm-settings-page .vm-settings-section > p {
+.vm-settings-page .vm-settings-section > :is(h4, p, .vm-steps) {
   margin: 0;
+}
+
+/*
+ * A line that will say how something went, and has nothing to say yet. In the flow it took a row of
+ * the grid, or a paragraph's margins, and left a hole at the foot of the card. Out of it rather than
+ * `display: none`: a live region has to be there before it is written into, or what is written is
+ * not read out.
+ */
+.vm-settings-page p[role='status']:empty {
+  position: absolute;
 }
 
 .vm-settings-page .vm-settings-section > .vm-field,
@@ -1261,6 +1351,24 @@ body.vm-manager {
   display: contents;
 }
 
+.vm-settings-page .vm-danger-zone > * {
+  margin: 0;
+}
+
+/* The history panel and the slot it is in, for the same reason: what it shows is the card's own. */
+.vm-settings-page :is(.vm-history, .vm-cleanup) {
+  display: contents;
+}
+
+.vm-settings-page .vm-cleanup > * {
+  margin: 0;
+}
+
+/* The one form that is a block of its own, with the spacing of a form. Its outcome is not a field. */
+.vm-password-form > p {
+  margin: 0.85rem 0 0;
+}
+
 /*
  * The slot the "two vaults, one sync area" answers are painted into.
  *
@@ -1272,6 +1380,20 @@ body.vm-manager {
  */
 .vm-settings-page .vm-mismatch {
   display: contents;
+}
+
+/*
+ * The slot Settings → Sync draws what is wrong into, and what can be done about it, again after
+ * every sync that changes it (`manager/settings.ts`), and the one for how full the storage is.
+ * `contents` for the same reasons as the one above — and the sentences in both are the section's
+ * own, so they lose their margins as the section's do.
+ */
+.vm-settings-page :is(.vm-sync-problem, .vm-sync-quota) {
+  display: contents;
+}
+
+.vm-settings-page :is(.vm-mismatch, .vm-sync-problem) > p {
+  margin: 0;
 }
 
 /* ------------------------------------------------------------------ onboarding (Phase 9) */
@@ -1517,6 +1639,11 @@ body.vm-manager {
   font-weight: 600;
 }
 
+/* Only the button: the picture above it takes the column's whole width. */
+.vm-detail-preview > .vm-button {
+  align-self: flex-start;
+}
+
 /*
  * The slot the picture is painted into once it arrives.
  *
@@ -1534,15 +1661,25 @@ body.vm-manager {
  *
  * `display: grid` with a gap because the panel is a slot that is empty until the button is pressed
  * and then holds three things — the settings section's own grid gap does not reach inside a child.
+ * Nor does it reach what stands above the slot: the sentence and the button that fills it.
  */
+.vm-diagnostics-panel > p {
+  margin: 0 0 0.85rem;
+}
+
 .vm-diagnostics {
   display: grid;
   gap: 0.5rem;
+  margin-top: 0.5rem;
   justify-items: start;
 }
 
 .vm-diagnostics:empty {
   display: none;
+}
+
+.vm-diagnostics > p {
+  margin: 0;
 }
 
 /*
@@ -1652,6 +1789,11 @@ body.vm-manager {
   margin: 0;
 }
 
+/* In line with the heading above it: the padding is the screen's. */
+.vm-dupes .vm-placeholder {
+  margin: 1rem 0;
+}
+
 /*
  * The one removal button, and it stays reachable while the reader is forty groups down the page:
  * the selection spans every group, so a button that scrolled away with the first one would make a
@@ -1691,6 +1833,11 @@ body.vm-manager {
 
 .vm-dupes-group-head p {
   margin: 0;
+}
+
+/* "3 copies" stays on one line; the address is what wraps. */
+.vm-dupes-group-head p:last-child {
+  flex: none;
 }
 
 /*

@@ -17,13 +17,14 @@
  * an item whose bytes are gone renders as favicon-and-title like any other (§14.5).
  */
 
-import type { Bytes } from '../crypto/codec.js';
+import { toBase64Url, type Bytes } from '../crypto/codec.js';
+import { sha256 } from '../crypto/hash.js';
 import {
   deleteThumbs,
-  listThumbIds,
+  fitCaches,
+  keepCaptured,
   readThumb,
   readThumbsLru,
-  thumbBytesInUse,
   writeThumb,
   writeThumbsLru,
 } from '../storage/local.js';
@@ -31,12 +32,13 @@ import type { ThumbCipher } from '../storage/repo.js';
 import type { SyncProvider } from '../sync/provider.js';
 
 /**
- * How much of `storage.local` the picture cache may take (§14.6).
+ * The most of `storage.local` the picture cache may take (§14.6).
  *
- * 8 MB of the 10 MB an extension gets without `unlimitedStorage`, which leaves 2 MB for the vault
- * itself — comfortably more than the ~100 KB a large light-tier vault occupies. We do not request
- * `unlimitedStorage`: it is a permission whose warning string is about disk usage, asked for in
- * order to cache decorations.
+ * 8 MB of the 10 MB an extension gets without `unlimitedStorage`, and a ceiling rather than an
+ * allowance: the vault is stored there twice, and with the icons' 1 MB beside it this left room for a
+ * few thousand bookmarks. So the two caches also keep within the room the vault leaves them, which
+ * shrinks as it grows (§5.1). We do not request `unlimitedStorage`: it is a permission whose warning
+ * string is about disk usage, asked for in order to cache decorations.
  */
 export const THUMB_CACHE_BYTES = 8 * 1024 * 1024;
 
@@ -79,8 +81,14 @@ export async function runUploads(uploads: readonly Upload[]): Promise<void> {
  *
  * The push happens **after** the local write and its failure is not fatal: a device that captured a
  * picture and could not reach Drive still has the picture. Nothing re-pushes it later, though — on
- * another device the item stays `remote` until it is re-captured. Given `defer`, the push is handed
- * to the caller rather than awaited here, and `pushed` answers `false` because it has not happened.
+ * another device the item keeps its `thumb` record and {@link loadThumb} answers `remote` until it
+ * is re-captured: Drive has no such file, or after a refresh only the picture before, which the
+ * record does not name. Given `defer`, the push is handed to the caller rather than awaited here,
+ * and `pushed` answers `false` because it has not happened.
+ *
+ * A local write refused for room is made once more after the caches are brought within their room
+ * (§14.6): a storage the vault has filled since the last cache write would otherwise lose the
+ * picture and its push beside caches with megabytes to give.
  */
 export async function saveThumb(
   deps: ThumbStoreDeps,
@@ -89,8 +97,10 @@ export async function saveThumb(
   defer?: DeferUpload,
 ): Promise<{ readonly pushed: boolean; readonly sealedBytes: number }> {
   const sealed = await deps.cipher.seal(itemId, bytes);
-  await writeThumb(itemId, sealed);
-  await touchThumb(deps, itemId);
+  await keepCaptured(async () => {
+    await writeThumb(itemId, sealed, deps.cipher.epoch);
+    await touchThumb(deps, itemId);
+  });
   await evictThumbs();
   // The *sealed* length, because that is what `ThumbMeta.bytes` is for: a quota estimate that costs
   // no decryption (§3.2).
@@ -123,11 +133,14 @@ export type ThumbState =
   | 'ready'
   /**
    * The item claims a thumbnail, this device does not hold it, and the backend that does cannot be
-   * reached from here. The row shows favicon and title with a quiet "preview stored in Drive" note
-   * rather than a spinner that never resolves (§14.5).
+   * reached from here — or holds no file for it, or one that will not open, or only an earlier
+   * picture than the one the record names (§14.1, §14.6). The row shows favicon and title with a
+   * quiet "not on this computer" note rather than a spinner that never resolves (§14.5) — not "in
+   * Drive": a Chrome-tier preview kept on one computer only reaches this state too, and has no Drive
+   * copy.
    */
   | 'remote'
-  /** There is no thumbnail, here or anywhere. */
+  /** No picture: none named by a record, and none on the backend this vault can open. */
   | 'none';
 
 export interface LoadedThumb {
@@ -136,23 +149,78 @@ export interface LoadedThumb {
 }
 
 /**
+ * Every start and finish of a capture's picture write in this worker, and how many are under way.
+ *
+ * A capture writes the picture before its record and a view reads the record before the cache, so a
+ * view in between sees bytes its record does not name and would drop — or overwrite with Drive's —
+ * the picture the record is about to name (§14.6). Memory is enough: a view and a capture run in the
+ * same worker, and a worker torn down takes both with it.
+ */
+let pictureWrites = 0;
+let picturesWriting = 0;
+
+/**
+ * Count a picture write as under way, from before its bytes reach the cache until its record is
+ * written. Call what comes back once, when the record is down or the attempt gave up.
+ */
+export function writingPicture(): () => void {
+  pictureWrites++;
+  picturesWriting++;
+  return () => {
+    pictureWrites++;
+    picturesWriting--;
+  };
+}
+
+/** Where picture writes stand, taken by a view in the same tick as it reads the record. */
+export function pictureStamp(): number {
+  return pictureWrites;
+}
+
+/** Whether no picture write started, finished or was under way since `stamp`. */
+function settled(stamp: number): boolean {
+  return pictureWrites === stamp && picturesWriting === 0;
+}
+
+/**
  * The plaintext bytes of one thumbnail.
  *
  * Local cache first, and on a miss the provider — which is a network request and therefore happens
  * only for a picture somebody asked to look at. **Nothing here runs while a list is merely being
  * rendered** (INV-4): the caller is a click on an eye icon or a hover that survived its delay.
+ *
+ * `expected` is the record's `sha256`, and **only bytes that match it are the picture** (§14.6).
+ * The record and the bytes travel separately, so after a refresh or an address edit on another
+ * computer this cache still holds the picture before; and Drive can lag the record, because the
+ * push comes after it and a failed one is swallowed. Cached bytes that do not match are dropped and
+ * fetched again; fetched bytes that do not match are not cached, and answer `remote` so that the
+ * next view asks again — as do no file at all and one that will not open, when the record names a
+ * picture.
+ *
+ * `stamp` is {@link pictureStamp} from when `expected` was read. If a capture wrote since, the cache
+ * may hold a picture a newer record names, and nothing is dropped or cached — each check is made in
+ * the same tick as the storage call it guards, so the call is queued before any later capture's.
+ *
+ * Bytes that are the picture are answered even when this computer cannot keep them, or cannot note
+ * that they were viewed: those writes are for the next view, and a refusal is its round trip.
  */
-export async function loadThumb(deps: ThumbStoreDeps, itemId: string): Promise<LoadedThumb> {
+export async function loadThumb(
+  deps: ThumbStoreDeps,
+  itemId: string,
+  expected?: string,
+  stamp = pictureStamp(),
+): Promise<LoadedThumb> {
   const cached = await readThumb(itemId);
   if (cached !== null) {
     const bytes = await openQuietly(deps, itemId, cached);
-    if (bytes !== null) {
-      await touchThumb(deps, itemId);
+    if (bytes !== null && (await names(expected, bytes))) {
+      await touchThumb(deps, itemId).catch(() => undefined);
       return { state: 'ready', bytes };
     }
-    // Sealed bytes that will not open are bytes from another vault, or a damaged value. Either way
-    // this device does not have the picture; drop the value so the miss path can replace it.
-    await deleteThumbs([itemId]);
+    // Sealed bytes that will not open are bytes from another vault, or a damaged value; bytes that
+    // open and do not match are an older picture of this item. Either way this device does not have
+    // the picture; drop the value so the miss path can replace it.
+    if (settled(stamp)) await deleteThumbs([itemId]);
   }
 
   if (!hasHeavyTier(deps.provider)) return { state: 'remote', bytes: null };
@@ -167,14 +235,24 @@ export async function loadThumb(deps: ThumbStoreDeps, itemId: string): Promise<L
   } catch {
     return { state: 'remote', bytes: null };
   }
-  if (fetched === null) return { state: 'none', bytes: null };
+  // No file on Drive — the push failed or has not run yet (§14.1) — or one that will not open:
+  // damaged, or sealed by another vault. With a record naming a picture, there is a picture, and this
+  // is not where it is (§14.5).
+  const bytes = fetched === null ? null : await openQuietly(deps, itemId, fetched);
+  if (fetched === null || bytes === null) {
+    return { state: expected === undefined ? 'none' : 'remote', bytes: null };
+  }
+  if (!(await names(expected, bytes))) return { state: 'remote', bytes: null };
 
-  const bytes = await openQuietly(deps, itemId, fetched);
-  if (bytes === null) return { state: 'none', bytes: null };
-
-  await writeThumb(itemId, fetched);
-  await touchThumb(deps, itemId);
-  await evictThumbs();
+  if (settled(stamp)) {
+    // Kept if it can be (§14.6). The bytes are in hand and are the picture, so a storage that will
+    // not keep them — full, most likely — costs the next view a round trip, never this one the
+    // picture. The caches are fitted to their room either way, which makes room for the next.
+    await writeThumb(itemId, fetched, deps.cipher.epoch)
+      .then(() => touchThumb(deps, itemId))
+      .catch(() => undefined);
+    await evictThumbs().catch(() => undefined);
+  }
   return { state: 'ready', bytes };
 }
 
@@ -199,38 +277,78 @@ export async function dropThumbs(deps: ThumbStoreDeps, itemIds: readonly string[
   }
 }
 
+/**
+ * Delete what a housekeeping sweep found nothing in the vault for, pictures or icons, an entry at a
+ * time: Drive's copy, then the one here (§14.6).
+ *
+ * `gone` is asked in the tick each deletion is issued: what has come back into the vault since the
+ * sweep compared is kept, and `gone` throws once the vault is locked, so a lock stops the sweep with
+ * at most the one already asked for still to finish. Drive's copy goes first because a sweep deletes
+ * there only what it finds stored here: cut short, it leaves the rest for the next one to find. A
+ * deletion Drive refuses is swallowed, as in {@link dropThumbs}. Answers what left this computer.
+ */
+export async function dropOrphans(
+  names: readonly string[],
+  gone: (name: string) => boolean,
+  provider: SyncProvider | null,
+  onDrive: (drive: SyncProvider, name: string) => Promise<void>,
+  here: (names: readonly string[]) => Promise<void>,
+): Promise<readonly string[]> {
+  const drive = hasHeavyTier(provider) ? provider : null;
+  const dropped: string[] = [];
+  for (const name of names) {
+    if (!gone(name)) continue;
+    try {
+      if (drive !== null) await onDrive(drive, name);
+    } catch {
+      // See `dropThumbs`.
+    }
+    if (!gone(name)) continue;
+    await here([name]);
+    dropped.push(name);
+  }
+  return dropped;
+}
+
+/**
+ * Take cached pictures no record names off this computer (§14.6): the bytes and their LRU entries,
+ * and nothing on the provider. Answers whether it did.
+ *
+ * `stamp` is {@link pictureStamp} from when the records were read. A capture that wrote since may
+ * have put a picture in the cache that its record is about to name, and then nothing is removed —
+ * checked in the tick the removal is issued, as {@link loadThumb} checks.
+ */
+export async function dropUnnamedThumbs(
+  itemIds: readonly string[],
+  stamp: number,
+): Promise<boolean> {
+  if (itemIds.length === 0 || !settled(stamp)) return false;
+  await deleteThumbs(itemIds);
+  return true;
+}
+
 /** Record that a picture was looked at. This is the whole of the LRU's input. */
 export async function touchThumb(deps: ThumbStoreDeps, itemId: string): Promise<void> {
   const lru = await readThumbsLru();
   lru[itemId] = (deps.now ?? Date.now)();
-  await writeThumbsLru(lru);
+  await writeThumbsLru(lru, deps.cipher.epoch);
 }
 
 /**
- * Bring the cache back under the cap, oldest view first.
+ * Bring the cache back under the cap and the room the vault leaves it (§5.1), oldest view first —
+ * the icons too, should the room have shrunk below what they hold.
  *
  * A thumbnail with no LRU entry sorts as never-viewed and goes first: the only way to have bytes and
  * no entry is a write that was interrupted between the two, and a picture nobody has looked at is
  * the cheapest thing to lose. Returns what was evicted, for the tests and for nothing else.
  */
 export async function evictThumbs(cap: number = THUMB_CACHE_BYTES): Promise<readonly string[]> {
-  const ids = await listThumbIds();
-  let used = await thumbBytesInUse(ids);
-  if (used <= cap) return [];
+  return (await fitCaches({ thumb: cap })).thumb;
+}
 
-  const lru = await readThumbsLru();
-  const oldestFirst = [...ids].sort((a, b) => (lru[a] ?? 0) - (lru[b] ?? 0));
-
-  const evicted: string[] = [];
-  for (const id of oldestFirst) {
-    if (used <= cap) break;
-    used -= await thumbBytesInUse([id]);
-    evicted.push(id);
-  }
-  // One `remove` for the batch: eviction runs on the write path, and a hundred storage operations
-  // where one would do is a hundred chances for the worker to be torn down halfway.
-  await deleteThumbs(evicted);
-  return evicted;
+/** Whether `bytes` are the picture a record's digest names. No digest asks nothing. */
+async function names(expected: string | undefined, bytes: Bytes): Promise<boolean> {
+  return expected === undefined || toBase64Url(await sha256(bytes)) === expected;
 }
 
 /** Unseal, answering `null` rather than throwing — see {@link loadThumb} for why. */

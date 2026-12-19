@@ -15,7 +15,7 @@
 
 import type { Diagnostics } from '../shared/diagnostics.js';
 import { formatDiagnostics } from '../shared/diagnostics.js';
-import { h, msg, render } from './dom.js';
+import { h, msg, on, render } from './dom.js';
 
 export interface DiagnosticsPanelDeps {
   /** Ask the worker for the (already redacted) record. `null` when it could not be reached. */
@@ -33,7 +33,7 @@ export function diagnosticsPanel(deps: DiagnosticsPanelDeps): HTMLElement {
     msg('diagnosticsButton'),
   );
 
-  button.addEventListener('click', () => {
+  on(button, 'click', () => {
     void (async () => {
       button.disabled = true;
       const record = await deps.collect();
@@ -46,7 +46,13 @@ export function diagnosticsPanel(deps: DiagnosticsPanelDeps): HTMLElement {
     })();
   });
 
-  return h('div', null, h('p', { class: 'vm-small vm-muted' }, msg('diagnosticsHint')), button, slot);
+  return h(
+    'div',
+    { class: 'vm-diagnostics-panel' },
+    h('p', { class: 'vm-small vm-muted' }, msg('diagnosticsHint')),
+    button,
+    slot,
+  );
 }
 
 function report(text: string, deps: DiagnosticsPanelDeps): HTMLElement[] {
@@ -68,7 +74,7 @@ function report(text: string, deps: DiagnosticsPanelDeps): HTMLElement[] {
     { type: 'button', class: 'vm-button vm-button--quiet' },
     msg('diagnosticsCopy'),
   );
-  copy.addEventListener('click', () => {
+  on(copy, 'click', () => {
     void (async () => {
       try {
         await deps.copy(text);

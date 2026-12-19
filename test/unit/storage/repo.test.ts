@@ -1,14 +1,20 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { fromBase64Url, toBase64Url } from '../../../src/crypto/codec.js';
+import { fromBase64Url, toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import {
   CorruptVaultError,
   UnsupportedSchemaError,
   WrongPasswordError,
 } from '../../../src/crypto/errors.js';
-import { LOCAL_KEYS, bucketKey, readHeader } from '../../../src/storage/local.js';
+import { bucketOf } from '../../../src/storage/buckets.js';
+import { LOCAL_KEYS, bucketKey, readHeader, readPastSalts } from '../../../src/storage/local.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
-import { VaultLockedError, VaultStateError, WeakPasswordError } from '../../../src/vault/errors.js';
+import {
+  PasswordChangedElsewhereError,
+  VaultLockedError,
+  VaultStateError,
+  WeakPasswordError,
+} from '../../../src/vault/errors.js';
 import {
   DEFAULT_BUCKET_COUNT,
   SCHEMA_VERSION,
@@ -199,7 +205,10 @@ describe('unlock', () => {
     await expect(repo.unlock('not the password')).rejects.toThrow(WrongPasswordError);
   }, 30_000);
 
-  it('reports a header that lists a bucket which is not stored', async () => {
+  it('rebuilds a listed bucket that is not stored as empty, and says items may be missing', async () => {
+    // What the old three-call flush left when it removed a bucket and stopped before the header
+    // (§5.4.2): refused on every open until this was repaired at a password unlock.
+    // `repair.test.ts` holds the other states, and the refusal that stays on the key alone.
     restore(seeded);
     const header = seeded[LOCAL_KEYS.meta] as VaultHeader;
     await mock.storage.local.set({
@@ -208,7 +217,10 @@ describe('unlock', () => {
         buckets: header.buckets.map((meta) => (meta.i === 0 ? { ...meta, parts: 1 } : meta)),
       },
     });
-    await expect(repository().unlock(PASSWORD)).rejects.toThrow(CorruptVaultError);
+    const repo = repository();
+    await expect(repo.unlock(PASSWORD)).resolves.toEqual({ missing: true, evicted: false });
+    expect(repo.header().buckets[0]).toMatchObject({ parts: 0, tag: header.buckets[0]?.tag });
+    await repo.lock({ flush: false });
   }, 30_000);
 });
 
@@ -287,7 +299,10 @@ describe('an unlocked vault', () => {
      */
     const add = (name: string) =>
       repo.apply([
-        { kind: 'add', input: { type: 'bookmark', url: `https://example.org/${name}`, title: name } },
+        {
+          kind: 'add',
+          input: { type: 'bookmark', url: `https://example.org/${name}`, title: name },
+        },
       ]);
     await add('first');
     const before = repo.header().vaultRev;
@@ -299,12 +314,60 @@ describe('an unlocked vault', () => {
     expect((await readHeader())?.vaultRev).toBe(before + 1);
   });
 
+  it('commits a write that lands during a replaceAll above the revision it adopted', async () => {
+    /*
+     * The sync engine adopts a merged header with `replaceAll` and then records that revision as
+     * pushed. `replaceAll` used to install the items, await a `bucketOf` per item, and only then
+     * install the header — so an `apply` in that loop built on the new items under the old header
+     * and ended at the adopted revision. The write was on disk and `vaultRev === lastSyncedRev`
+     * said there was nothing to send.
+     */
+    const add = (name: string) =>
+      repo.apply([
+        {
+          kind: 'add',
+          input: { type: 'bookmark', url: `https://example.org/${name}`, title: name },
+        },
+      ]);
+    await add('first');
+    const header = repo.header();
+    const adopted = { ...header, vaultRev: header.vaultRev + 5 };
+
+    await Promise.all([repo.replaceAll(repo.items(), adopted), add('second')]);
+
+    expect(
+      repo
+        .getAll()
+        .map((item) => item.title)
+        .sort(),
+    ).toEqual(['first', 'second']);
+    expect(repo.header().vaultRev).toBeGreaterThan(adopted.vaultRev);
+    await repo.flush();
+    expect((await readHeader())?.vaultRev).toBe(repo.header().vaultRev);
+  });
+
+  // A merge taking another device's password change replaces this install's wrapping as surely as
+  // a change made here does, and a migration needs to know the one it replaced is the older.
+  it('remembers the wrapping a replaceAll takes over from, and nothing when it keeps it', async () => {
+    const header = repo.header();
+    await repo.replaceAll(repo.items(), { ...header, vaultRev: header.vaultRev + 1 });
+    expect(await readPastSalts()).toEqual([]);
+
+    const other = { ...header.kdf, salt: toBase64Url(new Uint8Array(32).fill(7)) };
+    await repo.replaceAll(repo.items(), { ...repo.header(), kdf: other });
+    expect(await readPastSalts()).toEqual([header.kdf.salt]);
+    expect(repo.header().kdf.salt).toBe(other.salt);
+  });
+
   it('does not wedge the queue when one write in it fails', async () => {
     // The chain must swallow a rejection while still handing it to *that* caller — otherwise one
     // bad mutation stops every later write in the worker's lifetime.
     await expect(repo.apply([{ kind: 'delete', id: 'no-such-item' }])).rejects.toThrow();
     const changed = await repo.apply([
-      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/after', title: 'After' } },
+      {
+        kind: 'add',
+        input: { type: 'bookmark', url: 'https://example.org/after', title: 'After' },
+      },
     ]);
     expect(changed).toHaveLength(1);
   });
@@ -368,8 +431,8 @@ describe('an unlocked vault', () => {
         }
         await fast.flush();
       });
-      // One `set` for the buckets and one for the header, however many mutations went in.
-      expect(writes.length).toBeLessThanOrEqual(2);
+      // One `set` for the buckets and the header together, however many mutations went in.
+      expect(writes).toHaveLength(1);
     } finally {
       await fast.lock({ flush: false });
       vi.useRealTimers();
@@ -529,6 +592,81 @@ describe('changePassword', () => {
     await reopened.lock({ flush: false });
   }, 60_000);
 
+  /**
+   * A migration finding a copy that holds one of these knows it is older than this install's own
+   * wrapping (ARCHITECTURE §6.6). Once the change has been synced nothing else says so: the base
+   * holds the new wrapping, and a copy left in the other backend still holds the old one.
+   */
+  it('remembers each wrapping it replaces', async () => {
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    const first = repo.header().kdf.salt;
+    try {
+      await repo.changePassword(PASSWORD, 'a different long passphrase');
+      const second = repo.header().kdf.salt;
+      expect(await readPastSalts()).toEqual([first]);
+      await repo.changePassword('a different long passphrase', 'a third long passphrase');
+      expect(await readPastSalts()).toEqual([first, second]);
+      expect(await readPastSalts()).not.toContain(repo.header().kdf.salt);
+    } finally {
+      await repo.lock({ flush: false });
+    }
+  }, 60_000);
+
+  /**
+   * What a sync's merge asks to tell a change of this computer's own from a wrapping it took from
+   * another (ARCHITECTURE §6.3): a wrapping off the merge base is not enough.
+   */
+  it('records the wrapping it made, and the next one it makes', async () => {
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    try {
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.ownWrapping]).toBeUndefined();
+      await repo.changePassword(PASSWORD, 'a different long passphrase');
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.ownWrapping]).toBe(repo.header().kdf.salt);
+      await repo.changePassword('a different long passphrase', 'a third long passphrase');
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.ownWrapping]).toBe(repo.header().kdf.salt);
+    } finally {
+      await repo.lock({ flush: false });
+    }
+  }, 60_000);
+
+  it('keeps the bucket table a write produced while the keys were being derived', async () => {
+    /*
+     * Two PBKDF2 runs are seconds. A write and its flush in that time re-seal a bucket and record
+     * its new tag in the header; spreading the header taken before the derivation put the old
+     * table back, and the next unlock met a bucket whose tag did not match — or skipped one the
+     * stale table said was empty.
+     */
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    await repo.flush();
+
+    const changing = repo.changePassword(PASSWORD, 'a different long passphrase');
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/b', title: 'B' } },
+    ]);
+    await repo.flush();
+    await changing;
+
+    await repo.lock();
+    const reopened = repository();
+    await reopened.unlock('a different long passphrase');
+    expect(
+      reopened
+        .getAll()
+        .map((item) => item.title)
+        .sort(),
+    ).toEqual(['A', 'B']);
+    await reopened.lock({ flush: false });
+  }, 60_000);
+
   it('refuses a new password below the hard floor', async () => {
     restore(seeded);
     const repo = repository();
@@ -538,6 +676,7 @@ describe('changePassword', () => {
       expect((await readHeader())!.kdf.salt).toBe(
         (seeded[LOCAL_KEYS.meta] as VaultHeader).kdf.salt,
       );
+      expect(await readPastSalts()).toEqual([]);
     } finally {
       await repo.lock({ flush: false });
     }
@@ -554,9 +693,97 @@ describe('changePassword', () => {
       expect((await readHeader())!.kdf.salt).toBe(
         (seeded[LOCAL_KEYS.meta] as VaultHeader).kdf.salt,
       );
+      expect(await readPastSalts()).toEqual([]);
     } finally {
       await repo.lock({ flush: false });
     }
+  }, 60_000);
+});
+
+/**
+ * A password change made here that another computer's replaced before it was synced (ARCHITECTURE
+ * §6.3). The merge that took the other wrapping leaves `vm.passwordNotice` naming it; these are the
+ * three places a password is checked against the stored wrapping.
+ */
+describe('a password change of this computer’s that another computer’s replaced', () => {
+  const storedSalt = (): string => (seeded[LOCAL_KEYS.meta] as VaultHeader).kdf.salt;
+
+  async function noticeFor(salt: string): Promise<void> {
+    await mock.storage.local.set({ [LOCAL_KEYS.passwordNotice]: { salt } });
+  }
+
+  async function failure(attempt: Promise<unknown>): Promise<unknown> {
+    try {
+      await attempt;
+    } catch (error) {
+      return error;
+    }
+    throw new Error('expected the password to be refused');
+  }
+
+  it('answers a wrong password at an unlock with it, every time, as a wrong password', async () => {
+    restore(seeded);
+    await noticeFor(storedSalt());
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const error = await failure(repository().unlock('not the password'));
+      expect(error).toBeInstanceOf(PasswordChangedElsewhereError);
+      expect(error).toBeInstanceOf(WrongPasswordError);
+    }
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.passwordNotice]).toEqual({ salt: storedSalt() });
+  }, 60_000);
+
+  it('answers a wrong current password for a change, and for an export, with it', async () => {
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    await noticeFor(storedSalt());
+    try {
+      await expect(repo.verifyPassword('not the password')).rejects.toThrow(
+        PasswordChangedElsewhereError,
+      );
+      await expect(
+        repo.changePassword('not the password', 'a different long passphrase'),
+      ).rejects.toThrow(PasswordChangedElsewhereError);
+      expect((await readHeader())!.kdf.salt).toBe(storedSalt());
+    } finally {
+      await repo.lock({ flush: false });
+    }
+  }, 60_000);
+
+  it('is only a wrong password when the notice names a wrapping the vault no longer holds', async () => {
+    restore(seeded);
+    await noticeFor('a-salt-this-vault-no-longer-holds');
+    const error = await failure(repository().unlock('not the password'));
+    expect(error).toBeInstanceOf(WrongPasswordError);
+    expect(error).not.toBeInstanceOf(PasswordChangedElsewhereError);
+  }, 60_000);
+
+  it('is taken off by a password found right — at an unlock, or for a change or an export', async () => {
+    restore(seeded);
+    await noticeFor(storedSalt());
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.passwordNotice]).toBeUndefined();
+    try {
+      await noticeFor(storedSalt());
+      await repo.verifyPassword(PASSWORD);
+      expect(mock.storage.local.snapshot()[LOCAL_KEYS.passwordNotice]).toBeUndefined();
+    } finally {
+      await repo.lock({ flush: false });
+    }
+    const error = await failure(repository().unlock('not the password'));
+    expect(error).not.toBeInstanceOf(PasswordChangedElsewhereError);
+  }, 60_000);
+
+  it('is erased with the vault', async () => {
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    await repo.changePassword(PASSWORD, 'a different long passphrase');
+    await noticeFor(repo.header().kdf.salt);
+    await repo.destroy();
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.passwordNotice]).toBeUndefined();
+    expect(mock.storage.local.snapshot()[LOCAL_KEYS.ownWrapping]).toBeUndefined();
   }, 60_000);
 });
 
@@ -572,6 +799,44 @@ describe('destroy', () => {
 
     await repo.destroy();
     expect(repo.locked).toBe(true);
+    expect(
+      Object.keys(mock.storage.local.snapshot()).filter((key) => key.startsWith('vm.')),
+    ).toEqual([]);
+    await expect(repo.exists()).resolves.toBe(false);
+  }, 30_000);
+
+  // A save is sealed first and written after (§5.1). Erased in between, its bucket and the header
+  // came back after the erase: a header with no vault behind it, which neither unlocks nor lets a
+  // new vault be created.
+  it('waits for a write already under way, and erases what it wrote', async () => {
+    restore(seeded);
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/a', title: 'A' } },
+    ]);
+
+    const set = mock.storage.local.set;
+    let reached!: () => void;
+    const atWrite = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    mock.storage.local.set = async (items) => {
+      if (LOCAL_KEYS.meta in items) {
+        mock.storage.local.set = set;
+        reached();
+        await held;
+      }
+      await set(items);
+    };
+
+    const flushing = repo.flush();
+    await atWrite;
+    const destroyed = repo.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await Promise.all([flushing, destroyed]);
+
     expect(
       Object.keys(mock.storage.local.snapshot()).filter((key) => key.startsWith('vm.')),
     ).toEqual([]);
@@ -599,4 +864,288 @@ describe('damaged storage', () => {
 
     await expect(repository().unlock(PASSWORD)).rejects.toThrow(CorruptVaultError);
   }, 60_000);
+});
+
+describe('a vault that came off a provider', () => {
+  let repo: VaultRepository;
+  /** A tag no key of this vault produced: what another vault's header looks like from here. */
+  const foreignTag = toBase64Url(new Uint8Array(8).fill(7));
+
+  beforeEach(async () => {
+    restore(seeded);
+    repo = repository();
+    await repo.unlock(PASSWORD);
+  }, 30_000);
+
+  afterEach(async () => {
+    await repo.lock({ flush: false });
+  });
+
+  it('opens an empty vault of its own as an empty one', async () => {
+    const opened = await repo.openVault({ header: repo.header(), buckets: new Map() });
+    expect(opened.items.size).toBe(0);
+  });
+
+  /**
+   * An empty vault stores no bucket, so its header is all there is to check — and every entry in it
+   * is a tag over `{"items":[]}` under the vault's own `k_hmac`. Another vault's empty header carries
+   * the same entries under another key. Skipping them read it as *this* vault with everything
+   * deleted, and the merge that followed did the deleting (§6.5.1).
+   */
+  it('refuses an empty vault whose tags were made under another key', async () => {
+    const header = repo.header();
+    const foreign: VaultHeader = {
+      ...header,
+      buckets: header.buckets.map((meta) => ({ ...meta, tag: foreignTag })),
+    };
+    await expect(repo.openVault({ header: foreign, buckets: new Map() })).rejects.toThrow(
+      CorruptVaultError,
+    );
+  });
+
+  it('refuses an empty bucket with another key’s tag beside buckets that open', async () => {
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    const sealed = await repo.sealSnapshot(repo.items());
+    const empty = sealed.header.buckets.find((meta) => meta.parts === 0)!.i;
+    const tampered: VaultHeader = {
+      ...sealed.header,
+      buckets: sealed.header.buckets.map((meta) =>
+        meta.i === empty ? { ...meta, tag: foreignTag } : meta,
+      ),
+    };
+    await expect(repo.openVault({ ...sealed, header: tampered })).rejects.toThrow(
+      CorruptVaultError,
+    );
+  });
+
+  it('refuses a header with no bucket table, which proves nothing about whose it is', async () => {
+    const header: VaultHeader = { ...repo.header(), bucketCount: 0, buckets: [] };
+    await expect(repo.openVault({ header, buckets: new Map() })).rejects.toThrow(CorruptVaultError);
+  });
+
+  /*
+   * §6.3: what tells this vault caught half way through a push from another vault is whether
+   * *anything* in it is this vault's — not whether the bucket that failed opens, because one cut
+   * short by a push that changed its part count opens under no key at all.
+   */
+  it('recognises itself torn: a bucket under another tag, or cut short, beside ones that open', async () => {
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', id: 'a', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    const sealed = await repo.sealSnapshot(repo.items());
+    const stored = sealed.header.buckets.find((meta) => meta.parts > 0)!;
+    const bytes = sealed.buckets.get(stored.i)!;
+
+    const retagged: VaultHeader = {
+      ...sealed.header,
+      buckets: sealed.header.buckets.map((meta) =>
+        meta.i === stored.i ? { ...meta, tag: foreignTag } : meta,
+      ),
+    };
+    await expect(repo.openVault({ ...sealed, header: retagged })).rejects.toThrow(CorruptVaultError);
+    expect(await repo.recognises({ ...sealed, header: retagged })).toBe(true);
+
+    const cut = new Map(sealed.buckets).set(stored.i, bytes.subarray(0, bytes.length - 40));
+    await expect(repo.openVault({ ...sealed, buckets: cut })).rejects.toThrow(CorruptVaultError);
+    expect(await repo.recognises({ ...sealed, buckets: cut })).toBe(true);
+  });
+
+  it('does not recognise another vault: nothing opens and no empty tag is its own', async () => {
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', id: 'a', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    const sealed = await repo.sealSnapshot(repo.items());
+    const stored = sealed.header.buckets.find((meta) => meta.parts > 0)!;
+    const garbled = new Uint8Array(sealed.buckets.get(stored.i)!);
+    garbled[garbled.length - 1] = (garbled.at(-1) ?? 0) ^ 0x01;
+    const foreign: VaultHeader = {
+      ...sealed.header,
+      buckets: sealed.header.buckets.map((meta) => ({ ...meta, tag: foreignTag })),
+    };
+
+    expect(
+      await repo.recognises({ header: foreign, buckets: new Map([[stored.i, garbled]]) }),
+    ).toBe(false);
+    const untabled: VaultHeader = { ...foreign, bucketCount: 0, buckets: [] };
+    expect(await repo.recognises({ header: untabled, buckets: new Map() })).toBe(false);
+  });
+
+  /*
+   * §6.3: a pull read only in part is another vault's on positive evidence alone — an empty bucket
+   * whose tag only another key can have made. Nothing recognisable is not that: this vault's own
+   * torn copy, with something in every bucket and no bucket whole, has nothing to recognise either.
+   */
+  it('disowns only a pull whose empty buckets carry another key’s tag, and nothing of its own', async () => {
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', id: 'a', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    const sealed = await repo.sealSnapshot(repo.items());
+    const stored = sealed.header.buckets.find((meta) => meta.parts > 0)!;
+    const garbled = new Uint8Array(sealed.buckets.get(stored.i)!);
+    garbled[garbled.length - 1] = (garbled.at(-1) ?? 0) ^ 0x01;
+    const foreign: VaultHeader = {
+      ...sealed.header,
+      buckets: sealed.header.buckets.map((meta) => ({ ...meta, tag: foreignTag })),
+    };
+
+    // Another key's empty tag, and nothing that opens: another vault.
+    expect(await repo.disowns({ header: foreign, buckets: new Map() })).toBe(true);
+    // The same header beside a bucket that opens here: this vault, torn, whatever the tags say.
+    expect(await repo.disowns({ header: foreign, buckets: sealed.buckets })).toBe(false);
+    // No empty bucket to read, and no whole one that opens: nothing either way.
+    const full: VaultHeader = {
+      ...sealed.header,
+      buckets: sealed.header.buckets.map((meta) => ({ ...meta, parts: 1, tag: foreignTag })),
+    };
+    expect(await repo.disowns({ header: full, buckets: new Map() })).toBe(false);
+    expect(await repo.disowns({ header: full, buckets: new Map([[stored.i, garbled]]) })).toBe(false);
+    // This vault's own empty tags, nothing whole: this vault.
+    expect(await repo.disowns({ header: sealed.header, buckets: new Map() })).toBe(false);
+  });
+
+  it('says whether stored bucket bytes hold what a tag says, and throws for none that do not', async () => {
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', id: 'a', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    const sealed = await repo.sealSnapshot(repo.items());
+    const stored = sealed.header.buckets.find((meta) => meta.parts > 0)!;
+    const bytes = sealed.buckets.get(stored.i)!;
+
+    expect(await repo.bucketHolds(stored.i, bytes, stored.tag)).toBe(true);
+    expect(await repo.bucketHolds(stored.i, bytes, foreignTag)).toBe(false);
+    expect(await repo.bucketHolds(stored.i + 1, bytes, stored.tag)).toBe(false);
+    expect(await repo.bucketHolds(stored.i, bytes.subarray(0, 30), stored.tag)).toBe(false);
+  });
+});
+
+describe('a flush cut short', () => {
+  /*
+   * The worker can end between any two storage operations: Chrome closing, the extension reloading,
+   * an idle teardown after a write failed. A flush used to be three of them — the buckets, the
+   * removals, then the header — and storage keeps one copy of a bucket, overwritten in place. A
+   * bucket rewritten with no header to match, or removed while the header still listed it, failed
+   * the integrity check on every later open, and nothing in the extension could unlock, adopt over
+   * or destroy a vault that would not open.
+   *
+   * Whatever prefix of a flush's writes lands, the next open has to find the vault as it was before
+   * the edit or as it is after it.
+   */
+  const ADDED = 'added-later';
+  let dek: Bytes;
+  let before: StorageSnapshot;
+  let storedId: string;
+
+  /** A worker rebuilding from the DEK, as `background/session.ts` does: no KDF per case. */
+  function worker(): VaultRepository {
+    return new VaultRepository({ now: () => NOW, newId: () => ADDED, coalesceMs: 60_000 });
+  }
+
+  async function reset(): Promise<void> {
+    await mock.storage.local.clear();
+    await mock.storage.local.set(structuredClone(before));
+  }
+
+  /** Let `survive` storage writes through and fail every later one. Returns how many were tried. */
+  async function cutAfter(survive: number, run: () => Promise<unknown>): Promise<number> {
+    const area = mock.storage.local;
+    const { set, remove } = area;
+    let tried = 0;
+    const gone = (): Promise<void> => Promise.reject(new Error('The worker is gone.'));
+    area.set = (items) => (tried++ < survive ? set(items) : gone());
+    area.remove = (keys) => (tried++ < survive ? remove(keys) : gone());
+    try {
+      await run().catch(() => undefined);
+    } finally {
+      area.set = set;
+      area.remove = remove;
+    }
+    return tried;
+  }
+
+  async function titlesOnOpen(): Promise<string[]> {
+    const repo = worker();
+    await repo.unlockWithDek(dek);
+    try {
+      return repo.getAll().map((item) => item.title);
+    } finally {
+      await repo.lock({ flush: false });
+    }
+  }
+
+  beforeAll(async () => {
+    const bootstrap = installChromeMock();
+    await bootstrap.storage.local.set(structuredClone(seeded));
+    const repo = repository();
+    await repo.unlock(PASSWORD);
+    await repo.apply([
+      { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/a', title: 'A' } },
+    ]);
+    await repo.flush();
+    storedId = repo.getAll()[0]!.id;
+    dek = repo.exportDek();
+    before = structuredClone(bootstrap.storage.local.snapshot());
+    await repo.lock({ flush: false });
+    uninstallChromeMock();
+  }, 30_000);
+
+  const edits: readonly (readonly [string, (repo: VaultRepository) => Promise<unknown>])[] = [
+    [
+      'rewrites a stored bucket in place',
+      (repo) => repo.apply([{ kind: 'update', id: storedId, patch: { title: 'Renamed' } }]),
+    ],
+    [
+      'stores a bucket for the first time',
+      (repo) =>
+        repo.apply([
+          { kind: 'add', input: { type: 'bookmark', url: 'https://example.org/b', title: 'B' } },
+        ]),
+    ],
+    [
+      'empties a stored bucket and removes it',
+      async (repo) => {
+        await repo.apply([{ kind: 'delete', id: storedId }]);
+        // Past any TTL at all, so the tombstone goes and the bucket is left with nothing in it.
+        await repo.purge(-1);
+      },
+    ],
+  ];
+
+  it.each(edits)(
+    'opens as it was or as it became, wherever a flush that %s stops',
+    async (_name, edit) => {
+      // The added item has to reach a bucket nothing is stored in, or the second row is the first.
+      expect(await bucketOf(ADDED, DEFAULT_BUCKET_COUNT)).not.toBe(
+        await bucketOf(storedId, DEFAULT_BUCKET_COUNT),
+      );
+
+      await reset();
+      const whole = worker();
+      await whole.unlockWithDek(dek);
+      const total = await cutAfter(Number.POSITIVE_INFINITY, async () => {
+        await edit(whole);
+        await whole.flush();
+      });
+      await whole.lock({ flush: false });
+      const outcomes = [['A'], await titlesOnOpen()];
+      expect(outcomes[1]).not.toEqual(outcomes[0]);
+
+      for (let survive = 0; survive < total; survive++) {
+        await reset();
+        const cut = worker();
+        await cut.unlockWithDek(dek);
+        await cutAfter(survive, async () => {
+          await edit(cut);
+          await cut.flush();
+        });
+        await cut.lock({ flush: false });
+        const opened = await titlesOnOpen().catch((error: unknown) => error);
+        expect(
+          outcomes,
+          `stopped after ${String(survive)} of ${String(total)} writes`,
+        ).toContainEqual(opened);
+      }
+    },
+  );
 });

@@ -18,18 +18,19 @@
  * afterwards, since an object URL is a live handle to a decrypted copy of the vault.
  */
 
-import {
-  send,
-  type ImportPreviewResponse,
-  type NativeNodeView,
+import type {
+  ImportPreviewResponse,
+  ImportResultResponse,
+  NativeNodeView,
 } from '../shared/messages.js';
 import { confirmDialog, dialogField, dialogPlural, dialogText, openDialog } from '../ui/dialog.js';
-import { append, h, msg, render } from '../ui/dom.js';
+import { append, h, msg, on, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import { confirmReplaceImport } from '../ui/export-gate.js';
 import { errorText } from '../ui/strings.js';
 import { MIN_PASSWORD_LENGTH, passwordLength } from '../crypto/password.js';
 import { requestBookmarksPermission, topmostSelection } from '../import/native-bookmarks.js';
+import { after, send } from './life.js';
 
 export interface IoScreenDeps {
   /** The page's live region — outcomes that outlive this screen are announced there. */
@@ -51,6 +52,11 @@ export interface IoScreenDeps {
 interface Io extends IoScreenDeps {
   /** Run something slow with the bar up. Nested calls keep one bar; see {@link busyRunner}. */
   readonly busy: <T>(run: () => Promise<T>) => Promise<T>;
+  /**
+   * Where the undo of a replace is offered. The screen's rather than the restore section's, because
+   * a copy from Chrome's bookmarks gives that undo up too (§11.1) and has to take the offer down.
+   */
+  readonly undo: HTMLElement;
 }
 
 /** Build the screen. Everything it needs it asks for; nothing is passed in but callbacks. */
@@ -72,9 +78,28 @@ export function ioScreen(deps: IoScreenDeps): HTMLElement {
     progress,
   );
 
-  const io: Io = { ...deps, busy: busyRunner(progress) };
+  const io: Io = { ...deps, busy: busyRunner(progress), undo: h('div', { class: 'vm-io-undo' }) };
   append(root, backupSection(io), restoreSection(io), nativeSection(io));
+  undoPainters.set(root, async () => {
+    await paintUndo(io);
+  });
   return root;
+}
+
+/** Each screen's way to repaint its undo offer, for {@link refreshUndo}. */
+const undoPainters = new WeakMap<HTMLElement, () => Promise<void>>();
+
+/**
+ * Ask again whether the undo of a replace is on offer, on the screen inside `slot`, if there is one.
+ *
+ * The undo is the worker's to end, and it ends it without a word to this screen: an import in
+ * another tab gives it up. So the page calls this on every `VAULT_CHANGED` while the screen is up,
+ * and an offer that has gone comes down before anyone presses it. One `GET_ROLLBACK` reads one
+ * plaintext key and walks nothing (§11.1).
+ */
+export function refreshUndo(slot: HTMLElement): void {
+  const screen = slot.querySelector<HTMLElement>('.vm-io');
+  if (screen !== null) void undoPainters.get(screen)?.();
 }
 
 /**
@@ -204,7 +229,7 @@ async function askExportPassword(): Promise<BackupFile | null> {
   const useOther = h('input', { type: 'radio', name: 'vm-export-pw', id: 'vm-export-pw-other' });
   const password = h('input', { type: 'password', autocomplete: 'current-password' });
   const confirm = h('input', { type: 'password', autocomplete: 'new-password' });
-  const confirmField = dialogField('ioBackupConfirmLabel', confirm, msg('ioBackupConfirmHint'));
+  const confirmField = dialogField('ioBackupConfirmLabel', confirm);
 
   // Hidden rather than disabled while the vault's own password is being used. A disabled box is
   // still a box, and a form that shows a field nobody may fill in is asking a question it has
@@ -214,8 +239,8 @@ async function askExportPassword(): Promise<BackupFile | null> {
     if (!useOther.checked) confirm.value = '';
     password.setAttribute('autocomplete', useOther.checked ? 'new-password' : 'current-password');
   };
-  useVault.addEventListener('change', sync);
-  useOther.addEventListener('change', sync);
+  on(useVault, 'change', sync);
+  on(useOther, 'change', sync);
   sync();
 
   let refusal = msg('ioBackupPasswordRequired');
@@ -278,21 +303,20 @@ async function askExportPassword(): Promise<BackupFile | null> {
 
 function restoreSection(deps: Io): HTMLElement {
   const picker = h('input', { type: 'file', accept: '.vmv,application/json', class: 'vm-file' });
-  const undoSlot = h('div', { class: 'vm-io-undo' });
 
-  picker.addEventListener('change', () => {
+  on(picker, 'change', () => {
     const file = picker.files?.[0];
     picker.value = '';
     if (file === undefined) return;
-    void runRestore(deps, file, undoSlot);
+    void runRestore(deps, file);
   });
 
-  void paintUndo(deps, undoSlot);
+  void paintUndo(deps);
   return section(
     'ioRestoreHeading',
     'ioRestoreHint',
     h('label', { class: 'vm-field' }, h('span', null, msg('ioRestoreFileLabel')), picker),
-    undoSlot,
+    deps.undo,
   );
 }
 
@@ -303,7 +327,7 @@ function restoreSection(deps: Io): HTMLElement {
  * from outside the extension entirely, and "N bookmarks, M folders, from this date" is the only
  * chance anyone gets to notice they picked last year's backup.
  */
-async function runRestore(deps: Io, file: File, undoSlot: HTMLElement): Promise<void> {
+async function runRestore(deps: Io, file: File): Promise<void> {
   let text: string;
   try {
     text = await file.text();
@@ -337,12 +361,12 @@ async function runRestore(deps: Io, file: File, undoSlot: HTMLElement): Promise<
   }
 
   deps.onVaultChanged();
-  await paintUndo(deps, undoSlot);
+  await paintUndo(deps);
 
   // Straight to the screen that settles them, rather than a number on a page that cannot act on it.
   // The announcement still happens, because the live region is what a screen reader hears and the
   // navigation is not something it would otherwise be told about.
-  const added = plural('ioImportDoneAdded', result.added, [String(result.added)]);
+  const added = importedLine(result);
   if (result.conflicts > 0) {
     deps.say(
       `${added} ${plural('ioImportDoneDiffer', result.conflicts, [String(result.conflicts)])}`,
@@ -441,7 +465,7 @@ async function chooseImportMode(
 }
 
 /**
- * "The file holds 412 bookmarks. They sit in 19 folders." — agreeing with both of its own numbers.
+ * "The file holds 412 bookmarks. It has 19 folders." — agreeing with both of its own numbers.
  *
  * **Two sentences, one count each**, which is not what this was. Through Phase 17 it enumerated all
  * six combinations of English's two forms in six whole keys, on the sound grounds that a sentence
@@ -452,9 +476,9 @@ async function chooseImportMode(
  * split that costs a translator nothing — each half is a whole sentence they can reorder inside,
  * and the halves are read in the order they are written in every language this could ship in.
  *
- * "There are no folders in it" is its own sentence rather than the family with a zero in it: "They
- * sit in 0 folders" is grammatical and reads like a machine wrote it, which is not what someone
- * about to replace their vault wants to be reading.
+ * "There are no folders in it" is its own sentence rather than the family with a zero in it: "It
+ * has 0 folders" is grammatical and reads like a machine wrote it, which is not what someone about
+ * to replace their vault wants to be reading.
  *
  * Exported for the sake of the test that pins which key each combination picks. A wrong key here
  * renders as an empty string, which reads as a preview line that simply is not there.
@@ -463,6 +487,21 @@ export function countsLine(bookmarks: number, folders: number): string {
   const first = plural('ioPreviewCountsBookmarks', bookmarks, [String(bookmarks)]);
   if (folders === 0) return `${first} ${msg('ioPreviewCountsNoFolders')}`;
   return `${first} ${plural('ioPreviewCountsFolders', folders, [String(folders)])}`;
+}
+
+/**
+ * What an import did, in bookmarks: the ones a merge brought in, or the ones a replace restored.
+ *
+ * A replace says what the vault now is rather than what was new to it, because a restore of the
+ * vault's own backup brings in nothing new and was announced as "Imported 0 bookmarks". Exported
+ * for the test that pins which key each mode picks.
+ */
+export function importedLine(
+  result: Pick<ImportResultResponse, 'mode' | 'added' | 'bookmarks'>,
+): string {
+  return result.mode === 'replace'
+    ? plural('ioImportDoneRestored', result.bookmarks, [String(result.bookmarks)])
+    : plural('ioImportDoneAdded', result.added, [String(result.added)]);
 }
 
 /** How much of the file this vault already holds — "none", "one", or a number. */
@@ -491,12 +530,36 @@ async function liveBookmarkCount(): Promise<number> {
   return tree.type === 'ERROR' ? 0 : tree.total;
 }
 
+/** What each undo slot shows: `''` for nothing, else the offer's end. */
+const undoDrawn = new WeakMap<HTMLElement, string>();
+/** How to cancel the repaint each undo slot has waiting for its offer's end. */
+const undoTimers = new WeakMap<HTMLElement, () => void>();
+
 /** The 24-hour undo, shown only while there is one. */
-async function paintUndo(deps: Io, slot: HTMLElement): Promise<void> {
+async function paintUndo(deps: Io): Promise<void> {
+  const slot = deps.undo;
   const state = await send({ type: 'GET_ROLLBACK' });
-  if (state.type === 'ERROR' || !state.available) {
+  const offered = state.type !== 'ERROR' && state.available;
+  const drawn = offered ? String(state.expiresAt) : '';
+  // Asked again on every vault change while the screen is up, so the answer is mostly the one on
+  // screen already — and drawing it again would take the focus off a button someone is on.
+  if (undoDrawn.get(slot) === drawn) return;
+  undoDrawn.set(slot, drawn);
+  undoTimers.get(slot)?.();
+  if (!offered) {
     render(slot);
     return;
+  }
+  if (state.expiresAt !== null) {
+    // Nothing tells this screen when the day is up, so it asks again then — a second late, to be
+    // asking once the worker's clock has passed it too.
+    const wait = Math.max(0, state.expiresAt - Date.now()) + 1000;
+    undoTimers.set(
+      slot,
+      after(wait, () => {
+        if (slot.isConnected) void paintUndo(deps);
+      }),
+    );
   }
   render(
     slot,
@@ -521,11 +584,18 @@ async function paintUndo(deps: Io, slot: HTMLElement): Promise<void> {
           if (!confirmed) return;
           const response = await deps.busy(async () => await send({ type: 'ROLLBACK_IMPORT' }));
           if (response.type === 'ERROR') {
-            deps.say(errorText(response.code), 'danger');
+            // The offer can still outlive its undo: a press can beat the repaint that takes it down,
+            // and a lost sealed copy is found out only here. Ask again, so a gone offer comes down
+            // and one a failed write left in place stays (§11.1).
+            await paintUndo(deps);
+            deps.say(
+              response.code === 'VAULT_STATE' ? msg('ioUndoGone') : errorText(response.code),
+              'danger',
+            );
             return;
           }
           deps.onVaultChanged();
-          await paintUndo(deps, slot);
+          await paintUndo(deps);
           deps.say(msg('ioUndoDone'));
         })();
       }),
@@ -534,6 +604,16 @@ async function paintUndo(deps: Io, slot: HTMLElement): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ 3. this browser's bookmarks */
+
+/**
+ * The Chrome ids of every bookmark an import from this page skipped (ARCHITECTURE §11.1).
+ *
+ * The vault has no copy of them, so deleting the originals must leave them where they are. Kept for
+ * the life of the page rather than of the screen: the confirmation asks the user to check the vault
+ * first, and going back to the list to do that builds this screen again. Each import answers for
+ * what it was sent, so one that is sent an id and does not name it again took it.
+ */
+const notTaken = new Set<string>();
 
 function nativeSection(deps: Io): HTMLElement {
   const slot = h('div', { class: 'vm-io-native' });
@@ -678,7 +758,8 @@ export function nativeTree(nodes: readonly NativeNodeView[], checked: Set<string
         ),
         node.url === undefined
           ? null
-          : h('span', { class: 'vm-native-url vm-small vm-muted' }, node.url),
+          : // Cut to the row's width, so the whole of it is a hover away.
+            h('span', { class: 'vm-native-url vm-small vm-muted', title: node.url }, node.url),
       );
 
       if (node.children === undefined || node.children.length === 0) return row;
@@ -703,24 +784,38 @@ async function runNativeImport(
     deps.say(msg('ioNativeNothingSelected'), 'danger');
     return;
   }
-  const response = await deps.busy(async () =>
-    await send({ type: 'IMPORT_NATIVE', ids: [...checked] }),
-  );
+  const ids = [...checked];
+  const response = await deps.busy(async () => await send({ type: 'IMPORT_NATIVE', ids }));
   if (response.type === 'ERROR') {
     deps.say(errorText(response.code), 'danger');
     return;
   }
+  for (const id of ids) notTaken.delete(id);
+  for (const id of response.skippedIds) notTaken.add(id);
   deps.onVaultChanged();
-  const passedOver = response.duplicates + response.skipped;
+  // The copy gave up the undo of an earlier replace, so the offer above must not stay on screen.
+  void paintUndo(deps);
+  // A duplicate by the key is in the vault only when its address is: one that differs from a saved
+  // bookmark in its anchor alone is held back, and `skippedIds` names it beside the refused (§11.1).
+  const heldBack = response.skippedIds.length - response.skipped;
+  const inVault = response.duplicates - heldBack;
   deps.say(
     [
       plural('ioNativeImportedBookmarks', response.bookmarks, [String(response.bookmarks)]),
       plural('ioNativeImportedFolders', response.folders, [String(response.folders)]),
-      // Omitted rather than said with a zero in it: "0 were skipped" is a sentence about nothing,
-      // and this line is read after an import that went entirely to plan more often than not.
-      ...(passedOver === 0
+      // Omitted rather than said with a zero in it: "0 were already in the vault" is a sentence
+      // about nothing, and this line is read after an import that went to plan more often than not.
+      // Three sentences, not one "skipped": the last two are what the deletion that follows keeps
+      // back in Chrome, and the first is what it may take.
+      ...(inVault === 0
         ? []
-        : [plural('ioNativeImportedSkipped', passedOver, [String(passedOver)])]),
+        : [plural('ioNativeImportedDuplicates', inVault, [String(inVault)])]),
+      ...(heldBack === 0
+        ? []
+        : [plural('ioNativeImportedHeldBack', heldBack, [String(heldBack)])]),
+      ...(response.skipped === 0
+        ? []
+        : [plural('ioNativeImportedRefused', response.skipped, [String(response.skipped)])]),
     ].join(' '),
   );
   // Repainted so the *next* thing offered — deleting the originals — is asked for against a tree the
@@ -745,14 +840,36 @@ async function runNativeDelete(
     deps.say(msg('ioNativeNothingSelected'), 'danger');
     return;
   }
+  // A bookmark an import skipped is in Chrome alone, and deleting it would leave it nowhere. Unticked
+  // before anything is counted, and as a click would untick it, so every folder holding it is let go
+  // of too: `removeTree` on one of those would take it all the same.
+  const kept = [...checked].filter((id) => notTaken.has(id));
+  untick(slot, kept);
   // Whole subtrees, named once each: `deleteNative` calls `removeTree`, so asking it for a folder
   // *and* the children that folder took with it is asking it to delete things that are already gone
   // — and it counts every one of those as a failure it could not explain.
   const ids = topmostSelection(nodes, checked);
+  if (ids.length === 0) {
+    // Everything ticked was kept back, or one of Chrome's own folders and empty: nothing can go.
+    deps.say(
+      kept.length === 0
+        ? msg('ioNativeDeleteOnlyBuiltIn')
+        : plural('ioNativeDeleteKept', kept.length, [String(kept.length)]),
+      'danger',
+    );
+    return;
+  }
+  // Every ticked row goes except a built-in folder, which stays where it is with its contents gone.
+  // A ticked folder always has its whole subtree ticked (see `nativeTree`), so this is exactly what
+  // `removeTree` will take.
+  const count = checked.size - nodes.filter((root) => checked.has(root.id)).length;
   const confirmed = await confirmDialog({
-    heading: plural('ioNativeDeleteHeading', checked.size, [String(checked.size)]),
+    heading: plural('ioNativeDeleteHeading', count, [String(count)]),
     body: [
-      dialogPlural('ioNativeDeleteBody', checked.size, [String(checked.size)]),
+      dialogPlural('ioNativeDeleteBody', count, [String(count)]),
+      ...(kept.length === 0
+        ? []
+        : [dialogPlural('ioNativeDeleteKept', kept.length, [String(kept.length)])]),
       dialogText('ioNativeDeleteWhy'),
       dialogText('ioNativeDeleteNoUndo'),
     ],
@@ -773,6 +890,25 @@ async function runNativeDelete(
       : `${removed} ${plural('ioNativeDeleteFailed', response.failed, [String(response.failed)])}`,
   );
   await paintNative(deps, slot);
+}
+
+/**
+ * Untick these rows of the picker the way a click does, so `nativeTree`'s own bookkeeping runs:
+ * the row leaves the selection, and each folder above it is reconciled to what is still ticked.
+ */
+function untick(slot: HTMLElement, ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  const boxes = new Map(
+    [...slot.querySelectorAll<HTMLInputElement>('.vm-native-tree input[type="checkbox"]')].map(
+      (box) => [box.id, box],
+    ),
+  );
+  for (const id of ids) {
+    const box = boxes.get(`vm-native-${id}`);
+    if (box?.checked !== true) continue;
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+  }
 }
 
 /* ------------------------------------------------------------------ delivery */

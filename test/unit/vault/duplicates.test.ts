@@ -91,6 +91,36 @@ describe('duplicateKey', () => {
       same: true,
     },
     {
+      name: 'two routes of one web app are two pages',
+      a: 'https://app.example/#/inbox',
+      b: 'https://app.example/#/settings',
+      same: false,
+    },
+    {
+      name: 'two hashbang routes are two pages',
+      a: 'https://app.example/#!/inbox',
+      b: 'https://app.example/#!/settings',
+      same: false,
+    },
+    {
+      name: 'an empty route is the app itself',
+      a: 'https://app.example/#/',
+      b: 'https://app.example/',
+      same: true,
+    },
+    {
+      name: 'a campaign parameter in front of a route',
+      a: 'https://app.example/?utm_source=mail#/inbox',
+      b: 'https://app.example/#/inbox',
+      same: true,
+    },
+    {
+      name: 'a route’s own query is the route’s, campaign parameters and all',
+      a: 'https://app.example/#/inbox?utm_source=mail',
+      b: 'https://app.example/#/inbox',
+      same: false,
+    },
+    {
       name: 'a bare origin with and without its slash',
       a: 'https://example.com',
       b: 'https://example.com/',
@@ -173,6 +203,21 @@ describe('duplicateGroups', () => {
     const groups = duplicateGroups(items);
     expect(groups).toHaveLength(1);
     expect(groups[0]?.items.map((item) => item.id)).toEqual(['a', 'b']);
+    expect(duplicateCount(items)).toBe(1);
+  });
+
+  it('never offers one route of a web app for removal as a copy of another', () => {
+    // Up to 1.2.3 both keys dropped every fragment, and a vault that held two routes — synced from
+    // two computers, or edited in the detail pane — was shown them as copies, to delete one.
+    const items = vault(
+      bookmark('inbox', 'https://app.example/#/inbox'),
+      bookmark('settings', 'https://app.example/#/settings'),
+      bookmark('install', 'https://example.com/guide#install'),
+      bookmark('usage', 'https://example.com/guide#usage'),
+    );
+    expect(duplicateGroups(items).map((group) => group.items.map((item) => item.id))).toEqual([
+      ['install', 'usage'],
+    ]);
     expect(duplicateCount(items)).toBe(1);
   });
 

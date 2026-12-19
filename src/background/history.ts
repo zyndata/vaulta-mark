@@ -10,8 +10,8 @@
  *
  * - **The domain set never leaves the device.** It is derived from the decrypted vault at the moment
  *   it is needed and thrown away with the function call. Nothing here writes a domain anywhere:
- *   `vm.historyQueue` is in `storage.session` for exactly this reason (`incognito.ts`), and the
- *   `clearHistoryOnLock` setting is a boolean rather than a list.
+ *   `vm.historyQueue` is in `storage.session` in the clear and on disk only sealed, for exactly this
+ *   reason (`incognito.ts`), and the `clearHistoryOnLock` setting is a boolean rather than a list.
  * - **Only vaulted domains are deleted.** `chrome.history.search` is a substring match and would
  *   happily hand back somebody else's site; `history/cleanup.ts` re-derives the registrable domain of
  *   every result before it can be deleted. Quick-close is the one deliberate exception, and it says
@@ -35,9 +35,11 @@ import type {
   HistoryPreviewResponse,
   HistoryPresenceResponse,
 } from '../shared/messages.js';
+import { readHistoryRecord, writeHistoryRecord } from '../storage/local.js';
 import type { VaultRepository } from '../storage/repo.js';
+import { isTrackingParam } from '../vault/model.js';
 import { isBookmark, type VaultSettings } from '../vault/types.js';
-import { clearHistoryQueue, readHistoryQueue } from './incognito.js';
+import { clearHistoryQueue, readHistoryQueue, readSealedQueue } from './incognito.js';
 import { requireVault } from './items.js';
 import * as session from './session.js';
 
@@ -121,7 +123,7 @@ export async function runCleanup(only?: readonly string[]): Promise<CountRespons
  *
  * One scan for the whole vault rather than one query per bookmark: `chrome.history.search` is an
  * IPC round trip, and a query per row would be five thousand of them on a large vault to draw an
- * icon. It is the same scan the dry run does, and the matching afterwards is two set lookups per
+ * icon. It is the same scan the dry run does, and the matching afterwards is one set lookup per
  * bookmark (`history/match.ts`).
  *
  * Ungranted is a state rather than an error, like {@link previewCleanup}: the manager simply draws
@@ -137,7 +139,7 @@ export async function historyPresence(): Promise<HistoryPresenceResponse> {
   const bookmarks = repo.getAll().filter(isBookmark);
   const psl = await publicSuffixMatcher();
   const scan = await scanHistory(psl.domainsOf(bookmarks.map((item) => item.url)));
-  const index = pageIndex(scan.urls);
+  const index = pageIndex(scan.urls, isTrackingParam);
   return {
     type: 'HISTORY_PRESENCE',
     granted: true,
@@ -170,7 +172,7 @@ export async function forgetItemHistory(id: string): Promise<CountResponse> {
   if (domain === null) return { type: 'COUNT', count: 0 };
 
   const scan = await scanHistory([domain]);
-  const mine = scan.urls.filter((url) => isSamePage(item.url, url));
+  const mine = scan.urls.filter((url) => isSamePage(item.url, url, isTrackingParam));
   return { type: 'COUNT', count: await deleteHistory(mine) };
 }
 
@@ -183,8 +185,8 @@ export async function forgetItemHistory(id: string): Promise<CountResponse> {
  *
  * 1. **Drain `vm.historyQueue`** — the hosts of URLs the user opened in a normal window having
  *    ticked "clear this domain's history afterwards" in the guided prompt. That tick is a promise
- *    about specific pages, so it is kept whatever the settings say. The queue lives in
- *    `storage.session` and is about to be wiped by the lock either way, so this is its last chance.
+ *    about specific pages, so it is kept whatever the settings say. Both copies (§9): the session
+ *    one is about to be wiped by the lock either way, and the sealed one opens under this key.
  * 2. **`clearHistoryOnLock`** — the whole vault's domains, if that setting is on.
  *
  * Never throws. A lock that failed because a history deletion failed would leave the key in memory,
@@ -192,28 +194,60 @@ export async function forgetItemHistory(id: string): Promise<CountResponse> {
  */
 export async function cleanOnLock(repo: VaultRepository, settings: VaultSettings): Promise<void> {
   try {
-    if (!(await hasHistoryPermission())) return;
-
-    const queued = await readHistoryQueue();
-    const psl = await publicSuffixMatcher();
-    const domains = new Set<string>();
-    for (const host of queued) {
-      const domain = psl.registrableDomain(host);
-      if (domain !== null) domains.add(domain);
+    if (await hasHistoryPermission()) {
+      await clearSites(
+        await readHistoryQueue(repo.cipher()),
+        settings.clearHistoryOnLock ? repo : null,
+      );
     }
-    if (settings.clearHistoryOnLock) {
-      for (const domain of await vaultDomains(repo)) domains.add(domain);
-    }
-    if (domains.size === 0) return;
-
-    const scan = await scanHistory([...domains]);
-    await deleteHistory(scan.urls);
   } catch {
     // Nothing is logged, and nothing propagates: the context carries hostnames, which are vault
     // content, and the caller is `session.lock()`, which must finish.
-  } finally {
-    await clearHistoryQueue();
   }
+  try {
+    await clearHistoryQueue();
+  } catch {
+    // The same: the lock must finish. A sealed copy left on disk is drained after the next unlock.
+  }
+}
+
+/**
+ * Drain what a session that ended without its lock's drain left (§9) — Chrome closed, an update, a
+ * panic lock: the queue's sealed copy, after the next unlock. Deferred by the caller, so the unlock
+ * does not wait on it.
+ *
+ * Without the permission, left for the next lock, which drops it as a lock without the permission
+ * always has. Removed only if it still holds what was drained: a host an open queued meanwhile is
+ * in it too, and goes at the lock. Never throws, and logs nothing, for `cleanOnLock`'s reasons.
+ */
+export async function drainAfterUnlock(): Promise<void> {
+  try {
+    const sealed = await readHistoryRecord();
+    if (sealed === null || !(await hasHistoryPermission())) return;
+    const repo = await session.currentRepository();
+    if (repo === null) return;
+    await clearSites(await readSealedQueue(repo.cipher(), sealed), null);
+    if ((await readHistoryRecord()) === sealed) await writeHistoryRecord(null);
+  } catch {
+    // Still on disk, for the lock to drain.
+  }
+}
+
+/** Delete the history of the sites `hosts` belong to, and of the whole of `vault` if given. */
+async function clearSites(hosts: readonly string[], vault: VaultRepository | null): Promise<void> {
+  const psl = await publicSuffixMatcher();
+  const domains = new Set<string>();
+  for (const host of hosts) {
+    const domain = psl.registrableDomain(host);
+    if (domain !== null) domains.add(domain);
+  }
+  if (vault !== null) {
+    for (const domain of await vaultDomains(vault)) domains.add(domain);
+  }
+  if (domains.size === 0) return;
+
+  const scan = await scanHistory([...domains]);
+  await deleteHistory(scan.urls);
 }
 
 /* ------------------------------------------------------------------ quick-close */

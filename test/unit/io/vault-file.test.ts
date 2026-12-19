@@ -22,12 +22,12 @@ import {
   UnsupportedSchemaError,
   WrongPasswordError,
 } from '../../../src/crypto/errors.js';
-import { MIN_KDF_ITERATIONS } from '../../../src/crypto/kdf.js';
+import { MAX_KDF_ITERATIONS, MIN_KDF_ITERATIONS } from '../../../src/crypto/kdf.js';
 import { exportVault, serializeVmv } from '../../../src/io/export-encrypted.js';
 import { openVaultFile, parseVaultFile, previewOfFile } from '../../../src/io/vault-file.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { encodeVault } from '../../../src/sync/drive/container.js';
-import { SCHEMA_VERSION } from '../../../src/vault/types.js';
+import { ROOT_ID, SCHEMA_VERSION, type ItemMap, type VaultItem } from '../../../src/vault/types.js';
 import { T0, bookmark, folder, itemMap, liveIds } from '../../helpers/items.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
@@ -151,6 +151,21 @@ describe('recognising a file', () => {
         ((headerOf(file)['kdf'] as Record<string, unknown>)['iterations'] = MIN_KDF_ITERATIONS - 1),
     ],
     [
+      'too many iterations',
+      (file: Record<string, unknown>) =>
+        ((headerOf(file)['kdf'] as Record<string, unknown>)['iterations'] = MAX_KDF_ITERATIONS + 1),
+    ],
+    [
+      '2^31 - 1 iterations',
+      (file: Record<string, unknown>) =>
+        ((headerOf(file)['kdf'] as Record<string, unknown>)['iterations'] = 2 ** 31 - 1),
+    ],
+    [
+      '2^32 - 1 iterations',
+      (file: Record<string, unknown>) =>
+        ((headerOf(file)['kdf'] as Record<string, unknown>)['iterations'] = 2 ** 32 - 1),
+    ],
+    [
       'a salt that is not base64url',
       (file: Record<string, unknown>) =>
         ((headerOf(file)['kdf'] as Record<string, unknown>)['salt'] = 'not base64!'),
@@ -190,6 +205,27 @@ describe('opening a sync container', () => {
     );
   }, 30_000);
 
+  it.each<[string, Record<string, unknown>]>([
+    ['an item of the wrong shape', { tags: 5 }],
+    ['a script for an address', { url: 'JavaScript:alert("example.com")' }],
+    ['a page of its own for an address', { url: '\u0001data:text/html,example.com' }],
+  ])('refuses a sync file holding %s, naming only its position', async (_label, change) => {
+    // A container another build — or an earlier version's import of a crafted file — sealed with
+    // such an item still opens under the password; the import refuses it as a whole (§11.1).
+    const repo = new VaultRepository({ now: () => T0, coalesceMs: 60_000 });
+    await repo.create(PASSWORD);
+    const crafted = { ...bookmark('evil', { title: 'Private title' }), ...change };
+    await repo.replaceAll(itemMap(crafted), repo.header());
+    await repo.flush();
+    const text = new TextDecoder().decode(encodeVault(await repo.exportEncrypted()));
+    await repo.lock({ flush: false });
+
+    const opened = openVaultFile(parseVaultFile(text), PASSWORD);
+    await expect(opened).rejects.toThrow(CorruptVaultError);
+    await expect(opened).rejects.toThrow(/item 0 /);
+    await expect(opened).rejects.not.toThrow(/Private title|example\.com/);
+  }, 30_000);
+
   it('answers a bucket sealed under another key as damage, not as a typo', async () => {
     // Reachable only past the wrapped-key check, which is the whole point of the split: everything
     // after the password is known to be right is a file that has been tampered with or truncated.
@@ -202,6 +238,78 @@ describe('opening a sync container', () => {
     );
     await expect(openVaultFile(parsed, PASSWORD)).rejects.toThrow(CorruptVaultError);
   }, 30_000);
+});
+
+/**
+ * A backup or sync file this build wrote is one this build restores (ARCHITECTURE §11.1) — also from
+ * a vault that already holds an item an earlier version's import let in. Restoring is what a backup
+ * is for, and that vault unlocked and synced without complaint.
+ */
+describe('restoring what this build wrote', () => {
+  /** Both files this build writes from a vault an earlier version stored `items` into, as stored. */
+  async function writtenFrom(
+    ...items: VaultItem[]
+  ): Promise<{ held: ItemMap; files: readonly string[] }> {
+    const repo = new VaultRepository({ now: () => T0, coalesceMs: 60_000 });
+    await repo.create(PASSWORD);
+    await repo.replaceAll(itemMap(...items), repo.header());
+    await repo.lock();
+    // This build from here on: the unlock reads what the earlier version stored.
+    await repo.unlock(PASSWORD);
+    const backup = serializeVmv(
+      await exportVault(repo.getAll({ includeDeleted: true }), PASSWORD, {
+        version: '1.0.0',
+        now: () => T0,
+      }),
+    );
+    // What the next Drive push uploads: the engine seals the items it holds.
+    const sync = new TextDecoder().decode(encodeVault(await repo.sealSnapshot(repo.items())));
+    const held = repo.items();
+    await repo.lock({ flush: false });
+    return { held, files: [backup, sync] };
+  }
+
+  it('restores both from a vault holding an item that is its own parent', async () => {
+    const { files } = await writtenFrom(
+      bookmark('good'),
+      bookmark('loop', { parentId: 'loop' }),
+      folder('self', { parentId: 'self' }),
+    );
+    for (const text of files) {
+      const items = await openVaultFile(parseVaultFile(text), PASSWORD);
+      expect(liveIds(items)).toEqual(['good', 'loop', 'self']);
+    }
+  }, 60_000);
+
+  it('restores both from a vault holding an item under an id no build gives', async () => {
+    const { held, files } = await writtenFrom(
+      bookmark('good'),
+      folder(ROOT_ID, { title: 'Private title' }),
+      bookmark(''),
+    );
+    for (const text of files) {
+      const items = await openVaultFile(parseVaultFile(text), PASSWORD);
+      expect(liveIds(items)).toEqual(['good']);
+    }
+    // Left out when the vault was read (§3.3), so neither file carried them.
+    expect(liveIds(held)).toEqual(['good']);
+  }, 60_000);
+
+  it('restores both from a vault holding a script and a page of its own for addresses', async () => {
+    const { held, files } = await writtenFrom(
+      bookmark('good'),
+      bookmark('script', { url: 'javascript:alert(1)' }),
+      bookmark('page', { url: ' data:text/html,x', deleted: true, deletedAt: T0 }),
+      // Not what VaultaMark saves either, and still somebody's: carried as they are (§3.5).
+      bookmark('local', { url: 'file:///C:/notes.html' }),
+      bookmark('odd', { url: 'not an address' }),
+    );
+    for (const text of files) {
+      const items = await openVaultFile(parseVaultFile(text), PASSWORD);
+      expect([...items.keys()].sort()).toEqual(['good', 'local', 'odd']);
+    }
+    expect([...held.keys()].sort()).toEqual(['good', 'local', 'odd']);
+  }, 60_000);
 });
 
 describe('previewing', () => {

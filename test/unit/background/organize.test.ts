@@ -23,6 +23,7 @@ import {
   type ChromeMock,
   type StorageSnapshot,
 } from '../../mocks/chrome.js';
+import { drainWorker } from '../../helpers/worker.js';
 
 const PASSWORD = 'a reasonably long master password';
 
@@ -39,8 +40,8 @@ async function startWorker(): Promise<void> {
 /**
  * Send a request through the real router, and check the answer would survive the wire.
  *
- * `parseResponse` is the second half of the transport and it guards a **hand-maintained set** of
- * response type names (`RESPONSE_TYPES`). A worker that answers correctly with a type missing from
+ * `parseResponse` is the second half of the transport and it guards a **runtime set** of response
+ * type names (`RESPONSE_TYPES`). A worker that answers correctly with a type missing from
  * that set is turned into `ERROR/UNKNOWN` in every UI, and nothing in this file would notice —
  * these tests read the worker's answer directly, which is how Phase 16 shipped a new response type
  * with green unit tests and a screen that said "Something went wrong."
@@ -177,6 +178,7 @@ beforeAll(async () => {
   mock = installChromeMock();
   await startWorker();
   await send({ type: 'CREATE_VAULT', password: PASSWORD });
+  await drainWorker();
   seededLocal = structuredClone(mock.storage.local.snapshot());
   seededSession = structuredClone(mock.storage.session.snapshot());
   mock.terminateWorker();
@@ -191,16 +193,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // Drain before tearing the browser down.
-  //
-  // The repository coalesces writes for 300 ms and the sync engine debounces for 3 s, and
-  // `terminateWorker()` clears listeners but not timers — so a test that ends mid-window leaves a
-  // write that lands in the *next* test's storage mock, on top of its seed. That is the mechanism
-  // behind every "a bookmark from another test appeared in this list" failure this file has ever
-  // produced.
-  const session = await import('../../../src/background/session.js');
-  await (await session.currentRepository())?.flush();
-  (await import('../../../src/sync/engine.js')).resetSync();
+  await drainWorker();
   uninstallChromeMock();
 });
 
@@ -374,6 +367,148 @@ describe('editing an item', () => {
       });
     }
     expect((await detail(id))!['url']).toBe('https://example.com/a');
+  });
+
+  it('refuses to make an address longer than the limit, and says that is why', async () => {
+    const id = await addBookmark('https://example.com/a', 'A');
+    const url = `https://example.com/${'a'.repeat(2_100)}`;
+    expect(await send({ type: 'UPDATE_ITEM', id, patch: { url } })).toEqual({
+      type: 'ERROR',
+      code: 'URL_TOO_LONG',
+    });
+    expect((await detail(id))!['url']).toBe('https://example.com/a');
+  });
+
+  it('keeps an address saved before the limit through every save of the detail pane', async () => {
+    // No door lets such an address in any more, so it is written the way 1.2.3 stored it — and the
+    // way a restored backup or another computer's sync still brings it.
+    const stored = `https://grafana.example.com/d/abc?${'var-host=a&'.repeat(300)}from=now-1h`;
+    const session = await import('../../../src/background/session.js');
+    const repo = await session.currentRepository();
+    const [item] = await repo!.apply([
+      { kind: 'add', input: { type: 'bookmark', url: stored, title: 'Dashboard' } },
+    ]);
+    await repo!.flush();
+    const id = item!.id;
+    expect(stored.length).toBeGreaterThan(3_000);
+
+    // The pane sends the address back with every save, changed or not.
+    expect(
+      await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Hosts', url: stored, note: 'kept' } }),
+    ).toMatchObject({ type: 'OK' });
+    expect(await detail(id)).toMatchObject({ title: 'Hosts', url: stored, note: 'kept' });
+
+    // Shorter, though still over the limit, is an improvement and is taken.
+    const shorter = stored.replace('var-host=a&', '');
+    expect(await send({ type: 'UPDATE_ITEM', id, patch: { url: shorter } })).toMatchObject({ type: 'OK' });
+    // Longer than what it had is not.
+    expect(await send({ type: 'UPDATE_ITEM', id, patch: { url: `${shorter}&more=1` } })).toEqual({
+      type: 'ERROR',
+      code: 'URL_TOO_LONG',
+    });
+    expect((await detail(id))!['url']).toBe(shorter);
+  });
+
+  /**
+   * The tracking strip removes its parameters and nothing else (§3.5). It used to re-serialize the
+   * whole query on the way, form-encoding every `:` and `/` in it, so an address it had nothing to
+   * remove from came out *longer* — and an edit that passed the stored address back was measured on
+   * that, not on what was stored.
+   */
+  describe('an address the strip used to re-encode', () => {
+    /** A dashboard whose query is full of characters form-encoding escapes. */
+    function dashboard(repeat: number): string {
+      return `https://grafana.example.com/d/abc?${'var-host=h:9100&'.repeat(repeat)}from=now-1h`;
+    }
+
+    async function seed(url: string): Promise<string> {
+      const session = await import('../../../src/background/session.js');
+      const repo = await session.currentRepository();
+      const [item] = await repo!.apply([{ kind: 'add', input: { type: 'bookmark', url, title: 'Dash' } }]);
+      await repo!.flush();
+      return item!.id;
+    }
+
+    it('keeps one saved with the strip off through a save of its title once it is on', async () => {
+      await send({ type: 'SET_SETTINGS', settings: { stripTrackingParams: false } });
+      const stored = dashboard(120);
+      const id = await addBookmark(stored, 'Dash');
+      expect((await detail(id))!['url']).toBe(stored);
+      expect(stored.length).toBeLessThan(2_048);
+      await send({ type: 'SET_SETTINGS', settings: { stripTrackingParams: true } });
+
+      expect(await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Hosts', url: stored } })).toMatchObject({
+        type: 'OK',
+      });
+      expect(await detail(id)).toMatchObject({ title: 'Hosts', url: stored });
+    });
+
+    it('keeps one saved before the limit through a save of its title and note', async () => {
+      const stored = dashboard(200);
+      expect(stored.length).toBeGreaterThan(3_000);
+      const id = await seed(stored);
+
+      expect(
+        await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Hosts', url: stored, note: 'kept' } }),
+      ).toMatchObject({ type: 'OK' });
+      expect(await detail(id)).toMatchObject({ title: 'Hosts', url: stored, note: 'kept' });
+    });
+
+    it('takes a page under the limit whose other parameters encoding would have pushed over it', async () => {
+      const page = `${dashboard(120)}&utm_source=mail`;
+      const response = await send({ type: 'ADD_URL', url: page, title: 'Dash' });
+      expect(response).toMatchObject({ type: 'ADDED', status: 'added', item: { url: dashboard(120) } });
+    });
+
+    it('cleans one saved before the limit, leaving the rest of its address as it was', async () => {
+      const stored = dashboard(200);
+      const id = await seed(`${stored}&utm_source=mail`);
+
+      expect(await send({ type: 'COUNT_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 1 });
+      expect(await send({ type: 'STRIP_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 1 });
+      expect((await detail(id))!['url']).toBe(stored);
+    });
+
+    it('does not count, or rewrite, a bookmark that carries no tracking parameter', async () => {
+      // A forum that separates its parameters with `;`: re-encoded, `u=7` became `u%3D7` and the
+      // link no longer named the profile.
+      await send({ type: 'SET_SETTINGS', settings: { stripTrackingParams: false } });
+      const forum = 'https://forum.example.org/index.php?action=profile;u=7';
+      const id = await addBookmark(forum, 'Profile');
+      await addBookmark('https://example.com/w?edit', 'Edit');
+      await send({ type: 'SET_SETTINGS', settings: { stripTrackingParams: true } });
+
+      expect(await send({ type: 'COUNT_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 0 });
+      expect(await send({ type: 'STRIP_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 0 });
+      expect((await detail(id))!['url']).toBe(forum);
+    });
+  });
+
+  /**
+   * A restore and a sync carry what a vault holds without asking the add-time questions (§3.5), so
+   * a bookmark can hold an address no door would take today. The pane sends it back with every save,
+   * and a retitle is not the moment to refuse it: it is not a new address coming in.
+   */
+  it('saves the title of a bookmark whose stored address the add-time rules would refuse', async () => {
+    const stored = 'chrome://settings/passwords';
+    const session = await import('../../../src/background/session.js');
+    const repo = await session.currentRepository();
+    const [item] = await repo!.apply([
+      { kind: 'add', input: { type: 'bookmark', url: stored, title: 'Passwords' } },
+    ]);
+    await repo!.flush();
+    const id = item!.id;
+
+    expect(
+      await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Saved passwords', url: stored, note: null } }),
+    ).toEqual({ type: 'OK' });
+    expect(await detail(id)).toMatchObject({ title: 'Saved passwords', url: stored });
+
+    // Changing it is an address edit, and is held to them.
+    expect(
+      await send({ type: 'UPDATE_ITEM', id, patch: { url: 'chrome://settings/' } }),
+    ).toMatchObject({ type: 'ERROR' });
+    expect((await detail(id))!['url']).toBe(stored);
   });
 
   it('reports an unknown id instead of silently doing nothing', async () => {
@@ -561,6 +696,112 @@ describe('bulk operations', () => {
       expect(
         await send({ type: 'MOVE_ITEMS', ids: [ids[0]!], parentId: work, afterId: ids[1]! }),
       ).toMatchObject({ code: 'INVALID_MUTATION' });
+    });
+
+    /*
+     * `beforeId`: the position the manager could not name until it existed.
+     *
+     * A folder listing is drawn subfolders first whatever the order keys say, and a folder made after
+     * the bookmarks has the last key of all. So the row drawn above the first bookmark is that
+     * folder, and "after it" is the *end* of the key order: the bookmark nudged to the top of the
+     * bookmarks went to the bottom instead, or stayed where it was. "Before the first bookmark" is
+     * the position the person could see.
+     */
+    it('puts a bookmark in the first bookmark slot under a folder made after the bookmarks', async () => {
+      const ids = await seedThree();
+      await addFolder('Archive');
+      const order = async (): Promise<string[]> => await titles({ sort: 'manual' });
+      expect(await order()).toEqual(['Archive', 'One', 'Two', 'Three']);
+
+      expect(
+        await send({ type: 'MOVE_ITEMS', ids: [ids[2]!], parentId: 'root', beforeId: ids[0]! }),
+      ).toEqual({ type: 'COUNT', count: 1 });
+      expect(await order()).toEqual(['Archive', 'Three', 'One', 'Two']);
+
+      // A block keeps the way round it was picked up, exactly as it does after an `afterId`.
+      await send({ type: 'MOVE_ITEMS', ids: [ids[1]!, ids[0]!], parentId: 'root', beforeId: ids[2]! });
+      expect(await order()).toEqual(['Archive', 'Two', 'One', 'Three']);
+    });
+
+    it('counts "before" without the items that are moving, which are about to stop being there', async () => {
+      // One's predecessor is nothing and Three's is Two; with both of them moving, the place in
+      // front of Two is the very top, and it is the only reading that keeps the block in one piece.
+      const ids = await seedThree();
+      await send({ type: 'MOVE_ITEMS', ids: [ids[0]!, ids[2]!], parentId: 'root', beforeId: ids[1]! });
+      expect(await titles({ sort: 'manual' })).toEqual(['One', 'Three', 'Two']);
+    });
+
+    /*
+     * A move that leaves every listing drawn as it was is not made, and counts 0.
+     *
+     * Each request below is one the manager sends for a drop where the items already are. They used
+     * to come back 1 whenever the key the move minted differed from the key the item had, while the
+     * list stayed exactly as it was and the status line said "Moved.". Two ordinary vaults do that:
+     * one where a bookmark was deleted, which leaves a gap the new key fills, and one where a
+     * subfolder was made between two bookmarks, whose key sits among theirs where no listing ever
+     * shows it.
+     */
+    it('moves nothing and counts nothing when a drop leaves the listing as it was', async () => {
+      const order = async (): Promise<string[]> => await titles({ sort: 'manual' });
+      /** What the worker counted — absent from an error, which therefore fails every assertion. */
+      const move = async (ids: string[], at: Record<string, string> = {}): Promise<unknown> =>
+        (await send({ type: 'MOVE_ITEMS', ids, parentId: 'root', ...at }))['count'];
+      const ids = await seedThree();
+      await send({ type: 'DELETE_ITEMS', ids: [ids[1]!] });
+      const [one, , three] = ids as [string, string, string];
+      expect(await order()).toEqual(['One', 'Three']);
+      const unmoved = await rev();
+
+      // Each back onto its own place, named the way the manager names it, and the last one dropped
+      // into the folder it already ends.
+      expect(await move([one], { beforeId: three })).toBe(0);
+      expect(await move([three], { afterId: one })).toBe(0);
+      expect(await move([three])).toBe(0);
+      expect(await move([one, three])).toBe(0);
+      expect(await order()).toEqual(['One', 'Three']);
+      expect(await rev()).toBe(unmoved);
+
+      // A subfolder made between them: drawn first, keyed in the middle.
+      const archive = await addFolder('Archive');
+      const five = await addBookmark('https://example.com/5', 'Five');
+      expect(await order()).toEqual(['Archive', 'One', 'Three', 'Five']);
+      const arranged = await rev();
+      expect(await move([five], { afterId: three })).toBe(0);
+      expect(await move([three], { beforeId: five })).toBe(0);
+      expect(await move([three, five])).toBe(0);
+      expect(await move([archive])).toBe(0);
+      expect(await order()).toEqual(['Archive', 'One', 'Three', 'Five']);
+      expect(await rev()).toBe(arranged);
+
+      // And a drop that does change what is drawn is made and counted, gaps and all.
+      expect(await move([five], { beforeId: three })).toBe(1);
+      expect(await order()).toEqual(['Archive', 'One', 'Five', 'Three']);
+      expect(await move([one])).toBe(1);
+      expect(await order()).toEqual(['Archive', 'Five', 'Three', 'One']);
+    });
+
+    it('refuses a malformed "before", one sent with an "after", and one that is not a sibling', async () => {
+      const ids = await seedThree();
+      const work = await addFolder('Work');
+      await expectRejected({ type: 'MOVE_ITEMS', ids, parentId: 'root', beforeId: '' });
+      await expectRejected({ type: 'MOVE_ITEMS', ids, parentId: 'root', beforeId: null });
+      await expectRejected({ type: 'MOVE_ITEMS', ids, parentId: 'root', beforeId: 7 });
+      // Two positions in one request is one too many, and neither is obviously the one meant.
+      await expectRejected({
+        type: 'MOVE_ITEMS',
+        ids: [ids[2]!],
+        parentId: 'root',
+        afterId: null,
+        beforeId: ids[0]!,
+      });
+      expect(
+        await send({ type: 'MOVE_ITEMS', ids: [ids[0]!], parentId: work, beforeId: ids[1]! }),
+      ).toMatchObject({ code: 'INVALID_MUTATION' });
+      // An item cannot be put in front of itself: the place it names leaves with it.
+      expect(
+        await send({ type: 'MOVE_ITEMS', ids: [ids[0]!], parentId: 'root', beforeId: ids[0]! }),
+      ).toMatchObject({ code: 'INVALID_MUTATION' });
+      expect(await titles({ sort: 'manual' })).toEqual(['Work', 'One', 'Two', 'Three']);
     });
   });
 
@@ -860,6 +1101,195 @@ describe('destroying the vault', () => {
 
     expect(await send({ type: 'SYNC_NOW' })).toMatchObject({ error: null });
   }, 60_000);
+
+  /*
+   * A destroy and a lock, in either order.
+   *
+   * The synced copy goes first, and the vault only had to be open for the local erase that came
+   * after it. So a destroy that arrived on a locked vault was refused having already removed the
+   * synced copy, and a lock landing while that copy was being removed — Drive's round trip, an idle
+   * timeout, the panic shortcut — left the same half: the synced copy gone, the vault here kept, and
+   * an answer of VAULT_LOCKED that the manager could only report as "the vault is locked".
+   */
+
+  function localVaultKeys(): string[] {
+    return Object.keys(mock.storage.local.snapshot()).filter((key) => key.startsWith('vm.'));
+  }
+
+  interface Held {
+    readonly reached: Promise<void>;
+    readonly release: () => void;
+  }
+
+  /** Stop the next call to `area[name]` that `matches` until `release`; `reached` says it got there. */
+  function holdNext(area: object, name: 'get' | 'set', matches: (arg: unknown) => boolean): Held {
+    const calls = area as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const original = calls[name]!;
+    let arrive: () => void = () => undefined;
+    let release: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    calls[name] = async (...args: unknown[]): Promise<unknown> => {
+      if (matches(args[0])) {
+        calls[name] = original;
+        arrive();
+        await held;
+      }
+      return await original(...args);
+    };
+    return { reached, release };
+  }
+
+  /** The Chrome provider's removal starts by listing the sync area: `get(null)`. */
+  function holdRemoteRemoval(): Held {
+    return holdNext(mock.storage.sync, 'get', (keys) => keys === null);
+  }
+
+  it('refuses a locked vault before the synced copy is touched', async () => {
+    await addBookmark('https://example.com/a', 'A secret bookmark');
+    await send({ type: 'SYNC_NOW' });
+    const synced = syncedKeys();
+    expect(synced.length).toBeGreaterThan(0);
+    await send({ type: 'LOCK' });
+
+    expect(await send({ type: 'DESTROY_VAULT' })).toEqual({ type: 'ERROR', code: 'VAULT_LOCKED' });
+
+    expect(syncedKeys()).toEqual(synced);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: true, locked: true });
+  }, 30_000);
+
+  it.each([
+    ['the lock button', { type: 'LOCK' }],
+    ['the panic shortcut', { type: 'LOCK', panic: true }],
+  ])(
+    'finishes once begun, when %s locks the vault while the synced copy is being removed',
+    async (_, lock) => {
+      await addBookmark('https://example.com/a', 'A secret bookmark');
+      await send({ type: 'SYNC_NOW' });
+      expect(syncedKeys().length).toBeGreaterThan(0);
+
+      const remote = holdRemoteRemoval();
+      const destroyed = send({ type: 'DESTROY_VAULT' });
+      await remote.reached;
+      expect(await send(lock)).toEqual({ type: 'OK' });
+      remote.release();
+
+      expect(await destroyed).toEqual({ type: 'DESTROYED', remoteRemoved: true });
+      expect(syncedKeys()).toEqual([]);
+      expect(localVaultKeys()).toEqual([]);
+      expect(mock.storage.session.snapshot()).toEqual({});
+      expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false, adoptable: false });
+    },
+    30_000,
+  );
+
+  it('lets a lock that is still saving finish before erasing, so nothing it saves survives', async () => {
+    await addBookmark('https://example.com/a', 'A secret bookmark');
+    await send({ type: 'SYNC_NOW' });
+
+    const remote = holdRemoteRemoval();
+    const destroyed = send({ type: 'DESTROY_VAULT' });
+    await remote.reached;
+
+    // An add whose save is held, and a lock that waits for that save — the lock's own flush — so
+    // the lock is still under way when the synced copy is done with. The save is let go only after
+    // the destroy has had every chance to erase underneath it, which would leave its bucket and
+    // header standing on an erased profile.
+    const save = holdNext(mock.storage.local, 'set', (items) =>
+      Object.keys(items as Record<string, unknown>).some((key) => key.startsWith('vm.buckets.')),
+    );
+    const adding = send({ type: 'ADD_URL', url: 'https://example.com/b', title: 'Added just then' });
+    await save.reached;
+    const locked = send({ type: 'LOCK' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    remote.release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    save.release();
+
+    await adding;
+    expect(await locked).toEqual({ type: 'OK' });
+    expect(await destroyed).toEqual({ type: 'DESTROYED', remoteRemoved: true });
+    expect(localVaultKeys()).toEqual([]);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false });
+  }, 30_000);
+
+  /*
+   * Writes already under way when the destroy begins, with no lock involved (§5.1). Each is sealed
+   * first and written after, and one let go once the erase had run used to come back after it: an
+   * add's bucket and header — a profile that then neither unlocked, nor took a new vault, nor
+   * destroyed again — or a sync's push and the records it keeps after one.
+   */
+  it('lets a save already under way land before erasing, so nothing it saves survives', async () => {
+    await addBookmark('https://example.com/a', 'A secret bookmark');
+
+    const save = holdNext(mock.storage.local, 'set', (items) =>
+      Object.keys(items as Record<string, unknown>).some((key) => key.startsWith('vm.buckets.')),
+    );
+    const adding = send({ type: 'ADD_URL', url: 'https://example.com/b', title: 'Added just then' });
+    await save.reached;
+    const destroyed = send({ type: 'DESTROY_VAULT', deleteRemote: false });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    save.release();
+
+    await adding;
+    expect(await destroyed).toEqual({ type: 'DESTROYED', remoteRemoved: null });
+    expect(localVaultKeys()).toEqual([]);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false });
+    expect(await send({ type: 'CREATE_VAULT', password: PASSWORD })).toEqual({ type: 'OK' });
+  }, 30_000);
+
+  /*
+   * The panic shortcut does not wait for a save already under way: it drops the key and leaves the
+   * save to land. Landing in the middle of a destroy, it took the repository the erase would have
+   * waited on, so the erase found no vault open and ran at once — and the save came back after it,
+   * leaving the stuck profile above, or, at an unlock, a repair of part of the vault destroyed.
+   */
+  it('lets a save under way land before erasing when the panic shortcut locks in the middle', async () => {
+    await addBookmark('https://example.com/a', 'A secret bookmark');
+    await send({ type: 'SYNC_NOW' });
+
+    const save = holdNext(mock.storage.local, 'set', (items) =>
+      Object.keys(items as Record<string, unknown>).some((key) => key.startsWith('vm.buckets.')),
+    );
+    const adding = send({ type: 'ADD_URL', url: 'https://example.com/b', title: 'Added just then' });
+    await save.reached;
+    const remote = holdRemoteRemoval();
+    const destroyed = send({ type: 'DESTROY_VAULT' });
+    await remote.reached;
+    expect(await send({ type: 'LOCK', panic: true })).toEqual({ type: 'OK' });
+    remote.release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    save.release();
+
+    await adding;
+    expect(await destroyed).toEqual({ type: 'DESTROYED', remoteRemoved: true });
+    expect(localVaultKeys()).toEqual([]);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false });
+    expect(await send({ type: 'CREATE_VAULT', password: PASSWORD })).toEqual({ type: 'OK' });
+  }, 30_000);
+
+  it('lets a sync already under way finish first, so neither its push nor its records survive', async () => {
+    await addBookmark('https://example.com/a', 'A secret bookmark');
+
+    const push = holdNext(mock.storage.sync, 'set', (items) =>
+      Object.keys(items as Record<string, unknown>).some((key) => key.startsWith('vm.s.')),
+    );
+    const syncing = send({ type: 'SYNC_NOW' });
+    await push.reached;
+    const destroyed = send({ type: 'DESTROY_VAULT' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    push.release();
+
+    await syncing;
+    expect(await destroyed).toEqual({ type: 'DESTROYED', remoteRemoved: true });
+    expect(syncedKeys()).toEqual([]);
+    expect(localVaultKeys()).toEqual([]);
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ exists: false, adoptable: false });
+  }, 30_000);
 });
 
 /* ------------------------------------------------------------------ tracking parameters */
@@ -932,6 +1362,21 @@ describe('cleaning tracking parameters out of a vault that already has them', ()
     // Sorted newest-first by default; what this asserts is that both are still there.
     expect([...(await titles())].sort()).toEqual(['From one', 'From two']);
   });
+
+  it('cleans an address saved before the length limit like any other, since it only shortens', async () => {
+    // Written the way 1.2.3 stored it: no door lets an address this long in any more.
+    const head = `https://grafana.example.com/d/abc?${'var-host=a&'.repeat(300)}`;
+    const session = await import('../../../src/background/session.js');
+    const repo = await session.currentRepository();
+    const [item] = await repo!.apply([
+      { kind: 'add', input: { type: 'bookmark', url: `${head}utm_source=mail`, title: 'Dashboard' } },
+    ]);
+    await repo!.flush();
+
+    expect(await send({ type: 'COUNT_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 1 });
+    expect(await send({ type: 'STRIP_TRACKING_PARAMS' })).toEqual({ type: 'COUNT', count: 1 });
+    expect((await detail(item!.id))?.['url']).toBe(head.slice(0, -1));
+  });
 });
 
 /* ------------------------------------------------------------------ the locked vault */
@@ -944,6 +1389,7 @@ describe('a locked vault', () => {
     for (const request of [
       { type: 'GET_TREE' },
       { type: 'LIST_VIEW' },
+      { type: 'BROWSE_FOLDER' },
       { type: 'LIST_DUPLICATES' },
       { type: 'GET_ITEM', id },
       { type: 'CREATE_FOLDER', title: 'Work' },
@@ -964,6 +1410,153 @@ describe('a locked vault', () => {
         code: 'VAULT_LOCKED',
       });
     }
+  });
+});
+
+/* ------------------------------------------------------------------ the quick menu's folders */
+
+/**
+ * The popup's Folders tab and what came with it (ARCHITECTURE §19): one folder at a time, the
+ * folder remembered until the vault locks, "Add this page" saving into it, and every row of the
+ * Recent list and of a search saying which folder it is in.
+ */
+describe("the quick menu's folders", () => {
+  interface Browsed {
+    items: Row[];
+    path: { id: string; title: string }[];
+  }
+
+  async function browse(folderId?: string): Promise<Browsed> {
+    const response = await send({
+      type: 'BROWSE_FOLDER',
+      ...(folderId === undefined ? {} : { folderId }),
+    });
+    expect(response['type'], JSON.stringify(response)).toBe('VIEW');
+    return response as unknown as Browsed;
+  }
+
+  function onTab(url: string, title: string): void {
+    mock.openTabs.splice(0, mock.openTabs.length, { id: 7, url, title, active: true });
+    // No page to read a preview from; the add must not depend on there being one.
+    mock.injectionFails = true;
+  }
+
+  it("starts at the top level, folders first, in the manager's own order", async () => {
+    await send({ type: 'SET_SETTINGS', settings: { sortBy: 'title' } });
+    await addBookmark('https://example.com/a', 'Alpha page');
+    await addFolder('Zulu');
+    await addFolder('Bravo');
+
+    const top = await browse();
+    expect(top.path).toEqual([]);
+    expect(top.items.map((row) => row.title)).toEqual(['Bravo', 'Zulu', 'Alpha page']);
+  });
+
+  it('remembers the folder across a worker restart, and forgets it at a lock', async () => {
+    const work = await addFolder('Work');
+    const projects = await addFolder('Projects', work);
+    expect((await browse(projects)).path.map((crumb) => crumb.title)).toEqual(['Work', 'Projects']);
+
+    // MV3 tore the worker down. `storage.session` outlives that, which is the point of keeping the
+    // folder there rather than in module scope.
+    await startWorker();
+    expect((await browse()).path.map((crumb) => crumb.id)).toEqual([work, projects]);
+
+    await send({ type: 'LOCK' });
+    expect(mock.storage.session.snapshot()).not.toHaveProperty('vm.popupFolder');
+    await send({ type: 'UNLOCK', password: PASSWORD });
+    expect((await browse()).path).toEqual([]);
+  }, 30_000);
+
+  it('does not remember a folder for a vault that locked while the folder was being listed', async () => {
+    const work = await addFolder('Work');
+
+    // Hold the listing at its last await — the idle alarm being re-armed by the touch — and lock in
+    // the gap. What stops the write today is the repository refusing to be read once locked, ahead
+    // of the generation check in `rememberPopupFolder`; this pins the outcome both of them protect,
+    // so a refactor that writes the folder earlier, or straight to `storage.session`, fails here.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const held = new Promise<void>((resolve) => (entered = resolve));
+    const alarms = chrome.alarms as unknown as {
+      create: (name: string, info: unknown) => Promise<void>;
+    };
+    const create = alarms.create.bind(alarms);
+    let armed = true;
+    alarms.create = async (name, info) => {
+      if (armed) {
+        armed = false;
+        entered();
+        await gate;
+      }
+      await create(name, info);
+    };
+
+    const browsing = mock.sendMessage({ type: 'BROWSE_FOLDER', folderId: work });
+    await held;
+    await send({ type: 'LOCK', panic: true });
+    release();
+    expect(await browsing).toEqual({ type: 'ERROR', code: 'VAULT_LOCKED' });
+    expect(mock.storage.session.snapshot()).not.toHaveProperty('vm.popupFolder');
+  });
+
+  it('answers with the top level when there is no such folder any more', async () => {
+    const work = await addFolder('Work');
+    await browse(work);
+    await send({ type: 'DELETE_FOLDER', id: work, mode: 'recursive' });
+
+    expect((await browse()).path, 'the remembered folder').toEqual([]);
+    expect((await browse(work)).path, 'asked for by id').toEqual([]);
+    const page = await addBookmark('https://example.com/p', 'A page');
+    expect((await browse(page)).path, 'a bookmark is not a place').toEqual([]);
+    expect((await browse('no-such-id')).path, 'an id nothing has').toEqual([]);
+  });
+
+  it('saves "Add this page" into the folder on screen', async () => {
+    const recipes = await addFolder('Recipes');
+    onTab('https://cooking.test/soup', 'Soup');
+
+    const added = await send({ type: 'ADD_ACTIVE_TAB', parentId: recipes });
+    expect(added['status']).toBe('added');
+    expect(await titles({ folderId: recipes })).toEqual(['Soup']);
+  });
+
+  it('fails the add rather than saving elsewhere when that folder has gone', async () => {
+    const gone = await addFolder('Gone');
+    await send({ type: 'DELETE_FOLDER', id: gone, mode: 'recursive' });
+    onTab('https://cooking.test/soup', 'Soup');
+
+    expect(await send({ type: 'ADD_ACTIVE_TAB', parentId: gone })).toEqual({
+      type: 'ERROR',
+      code: 'INVALID_MUTATION',
+    });
+    expect(await titles()).not.toContain('Soup');
+  });
+
+  it('says which folder each listed bookmark is in, and what a search searched for', async () => {
+    const work = await addFolder('Work');
+    const projects = await addFolder('Projects', work);
+    const deep = await addBookmark('https://intranet.test/plan', 'Quarterly planning');
+    await send({ type: 'MOVE_ITEMS', ids: [deep], parentId: projects });
+    await addBookmark('https://example.com/top', 'Top-level plan');
+
+    interface Listed {
+      title: string;
+      folder?: string[];
+    }
+    const all = await send({ type: 'LIST_ITEMS' });
+    const byTitle = new Map((all['items'] as Listed[]).map((row) => [row.title, row]));
+    expect(byTitle.get('Quarterly planning')?.folder).toEqual(['Work', 'Projects']);
+    expect(byTitle.get('Top-level plan')).not.toHaveProperty('folder');
+    expect(all['terms']).toEqual([]);
+
+    const found = await send({ type: 'LIST_ITEMS', query: 'Plan' });
+    expect(found['terms']).toEqual(['plan']);
+    expect((found['items'] as Listed[]).map((row) => row.title).sort()).toEqual([
+      'Quarterly planning',
+      'Top-level plan',
+    ]);
   });
 });
 

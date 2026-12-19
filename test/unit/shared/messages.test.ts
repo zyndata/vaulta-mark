@@ -10,6 +10,7 @@ import {
   parseResponse,
   parseSettingsPatch,
   send,
+  type Broadcast,
   type Request,
   type Response,
 } from '../../../src/shared/messages.js';
@@ -68,6 +69,27 @@ describe('parseRequest', () => {
       expect(parseRequest({ type: 'ADOPT_REMOTE_VAULT', password: 'theirs', from })).toBeNull();
     }
     expect(parseRequest({ type: 'ADOPT_REMOTE_VAULT', from: 'chrome' })).toBeNull();
+  });
+
+  // Each offer's confirmation says what its own replace discards, and the worker acts on that one
+  // only (§6.3): a request that does not say which was confirmed is not one to delete anything on.
+  it('requires a replace of the synced copy to name the offer it confirms', () => {
+    for (const offer of ['mismatch', 'waited-out'] as const) {
+      expect(parseRequest({ type: 'REPLACE_REMOTE_VAULT', offer })).toEqual({
+        type: 'REPLACE_REMOTE_VAULT',
+        offer,
+      });
+    }
+    for (const offer of [undefined, null, '', 'both', true, 42]) {
+      expect(parseRequest({ type: 'REPLACE_REMOTE_VAULT', offer })).toBeNull();
+    }
+  });
+
+  it('takes REAUTHORIZE_DRIVE bare, whatever else came with it', () => {
+    expect(parseRequest({ type: 'REAUTHORIZE_DRIVE' })).toEqual({ type: 'REAUTHORIZE_DRIVE' });
+    expect(parseRequest({ type: 'REAUTHORIZE_DRIVE', replaceExisting: true })).toEqual({
+      type: 'REAUTHORIZE_DRIVE',
+    });
   });
 
   it('treats CONNECT_DRIVE.replaceExisting as optional but typed', () => {
@@ -197,6 +219,24 @@ describe('parseRequest', () => {
     }
   });
 
+  it('takes an optional folder on BROWSE_FOLDER and ADD_ACTIVE_TAB, and never an empty one', () => {
+    // Absent means something on both — "where I was", "the top level" — and an empty id neither.
+    expect(parseRequest({ type: 'BROWSE_FOLDER' })).toEqual({ type: 'BROWSE_FOLDER' });
+    expect(parseRequest({ type: 'BROWSE_FOLDER', folderId: 'f' })).toEqual({
+      type: 'BROWSE_FOLDER',
+      folderId: 'f',
+    });
+    expect(parseRequest({ type: 'ADD_ACTIVE_TAB', parentId: 'f' })).toEqual({
+      type: 'ADD_ACTIVE_TAB',
+      parentId: 'f',
+    });
+    for (const bad of ['', 7, null, ['f']]) {
+      const label = JSON.stringify(bad);
+      expect(parseRequest({ type: 'BROWSE_FOLDER', folderId: bad }), label).toBeNull();
+      expect(parseRequest({ type: 'ADD_ACTIVE_TAB', parentId: bad }), label).toBeNull();
+    }
+  });
+
   it('requires a non-empty id list on every bulk request', () => {
     for (const type of ['DELETE_ITEMS', 'RESTORE_ITEMS', 'TAG_ITEMS', 'MOVE_ITEMS'] as const) {
       const extra = type === 'MOVE_ITEMS' ? { parentId: 'root' } : {};
@@ -225,6 +265,17 @@ describe('parseRequest', () => {
     });
     expect(parseRequest({ type: 'TAG_ITEMS', ids: ['a'], add: 'x' })).toBeNull();
     expect(parseRequest({ type: 'TAG_ITEMS', ids: ['a'], remove: [7] })).toBeNull();
+  });
+
+  it('keeps the three positions on MOVE_ITEMS apart, and takes one at a time', () => {
+    const base = { type: 'MOVE_ITEMS', ids: ['a'], parentId: 'root' } as const;
+    expect(parseRequest({ ...base, beforeId: 'b' })).toEqual({ ...base, beforeId: 'b' });
+    expect(parseRequest({ ...base, afterId: null })).toEqual({ ...base, afterId: null });
+    for (const bad of ['', null, 7, ['b']]) {
+      expect(parseRequest({ ...base, beforeId: bad }), JSON.stringify(bad)).toBeNull();
+    }
+    expect(parseRequest({ ...base, afterId: null, beforeId: 'b' })).toBeNull();
+    expect(parseRequest({ ...base, afterId: 'c', beforeId: 'b' })).toBeNull();
   });
 
   it('requires a parent on MOVE_ITEMS and a mode on DELETE_FOLDER', () => {
@@ -298,13 +349,23 @@ describe('parseRequest', () => {
     expect(parseRequest({ type: 'EXPORT_VAULT', password: 7, mode: 'vault' })).toBeNull();
   });
 
-  it('requires a non-empty file and a string password on the import messages', () => {
+  it('requires a file and a password, as strings, on the import messages', () => {
     expect(parseRequest({ type: 'PREVIEW_IMPORT', file: '{}', password: '' })).toEqual({
       type: 'PREVIEW_IMPORT',
       file: '{}',
       password: '',
     });
-    expect(parseRequest({ type: 'PREVIEW_IMPORT', file: '', password: 'p' })).toBeNull();
+    // An empty file goes through, to be refused as a damaged file: dropped here, the dialog had only
+    // "Something went wrong." to say about a download that never began.
+    expect(parseRequest({ type: 'PREVIEW_IMPORT', file: '', password: 'p' })).toEqual({
+      type: 'PREVIEW_IMPORT',
+      file: '',
+      password: 'p',
+    });
+    expect(parseRequest({ type: 'PREVIEW_IMPORT', file: null, password: 'p' })).toBeNull();
+    expect(
+      parseRequest({ type: 'IMPORT_VAULT', file: 1, password: 'p', mode: 'merge' }),
+    ).toBeNull();
     expect(parseRequest({ type: 'PREVIEW_IMPORT', file: '{}' })).toBeNull();
 
     expect(parseRequest({ type: 'IMPORT_VAULT', file: '{}', password: 'p', mode: 'merge' })).toEqual(
@@ -430,6 +491,14 @@ describe('parseSettingsPatch', () => {
     expect(parseSettingsPatch({ sidebarWidth: Number.NaN })).toBeNull();
   });
 
+  it("takes the quick menu's tab by name only", () => {
+    expect(parseSettingsPatch({ popupView: 'folders' })).toEqual({ popupView: 'folders' });
+    expect(parseSettingsPatch({ popupView: 'recent' })).toEqual({ popupView: 'recent' });
+    for (const bad of ['tree', '', 1, true]) {
+      expect(parseSettingsPatch({ popupView: bad }), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
   it('takes a toolbar icon by name and nothing else', () => {
     expect(parseSettingsPatch({ toolbarIcon: 'folder' })).toEqual({ toolbarIcon: 'folder' });
     expect(parseSettingsPatch({ toolbarIcon: 'aubergine' })).toBeNull();
@@ -486,43 +555,68 @@ describe('parseSettingsPatch', () => {
 
 describe('parseResponse / parseBroadcast', () => {
   it('recognises every response type', () => {
-    for (const type of [
-      'PONG',
-      'STATE',
-      'OK',
-      'SETTINGS',
-      'TOUCHED',
-      'ADDED',
-      'ITEMS',
-      'OPENED',
-      'INCOGNITO_ACCESS_STATE',
-      'DUPLICATES',
-      'FILE',
-      'IMPORT_PREVIEW',
-      'IMPORT_RESULT',
-      'ROLLBACK',
-      'NATIVE_TREE_STATE',
-      'NATIVE_IMPORT',
-      'NATIVE_DELETE',
-      'ICON',
-      'THUMB',
-      'ERROR',
-    ]) {
-      expect(parseResponse({ type })).toEqual({ type });
+    // Keyed by the union rather than listed, so this cannot fall behind it either — the list it
+    // replaces never named `ACTIVE_TAB`, which was the one name the parser was missing too.
+    const every = {
+      PONG: true,
+      STATE: true,
+      OK: true,
+      REPAIRED: true,
+      DESTROYED: true,
+      SETTINGS: true,
+      TOUCHED: true,
+      ADDED: true,
+      ACTIVE_TAB: true,
+      THUMB: true,
+      ICON: true,
+      ITEMS: true,
+      OPENED: true,
+      TREE: true,
+      VIEW: true,
+      DUPLICATES: true,
+      ITEM: true,
+      CREATED: true,
+      COUNT: true,
+      INCOGNITO_ACCESS_STATE: true,
+      CONFLICTS: true,
+      SYNC_STATUS: true,
+      FILE: true,
+      IMPORT_PREVIEW: true,
+      IMPORT_RESULT: true,
+      ROLLBACK: true,
+      NATIVE_TREE_STATE: true,
+      NATIVE_IMPORT: true,
+      NATIVE_DELETE: true,
+      DRIVE_STATE: true,
+      DIAGNOSTICS: true,
+      MIGRATION: true,
+      DRIVE_SIGN_IN: true,
+      ONBOARDING: true,
+      HISTORY_PREVIEW: true,
+      HISTORY_PRESENCE: true,
+      ERROR: true,
+    } satisfies Record<Response['type'], true>;
+    for (const type of Object.keys(every)) {
+      expect(parseResponse({ type }), type).toEqual({ type });
     }
     expect(parseResponse({ type: 'SESSION_LOCKED' })).toBeNull();
     expect(parseResponse(undefined)).toBeNull();
   });
 
   it('recognises every broadcast type and nothing else', () => {
-    for (const type of [
-      'SESSION_LOCKED',
-      'SESSION_UNLOCKED',
-      'SETTINGS_CHANGED',
-      'VAULT_CHANGED',
-      'IO_PROGRESS',
-    ]) {
-      expect(parseBroadcast({ type })).toEqual({ type });
+    // The same, for the same reason: the list this replaces never named `MIGRATION_PROGRESS`, and
+    // neither did the parser.
+    const every = {
+      SESSION_LOCKED: true,
+      SESSION_UNLOCKED: true,
+      SETTINGS_CHANGED: true,
+      VAULT_CHANGED: true,
+      SYNC_CHANGED: true,
+      IO_PROGRESS: true,
+      MIGRATION_PROGRESS: true,
+    } satisfies Record<Broadcast['type'], true>;
+    for (const type of Object.keys(every)) {
+      expect(parseBroadcast({ type }), type).toEqual({ type });
     }
     expect(parseBroadcast({ type: 'PONG' })).toBeNull();
     expect(parseBroadcast(42)).toBeNull();

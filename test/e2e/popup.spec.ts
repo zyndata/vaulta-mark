@@ -239,6 +239,250 @@ test('lists, filters, opens, deletes and undoes a bookmark without touching the 
 });
 
 /**
+ * The Folders tab (ARCHITECTURE §19), in the real built popup: down and back up by mouse and by
+ * keyboard, the folder remembered by the next popup, a search across the whole vault that names
+ * each result's folder and marks what matched — and a tab switch that keeps what was typed, which
+ * is the screen *not* being rebuilt for the setting the switch writes.
+ */
+test('browses folders, remembers the one it was in, and says where a search result lives', async () => {
+  const setup = await openPopup();
+  interface Answer {
+    id?: string;
+    item?: { id: string };
+  }
+  const send = async (message: unknown): Promise<Answer> =>
+    await setup.evaluate<Answer, unknown>((m) => chrome.runtime.sendMessage(m), message);
+  const work = (await send({ type: 'CREATE_FOLDER', title: 'Work' })).id;
+  const projects = (await send({ type: 'CREATE_FOLDER', title: 'Projects', parentId: work })).id;
+  const roadmap = (
+    await send({
+      type: 'ADD_URL',
+      url: 'https://vaultamark-e2e.invalid/roadmap',
+      title: 'Quarterly roadmap',
+    })
+  ).item?.id;
+  await send({ type: 'MOVE_ITEMS', ids: [roadmap], parentId: projects });
+  // Enough bookmarks in a folder that the list scrolls, each with a path on its row.
+  const archive = (await send({ type: 'CREATE_FOLDER', title: 'Archive' })).id;
+  const archived: string[] = [];
+  for (let index = 0; index < 24; index++) {
+    const added = await send({
+      type: 'ADD_URL',
+      url: `https://vaultamark-e2e.invalid/old/${String(index)}`,
+      title: `Old note ${String(index)}`,
+    });
+    if (added.item !== undefined) archived.push(added.item.id);
+  }
+  await send({ type: 'MOVE_ITEMS', ids: archived, parentId: archive });
+  await setup.close();
+
+  const popup = await openPopup();
+  const projectsRow = popup.getByRole('button', { name: /^Projects, 1 bookmark$/ });
+  // Recent is where a profile starts, and a row that is in a folder says which.
+  await expect(popup.getByRole('tab', { name: 'Recent' })).toHaveAttribute('aria-selected', 'true');
+  await expect(rowFor(popup, 'Quarterly roadmap')).toContainText('Work › Projects');
+  // The screen reader's "in folder" is absolutely placed. Placed against anything but its row, it
+  // lands at the row's unscrolled position — far below the popup — and the popup itself scrolls.
+  expect(
+    await popup.evaluate(() => {
+      const root = document.querySelector('#vm-root');
+      return root === null ? null : root.scrollHeight - root.clientHeight;
+    }),
+    'the popup itself scrolls',
+  ).toBeLessThanOrEqual(0);
+
+  await popup.getByRole('tab', { name: 'Folders' }).click();
+  // The folder rows, at the top level where there are some: named by their count (WCAG 2.5.3).
+  await expect(popup.getByRole('button', { name: /^Archive, 24 bookmarks$/ })).toBeVisible();
+  await expectNoA11yViolations(popup, 'the popup, the folder rows');
+  await popup.getByRole('button', { name: /^Work, 1 bookmark$/ }).click();
+  await expect(popup.getByRole('navigation', { name: 'Folder path' })).toContainText('Work');
+  await projectsRow.click();
+  // Inside its own folder a row has nothing to say about where it is.
+  await expect(rowFor(popup, 'Quarterly roadmap')).toBeVisible();
+  await expect(rowFor(popup, 'Quarterly roadmap')).not.toContainText('›');
+  await expectNoA11yViolations(popup, 'the popup, inside a folder');
+
+  // Backspace in the empty filter goes up a folder, and leaves the keyboard in the filter.
+  await popup.getByLabel('Filter your vault').focus();
+  await popup.keyboard.press('Backspace');
+  await expect(projectsRow).toBeVisible();
+  await expect(popup.getByLabel('Filter your vault')).toBeFocused();
+  await popup.close();
+
+  // The next popup opens where this one was left: the Folders tab, inside Work.
+  const reopened = await openPopup();
+  const filter = reopened.getByLabel('Filter your vault');
+  await expect(reopened.getByRole('tab', { name: 'Folders' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const projectsAgain = reopened.getByRole('button', { name: /^Projects, 1 bookmark$/ });
+  await expect(projectsAgain).toBeVisible();
+
+  // A search covers the whole vault, names the folder, and marks what it matched.
+  await filter.fill('roadm');
+  await expect(rowFor(reopened, 'Quarterly roadmap')).toContainText('Work › Projects');
+  await expect(rowFor(reopened, 'Quarterly roadmap').locator('mark')).toHaveText('roadm');
+  await expect(rowFor(reopened, 'Recipes')).toHaveCount(0);
+  // And it is not this folder's search: a top-level bookmark is found from inside Work, with no
+  // folder to name.
+  await filter.fill('recipes');
+  await expect(rowFor(reopened, 'Recipes')).toBeVisible();
+  await expect(rowFor(reopened, 'Recipes')).not.toContainText('📁');
+  await filter.fill('roadm');
+
+  // The tab is a setting, and its `SETTINGS_CHANGED` comes back to this popup like any other. A
+  // repaint for it would empty the filter; the wait is long enough for the broadcast to land.
+  await reopened.getByRole('tab', { name: 'Recent' }).click();
+  await reopened.waitForTimeout(1_000);
+  await expect(filter).toHaveValue('roadm');
+  await expect(rowFor(reopened, 'Quarterly roadmap')).toBeVisible();
+
+  // The arrows move between the tabs and switch as they go.
+  await reopened.getByRole('tab', { name: 'Recent' }).press('ArrowRight');
+  await expect(reopened.getByRole('tab', { name: 'Folders' })).toBeFocused();
+  await expect(reopened.getByRole('tab', { name: 'Folders' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+
+  // Enter goes into a folder with the keyboard on its first row; Alt+← comes back out onto the
+  // folder that was left.
+  await filter.fill('');
+  await projectsAgain.press('Enter');
+  await expect(rowFor(reopened, 'Quarterly roadmap')).toBeFocused();
+  await reopened.keyboard.press('Alt+ArrowLeft');
+  await expect(projectsAgain).toBeFocused();
+
+  // Back to the default, for the accessibility pass below.
+  await reopened.getByRole('tab', { name: 'Recent' }).click();
+  expect(requests).toEqual([]);
+  await reopened.close();
+});
+
+/**
+ * Where "Add this page" puts a page — decided in the popup, so tested in the popup.
+ *
+ * The add itself cannot succeed here: `activeTab` comes from a click on the toolbar button, and the
+ * tab in front is this popup page (see the top of the file). What can be watched is the request the
+ * popup sends, so `chrome.runtime.sendMessage` is wrapped before the popup's own script runs: every
+ * `ADD_ACTIVE_TAB` is recorded, and answered with a canned reply when the step needs one — the reply
+ * the worker gives for a saved page, and for a folder that has gone.
+ */
+test('"Add this page" saves into the folder on screen, and only on the Folders tab', async () => {
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const runtime = chrome.runtime as unknown as { sendMessage: (m: unknown) => Promise<unknown> };
+    const original = runtime.sendMessage.bind(runtime);
+    const spy = globalThis as unknown as { __vmAdds: unknown[]; __vmAddAnswer: unknown };
+    spy.__vmAdds = [];
+    spy.__vmAddAnswer = null;
+    runtime.sendMessage = (message: unknown) => {
+      if ((message as { type?: unknown }).type === 'ADD_ACTIVE_TAB') {
+        spy.__vmAdds.push(message);
+        if (spy.__vmAddAnswer !== null) return Promise.resolve(spy.__vmAddAnswer);
+      }
+      return original(message);
+    };
+  });
+  await page.goto(`chrome-extension://${extensionId}/popup.html`);
+  const lastAdd = async (): Promise<unknown> =>
+    await page.evaluate(() => (globalThis as unknown as { __vmAdds: unknown[] }).__vmAdds.at(-1));
+  const answerAdd = async (answer: unknown): Promise<void> => {
+    await page.evaluate((a) => {
+      (globalThis as unknown as { __vmAddAnswer: unknown }).__vmAddAnswer = a;
+    }, answer);
+  };
+  interface Created {
+    id: string;
+  }
+  const created = async (title: string, parentId?: string): Promise<string> =>
+    (
+      await page.evaluate<Created, readonly [string, string | undefined]>(
+        async ([t, p]) =>
+          await chrome.runtime.sendMessage({
+            type: 'CREATE_FOLDER',
+            title: t,
+            ...(p === undefined ? {} : { parentId: p }),
+          }),
+        [title, parentId] as const,
+      )
+    ).id;
+  const inbox = await created('Inbox');
+  let deepest: string | undefined;
+  for (const level of [1, 2, 3, 4, 5]) deepest = await created(`Level ${String(level)}`, deepest);
+  const addButton = page.getByRole('button', { name: 'Add this page' });
+  const crumbs = page.getByRole('navigation', { name: 'Folder path' });
+
+  // Recent: the top level, as before — no folder in the request at all.
+  await expect(page.getByRole('tab', { name: 'Recent' })).toHaveAttribute('aria-selected', 'true');
+  await addButton.click();
+  await expect.poll(lastAdd).toEqual({ type: 'ADD_ACTIVE_TAB' });
+
+  // Folders, inside an empty folder: it says so, and the add goes into it.
+  await page.getByRole('tab', { name: 'Folders' }).click();
+  await crumbs.getByRole('button', { name: 'All bookmarks' }).click();
+  await page.getByRole('button', { name: /^Inbox, 0 bookmarks$/ }).click();
+  await expect(page.getByText(/This folder is empty\./u)).toBeVisible();
+  await expect(addButton).toHaveAttribute('title', 'Saves the tab you are on to “Inbox”.');
+  await addButton.click();
+  await expect.poll(lastAdd).toEqual({ type: 'ADD_ACTIVE_TAB', parentId: inbox });
+
+  await answerAdd({
+    type: 'ADDED',
+    status: 'added',
+    item: {
+      id: 'canned',
+      title: 'A page in front',
+      url: 'https://vaultamark-e2e.invalid/front',
+      createdAt: 0,
+      hasPreview: false,
+    },
+  });
+  await addButton.click();
+  await expect(page.getByText('Saved “A page in front” to “Inbox”.')).toBeVisible();
+
+  // The folder goes away while the popup shows it, with a search in the filter. The add fails out
+  // loud, and the breadcrumbs — which a search does not redraw — come back to the top level.
+  await page.evaluate(
+    (id) => chrome.runtime.sendMessage({ type: 'DELETE_FOLDER', id, mode: 'recursive' }),
+    inbox,
+  );
+  await answerAdd({ type: 'ERROR', code: 'INVALID_MUTATION' });
+  await page.getByLabel('Filter your vault').fill('recipes');
+  await addButton.click();
+  await expect(
+    page.getByText('“Inbox” is no longer in the vault, so nothing was saved.'),
+  ).toBeVisible();
+  await expect(crumbs).not.toContainText('Inbox');
+  await expect(page.getByRole('button', { name: 'Up one folder' })).toHaveCount(0);
+  await expect(addButton).toHaveAttribute('title', '');
+
+  // Five folders deep the path folds its middle and keeps its ends, on one line.
+  await answerAdd(null);
+  await page.getByLabel('Filter your vault').fill('');
+  for (const level of [1, 2, 3, 4, 5]) {
+    await page
+      .getByRole('button', { name: new RegExp(`^Level ${String(level)}, 0 bookmarks$`) })
+      .click();
+  }
+  await expect(crumbs.locator('.vm-crumb--here')).toHaveText('Level 5');
+  await expect(crumbs.locator('.vm-crumb-gap')).toHaveAttribute(
+    'title',
+    'Level 1 › Level 2 › Level 3',
+  );
+  expect(
+    await crumbs.evaluate((nav) => nav.scrollWidth - nav.clientWidth),
+    'the path runs off the side',
+  ).toBeLessThanOrEqual(0);
+
+  await page.getByRole('tab', { name: 'Recent' }).click();
+  expect(requests).toEqual([]);
+  await page.close();
+});
+
+/**
  * The popup's remaining documents (PLAN §9 Phase 12).
  *
  * Four screens live in one 26.4rem × 37.5rem window and the axe run only ever sees one of them at

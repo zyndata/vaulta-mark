@@ -17,24 +17,26 @@
  *    password?". `WrongPasswordError`.
  * 4. **The payload.** Only reachable with the right key, so a failure here is damage rather than a
  *    typo. `CorruptVaultError`.
- * 5. **The items.** `migrate()` validates every field of every item, as it does for a bucket.
+ * 5. **The items.** `migrate()` validates every field of every item, as it does for a bucket — but
+ *    strictly: an item an unlock would tidy refuses the file, naming its position and nothing else.
  *
  * Applying is separate from reading, and both import modes leave the vault in a state the user can
  * get out of. **Merge** runs the Phase-7 engine against an empty base, so an id present on both
  * sides and differing becomes a conflict rather than an overwrite — nothing is ever discarded.
  * **Replace** takes a sealed snapshot of the current vault *before* it writes anything, so the
- * answer to "that was the wrong file" is one button for the next 24 hours.
+ * answer to "that was the wrong file" is one button for the next 24 hours, or until the next
+ * import.
  */
 
 import { fromBase64Url, gunzip, unpad, utf8Decode, type Bytes } from '../crypto/codec.js';
 import { open } from '../crypto/envelope.js';
 import { CorruptVaultError, UnsupportedSchemaError } from '../crypto/errors.js';
-import { KDF_ALGORITHM, MIN_KDF_ITERATIONS, deriveKek } from '../crypto/kdf.js';
+import { KDF_ALGORITHM, deriveKek, usableIterations } from '../crypto/kdf.js';
 import { subkey, unwrapDek } from '../crypto/keys.js';
 import { zero } from '../crypto/wipe.js';
 import type { VaultRepository } from '../storage/repo.js';
 import { saveConflicts, loadConflicts } from '../sync/base.js';
-import { merge, type Conflict } from '../sync/merge.js';
+import { foldConflicts, merge, reattachOrphans } from '../sync/merge.js';
 import { migrate } from '../vault/migrate.js';
 import { toItemMap } from '../vault/model.js';
 import {
@@ -45,7 +47,7 @@ import {
   type VaultItem,
 } from '../vault/types.js';
 import { VMV_FORMAT_VERSION, VMV_MAGIC, exportAad, type VmvFile } from './export-encrypted.js';
-import { saveRollback } from './rollback.js';
+import { clearRollback, saveRollback } from './rollback.js';
 
 /** The two ways an import can meet a vault that already has things in it. */
 export type ImportMode =
@@ -86,7 +88,16 @@ export interface ImportResult {
   readonly mode: ImportMode;
   /** Items in the vault afterwards, tombstones excluded. */
   readonly total: number;
-  /** Ids the vault did not have before. */
+  /** Bookmarks in the vault afterwards, tombstones excluded: what a replace restored. */
+  readonly bookmarks: number;
+  /**
+   * Live bookmarks the vault did not hold, live, before: what a merge brought in.
+   *
+   * Bookmarks only, as the sentence that reports it says, and counted by the rule the preview's
+   * `known` is: an earlier version counted every id that was new, so a backup's folders and
+   * deletions were announced as imported bookmarks — more of them than the preview had said the
+   * file held.
+   */
   readonly added: number;
   /** Ids that existed and now hold something different. */
   readonly updated: number;
@@ -141,8 +152,11 @@ export function parseVmv(text: string): VmvFile {
     throw new CorruptVaultError('Export file uses an unsupported key-derivation algorithm.');
   }
   const iterations = kdf['iterations'];
-  if (!Number.isSafeInteger(iterations) || (iterations as number) < MIN_KDF_ITERATIONS) {
-    throw new CorruptVaultError('Export file declares too few key-derivation iterations.');
+  // Both bounds, here as well as in `deriveKek`, so the file is refused with its other structural
+  // faults, before any derivation starts: the ceiling is what keeps a crafted count from holding
+  // every derivation of the extension for hours (§4.2).
+  if (!usableIterations(iterations)) {
+    throw new CorruptVaultError('Export file declares an unusable number of KDF iterations.');
   }
   const salt = asBase64UrlString(kdf['salt'], 'Export file has no usable KDF salt.');
 
@@ -170,8 +184,9 @@ export function parseVmv(text: string): VmvFile {
  * Decrypt the payload and validate every item in it.
  *
  * The returned items have been through `migrate()`, so an export written by an older schema arrives
- * as items this build understands — and one written with a field missing is rejected here rather
- * than three layers up.
+ * as items this build understands — and one written with a field missing, or of the wrong shape, is
+ * rejected here rather than three layers up. Strictly: the payload opening proves only that its
+ * author knew the file's password, and nothing has been written yet (ARCHITECTURE §11.1).
  */
 export async function openVmv(file: VmvFile, password: string): Promise<ItemMap> {
   const kek = await deriveKek(password, fromBase64Url(file.kdf.salt), {
@@ -184,7 +199,7 @@ export async function openVmv(file: VmvFile, password: string): Promise<ItemMap>
   try {
     const itemsKey = await subkey(exportKey, 'items');
     const plaintext = await openPayload(itemsKey, file);
-    return toItemMap(migrate(plaintext, file.schemaVersion).items);
+    return toItemMap(migrate(plaintext, file.schemaVersion, SCHEMA_VERSION, true).items);
   } finally {
     zero(exportKey);
   }
@@ -278,76 +293,75 @@ export async function applyImport(
   options: ApplyOptions = {},
 ): Promise<ImportResult> {
   const now = (options.now ?? Date.now)();
-  const local = repo.items();
-  const header = repo.header();
 
+  /*
+   * **No await between reading the vault and `replaceAll`.** `replaceAll` installs the set it is
+   * given in its first synchronous step, so anything written in an await between the two — a
+   * keyboard-shortcut add, an open bumping its counter — was simply not in that set, and vanished
+   * with the add having reported success. Everything asynchronous happens first; the snapshot, the
+   * merge and the replace run in one tick.
+   */
   if (mode === 'replace') {
     // Before anything: the way back. A replace that cannot be undone is a delete with extra steps.
-    await saveRollback(repo, local, now);
-    const changes = countChanges(local, imported);
-    await repo.replaceAll(imported, { ...header, vaultRev: header.vaultRev + 1 });
+    // Taken again if the vault moved while it was being written, so the undo restores what was
+    // actually replaced rather than what was there a moment before.
+    let local = repo.items();
+    for (;;) {
+      await saveRollback(repo, local, now);
+      const latest = repo.items();
+      if (latest === local) break;
+      local = latest;
+    }
+    const header = repo.header();
+    // What a merge does to an item no folder can reach (§6.4), done to the file as a replace takes
+    // it: a parent the file does not hold, a bookmark, or a loop would hide it from every listing.
+    const replacing = new Map(imported);
+    reattachOrphans(replacing);
+    const changes = countChanges(local, replacing);
+    await repo.replaceAll(replacing, { ...header, vaultRev: header.vaultRev + 1 });
     options.onProgress?.(imported.size, imported.size);
-    return {
-      mode,
-      total: liveCount(imported),
-      ...changes,
-      conflicts: 0,
-      rollback: true,
-    };
+    return { mode, ...changes, conflicts: 0, rollback: true };
   }
+
+  const pending = await loadConflicts(repo.cipher());
+  const local = repo.items();
+  const header = repo.header();
 
   options.onProgress?.(0, imported.size);
   const result = merge(null, local, imported, { now, origin: 'import' });
   options.onProgress?.(imported.size, imported.size);
 
   const changes = countChanges(local, result.merged);
-  const conflicts = mergeIntoPending(await loadConflicts(repo.cipher()), result.conflicts);
+  // Into whatever sync left pending — and a sync record already standing on an id stays there.
+  const conflicts = foldConflicts(pending, result.conflicts);
 
   await repo.replaceAll(result.merged, { ...header, vaultRev: header.vaultRev + 1 });
+  // The undo of an earlier replace is given up the moment this commits: it offers the vault from
+  // before "the last import", and restoring that snapshot now would take this merge away with it.
+  await clearRollback();
   await saveConflicts(repo.cipher(), conflicts);
 
-  return {
-    mode,
-    total: liveCount(result.merged),
-    ...changes,
-    conflicts: result.conflicts.length,
-    rollback: false,
-  };
-}
-
-/**
- * Fold import conflicts into whatever sync had already left pending.
- *
- * Keyed by id and newest wins, exactly as `sync/engine.ts` does it: a record carries whole versions,
- * so an older pair describes a state the vault is no longer in.
- */
-function mergeIntoPending(
-  pending: readonly Conflict[],
-  fresh: readonly Conflict[],
-): readonly Conflict[] {
-  const byId = new Map(pending.map((conflict) => [conflict.id, conflict]));
-  for (const conflict of fresh) byId.set(conflict.id, conflict);
-  return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { mode, ...changes, conflicts: result.conflicts.length, rollback: false };
 }
 
 function countChanges(
   before: ItemMap,
   after: ItemMap,
-): { readonly added: number; readonly updated: number } {
+): Pick<ImportResult, 'total' | 'bookmarks' | 'added' | 'updated'> {
+  let total = 0;
+  let bookmarks = 0;
   let added = 0;
   let updated = 0;
   for (const [id, item] of after) {
     const previous = before.get(id);
-    if (previous === undefined) added += 1;
-    else if (previous !== item) updated += 1;
+    if (previous !== undefined && previous !== item) updated += 1;
+    if (isDeleted(item)) continue;
+    total += 1;
+    if (!isBookmark(item)) continue;
+    bookmarks += 1;
+    if (previous === undefined || isDeleted(previous)) added += 1;
   }
-  return { added, updated };
-}
-
-function liveCount(items: ItemMap): number {
-  let live = 0;
-  for (const item of items.values()) if (!isDeleted(item)) live += 1;
-  return live;
+  return { total, bookmarks, added, updated };
 }
 
 /* ------------------------------------------------------------------ input guards */

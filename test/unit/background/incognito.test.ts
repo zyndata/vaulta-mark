@@ -11,13 +11,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   HISTORY_QUEUE_KEY,
+  clearHistoryQueue,
   extensionSettingsUrl,
   forgetIncognitoAccess,
   isAllowedIncognitoAccess,
   openVaulted,
   queueHistoryCleanup,
   readHistoryQueue,
+  readSealedQueue,
 } from '../../../src/background/incognito.js';
+import { toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
+import { generateDek, subkey } from '../../../src/crypto/keys.js';
+import { openJson, sealJson } from '../../../src/storage/codec.js';
+import type { VaultCipher } from '../../../src/storage/repo.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 const URL = 'https://example.com/private';
@@ -203,31 +209,128 @@ describe('extensionSettingsUrl', () => {
 });
 
 describe('the history-cleanup queue', () => {
-  it('lives in storage.session, never in storage.local (INV-6)', async () => {
-    await queueHistoryCleanup('https://private.example/page?a=1');
+  let cipher: VaultCipher;
+  /** The vault's data key, for a cipher built afresh as a worker after a restart builds one. */
+  let dek: Bytes;
 
-    expect(await readHistoryQueue()).toEqual(['private.example']);
+  beforeEach(async () => {
+    dek = generateDek();
+    cipher = await cipherOf(dek);
+  });
+
+  it('is in the clear only in storage.session, and sealed on disk (INV-6)', async () => {
+    await queueHistoryCleanup('https://private.example/page?a=1', cipher, () => true);
+
+    expect(await readHistoryQueue(cipher)).toEqual(['private.example']);
     expect(mock.storage.session.snapshot()[HISTORY_QUEUE_KEY]).toEqual(['private.example']);
+    expect(mock.storage.local.snapshot()[HISTORY_QUEUE_KEY]).toEqual(expect.any(String));
     expect(JSON.stringify(mock.storage.local.snapshot())).not.toContain('private.example');
   });
 
+  it('keeps the sealed copy when the session area goes, as on Chrome closing', async () => {
+    await queueHistoryCleanup('https://private.example/page', cipher, () => true);
+    await mock.chrome.storage.session.clear();
+
+    expect(await readSealedQueue(await cipherOf(dek))).toEqual(['private.example']);
+    expect(await readHistoryQueue(await cipherOf(dek))).toEqual(['private.example']);
+  });
+
   it('collapses duplicates', async () => {
-    await queueHistoryCleanup('https://a.example/one');
-    await queueHistoryCleanup('https://a.example/two');
-    await queueHistoryCleanup('https://b.example/');
-    expect(await readHistoryQueue()).toEqual(['a.example', 'b.example']);
+    await queueHistoryCleanup('https://a.example/one', cipher, () => true);
+    await queueHistoryCleanup('https://a.example/two', cipher, () => true);
+    await queueHistoryCleanup('https://b.example/', cipher, () => true);
+    expect(await readHistoryQueue(cipher)).toEqual(['a.example', 'b.example']);
+    expect(await readSealedQueue(cipher)).toEqual(['a.example', 'b.example']);
   });
 
   it('ignores a URL with no host to clean up', async () => {
-    await queueHistoryCleanup('not a url');
-    expect(await readHistoryQueue()).toEqual([]);
+    await queueHistoryCleanup('not a url', cipher, () => true);
+    expect(await readHistoryQueue(cipher)).toEqual([]);
+    expect(mock.storage.local.snapshot()).toEqual({});
   });
 
-  it('reads a corrupted queue as an empty one', async () => {
+  it('queues the hostname without a port, which is what history URLs are matched by', async () => {
+    // The cleanup takes each entry's registrable domain; with the port kept, "192.168.1.10:5000"
+    // failed the IPv4 test and came out as "1.10:5000", which no history entry belongs to.
+    await queueHistoryCleanup('http://192.168.1.10:5000/admin', cipher, () => true);
+    await queueHistoryCleanup('https://dev.example:8443/', cipher, () => true);
+    expect(await readHistoryQueue(cipher)).toEqual(['192.168.1.10', 'dev.example']);
+  });
+
+  it('writes nothing once the lock check says a lock has begun since the open started', async () => {
+    await queueHistoryCleanup('https://private.example/page', cipher, () => false);
+    expect(mock.storage.session.snapshot()).toEqual({});
+    expect(mock.storage.local.snapshot()).toEqual({});
+  });
+
+  it('keeps the session copy when storage.local refuses the sealed one', async () => {
+    vi.spyOn(chrome.storage.local, 'set').mockRejectedValue(new Error('QUOTA_BYTES quota exceeded'));
+    await queueHistoryCleanup('https://private.example/page', cipher, () => true);
+    expect(await readHistoryQueue(cipher)).toEqual(['private.example']);
+  });
+
+  it('forgets both copies', async () => {
+    await queueHistoryCleanup('https://private.example/page', cipher, () => true);
+    await clearHistoryQueue();
+    expect(mock.storage.session.snapshot()).toEqual({});
+    expect(mock.storage.local.snapshot()).toEqual({});
+  });
+
+  it('reads a corrupted session copy as an empty one', async () => {
     await mock.chrome.storage.session.set({ [HISTORY_QUEUE_KEY]: { nonsense: true } });
-    expect(await readHistoryQueue()).toEqual([]);
+    expect(await readHistoryQueue(cipher)).toEqual([]);
 
     await mock.chrome.storage.session.set({ [HISTORY_QUEUE_KEY]: ['ok.example', 42] });
-    expect(await readHistoryQueue()).toEqual(['ok.example']);
+    expect(await readHistoryQueue(cipher)).toEqual(['ok.example']);
+  });
+
+  /*
+   * The sealed copy is read back from disk, where anything able to write the profile directory can
+   * put anything. Every row reads as no queue at all: never as an error, which on the lock path
+   * would be a lock that cannot finish, and never as a host nobody queued here.
+   */
+  describe('read back from a stored value this vault did not seal as a queue', () => {
+    const rows: readonly (readonly [string, () => Promise<unknown>])[] = [
+      ['a number', () => Promise.resolve(42)],
+      ['an object', () => Promise.resolve({ hosts: ['planted.example'] })],
+      ['a list in the clear', () => Promise.resolve(['planted.example'])],
+      ['an empty string', () => Promise.resolve('')],
+      ['not base64url', () => Promise.resolve('*** not base64 ***')],
+      ['a truncated seal', async () => (await sealedBy(cipher, ['planted.example'])).slice(0, 20)],
+      [
+        'the hosts sealed under another purpose',
+        async () => toBase64Url(await cipher.seal('conflicts', '', ['planted.example'])),
+      ],
+      [
+        'the hosts sealed under another vault’s key',
+        async () => sealedBy(await cipherOf(generateDek()), ['planted.example']),
+      ],
+    ];
+
+    it.each(rows)('%s', async (_name, stored) => {
+      await mock.chrome.storage.local.set({ [HISTORY_QUEUE_KEY]: await stored() });
+      expect(await readSealedQueue(cipher)).toEqual([]);
+      expect(await readHistoryQueue(cipher)).toEqual([]);
+    });
+
+    it('keeps only the names from a list this vault sealed with other things in it', async () => {
+      await mock.chrome.storage.local.set({
+        [HISTORY_QUEUE_KEY]: await sealedBy(cipher, ['ok.example', 7, null, {}]),
+      });
+      expect(await readSealedQueue(cipher)).toEqual(['ok.example']);
+    });
   });
 });
+
+/** A `VaultCipher` over a data key, built as `VaultRepository.cipher()` builds one. */
+async function cipherOf(dek: Bytes): Promise<VaultCipher> {
+  const key = await subkey(dek, 'items');
+  return {
+    seal: (purpose, id, value) => sealJson(key, purpose, id, value),
+    open: (purpose, id, sealed) => openJson(key, purpose, id, sealed),
+  };
+}
+
+async function sealedBy(by: VaultCipher, hosts: readonly unknown[]): Promise<string> {
+  return toBase64Url(await by.seal('history', '', hosts));
+}

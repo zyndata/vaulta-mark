@@ -20,11 +20,12 @@
  * from under the cursor, and the only edit that matters here is the one being made on this screen.
  */
 
-import { send, type DuplicateGroupView, type DuplicateRow } from '../shared/messages.js';
+import type { DuplicateGroupView, DuplicateRow } from '../shared/messages.js';
 import { confirmDialog, dialogPlural, dialogText } from '../ui/dialog.js';
-import { append, h, msg, render } from '../ui/dom.js';
+import { append, h, msg, on, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import { errorText } from '../ui/strings.js';
+import { send } from './life.js';
 
 export interface DuplicatesScreenDeps {
   readonly onBack: () => void;
@@ -98,7 +99,7 @@ function contents(
   const selection = new Set<string>();
   const removeButton = h('button', {
     type: 'button',
-    class: 'vm-button vm-button--danger',
+    class: 'vm-button vm-button--danger vm-button--inline',
     disabled: true,
   });
 
@@ -108,7 +109,7 @@ function contents(
   }
   paintRemove();
 
-  removeButton.addEventListener('click', () => {
+  on(removeButton, 'click', () => {
     void (async () => {
       if (await confirmRemoval(groups, selection, deps)) await reload(body, deps);
     })();
@@ -136,7 +137,7 @@ function groupItem(
   onChange: () => void,
 ): HTMLElement {
   // The oldest copy's address, not the group's key: the key is a normal form with the campaign
-  // parameters and the fragment already taken off, and showing it would put an address on screen
+  // parameters and any anchor already taken off, and showing it would put an address on screen
   // that none of these bookmarks actually holds.
   const first = group.items[0];
   const address = first?.url ?? '';

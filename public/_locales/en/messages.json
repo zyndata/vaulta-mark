@@ -197,6 +197,18 @@
     "message": "Unlock",
     "description": "Submit button on the unlock form."
   },
+  "unlockRepaired": {
+    "message": "The vault on this computer was damaged by a save that was interrupted, and it has been repaired.",
+    "description": "Shown in the toolbar menu after an unlock repaired a vault that an interrupted save of an older version had left impossible to open."
+  },
+  "unlockRepairedMissing": {
+    "message": "The vault on this computer was damaged by a save that was interrupted, and it has been repaired — but part of it could not be recovered, so some bookmarks or folders may be missing.",
+    "description": "Shown instead of unlockRepaired when a part of the vault was not there to repair and was rebuilt as empty."
+  },
+  "unlockRepairedEvicted": {
+    "message": "To make room for the repair, some preview pictures and site icons kept on this computer were removed. Those saved in your Google Drive come back when shown; for the others, use Refresh preview and icon.",
+    "description": "Shown beside unlockRepaired or unlockRepairedMissing when the repair had to remove cached previews and site icons to fit in Chrome's storage. 'Refresh preview and icon' is the button of that name (thumbRefresh)."
+  },
   "lockedManual": {
     "message": "The vault was locked.",
     "description": "Shown on the unlock screen after the user locked the vault."
@@ -214,7 +226,7 @@
     "description": "Shown on the unlock screen after a system-idle lock."
   },
   "lockedBlur": {
-    "message": "The vault locked itself when you switched away from Chrome.",
+    "message": "The vault locked itself when its window lost focus.",
     "description": "Shown on the unlock screen after a lock-on-blur lock."
   },
   "vaultAddButton": {
@@ -228,6 +240,68 @@
       "title": {
         "content": "$1",
         "example": "Example Domain"
+      }
+    }
+  },
+  "vaultAddedTo": {
+    "message": "Saved “$TITLE$” to “$FOLDER$”.",
+    "description": "Confirmation after the current page was added to the folder the popup's Folders tab is showing.",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Example Domain"
+      },
+      "folder": {
+        "content": "$2",
+        "example": "Recipes"
+      }
+    }
+  },
+  "popupTabsLabel": {
+    "message": "Bookmark lists",
+    "description": "Accessible name of the pair of tabs (Recent / Folders) on the unlocked popup."
+  },
+  "popupTabRecent": {
+    "message": "Recent",
+    "description": "Popup tab listing every bookmark, newest first."
+  },
+  "popupTabFolders": {
+    "message": "Folders",
+    "description": "Popup tab for walking the folder tree one folder at a time."
+  },
+  "popupFolderPath": {
+    "message": "Folder path",
+    "description": "Accessible name of the breadcrumb bar above the popup's folder list."
+  },
+  "popupFolderUp": {
+    "message": "Up one folder",
+    "description": "Accessible name and tooltip of the back-arrow button in the popup's breadcrumb bar."
+  },
+  "popupFolderEmpty": {
+    "message": "This folder is empty. “Add this page” saves the tab you are on right here.",
+    "description": "Shown instead of the list when the folder open in the popup's Folders tab has nothing in it."
+  },
+  "popupAddInto": {
+    "message": "Saves the tab you are on to “$FOLDER$”.",
+    "description": "Tooltip of “Add this page” while the Folders tab shows a folder, saying where the page will go.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Recipes"
+      }
+    }
+  },
+  "popupInFolder": {
+    "message": "in folder",
+    "description": "Read by screen readers before a bookmark's folder path on a popup row; not shown on screen. Followed by the path, e.g. “in folder Work › Projects”."
+  },
+  "popupFolderGone": {
+    "message": "“$FOLDER$” is no longer in the vault, so nothing was saved.",
+    "description": "Shown when “Add this page” targeted a folder that was deleted (here or on another device) while the popup was open.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Recipes"
       }
     }
   },
@@ -395,9 +469,9 @@
     "message": "No preview available.",
     "description": "Shown where a preview would be when the page never offered one."
   },
-  "thumbInDrive": {
-    "message": "Preview stored in Drive.",
-    "description": "Shown when an item has a preview whose bytes this device cannot reach."
+  "thumbNotHere": {
+    "message": "The preview picture is not on this computer.",
+    "description": "Shown when an item has a preview picture whose bytes this computer does not hold: kept on another computer only, evicted from this one, not uploaded to Google Drive (yet, or ever, after a failed upload), refreshed while Google Drive still holds the picture before it, or held there in a file that will not open. Says where the picture is not, never where it is (ARCHITECTURE §14.5)."
   },
   "thumbRefresh": {
     "message": "Refresh preview and icon",
@@ -429,7 +503,27 @@
   },
   "thumbRefreshFailed": {
     "message": "This page offered no preview picture.",
-    "description": "Popup notice after a re-capture that produced nothing. Not an error."
+    "description": "Popup notice after a re-capture that found the page declares no preview picture, so any stored one was removed. Not an error."
+  },
+  "thumbRefreshBlocked": {
+    "message": "This page’s preview picture could not be downloaded.",
+    "description": "Popup notice after a re-capture: the page declares a preview picture, but fetching it failed (network error, server error, timeout, or the site refused). The previous preview, if any, is kept."
+  },
+  "thumbRefreshRefused": {
+    "message": "This page’s preview picture could not be used.",
+    "description": "Popup notice after a re-capture: the page's preview picture was fetched or found, but VaultaMark does not keep that kind of picture (too large, SVG, not an image, private address) or could not store it. The previous preview, if any, is kept."
+  },
+  "thumbRefreshUnread": {
+    "message": "This page could not be read, so nothing was changed.",
+    "description": "Popup notice after a re-capture that never reached the page: Chrome did not allow the script on it, or the tab no longer shows the bookmark's page."
+  },
+  "thumbRefreshOffline": {
+    "message": "Google Drive could not be reached, so nothing was changed.",
+    "description": "Popup notice after a re-capture on the Google Drive tier when Drive could not be reached; nothing was read from the page."
+  },
+  "thumbRefreshOff": {
+    "message": "Preview pictures are not kept on this computer, so nothing was changed.",
+    "description": "Popup notice after a re-capture on Chrome sync with 'Keep preview pictures on this device only' turned off — reached only if the setting changed after the popup opened."
   },
   "thumbOfferHeading": {
     "message": "Keep preview pictures?",
@@ -520,7 +614,7 @@
     "description": "Second step of the guided incognito prompt."
   },
   "incognitoStep3": {
-    "message": "Turn it on, come back to this tab, and press Re-check.",
+    "message": "Turn it on. VaultaMark restarts and this tab closes.",
     "description": "Third step of the guided incognito prompt."
   },
   "copyButton": {
@@ -560,8 +654,8 @@
     "description": "Checkbox that queues a history cleanup for the site being opened."
   },
   "incognitoFallbackClearHistoryHint": {
-    "message": "Cleared the next time the vault locks, if you have allowed history access. The list is held in memory only and is never written to disk.",
-    "description": "Explanation under the clear-history checkbox. The queue is drained by cleanOnLock in background/history.ts; before Phase 9 there was nothing to drain it and this string said so, which stopped being true and stayed on screen."
+    "message": "Needs history access. The site is cleared when the vault locks, at the latest after the next unlock.",
+    "description": "Explanation under the clear-history checkbox. The queue is drained by cleanOnLock in background/history.ts, and its encrypted copy in storage.local by drainAfterUnlock after the next unlock when a session ended without that drain: Chrome closed, the extension updated, or the panic lock (the cmdLock shortcut, named here by its text on chrome://extensions/shortcuts), which skips it on purpose — hence \"at the latest after the next unlock\". Before Phase 9 there was nothing to drain it and this string said so; until the encrypted copy it said memory only, and Chrome closing dropped the list. Both stopped being true and stayed on screen, so this one names no mechanism: shortened by the maintainer on 2026-12-10."
   },
   "incognitoFallbackButton": {
     "message": "Open in a normal window",
@@ -571,8 +665,12 @@
     "message": "That password is not right.",
     "description": "Error shown when the master password fails to unwrap the data key."
   },
+  "errorPasswordChangedElsewhere": {
+    "message": "That password is not right. The master password was changed on another computer — use the new password.",
+    "description": "Error for a wrong master password on a computer whose own password change was replaced by one made on another computer before it reached the sync area (ARCHITECTURE §6.3). Shown when unlocking, for the current password in Settings → change password, and for an export under the vault password, until a right password is typed on this computer."
+  },
   "errorPasswordTooShort": {
-    "message": "A master password needs at least $MINIMUM$ characters.",
+    "message": "The password needs at least $MINIMUM$ characters.",
     "description": "Error shown when the password is below the hard minimum length.",
     "placeholders": {
       "minimum": {
@@ -584,6 +682,18 @@
   "errorCorruptVault": {
     "message": "The vault data on this device is damaged. Restore a backup to recover it.",
     "description": "Error shown when authenticated decryption fails."
+  },
+  "errorFileDamaged": {
+    "message": "This file is damaged or was not made by VaultaMark.",
+    "description": "Error in the dialog that opens a backup, under the password: the picked file was refused. About the file only; nothing is wrong with the vault."
+  },
+  "errorVaultDamaged": {
+    "message": "The vault on this computer is damaged in a way VaultaMark cannot repair, so it cannot be opened. It has been left as it was. A synced copy and backup files are not affected: to use them, remove VaultaMark from Chrome and add it again, then use the synced copy or import a backup.",
+    "description": "Unlock error: the password was right, and the vault on this computer cannot be repaired. Says what still works."
+  },
+  "errorVaultRepairFailed": {
+    "message": "The vault on this computer was damaged by a save that was interrupted. It can be repaired, but the repair could not be saved — Chrome’s storage for VaultaMark may be full. The vault was left as it was, and you can try unlocking again. A synced copy and backup files are not affected.",
+    "description": "Unlock error: the password was right and the vault can be repaired, but the repair could not be written — either the copy of the damaged data kept first, or the repaired vault after it. Must not say which."
   },
   "errorUnsupportedSchema": {
     "message": "This vault was made by a newer version of VaultaMark. Update the extension to open it.",
@@ -621,6 +731,10 @@
     "message": "VaultaMark saves web addresses; this one is not a page it could open again.",
     "description": "Error shown when adding a URL whose scheme is not http(s) or ftp."
   },
+  "errorUrlTooLong": {
+    "message": "This address is too long to be saved. Use a shorter address if you can.",
+    "description": "Error shown when adding, or editing a bookmark to, an address longer than 2,048 characters. Also the toolbar button's tooltip for the two seconds its red ! shows after the keyboard shortcut or the right-click menu refused such an address. The limit keeps one bookmark from filling Chrome sync; the address cannot be shortened automatically."
+  },
   "errorUnreachable": {
     "message": "The background service is not responding. Try reopening this window.",
     "description": "Error shown when the service worker did not answer at all."
@@ -634,11 +748,11 @@
     "description": "Shown on the manager page for the moment before the service worker answers."
   },
   "managerLocked": {
-    "message": "The vault is locked. Open the VaultaMark popup to unlock it.",
+    "message": "The vault is locked. Unlock it in the VaultaMark popup, then reload this page.",
     "description": "Shown on the manager page when the vault is locked. Unlocking happens in the popup, which is the one surface that is always one click away."
   },
   "managerNoVault": {
-    "message": "There is no vault on this device yet. Open the VaultaMark popup to create one.",
+    "message": "There is no vault on this device yet. Create one in the VaultaMark popup, then reload this page.",
     "description": "Shown on the manager page before a vault exists."
   },
   "managerSearchLabel": {
@@ -729,11 +843,25 @@
     "message": "Untagged",
     "description": "Sidebar filter showing bookmarks that carry no tags."
   },
-  "navFolderLabel": {
-    "message": "$FOLDER$ ($COUNT$)",
-    "description": "Accessible name of a folder in the sidebar tree. Explicit, because the row also holds a button whose label would otherwise be read as part of the folder's name.",
+  "navCountedLabel_one": {
+    "message": "$NAME$, $COUNT$ bookmark",
+    "description": "Accessible name of a folder in the sidebar tree and of a tag in the tag list: the name, then how many bookmarks it holds. It must contain the visible text — the name followed by the number — word for word, so the number stays a numeral in every form and nothing goes between the name and it but a comma (WCAG 2.5.3, axe `label-content-name-mismatch`). Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
-      "folder": {
+      "name": {
+        "content": "$1",
+        "example": "Recipes"
+      },
+      "count": {
+        "content": "$2",
+        "example": "12"
+      }
+    }
+  },
+  "navCountedLabel_other": {
+    "message": "$NAME$, $COUNT$ bookmarks",
+    "description": "Accessible name of a folder in the sidebar tree and of a tag in the tag list: the name, then how many bookmarks it holds. It must contain the visible text — the name followed by the number — word for word, so the number stays a numeral in every form and nothing goes between the name and it but a comma (WCAG 2.5.3, axe `label-content-name-mismatch`). Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "name": {
         "content": "$1",
         "example": "Recipes"
       },
@@ -844,7 +972,7 @@
     }
   },
   "dupesRule": {
-    "message": "Bookmarks match when the address is the same apart from campaign parameters such as utm_source, the part after #, and the order of the query.",
+    "message": "Bookmarks match when the address is the same apart from campaign parameters such as utm_source, anchors like #top, and the order of the query.",
     "description": "The matching rule, stated where the groups are shown rather than left for the user to infer from what got grouped."
   },
   "dupesEmpty": {
@@ -977,17 +1105,21 @@
     "message": "Remove",
     "description": "Confirm button on the duplicates removal confirmation."
   },
+  "skipToList": {
+    "message": "Skip to bookmarks",
+    "description": "The manager's first Tab stop, shown only while focused: a link past the toolbar and the sidebar, to the list."
+  },
   "listLabel": {
     "message": "Bookmarks",
     "description": "Accessible name for the manager's main list."
   },
   "listEmptyVault": {
-    "message": "Nothing in the vault yet. Add a page from the VaultaMark popup or with the toolbar button.",
+    "message": "Nothing in the vault yet. Add a page with the toolbar button or by right-clicking it.",
     "description": "Shown instead of the list when the whole vault is empty."
   },
   "listEmptyFolder": {
     "message": "This folder is empty.",
-    "description": "Shown instead of the list when an open folder holds nothing."
+    "description": "Shown instead of the list when an open folder holds nothing, and in the question before an empty folder is deleted."
   },
   "listEmptySearch": {
     "message": "Nothing matches that search.",
@@ -1092,8 +1224,8 @@
     "description": "Bulk action: deselect everything."
   },
   "deletedCount_one": {
-    "message": "Deleted 1 bookmark.",
-    "description": "Undo toast after a bulk delete. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "message": "Deleted 1 item.",
+    "description": "Undo toast after a delete in the manager. Items and not bookmarks: a folder counts as one, whatever was in it. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1102,8 +1234,8 @@
     }
   },
   "deletedCount_other": {
-    "message": "Deleted $COUNT$ bookmarks.",
-    "description": "Undo toast after a bulk delete. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "message": "Deleted $COUNT$ items.",
+    "description": "Undo toast after a delete in the manager. Items and not bookmarks: a folder counts as one, whatever was in it. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1148,7 +1280,7 @@
     "description": "Shown in the detail pane when nothing is selected."
   },
   "detailMany_one": {
-    "message": "1 bookmark selected. Use the actions above the list to move, tag or delete it.",
+    "message": "1 selected. Use the actions above the list to move, tag or delete it.",
     "description": "Shown in the detail pane when more than one row is selected. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "count": {
@@ -1158,7 +1290,7 @@
     }
   },
   "detailMany_other": {
-    "message": "$COUNT$ bookmarks selected. Use the actions above the list to move, tag or delete them together.",
+    "message": "$COUNT$ selected. Use the actions above the list to move, tag or delete them together.",
     "description": "Shown in the detail pane when more than one row is selected. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "count": {
@@ -1228,7 +1360,7 @@
     "description": "Button in the detail pane that opens a dialog drawing the bookmark's address as a QR code."
   },
   "qrHeading": {
-    "message": "QR code for $TITLE$",
+    "message": "QR code for “$TITLE$”",
     "description": "Heading of the QR code dialog. The substitution is the bookmark's title.",
     "placeholders": {
       "title": {
@@ -1265,7 +1397,7 @@
   },
   "detailAtTopLevel": {
     "message": "At the top level",
-    "description": "Shown instead of detailInFolder when the item has no parent folder."
+    "description": "Shown instead of detailInFolder when the item has no parent folder, and as the folder of such a side in the conflict comparison."
   },
   "detailInHistory": {
     "message": "This page is still in Chrome's browsing history.",
@@ -1404,12 +1536,12 @@
     }
   },
   "folderDeleteReparent": {
-    "message": "Keep them, one level up",
-    "description": "Delete-folder choice: move the children to the folder's parent."
+    "message": "Keep, one level up",
+    "description": "Delete-folder choice: move what is in the folder to the folder around it. Names no number, so it fits one bookmark and many."
   },
   "folderDeleteRecursive": {
-    "message": "Delete them too",
-    "description": "Delete-folder choice: tombstone the whole subtree."
+    "message": "Delete as well",
+    "description": "Delete-folder choice: delete what is in the folder with it. Names no number, so it fits one bookmark and many."
   },
   "moveHeading": {
     "message": "Move to a folder",
@@ -1481,7 +1613,7 @@
   },
   "tagFilterBy": {
     "message": "Show bookmarks tagged $TAG$",
-    "description": "Accessible name for a tag in the sidebar.",
+    "description": "Tooltip and accessible description of a tag in the sidebar — what pressing it does. The tag's accessible name is navCountedLabel, which has to match what is on screen.",
     "placeholders": {
       "tag": {
         "content": "$1",
@@ -1630,6 +1762,10 @@
         "example": "7"
       }
     }
+  },
+  "deleteConfirmFolders": {
+    "message": "Everything in a folder is deleted with it.",
+    "description": "Body of the delete confirmation in the manager's list, above deleteConfirmBody, when a selected folder has something in it."
   },
   "deleteConfirmBody": {
     "message": "Undo is offered briefly afterwards. After that this cannot be reversed.",
@@ -1797,6 +1933,10 @@
     "message": "The vault has been erased from this device, but the synced copy could not be reached and is still there. Connect and try again, or destroy it from the computer that can reach it.",
     "description": "Shown after a destroy whose remote deletion failed."
   },
+  "settingsDestroyLocked": {
+    "message": "The vault was locked before it could be destroyed. Nothing has been erased, here or from sync.",
+    "description": "Shown when a destroy was refused because the vault locked first. Nothing was changed, the synced copy included."
+  },
   "errorSyncFailed": {
     "message": "That could not be synced. See the sync status for what went wrong.",
     "description": "Error shown when a request that involved syncing failed."
@@ -1804,6 +1944,10 @@
   "syncErrorQuotaExceeded": {
     "message": "Chrome sync storage is full. Delete some bookmarks, or connect Google Drive for more room.",
     "description": "Sync error: the vault no longer fits in chrome.storage.sync."
+  },
+  "syncErrorDriveFull": {
+    "message": "Google Drive is full. Free up space there to sync.",
+    "description": "Sync error: the user's Google storage, which the vault is a small part of, has no room left."
   },
   "syncErrorRateLimited": {
     "message": "Syncing too often. This will catch up on its own in a moment.",
@@ -1814,12 +1958,12 @@
     "description": "Sync error: no network."
   },
   "syncErrorAuthRequired": {
-    "message": "Sync needs you to sign in again.",
-    "description": "Sync error: the backend needs re-authorization."
+    "message": "Google Drive needs you to sign in again — open Settings → Sync.",
+    "description": "Sync error: Google Drive (the only sync backend with a sign-in) needs the user to sign in to Google again. Also shown on the manager's toolbar, so it says where the 'Sign in to Google again' button is: 'Settings → Sync' must match settingsHeading and syncSectionHeading."
   },
   "syncErrorCorruptRemote": {
-    "message": "The synced copy was left half-written by another device. This one will repair it.",
-    "description": "Sync error: the remote vault is torn."
+    "message": "The synced copy cannot be read, so nothing was written to it.",
+    "description": "Sync error: the synced copy cannot be read — its header, or on Google Drive a vault file that is damaged or was cut short in upload. Nothing is written over it."
   },
   "syncErrorPreconditionFailed": {
     "message": "Another device wrote first. Merging and trying again.",
@@ -1829,8 +1973,12 @@
     "message": "The synced copy belongs to a different vault. Two vaults cannot share one sync area — open Settings → Sync to choose which one keeps it.",
     "description": "Sync error: the vault in the sync area cannot be opened with this device's key."
   },
+  "syncErrorRemoteUnfinished": {
+    "message": "Another device has not finished sending its changes yet. Nothing was changed here, and they will be picked up as soon as it has.",
+    "description": "Sync status: the synced copy is half way through another device's upload, or that upload was cut short. This device waits and writes nothing."
+  },
   "syncMismatchExplain": {
-    "message": "Nothing here can merge the two — they are locked with different keys, and that is true even when both were given the same master password: a vault made a second time is a new vault. So one of them keeps syncing and the other does not. Both answers are below; neither happens without a second confirmation.",
+    "message": "Nothing here can merge the two — they are locked with different keys, and that is true even when both were given the same master password: a vault made a second time is a new vault. So one of them keeps syncing and the other does not. Nothing below happens without a second confirmation.",
     "description": "Explains the two ways out of a vault mismatch."
   },
   "syncMismatchKeepRemote": {
@@ -1840,6 +1988,10 @@
   "syncMismatchKeepRemoteHint": {
     "message": "This is the answer when the synced vault is the one with your bookmarks in it — after a reinstall, say, or on a computer that has only just been set up. You need the master password that opens it.",
     "description": "Hint under the button that imports the synced vault."
+  },
+  "syncMismatchIncomplete": {
+    "message": "The other vault's synced copy is not complete yet — the computer sending it has not finished — so it cannot be used on this computer for now. The choice to use it here appears once it is complete.",
+    "description": "Shown in place of the button that joins the synced vault, while the other vault's copy has only partly arrived and so cannot be joined. The button to overwrite it is still offered."
   },
   "syncMismatchAdoptHeading": {
     "message": "Use the synced vault",
@@ -1912,6 +2064,26 @@
   "syncMismatchReplaced": {
     "message": "The synced copy is this vault now.",
     "description": "Shown after the remote vault was successfully replaced."
+  },
+  "syncWaitedOutExplain": {
+    "message": "The synced copy has stayed like this for more than a day. If nothing is going to finish it — the computer that was sending it was reset or is no longer used, or the file was damaged — this computer's copy can take its place.",
+    "description": "Shown under the sync error once the synced copy has stayed unfinished or unreadable, unchanged, for a day. Explains when replacing it is the right answer."
+  },
+  "syncWaitedOutReplace": {
+    "message": "Replace the synced copy with this computer's",
+    "description": "Button that deletes the unfinished or unreadable synced copy and sends this computer's vault in its place."
+  },
+  "syncWaitedOutReplaceConfirm": {
+    "message": "The synced copy cannot be read as it stands, so it cannot be checked against this vault — it may belong to another vault. Replacing it deletes it whichever vault it belongs to, with whatever the unfinished upload carried and anything that is only in it. Your other computers get this computer's copy instead. Press again to replace it.",
+    "description": "Second confirmation before replacing an unfinished or unreadable synced copy. Must say that the copy cannot be checked against this vault and may belong to another vault, that replacing deletes it whichever vault it belongs to, and what is lost: the unfinished upload's changes and anything only in that copy."
+  },
+  "syncWaitedOutRefused": {
+    "message": "Nothing was replaced: the synced copy has changed since this was offered, so it is waited for again.",
+    "description": "Shown when the replace was asked for but the synced copy changed in the meantime (another computer finished or sent something), so the extension replaced nothing and the day's wait starts again."
+  },
+  "syncWaitedOutReplaced": {
+    "message": "Sync is working again.",
+    "description": "Said after the unfinished or unreadable synced copy was replaced with this computer's, or turned out to be finished after all and synced."
   },
   "syncErrorVaultLocked": {
     "message": "Unlock the vault to sync it.",
@@ -2014,12 +2186,16 @@
     }
   },
   "syncQuotaWarn": {
-    "message": "This vault is filling up Chrome sync. Google Drive holds far more — connect it in Settings → Sync.",
+    "message": "This vault is filling up Chrome sync. Google Drive holds far more — connect it below.",
     "description": "Shown when sync storage passes 70% full."
   },
-  "syncQuotaFull": {
-    "message": "Chrome sync storage is full. New bookmarks stay on this device until you free some room.",
-    "description": "Shown when sync storage passes 95% full."
+  "syncQuotaAlmostFull": {
+    "message": "Chrome sync storage is almost full. Delete some bookmarks or connect Google Drive.",
+    "description": "Shown in red when sync storage passes 95% full. A warning, not a block: changes still sync until one no longer fits, which the sync status reports separately."
+  },
+  "syncQuotaDriveAlmostFull": {
+    "message": "Google Drive is almost full. Free up space there.",
+    "description": "The same warning when the vault syncs through Google Drive. The figures are the whole Google account's."
   },
   "conflictBanner_one": {
     "message": "One bookmark changed on two devices at once.",
@@ -2062,7 +2238,7 @@
     "description": "Column heading for the remote version of a conflicted item."
   },
   "conflictDeletedSide": {
-    "message": "Deleted here",
+    "message": "Deleted",
     "description": "Shown in place of a version when that side deleted the item."
   },
   "conflictKeepMine": {
@@ -2129,6 +2305,10 @@
     "message": "Tags",
     "description": "Field name in the conflict comparison."
   },
+  "conflictFieldEmpty": {
+    "message": "None",
+    "description": "In the conflict comparison, in place of the note or the tags of the side that has none when the other side has some."
+  },
   "conflictBack": {
     "message": "Back to bookmarks",
     "description": "Button that leaves the conflict view."
@@ -2188,10 +2368,6 @@
   "ioBackupConfirmLabel": {
     "message": "Confirm password",
     "description": "Confirmation field, used only for a different export password."
-  },
-  "ioBackupConfirmHint": {
-    "message": "Only needed when the file gets a password of its own.",
-    "description": "Hint under the export confirmation field."
   },
   "ioBackupNoRecovery": {
     "message": "There is no recovery for this file either. If you forget its password, the backup is gone.",
@@ -2274,7 +2450,7 @@
     }
   },
   "ioPreviewCountsFolders_one": {
-    "message": "They sit in 1 folder.",
+    "message": "It has 1 folder.",
     "description": "Second half of the import preview count line. A whole sentence, so a language that puts the number elsewhere can. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "folders": {
@@ -2284,7 +2460,7 @@
     }
   },
   "ioPreviewCountsFolders_other": {
-    "message": "They sit in $FOLDERS$ folders.",
+    "message": "It has $FOLDERS$ folders.",
     "description": "Second half of the import preview count line. A whole sentence, so a language that puts the number elsewhere can. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "folders": {
@@ -2362,8 +2538,8 @@
     "description": "Explanation of merge mode."
   },
   "ioPreviewReplaceExplained": {
-    "message": "Replace throws away the current vault and puts the backup in its place. You get one chance to undo it, for 24 hours.",
-    "description": "Explanation of replace mode."
+    "message": "Replace throws away the current vault and puts the backup in its place. You get one chance to undo it, for 24 hours or until the next import.",
+    "description": "Explanation of replace mode. Any later import — a merge, a replace, or a copy from the browser's bookmarks — ends the undo early."
   },
   "ioModeMerge": {
     "message": "Merge into this vault",
@@ -2383,7 +2559,7 @@
   },
   "ioImportDoneAdded_one": {
     "message": "Imported 1 bookmark.",
-    "description": "Announced after a successful import: what came in. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "description": "Announced after a merge import: the bookmarks it brought in. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "added": {
         "content": "$1",
@@ -2393,9 +2569,29 @@
   },
   "ioImportDoneAdded_other": {
     "message": "Imported $ADDED$ bookmarks.",
-    "description": "Announced after a successful import: what came in. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "description": "Announced after a merge import: the bookmarks it brought in. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "added": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
+  "ioImportDoneRestored_one": {
+    "message": "Restored 1 bookmark.",
+    "description": "Announced after a replace-mode import: the bookmarks the vault holds now, all restored from the file. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "restored": {
+        "content": "$1",
+        "example": "412"
+      }
+    }
+  },
+  "ioImportDoneRestored_other": {
+    "message": "Restored $RESTORED$ bookmarks.",
+    "description": "Announced after a replace-mode import: the bookmarks the vault holds now, all restored from the file. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "restored": {
         "content": "$1",
         "example": "412"
       }
@@ -2422,7 +2618,7 @@
     }
   },
   "ioImportDoneDiffer_one": {
-    "message": "1 of them differs from what you already had — open the conflicts banner to choose.",
+    "message": "One bookmark differs from yours. Choose which version to keep.",
     "description": "Second sentence after an import that produced conflicts. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "conflicts": {
@@ -2432,7 +2628,7 @@
     }
   },
   "ioImportDoneDiffer_other": {
-    "message": "$CONFLICTS$ of them differ from what you already had — open the conflicts banner to choose.",
+    "message": "$CONFLICTS$ bookmarks differ from yours. Choose which versions to keep.",
     "description": "Second sentence after an import that produced conflicts. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "conflicts": {
@@ -2474,8 +2670,8 @@
     }
   },
   "importReplaceUndo": {
-    "message": "A copy of the current vault is kept for 24 hours, so this can be undone once.",
-    "description": "Reassurance in the replace-import confirmation."
+    "message": "A copy of the current vault is kept for 24 hours or until the next import, so this can be undone once.",
+    "description": "Reassurance in the replace-import confirmation. Any later import — a merge, a replace, or a copy from the browser's bookmarks — ends the undo early."
   },
   "importReplaceNoUndo": {
     "message": "This cannot be undone.",
@@ -2567,6 +2763,10 @@
     "message": "The vault has been restored.",
     "description": "Announced after a successful undo."
   },
+  "ioUndoGone": {
+    "message": "This import can no longer be undone.",
+    "description": "Announced when Undo the import is pressed after the undo has ended: a later import, perhaps in another tab, or its 24 hours ran out while the screen was open. Nothing was changed."
+  },
   "ioNativeHeading": {
     "message": "Import from this browser",
     "description": "Heading of the native-bookmark section."
@@ -2598,6 +2798,10 @@
   "ioNativeNothingSelected": {
     "message": "Tick something first.",
     "description": "Shown when an import or delete is pressed with nothing selected."
+  },
+  "ioNativeDeleteOnlyBuiltIn": {
+    "message": "Nothing to delete: only what is inside Chrome’s built-in folders can be removed, and the ones ticked are empty.",
+    "description": "Shown when the delete is pressed and everything ticked is one of Chrome's own top-level folders (Bookmarks bar, Other bookmarks) with nothing in it."
   },
   "ioNativeImportedBookmarks_one": {
     "message": "Copied 1 bookmark.",
@@ -2639,21 +2843,61 @@
       }
     }
   },
-  "ioNativeImportedSkipped_one": {
-    "message": "1 was skipped as a duplicate or an unsupported address.",
-    "description": "After a native import: what was passed over. Omitted entirely when nothing was. Plural family (src/ui/plural.ts), the \"one\" form.",
+  "ioNativeImportedDuplicates_one": {
+    "message": "1 bookmark was already in the vault.",
+    "description": "After a native import: bookmarks it did not copy because the vault already held their address. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
         "content": "$1",
         "example": "4"
       }
     }
   },
-  "ioNativeImportedSkipped_other": {
-    "message": "$SKIPPED$ were skipped as duplicates or unsupported addresses.",
-    "description": "After a native import: what was passed over. Omitted entirely when nothing was. Plural family (src/ui/plural.ts), the \"other\" form.",
+  "ioNativeImportedDuplicates_other": {
+    "message": "$DUPLICATES$ bookmarks were already in the vault.",
+    "description": "After a native import: bookmarks it did not copy because the vault already held their address. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
-      "skipped": {
+      "duplicates": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_one": {
+    "message": "1 bookmark differs from a saved one only in its anchor and stays in Chrome.",
+    "description": "After a native import: bookmarks it did not copy because they match a saved one apart from the part after the # (an anchor), while the vault does not hold their own address. The deletion of the originals keeps them in Chrome. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedHeldBack_other": {
+    "message": "$COUNT$ bookmarks differ from saved ones only in their anchors and stay in Chrome.",
+    "description": "After a native import: bookmarks it did not copy because they match a saved one apart from the part after the # (an anchor), while the vault does not hold their own address. The deletion of the originals keeps them in Chrome. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_one": {
+    "message": "1 address cannot be saved.",
+    "description": "After a native import: bookmarks it did not copy because the vault cannot save their address (a bookmarklet, a Chrome page, a file on this computer, or an address over the length limit). They stay in Chrome. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "refused": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "ioNativeImportedRefused_other": {
+    "message": "$REFUSED$ addresses cannot be saved.",
+    "description": "After a native import: bookmarks it did not copy because the vault cannot save their address (a bookmarklet, a Chrome page, a file on this computer, or an address over the length limit). They stay in Chrome. Omitted entirely when there were none. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "refused": {
         "content": "$1",
         "example": "4"
       }
@@ -2740,7 +2984,7 @@
     }
   },
   "ioNativeDeleteFailed_one": {
-    "message": "1 could not be removed — Chrome’s built-in folders cannot be deleted.",
+    "message": "1 could not be removed — it may already have been deleted elsewhere, or be managed by an administrator.",
     "description": "Second sentence when a native deletion was only partly possible. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "failed": {
@@ -2750,10 +2994,30 @@
     }
   },
   "ioNativeDeleteFailed_other": {
-    "message": "$FAILED$ could not be removed — Chrome’s built-in folders cannot be deleted.",
+    "message": "$FAILED$ could not be removed — they may already have been deleted elsewhere, or be managed by an administrator.",
     "description": "Second sentence when a native deletion was only partly possible. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "failed": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "ioNativeDeleteKept_one": {
+    "message": "1 bookmark with no exact copy in the vault stays in Chrome.",
+    "description": "Line of the native-deletion confirmation, or said alone when nothing else is left to delete: bookmarks an import skipped (a bookmarklet, a Chrome page, a local file, an address too long to save, or a duplicate whose address differs from the saved one after the #) are unticked and kept in Chrome, because the vault has no exact copy of them. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "ioNativeDeleteKept_other": {
+    "message": "$COUNT$ bookmarks with no exact copy in the vault stay in Chrome.",
+    "description": "Line of the native-deletion confirmation, or said alone when nothing else is left to delete: bookmarks an import skipped (a bookmarklet, a Chrome page, a local file, an address too long to save, or a duplicate whose address differs from the saved one after the #) are unticked and kept in Chrome, because the vault has no exact copy of them. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "count": {
         "content": "$1",
         "example": "2"
       }
@@ -2801,6 +3065,10 @@
     "message": "Create your master password first — including typing the confirmation. There is no way past this step, because there is no way to recover a password you have not chosen yet.",
     "description": "Shown when Next is pressed on the password step before a vault exists."
   },
+  "onboardingNeedsAdopt": {
+    "message": "Enter your master password first.",
+    "description": "Shown when Next is pressed on the password step while it asks for the password of a vault synced from another computer."
+  },
   "onboardingNeedsIncognito": {
     "message": "Turn on \"Allow in Incognito\" and press Re-check, or choose \"Skip for now\".",
     "description": "Shown when Next is pressed on the incognito step without an answer."
@@ -2826,7 +3094,7 @@
     "description": "Onboarding step 1, third point."
   },
   "onboardingIntroFooter": {
-    "message": "Four more screens. Two of them matter a great deal, and this flow will say which.",
+    "message": "Four more screens.",
     "description": "Onboarding step 1 footer."
   },
   "onboardingPasswordHeading": {
@@ -2846,8 +3114,8 @@
     "description": "Shown on onboarding step 2 when a vault already exists."
   },
   "onboardingIncognitoTabCloses": {
-    "message": "Turning it on restarts VaultaMark, which closes this tab. This is the last step, so nothing is lost — everything before it is already saved.",
-    "description": "Warns that ticking the checkbox on chrome://extensions takes this page down with it."
+    "message": "Everything before this step is already saved.",
+    "description": "Under the three steps, the last of which says this tab will close: nothing done before it is lost."
   },
   "onboardingIncognitoSkip": {
     "message": "Skip for now",
@@ -2879,11 +3147,15 @@
   },
   "onboardingSyncDefault": {
     "message": "Active",
-    "description": "Badge on the tier currently in use."
+    "description": "Badge on the Chrome sync column while it is the tier in use."
   },
   "onboardingSyncLater": {
     "message": "Optional",
-    "description": "Badge on the Drive tier, which is not built yet."
+    "description": "Badge on the Drive tier while Chrome sync is the one in use."
+  },
+  "onboardingSyncDriveActive": {
+    "message": "Active",
+    "description": "Badge on the Google Drive column when Drive is the tier in use. Separate from onboardingSyncDefault because the two nouns differ in gender in some languages."
   },
   "onboardingSyncRowSetup": {
     "message": "Setup",
@@ -2906,7 +3178,7 @@
     "description": "Chrome tier, setup row."
   },
   "onboardingSyncDriveSetup": {
-    "message": "Sign in to Google once, granting access to one file.",
+    "message": "Sign in to Google once. VaultaMark sees only the files it creates.",
     "description": "Drive tier, setup row."
   },
   "onboardingSyncChromeCapacity": {
@@ -3033,9 +3305,23 @@
       }
     }
   },
-  "historyDryRunNothing": {
+  "historyDryRunNoSites": {
+    "message": "Nothing to remove. Your vault has no sites to check.",
+    "description": "The dry-run result when the vault holds no site to search history for, such as an empty vault during setup."
+  },
+  "historyDryRunNothing_one": {
+    "message": "Nothing to remove. The one site in your vault has nothing in Chrome's history.",
+    "description": "The dry-run result when nothing matched: how many sites were searched. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "domains": {
+        "content": "$1",
+        "example": "27"
+      }
+    }
+  },
+  "historyDryRunNothing_other": {
     "message": "Nothing to remove. None of the $DOMAINS$ sites in your vault has anything in Chrome's history.",
-    "description": "The dry-run result when nothing matched.",
+    "description": "The dry-run result when nothing matched: how many sites were searched. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "domains": {
         "content": "$1",
@@ -3202,8 +3488,8 @@
     "description": "Settings toggle hint."
   },
   "settingsQuickClose": {
-    "message": "Quick-close (Ctrl+Shift+X)",
-    "description": "Settings toggle label."
+    "message": "Quick-close",
+    "description": "Settings toggle label. Names no key: the binding is Chrome's, it differs on macOS and can be changed, and Settings lists the real one under Keyboard shortcuts."
   },
   "settingsQuickCloseHint": {
     "message": "Closes the current tab and deletes that site's history in one keystroke. This deletes the site's real browsing history, not only entries related to VaultaMark, and it does so whether or not the site is in your vault.",
@@ -3287,6 +3573,18 @@
         "content": "$1"
       }
     }
+  },
+  "syncDriveSignIn": {
+    "message": "Sign in to Google again",
+    "description": "Button in the Drive part of the sync settings, shown while sync needs a sign-in (syncErrorAuthRequired). Asks Google for access again; the vault stays on Drive."
+  },
+  "syncDriveSignInFailed": {
+    "message": "Google did not grant access. Sign in again to sync.",
+    "description": "Shown when signing in to Google again was refused, or its window was closed. Nothing else changed: the vault stays on Drive."
+  },
+  "syncDriveSignedIn": {
+    "message": "Signed in to Google again.",
+    "description": "Announced after signing in to Google again worked. The sync status beside it says what the sync that followed found."
   },
   "syncDriveOpenFile": {
     "message": "Open the vault file in Drive",
@@ -3409,24 +3707,28 @@
     "description": "Migration progress."
   },
   "syncMigrateFailedAuth": {
-    "message": "Google did not grant access, so nothing was changed.",
-    "description": "Migration failed: authorization."
+    "message": "Google did not grant access, so your vault has not moved.",
+    "description": "Migration failed: authorization. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
   },
   "syncMigrateFailedOffline": {
-    "message": "There is no connection, so nothing was changed.",
-    "description": "Migration failed: offline."
+    "message": "There is no connection, so your vault has not moved.",
+    "description": "Migration failed: offline. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
   },
   "syncMigrateFailedLocked": {
     "message": "Unlock the vault first.",
     "description": "Migration failed: the vault is locked."
   },
   "syncMigrateFailedVerify": {
-    "message": "The copy did not read back as what was sent, so nothing was changed. Your vault is exactly where it was.",
-    "description": "Migration failed: verification."
+    "message": "The copy did not read back as what was sent, so your vault has not moved: it still syncs exactly where it did.",
+    "description": "Migration failed: verification. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
   },
   "syncMigrateFailedMismatch": {
     "message": "There is already a different vault in that Drive folder. Not a different password, necessarily — a vault created a second time is a new vault whatever it was given to open it, so a computer that lost its copy and started again lands here too. The two cannot be merged and nothing was changed. Choose below which of them to keep.",
     "description": "Migration failed: the target holds another vault."
+  },
+  "syncMigrateFailedMismatchChrome": {
+    "message": "Chrome sync already holds a different vault, so nothing was moved. Your vault still syncs through Google Drive.",
+    "description": "Moving back to Chrome sync failed: Chrome sync holds another vault. Nothing was changed and the vault still syncs through Google Drive. No choice follows it, so it must not point below. The same refusal on the way to Drive is syncMigrateFailedMismatch, which explains more because a choice follows it; this one was shortened by the maintainer on 2026-12-10."
   },
   "syncMigrateFailedTooLarge_one": {
     "message": "This vault no longer fits in Chrome sync: it holds 1 bookmark and about $FITS$ would fit. Export a backup and remove some, or stay on Drive.",
@@ -3456,8 +3758,48 @@
       }
     }
   },
+  "syncMigrateFailedTooLargeJoined_one": {
+    "message": "This vault and the one already in Chrome sync will not fit there together: between them they hold 1 bookmark, and about $FITS$ would fit. Export a backup and remove some, or stay on Drive.",
+    "description": "Migration failed: this vault merged with the one another computer keeps in chrome.storage.sync would be too large for it. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "syncMigrateFailedTooLargeJoined_other": {
+    "message": "This vault and the one already in Chrome sync will not fit there together: between them they hold $ITEMS$ bookmarks, and about $FITS$ would fit. Export a backup and remove some, or stay on Drive.",
+    "description": "Migration failed: this vault merged with the one another computer keeps in chrome.storage.sync would be too large for it. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "placeholders": {
+      "items": {
+        "content": "$1",
+        "example": "930"
+      },
+      "fits": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "syncMigrateFailedUnfinished": {
+    "message": "Another device has not finished sending its changes there yet, so your vault has not moved. Try again once it has.",
+    "description": "Migration failed: the target holds this same vault with another computer's push in it, half delivered or cut short. Nothing there was merged or replaced. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
+  },
+  "syncMigrateFailedUnreadable": {
+    "message": "The copy of your vault already there cannot be read, so nothing was written to it and your vault has not moved.",
+    "description": "Migration failed: the target holds a copy that cannot be read — on Google Drive a vault file that is damaged or was cut short in upload, or on either backend a header that cannot be read. Nothing there was merged or replaced. Worded like syncErrorCorruptRemote. syncMigrateFailedMerged may follow it, so it must not say nothing changed."
+  },
   "syncMigrateFailedUnknown": {
-    "message": "That did not work, so nothing was changed.",
-    "description": "Migration failed: anything else."
+    "message": "That did not work, so your vault has not moved.",
+    "description": "Migration failed: anything else. When the vault found there was merged into this one before the failure, syncMigrateFailedMerged follows it, so it must not say nothing changed."
+  },
+  "syncMigrateFailedMerged": {
+    "message": "What was already there has been merged into it all the same, and stays.",
+    "description": "Follows a migration failure sentence (auth, offline, verify or unknown) when the vault already in the target — another computer's copy of this same vault — was merged into this one before the failure. The merge is not undone: its bookmarks are now in the list, and anything the two disagreed about is in the conflict banner. \"It\" is the vault named in the sentence before."
   }
 }

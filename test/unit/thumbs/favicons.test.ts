@@ -17,13 +17,14 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
+import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 import { fakeDrive, chromeTier } from '../../helpers/provider.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { toBase64Url, utf8, type Bytes } from '../../../src/crypto/codec.js';
 import { sha256 } from '../../../src/crypto/hash.js';
 import {
   LOCAL_KEYS,
+  clearVault,
   deleteIcons,
   iconBytesInUse,
   listIconNames,
@@ -49,6 +50,7 @@ import type { SyncProvider } from '../../../src/sync/provider.js';
 const PASSWORD = 'a reasonably long master password';
 
 let repo: VaultRepository;
+let mock: ChromeMock;
 
 function deps(provider: SyncProvider | null): IconStoreDeps {
   return { cipher: repo.iconCipher(), provider };
@@ -63,7 +65,7 @@ function png(bytes = 646, seed = 7): Bytes {
 }
 
 beforeAll(async () => {
-  installChromeMock();
+  mock = installChromeMock();
   repo = new VaultRepository({ coalesceMs: 0 });
   await repo.create(PASSWORD);
 });
@@ -263,6 +265,42 @@ describe('reading one back', () => {
     const offline: SyncProvider = { ...drive, getIcon: () => Promise.reject(new Error('offline')) };
     expect(await loadIcon(deps(offline), 'github.com')).toBeNull();
   });
+
+  it.each(['QUOTA_BYTES quota exceeded', 'IO error: database is locked'])(
+    'shows what the backend serves when this computer cannot keep it: %s',
+    async (message) => {
+      // The row is drawn now; the cache is for the next one (§10.1, §14.6).
+      const drive = fakeDrive();
+      const bytes = png();
+      const { name } = await saveIcon(deps(drive), 'github.com', bytes);
+      await chrome.storage.local.remove(`${LOCAL_KEYS.iconPrefix}${name}`);
+      const area = mock.storage.local;
+      const { set } = area;
+      area.set = () => Promise.reject(new Error(message));
+      let loaded: Awaited<ReturnType<typeof loadIcon>>;
+      try {
+        loaded = await loadIcon(deps(drive), 'github.com');
+      } finally {
+        area.set = set;
+      }
+      expect(loaded).toEqual({ source: 'chrome', bytes });
+      expect(await readIcon(name)).toBeNull();
+    },
+  );
+
+  it('shows a cached icon when the view cannot write down that it was shown', async () => {
+    const drive = fakeDrive();
+    const bytes = png();
+    await saveIcon(deps(drive), 'github.com', bytes);
+    const area = mock.storage.local;
+    const { set } = area;
+    area.set = () => Promise.reject(new Error('QUOTA_BYTES quota exceeded'));
+    try {
+      expect(await loadIcon(deps(drive), 'github.com')).toEqual({ source: 'chrome', bytes });
+    } finally {
+      area.set = set;
+    }
+  });
 });
 
 describe('letting go', () => {
@@ -291,7 +329,7 @@ describe('letting go', () => {
     const kept = await saveIcon(deps(drive), 'github.com', png(646, 3));
     const gone = await saveIcon(deps(drive), 'example.com', png(646, 5));
 
-    const swept = await sweepIcons(deps(drive), ['github.com']);
+    const swept = await sweepIcons(deps(drive), ['github.com'], () => true);
 
     expect(swept).toEqual([gone.name]);
     expect(await readIcon(gone.name)).toBeNull();
@@ -302,7 +340,8 @@ describe('letting go', () => {
   it('sweeps nothing when every stored host is still there', async () => {
     const drive = fakeDrive();
     await saveIcon(deps(drive), 'github.com', png());
-    expect(await sweepIcons(deps(drive), ['github.com', 'unrelated.example'])).toEqual([]);
+    const live = ['github.com', 'unrelated.example'];
+    expect(await sweepIcons(deps(drive), live, () => true)).toEqual([]);
     expect(drive.deletedIcons).toEqual([]);
   });
 
@@ -399,5 +438,75 @@ describe('the provenance frame', () => {
     const drive = fakeDrive();
     await saveIcon(deps(drive), 'github.com', BYTES);
     expect((await loadIcon(deps(drive), 'github.com'))?.source).toBe('chrome');
+  });
+});
+
+/*
+ * An icon sealed for a vault that is erased before it is written (ARCHITECTURE §5.1): a list's icons
+ * still arriving from Drive, or a capture still sealing one, when the vault was destroyed wrote them
+ * and their LRU entries back onto a profile just told it held no vault.
+ */
+describe('an erase of the vault', () => {
+  /** What is left of the vault after `run`, which erases it; the shared one is put back after. */
+  async function leftAfter(run: () => Promise<void>): Promise<string[]> {
+    const vault = await chrome.storage.local.get(null);
+    try {
+      await run();
+      return Object.keys(await chrome.storage.local.get(null)).filter((key) => key.startsWith('vm.'));
+    } finally {
+      await chrome.storage.local.set(vault);
+    }
+  }
+
+  it('does not write an icon sealed before the erase, nor its LRU entry', async () => {
+    const lent = repo.iconCipher();
+    let open: () => void = () => undefined;
+    const sealing = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const cipher = {
+      ...lent,
+      seal: async (name: string, bytes: Bytes): Promise<Bytes> => {
+        const sealed = await lent.seal(name, bytes);
+        await sealing;
+        return sealed;
+      },
+    };
+
+    const left = await leftAfter(async () => {
+      const saving = saveIcon({ cipher, provider: null }, 'github.com', png());
+      await clearVault();
+      open();
+      await saving;
+    });
+
+    expect(left).toEqual([]);
+  });
+
+  it('does not keep an icon whose download from Drive arrived after the erase', async () => {
+    const drive = fakeDrive();
+    await saveIcon(deps(drive), 'github.com', png());
+    await deleteIcons(await listIconNames());
+    await chrome.storage.local.remove(LOCAL_KEYS.iconsLru);
+    let open: () => void = () => undefined;
+    const arriving = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const slow: SyncProvider = {
+      ...drive,
+      getIcon: async (name) => {
+        await arriving;
+        return await drive.getIcon(name);
+      },
+    };
+
+    const left = await leftAfter(async () => {
+      const loading = loadIcon(deps(slow), 'github.com');
+      await clearVault();
+      open();
+      await loading;
+    });
+
+    expect(left).toEqual([]);
   });
 });

@@ -50,6 +50,11 @@ export interface WriteBudgetOptions {
   readonly store?: BudgetStore;
   readonly perMinute?: number;
   readonly perHour?: number;
+  /**
+   * The session's lock check, taken when the work this budget is for began: `false` once a lock has
+   * begun since, and then nothing is recorded (§5.5) — that lock's `clear()` took the log anyway.
+   */
+  readonly sessionWrites?: () => boolean;
 }
 
 export class WriteBudget {
@@ -57,12 +62,14 @@ export class WriteBudget {
   readonly #store: BudgetStore;
   readonly #perMinute: number;
   readonly #perHour: number;
+  readonly #sessionWrites: () => boolean;
 
   constructor(options: WriteBudgetOptions = {}) {
     this.#now = options.now ?? (() => Date.now());
     this.#store = options.store ?? sessionBudgetStore;
     this.#perMinute = options.perMinute ?? WRITES_PER_MINUTE;
     this.#perHour = options.perHour ?? WRITES_PER_HOUR;
+    this.#sessionWrites = options.sessionWrites ?? (() => true);
   }
 
   /**
@@ -80,6 +87,7 @@ export class WriteBudget {
     const wait = this.#waitFor(stamps, count, now);
     if (wait > 0) throw new RateLimited(wait);
 
+    if (!this.#sessionWrites()) return;
     await this.#store.write([...stamps, ...Array.from({ length: count }, () => now)]);
   }
 
