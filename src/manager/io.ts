@@ -465,7 +465,7 @@ async function chooseImportMode(
 }
 
 /**
- * "The file holds 412 bookmarks. They sit in 19 folders." — agreeing with both of its own numbers.
+ * "The file holds 412 bookmarks. It has 19 folders." — agreeing with both of its own numbers.
  *
  * **Two sentences, one count each**, which is not what this was. Through Phase 17 it enumerated all
  * six combinations of English's two forms in six whole keys, on the sound grounds that a sentence
@@ -476,9 +476,9 @@ async function chooseImportMode(
  * split that costs a translator nothing — each half is a whole sentence they can reorder inside,
  * and the halves are read in the order they are written in every language this could ship in.
  *
- * "There are no folders in it" is its own sentence rather than the family with a zero in it: "They
- * sit in 0 folders" is grammatical and reads like a machine wrote it, which is not what someone
- * about to replace their vault wants to be reading.
+ * "There are no folders in it" is its own sentence rather than the family with a zero in it: "It
+ * has 0 folders" is grammatical and reads like a machine wrote it, which is not what someone about
+ * to replace their vault wants to be reading.
  *
  * Exported for the sake of the test that pins which key each combination picks. A wrong key here
  * renders as an empty string, which reads as a preview line that simply is not there.

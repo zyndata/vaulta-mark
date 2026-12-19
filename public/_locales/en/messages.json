@@ -226,7 +226,7 @@
     "description": "Shown on the unlock screen after a system-idle lock."
   },
   "lockedBlur": {
-    "message": "The vault locked itself when you switched away from Chrome.",
+    "message": "The vault locked itself when its window lost focus.",
     "description": "Shown on the unlock screen after a lock-on-blur lock."
   },
   "vaultAddButton": {
@@ -670,7 +670,7 @@
     "description": "Error for a wrong master password on a computer whose own password change was replaced by one made on another computer before it reached the sync area (ARCHITECTURE §6.3). Shown when unlocking, for the current password in Settings → change password, and for an export under the vault password, until a right password is typed on this computer."
   },
   "errorPasswordTooShort": {
-    "message": "A master password needs at least $MINIMUM$ characters.",
+    "message": "The password needs at least $MINIMUM$ characters.",
     "description": "Error shown when the password is below the hard minimum length.",
     "placeholders": {
       "minimum": {
@@ -1276,7 +1276,7 @@
     "description": "Shown in the detail pane when nothing is selected."
   },
   "detailMany_one": {
-    "message": "1 bookmark selected. Use the actions above the list to move, tag or delete it.",
+    "message": "1 selected. Use the actions above the list to move, tag or delete it.",
     "description": "Shown in the detail pane when more than one row is selected. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "count": {
@@ -1286,7 +1286,7 @@
     }
   },
   "detailMany_other": {
-    "message": "$COUNT$ bookmarks selected. Use the actions above the list to move, tag or delete them together.",
+    "message": "$COUNT$ selected. Use the actions above the list to move, tag or delete them together.",
     "description": "Shown in the detail pane when more than one row is selected. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "count": {
@@ -1356,7 +1356,7 @@
     "description": "Button in the detail pane that opens a dialog drawing the bookmark's address as a QR code."
   },
   "qrHeading": {
-    "message": "QR code for $TITLE$",
+    "message": "QR code for “$TITLE$”",
     "description": "Heading of the QR code dialog. The substitution is the bookmark's title.",
     "placeholders": {
       "title": {
@@ -2174,7 +2174,7 @@
     }
   },
   "syncQuotaWarn": {
-    "message": "This vault is filling up Chrome sync. Google Drive holds far more — connect it in Settings → Sync.",
+    "message": "This vault is filling up Chrome sync. Google Drive holds far more — connect it below.",
     "description": "Shown when sync storage passes 70% full."
   },
   "syncQuotaAlmostFull": {
@@ -2222,7 +2222,7 @@
     "description": "Column heading for the remote version of a conflicted item."
   },
   "conflictDeletedSide": {
-    "message": "Deleted here",
+    "message": "Deleted",
     "description": "Shown in place of a version when that side deleted the item."
   },
   "conflictKeepMine": {
@@ -2434,7 +2434,7 @@
     }
   },
   "ioPreviewCountsFolders_one": {
-    "message": "They sit in 1 folder.",
+    "message": "It has 1 folder.",
     "description": "Second half of the import preview count line. A whole sentence, so a language that puts the number elsewhere can. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "folders": {
@@ -2444,7 +2444,7 @@
     }
   },
   "ioPreviewCountsFolders_other": {
-    "message": "They sit in $FOLDERS$ folders.",
+    "message": "It has $FOLDERS$ folders.",
     "description": "Second half of the import preview count line. A whole sentence, so a language that puts the number elsewhere can. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "folders": {
@@ -2602,7 +2602,7 @@
     }
   },
   "ioImportDoneDiffer_one": {
-    "message": "1 of them differs from what you already had — open the conflicts banner to choose.",
+    "message": "One bookmark differs from yours. Choose which version to keep.",
     "description": "Second sentence after an import that produced conflicts. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "conflicts": {
@@ -2612,7 +2612,7 @@
     }
   },
   "ioImportDoneDiffer_other": {
-    "message": "$CONFLICTS$ of them differ from what you already had — open the conflicts banner to choose.",
+    "message": "$CONFLICTS$ bookmarks differ from yours. Choose which versions to keep.",
     "description": "Second sentence after an import that produced conflicts. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "conflicts": {
@@ -3074,7 +3074,7 @@
     "description": "Onboarding step 1, third point."
   },
   "onboardingIntroFooter": {
-    "message": "Four more screens. Two of them matter a great deal, and this flow will say which.",
+    "message": "Four more screens.",
     "description": "Onboarding step 1 footer."
   },
   "onboardingPasswordHeading": {
@@ -3154,7 +3154,7 @@
     "description": "Chrome tier, setup row."
   },
   "onboardingSyncDriveSetup": {
-    "message": "Sign in to Google once, granting access to one file.",
+    "message": "Sign in to Google once. VaultaMark sees only the files it creates.",
     "description": "Drive tier, setup row."
   },
   "onboardingSyncChromeCapacity": {

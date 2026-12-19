@@ -69,7 +69,7 @@
     "message": "Żadnego odnośnika resetującego, żadnego kodu odzyskiwania, żadnego zgłoszenia do pomocy. Jeśli je zapomnisz, wszystko w sejfie przepada bezpowrotnie — nawet my tego nie odczytamy."
   },
   "createStrength": {
-    "message": "Siła: $LEVEL$",
+    "message": "Hasło: $LEVEL$",
     "placeholders": {
       "level": {
         "content": "$1",
@@ -177,7 +177,7 @@
     "message": "Sejf zablokował się sam, bo komputer przeszedł w stan bezczynności."
   },
   "lockedBlur": {
-    "message": "Sejf zablokował się sam, gdy przełączyłeś się poza Chrome."
+    "message": "Sejf zablokował się sam, gdy jego okno straciło fokus."
   },
   "vaultAddButton": {
     "message": "Dodaj tę stronę"
@@ -389,7 +389,7 @@
     "message": "Trzymaj obrazki podglądu tylko na tym urządzeniu"
   },
   "settingsLocalThumbnailsHint": {
-    "message": "Synchronizacja Chrome nie ma gdzie trzymać obrazków, więc podglądy zrobione tutaj tutaj zostaną i inne komputery ich nie zobaczą. Po podłączeniu Dysku Google podglądy są zbierane i synchronizowane bez względu na to ustawienie."
+    "message": "Synchronizacja Chrome nie ma gdzie trzymać obrazków, więc podglądy zostają na tym komputerze i inne ich nie zobaczą. Po podłączeniu Dysku Google podglądy są zbierane i synchronizowane bez względu na to ustawienie."
   },
   "thumbHeading": {
     "message": "Podgląd"
@@ -398,7 +398,7 @@
     "message": "Brak podglądu."
   },
   "thumbNotHere": {
-    "message": "Obrazu podglądu nie ma na tym komputerze."
+    "message": "Obrazka podglądu nie ma na tym komputerze."
   },
   "thumbRefresh": {
     "message": "Odśwież podgląd i ikonę"
@@ -545,7 +545,7 @@
     "message": "Otwórz tę stronę"
   },
   "incognitoStep2": {
-    "message": "Na otwartej stronie znajdź przełącznik „Zezwalaj w trybie incognito” — jest przy dole szczegółów VaultaMark, pod „Dostęp do witryny”."
+    "message": "Na otwartej stronie znajdź przełącznik „Zezwalaj w trybie incognito” — jest przy dole szczegółów VaultaMark, pod „Dostęp do stron”."
   },
   "incognitoStep3": {
     "message": "Włącz go, wróć na tę kartę i naciśnij Sprawdź ponownie."
@@ -590,7 +590,7 @@
     "message": "To hasło jest nieprawidłowe. Hasło główne zostało zmienione na innym komputerze — użyj nowego hasła."
   },
   "errorPasswordTooShort": {
-    "message": "Hasło główne musi mieć co najmniej $MINIMUM$ znaków.",
+    "message": "Hasło musi mieć co najmniej $MINIMUM$ znaków.",
     "placeholders": {
       "minimum": {
         "content": "$1",
@@ -647,7 +647,7 @@
     "message": "Coś poszło nie tak."
   },
   "managerLoading": {
-    "message": "Odblokowywanie sejfu…"
+    "message": "Otwieranie sejfu…"
   },
   "managerLocked": {
     "message": "Sejf jest zablokowany. Otwórz okienko VaultaMark, aby go odblokować."
@@ -939,7 +939,7 @@
     }
   },
   "dupesTopLevel": {
-    "message": "W: najwyższy poziom"
+    "message": "Poza folderami"
   },
   "dupesAdded": {
     "message": "Dodano $DATE$",
@@ -1299,7 +1299,7 @@
     "message": "Zaznacz zakładkę, aby ją obejrzeć i edytować."
   },
   "detailMany_one": {
-    "message": "Zaznaczono 1 zakładkę. Użyj działań nad listą, aby ją przenieść, opisać etykietą albo usunąć.",
+    "message": "Zaznaczono: 1. Użyj działań nad listą, aby przenieść, opisać etykietą albo usunąć.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1308,7 +1308,7 @@
     }
   },
   "detailMany_few": {
-    "message": "Zaznaczono $COUNT$ zakładki. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
+    "message": "Zaznaczono: $COUNT$. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1317,7 +1317,7 @@
     }
   },
   "detailMany_many": {
-    "message": "Zaznaczono $COUNT$ zakładek. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
+    "message": "Zaznaczono: $COUNT$. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1326,7 +1326,7 @@
     }
   },
   "detailMany_other": {
-    "message": "Zaznaczono $COUNT$ zakładki. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
+    "message": "Zaznaczono: $COUNT$. Użyj działań nad listą, aby przenieść je, opisać etykietami albo usunąć razem.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1384,7 +1384,7 @@
     "message": "Pokaż kod QR"
   },
   "qrHeading": {
-    "message": "Kod QR dla $TITLE$",
+    "message": "Kod QR dla „$TITLE$”",
     "placeholders": {
       "title": {
         "content": "$1",
@@ -1604,7 +1604,7 @@
     "message": "Przenieś do folderu"
   },
   "moveTopLevel": {
-    "message": "Najwyższy poziom"
+    "message": "Poza folderami"
   },
   "moveConfirm": {
     "message": "Przenieś tutaj"
@@ -1923,10 +1923,10 @@
     "message": "Dokument"
   },
   "settingsToolbarTitle": {
-    "message": "Etykieta podpowiedzi"
+    "message": "Podpowiedź"
   },
   "settingsToolbarTitleHint": {
-    "message": "To, co widać na pasku narzędzi, gdy najedziesz na niego kursorem. Zostaw puste, aby użyć tekstu domyślnego."
+    "message": "Widać ją po najechaniu kursorem na przycisk na pasku narzędzi. Zostaw puste, aby użyć tekstu domyślnego."
   },
   "settingsSectionLock": {
     "message": "Blokowanie"
@@ -2206,7 +2206,7 @@
     }
   },
   "syncQuotaWarn": {
-    "message": "Ten sejf zapełnia synchronizację Chrome. Dysk Google mieści znacznie więcej — podłącz go w Ustawienia → Synchronizacja."
+    "message": "Ten sejf zapełnia synchronizację Chrome. Dysk Google mieści znacznie więcej — podłącz go poniżej."
   },
   "syncQuotaAlmostFull": {
     "message": "Pamięć synchronizacji Chrome jest prawie pełna. Usuń część zakładek albo podłącz Dysk Google."
@@ -2263,7 +2263,7 @@
     "message": "Drugie urządzenie"
   },
   "conflictDeletedSide": {
-    "message": "Usunięte tutaj"
+    "message": "Usunięte"
   },
   "conflictKeepMine": {
     "message": "Zachowaj wersję z tego urządzenia"
@@ -2467,7 +2467,7 @@
     }
   },
   "ioPreviewCountsFolders_one": {
-    "message": "Leżą w 1 folderze.",
+    "message": "Jest w nim 1 folder.",
     "placeholders": {
       "folders": {
         "content": "$1",
@@ -2476,7 +2476,7 @@
     }
   },
   "ioPreviewCountsFolders_few": {
-    "message": "Leżą w $FOLDERS$ folderach.",
+    "message": "Są w nim $FOLDERS$ foldery.",
     "placeholders": {
       "folders": {
         "content": "$1",
@@ -2485,7 +2485,7 @@
     }
   },
   "ioPreviewCountsFolders_many": {
-    "message": "Leżą w $FOLDERS$ folderach.",
+    "message": "Jest w nim $FOLDERS$ folderów.",
     "placeholders": {
       "folders": {
         "content": "$1",
@@ -2494,7 +2494,7 @@
     }
   },
   "ioPreviewCountsFolders_other": {
-    "message": "Leżą w $FOLDERS$ folderach.",
+    "message": "Jest w nim $FOLDERS$ folderu.",
     "placeholders": {
       "folders": {
         "content": "$1",
@@ -2503,7 +2503,7 @@
     }
   },
   "ioPreviewCountsNoFolders": {
-    "message": "Nie ma w niej żadnych folderów."
+    "message": "Nie ma w nim żadnych folderów."
   },
   "ioPreviewCreated": {
     "message": "Zapisano $WHEN$ przez $BY$.",
@@ -2702,7 +2702,7 @@
     }
   },
   "ioImportDoneDiffer_one": {
-    "message": "1 z nich różni się od tego, co już masz — otwórz baner konfliktów, aby wybrać.",
+    "message": "1 zakładka różni się od Twojej. Wybierz, którą wersję zachować.",
     "placeholders": {
       "conflicts": {
         "content": "$1",
@@ -2711,7 +2711,7 @@
     }
   },
   "ioImportDoneDiffer_few": {
-    "message": "$CONFLICTS$ z nich różnią się od tego, co już masz — otwórz baner konfliktów, aby wybrać.",
+    "message": "$CONFLICTS$ zakładki różnią się od Twoich. Wybierz, które wersje zachować.",
     "placeholders": {
       "conflicts": {
         "content": "$1",
@@ -2720,7 +2720,7 @@
     }
   },
   "ioImportDoneDiffer_many": {
-    "message": "$CONFLICTS$ z nich różni się od tego, co już masz — otwórz baner konfliktów, aby wybrać.",
+    "message": "$CONFLICTS$ zakładek różni się od Twoich. Wybierz, które wersje zachować.",
     "placeholders": {
       "conflicts": {
         "content": "$1",
@@ -2729,7 +2729,7 @@
     }
   },
   "ioImportDoneDiffer_other": {
-    "message": "$CONFLICTS$ z nich różni się od tego, co już masz — otwórz baner konfliktów, aby wybrać.",
+    "message": "$CONFLICTS$ zakładki różni się od Twoich. Wybierz, które wersje zachować.",
     "placeholders": {
       "conflicts": {
         "content": "$1",
@@ -3346,7 +3346,7 @@
     "message": "Wszystko — adresy, tytuły, foldery, etykiety, notatki — jest szyfrowane kluczem wyprowadzonym z Twojego hasła głównego."
   },
   "onboardingIntroFooter": {
-    "message": "Jeszcze cztery ekrany. Dwa z nich mają ogromne znaczenie i ten przewodnik powie które."
+    "message": "Jeszcze cztery ekrany."
   },
   "onboardingPasswordHeading": {
     "message": "Utwórz hasło główne"
@@ -3385,10 +3385,10 @@
     "message": "Dysk Google"
   },
   "onboardingSyncDefault": {
-    "message": "Aktywne"
+    "message": "Aktywna"
   },
   "onboardingSyncLater": {
-    "message": "Opcjonalne"
+    "message": "Opcjonalny"
   },
   "onboardingSyncRowSetup": {
     "message": "Konfiguracja"
@@ -3406,7 +3406,7 @@
     "message": "Żadna. To już działa."
   },
   "onboardingSyncDriveSetup": {
-    "message": "Jednorazowe logowanie do Google z dostępem do jednego pliku."
+    "message": "Jedno logowanie do Google. VaultaMark widzi tylko pliki, które sam tworzy."
   },
   "onboardingSyncChromeCapacity": {
     "message": "Około 1000 zakładek."
@@ -3806,7 +3806,7 @@
     "message": "Sejf zawsze blokuje się przy ponownym uruchomieniu Chrome."
   },
   "settingsRestartLockHint": {
-    "message": "Klucz odblokowanego sejfu trzymany jest wyłącznie w pamięci i znika, gdy Chrome się kończy, więc nie ma tu czego włączać ani wyłączać."
+    "message": "Klucz odblokowanego sejfu trzymany jest wyłącznie w pamięci i znika po zamknięciu Chrome, więc nie ma tu czego włączać ani wyłączać."
   },
   "settingsAboutVersion": {
     "message": "VaultaMark $VERSION$",
@@ -3821,10 +3821,10 @@
     "message": "Na licencji GPL-3.0-only."
   },
   "settingsAboutPrivacy": {
-    "message": "VaultaMark niczego nie zbiera. Nie ma serwera, konta, telemetrii ani żadnego identyfikatora. Przeglądanie sejfu nie wykonuje ani jednego żądania sieciowego. Jedynym wyjątkiem jest synchronizacja z Dyskiem Google, wyłączona dopóki jej nie włączysz, która przechowuje wyłącznie szyfrogram na Twoim własnym koncie."
+    "message": "VaultaMark niczego nie zbiera. Nie ma serwera, konta, telemetrii ani żadnego identyfikatora. Przeglądanie sejfu nie wykonuje ani jednego żądania sieciowego. Jedynym wyjątkiem jest synchronizacja z Dyskiem Google, która jest wyłączona, dopóki jej nie włączysz, i przechowuje wyłącznie szyfrogram na Twoim własnym koncie."
   },
   "settingsAboutSecurity": {
-    "message": "Nie ma odzyskiwania hasła — z założenia: nikt, łącznie z autorem, nie trzyma klucza do Twojego sejfu. Używaj zaszyfrowanego eksportu jako kopii zapasowej. Problemy z bezpieczeństwem można zgłaszać prywatnie przez security advisories projektu."
+    "message": "Nie ma odzyskiwania hasła — z założenia: nikt, łącznie z autorem, nie trzyma klucza do Twojego sejfu. Używaj zaszyfrowanego eksportu jako kopii zapasowej. Problemy z bezpieczeństwem można zgłaszać prywatnie w repozytorium projektu."
   },
   "settingsAboutProject": {
     "message": "Pełna polityka prywatności, model zagrożeń i specyfikacja kryptograficzna są dołączone do źródeł projektu na github.com/zyndata/vaulta-mark."
@@ -3877,10 +3877,10 @@
     "message": "Otwórz plik sejfu na Dysku"
   },
   "syncDriveDisconnectExplain": {
-    "message": "Twój sejf wraca do synchronizacji Chrome. Nic z tego, co zapisałeś, nie ginie, a ponowne podłączenie Dysku później podejmie rzecz w tym miejscu. Podglądy stron zostają na tym komputerze, bo synchronizacja Chrome nie ma gdzie ich trzymać."
+    "message": "Twój sejf wraca do synchronizacji Chrome. Nic z tego, co zapisałeś, nie ginie, a po ponownym podłączeniu Dysku synchronizacja ruszy od tego miejsca. Podglądy stron zostają na tym komputerze, bo synchronizacja Chrome nie ma gdzie ich trzymać."
   },
   "syncDriveDisconnectConfirm": {
-    "message": "Wróć"
+    "message": "Przełącz"
   },
   "syncDriveDeleteRemote": {
     "message": "Usuń także kopię na moim Dysku"

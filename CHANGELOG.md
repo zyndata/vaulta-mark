@@ -445,6 +445,10 @@ below.
   sites to check. In Polish too.
 - **The toolbar menu's "This page is already in your vault." no longer touches the button beside
   it.**
+- **Texts that said the wrong thing are right, in English and in Polish.** Among them: the message
+  after the vault locks on losing focus blamed leaving Chrome, when another Chrome window is enough;
+  the setup guide said Google Drive access is to one file; in Polish, the button that moves the
+  vault back to Chrome sync read "Wróć" ("Back"), beside "Anuluj".
 
 ### Changed
 
