@@ -448,3 +448,80 @@ it('says how long ago the last sync was, without moving the focus or telling any
   watch.disconnect();
   expect(announced).toEqual([]);
 });
+
+/* ------------------------------------------------------------------ the selection, by keyboard */
+
+describe('Shift+↑ and Shift+↓', () => {
+  /** Folders are listed first, and the newest bookmark first after them. */
+  const ALL = ['Folder', 'Five', 'Four', 'Three', 'Two', 'One'];
+
+  async function open(): Promise<void> {
+    await addFolder('Folder');
+    for (const title of ALL.slice(1).reverse()) await addBookmark(title);
+    await mount();
+    expect(titles()).toEqual(ALL);
+  }
+
+  async function keys(...names: string[]): Promise<void> {
+    for (const name of names) {
+      key(find('[role="listbox"]'), name.replace('Shift+', ''), { shiftKey: name.startsWith('Shift+') });
+      await settled();
+    }
+  }
+
+  function cursor(): string | null | undefined {
+    return find('.vm-row.is-cursor').querySelector('.vm-row-title')?.textContent;
+  }
+
+  it('extend the selection, and take back what they extended it by', async () => {
+    await open();
+    await keys('ArrowDown', 'ArrowDown', 'ArrowDown', 'Shift+ArrowDown', 'Shift+ArrowDown');
+    expect(selected()).toEqual(['Four', 'Three', 'Two']);
+    await keys('Shift+ArrowUp');
+    expect(selected()).toEqual(['Four', 'Three']);
+    // Back through where it began, and out on the other side of it.
+    await keys('Shift+ArrowUp', 'Shift+ArrowUp', 'Shift+ArrowUp');
+    expect(selected()).toEqual(['Folder', 'Five', 'Four']);
+    expect(cursor()).toBe('Folder');
+    await keys('Shift+ArrowDown');
+    expect(selected()).toEqual(['Five', 'Four']);
+  });
+
+  it('stop at either end of the list', async () => {
+    await open();
+    await keys('End', 'Shift+ArrowUp', 'Shift+ArrowDown', 'Shift+ArrowDown');
+    expect(selected()).toEqual(['One']);
+    expect(cursor()).toBe('One');
+    await keys('Home', 'Shift+ArrowUp', 'Shift+ArrowDown');
+    expect(selected()).toEqual(['Folder', 'Five']);
+  });
+
+  it('start from the first row when there is no row to start from, and afresh after Escape', async () => {
+    await open();
+    await keys('Shift+ArrowDown');
+    expect(selected()).toEqual(['Folder']);
+    await keys('Shift+ArrowDown', 'Shift+ArrowDown', 'Escape', 'Shift+ArrowUp');
+    expect(selected()).toEqual(['Five', 'Four']);
+  });
+
+  it('leave what was picked with Ctrl alone', async () => {
+    await open();
+    const [, five, , , two] = [...document.querySelectorAll('.vm-row')].map((row) => row.id);
+    await select(five!);
+    await select(two!, { ctrlKey: true });
+    await keys('Shift+ArrowUp');
+    expect(selected()).toEqual(['Five', 'Three', 'Two']);
+    await keys('Shift+ArrowDown');
+    expect(selected()).toEqual(['Five', 'Two']);
+  });
+
+  it('alone, the arrows still move to one row and select only that', async () => {
+    await open();
+    await keys('ArrowDown', 'Shift+ArrowDown', 'Shift+ArrowDown', 'ArrowDown');
+    expect(selected()).toEqual(['Three']);
+    await keys('k');
+    expect(selected()).toEqual(['Four']);
+    await keys('Shift+ArrowDown', 'ArrowUp');
+    expect(selected()).toEqual(['Four']);
+  });
+});

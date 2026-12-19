@@ -1249,6 +1249,7 @@ export function mountManager(
     const rows = rowsOf(state);
     const first = rows.findIndex((row) => state.selection.has(row.id));
     state.cursor = first;
+    state.anchor = rows[first]?.id ?? null;
     afterSelectionChange();
     if (first >= 0) list.focus();
   }
@@ -1266,12 +1267,11 @@ export function mountManager(
         const inRange = rows[at];
         if (inRange !== undefined) state.selection.add(inRange.id);
       }
-    } else if (modifiers.toggle) {
-      if (state.selection.has(row.id)) state.selection.delete(row.id);
-      else state.selection.add(row.id);
     } else {
-      state.selection.clear();
-      state.selection.add(row.id);
+      if (!modifiers.toggle) state.selection.clear();
+      if (modifiers.toggle && state.selection.has(row.id)) state.selection.delete(row.id);
+      else state.selection.add(row.id);
+      state.anchor = row.id;
     }
     state.cursor = index;
     afterSelectionChange();
@@ -1286,14 +1286,28 @@ export function mountManager(
     });
   }
 
-  function moveCursor(delta: number): void {
+  /**
+   * One row up or down, selecting it, or with `range` adding it to what is selected.
+   *
+   * A range goes out from its anchor and comes back to it: a step towards the anchor takes the row
+   * it leaves out of the selection, so a row too many is one press to undo.
+   */
+  function moveCursor(delta: number, range: boolean): void {
     const rows = rowsOf(state);
     if (rows.length === 0) return;
-    const next = Math.max(
-      0,
-      Math.min(rows.length - 1, (state.cursor < 0 ? -1 : state.cursor) + delta),
-    );
-    selectAt(next, { toggle: false, range: false });
+    const from = Math.max(-1, state.cursor);
+    const next = Math.max(0, Math.min(rows.length - 1, from + delta));
+    const leaving = rows[from];
+    if (range && leaving !== undefined) {
+      const held = rows.findIndex(({ id }) => id === state.anchor && state.selection.has(id));
+      const anchor = held < 0 ? from : held;
+      state.anchor = rows[anchor]?.id ?? null;
+      if (Math.abs(next - anchor) < Math.abs(from - anchor)) {
+        state.selection.delete(leaving.id);
+        state.cursor = next;
+      }
+    }
+    selectAt(next, { toggle: false, range });
   }
 
   /* ---------------------------------------------------------------- actions */
@@ -1772,7 +1786,7 @@ export function mountManager(
      * the switch because the two share a key and the modifier is the whole difference.
      *
      * Alt rather than Ctrl or Shift: Ctrl+Up/Down is "extend the cursor without the selection" in
-     * every list widget, Shift+Up/Down extends the selection and this list already does that, and
+     * every list widget, Shift+Up/Down extends the selection here as it does there, and
      * Alt+Up/Down is what every editor and file manager uses for exactly this. It is also the pair
      * the browser does not claim.
      */
@@ -1785,11 +1799,11 @@ export function mountManager(
     switch (event.key) {
       case 'j':
       case 'ArrowDown':
-        moveCursor(1);
+        moveCursor(1, event.shiftKey);
         break;
       case 'k':
       case 'ArrowUp':
-        moveCursor(-1);
+        moveCursor(-1, event.shiftKey);
         break;
       case 'Home':
         if (rowsOf(state).length > 0) selectAt(0, { toggle: false, range: false });

@@ -113,7 +113,7 @@ deleting it here, even if the delete is undone; a folder deleted around it does 
 | **↓** / **j** | Move the cursor down |
 | **↑** / **k** | Move the cursor up |
 | **Home** / **End** | First / last row |
-| **Shift+↑ / ↓** | Extend the selection |
+| **Shift+↑ / ↓** | Extend the selection, or take back the last row of it |
 | **Ctrl/⌘+A** | Select everything in view |
 | **Enter** | Open a bookmark in incognito; enter a folder |
 | **e** | Jump to the detail pane's title field — the one place an item is edited |

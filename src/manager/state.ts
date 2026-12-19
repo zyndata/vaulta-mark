@@ -47,6 +47,8 @@ export interface ManagerState {
   selection: Set<string>;
   /** The keyboard cursor's row index, or `-1` when the list has no cursor yet. */
   cursor: number;
+  /** The row a Shift+arrow range is measured from, by its id. Means nothing while not selected. */
+  anchor: string | null;
   tree: TreeResponse | null;
   view: ViewResponse | null;
   detail: ItemDetail | null;
@@ -91,6 +93,7 @@ export function initialState(): ManagerState {
     sort: DEFAULT_SORT,
     selection: new Set(),
     cursor: -1,
+    anchor: null,
     tree: null,
     view: null,
     detail: null,
