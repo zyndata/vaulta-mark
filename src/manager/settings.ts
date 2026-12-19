@@ -135,7 +135,7 @@ export async function settingsScreen(deps: SettingsDeps): Promise<HTMLElement> {
         ...(status.type === 'ERROR'
           ? []
           : [section('syncSectionHeading', sync(status, drive.type === 'ERROR' ? null : drive, deps))]),
-        section('settingsSectionPassword', [changePassword()]),
+        section('settingsSectionPassword', [changePassword(deps)]),
         section('settingsSectionAbout', about()),
         section('settingsSectionDanger', [destroyVault(deps)], 'vm-settings-section--danger'),
       ),
@@ -759,7 +759,7 @@ function driveSection(
     button.disabled = false;
 
     if (response.type === 'ERROR') {
-      say(errorText(response.code), true);
+      sayOutcome(status, deps, errorText(response.code), 'danger');
       return;
     }
     if (!response.ok) {
@@ -768,7 +768,8 @@ function driveSection(
       // which the first would connect to again and the second would swap this vault for (§6.6).
       const mismatch = response.reason === 'mismatch';
       const back = mismatch && request !== 'connect';
-      say(back ? msg('syncMigrateFailedMismatchChrome') : migrationFailureText(response), true);
+      const text = back ? msg('syncMigrateFailedMismatchChrome') : migrationFailureText(response);
+      sayOutcome(status, deps, text, 'danger');
       if (mismatch && !back) {
         render(escape, ...mismatchChoices({ from: 'drive', keepLocal: takeOverDrive }, deps));
       }
@@ -1026,6 +1027,21 @@ function failureSentence(response: MigrationResponse): string {
   return response.joined === true
     ? plural('syncMigrateFailedTooLargeJoined', items, counts)
     : plural('syncMigrateFailedTooLarge', items, counts);
+}
+
+/**
+ * Say how something ended beside the button that asked for it or, when that has left the page before
+ * the answer came, in the page's live region: a lock takes the whole screen (ARCHITECTURE §7.4).
+ */
+function sayOutcome(
+  line: HTMLElement,
+  deps: SettingsDeps,
+  text: string,
+  kind: 'info' | 'danger' = 'info',
+): void {
+  line.classList.toggle('vm-danger', kind === 'danger');
+  line.textContent = text;
+  if (!line.isConnected) deps.say(text, kind);
 }
 
 function section(headingKey: string, children: HTMLElement[], extraClass?: string): HTMLElement {
@@ -1305,7 +1321,7 @@ function toggle(
 
 /* ------------------------------------------------------------------ master password */
 
-function changePassword(): HTMLElement {
+function changePassword(deps: SettingsDeps): HTMLElement {
   const current = h('input', { type: 'password', autocomplete: 'current-password' });
   const next = h('input', { type: 'password', autocomplete: 'new-password' });
   const confirm = h('input', { type: 'password', autocomplete: 'new-password' });
@@ -1353,8 +1369,7 @@ function changePassword(): HTMLElement {
       submit.disabled = false;
 
       if (response.type === 'ERROR') {
-        status.classList.add('vm-danger');
-        status.textContent = errorText(response.code);
+        sayOutcome(status, deps, errorText(response.code), 'danger');
         return;
       }
       current.value = '';
@@ -1362,7 +1377,7 @@ function changePassword(): HTMLElement {
       confirm.value = '';
       meter.setAttribute('data-score', '0');
       status.classList.add('vm-ok');
-      status.textContent = msg('settingsPasswordChanged');
+      sayOutcome(status, deps, msg('settingsPasswordChanged'));
     })();
   });
 

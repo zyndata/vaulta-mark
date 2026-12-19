@@ -2839,12 +2839,13 @@ they went on reading the vault again, out of sight. A locked manager page never 
   sent, no dialog is opened, and an answer that is part of the vault and comes after the lock is
   turned away.
 - **The answer to something the user asked for is still said.** What became of a destroy (§5.1)
-  arrives after the lock by design, and a save, an import or a sync that the lock caught half way
-  still says how it ended. This is why the page is not simply reloaded: the sentence would go with
-  it. What waits for such an answer keeps the manager's variables alive until it comes — as long as
-  Google's consent window is open, say — so they are emptied at the lock as well: the state is one
-  object, put back to what it was before anything was read, and the elements taken off the page are
-  taken apart. Only the request itself, with what it was about, lasts until its answer.
+  arrives after the lock by design, and a save, an import, a sync, a change of password or a move to
+  or from Drive that the lock caught half way still says how it ended. This is why the page is not
+  simply reloaded: the sentence would go with it. What waits for such an answer keeps the manager's
+  variables alive until it comes — as long as Google's consent window is open, say — so they are
+  emptied at the lock as well: the state is one object, put back to what it was before anything was
+  read, and the elements taken off the page are taken apart. Only the request itself, with what it
+  was about, lasts until its answer.
 - **The page's live region is left as it is.** What is said there never names anything of the vault:
   no title, no address, no tag.
 

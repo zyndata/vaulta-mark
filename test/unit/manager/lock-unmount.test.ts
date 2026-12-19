@@ -551,6 +551,39 @@ describe('the answer to what somebody asked for is said over the locked page', (
     expect(find('#vm-status').textContent).toBe(sentence);
   });
 
+  it.each<[string, ResponseMap['CHANGE_PASSWORD'] | ErrorResponse, string]>([
+    ['a new password', { type: 'OK' }, 'settingsPasswordChanged'],
+    ['a new password refused', { type: 'ERROR', code: 'WRONG_PASSWORD' }, 'errorWrongPassword'],
+  ])('%s', async (_name, answer, sentence) => {
+    answers.CHANGE_PASSWORD = answer;
+    await caughtBy('CHANGE_PASSWORD', async () => {
+      await press('managerSettingsButton');
+      for (const box of document.querySelectorAll<HTMLInputElement>('[type="password"]')) {
+        box.value = 'a long enough password';
+      }
+      await press('settingsChangePassword');
+    });
+    expect(find('#vm-status').textContent).toBe(sentence);
+  });
+
+  it.each<[string, ResponseMap['DISCONNECT_DRIVE'] | ErrorResponse, string]>([
+    ['a move', { type: 'MIGRATION', ok: true, providerId: 'chrome' }, 'syncDriveDisconnected'],
+    [
+      'a move that failed',
+      { type: 'MIGRATION', ok: false, providerId: 'drive', reason: 'locked' },
+      'syncMigrateFailedLocked',
+    ],
+    ['a move that was refused', { type: 'ERROR', code: 'VAULT_LOCKED' }, 'errorVaultLocked'],
+  ])('%s from one sync to the other', async (_name, answer, sentence) => {
+    answers.DISCONNECT_DRIVE = answer;
+    await caughtBy('DISCONNECT_DRIVE', async () => {
+      await press('managerSettingsButton');
+      await press('syncDriveDisconnect');
+      await submit('dialog form');
+    });
+    expect(find('#vm-status').textContent).toBe(sentence);
+  });
+
   it('a screen that did not come', async () => {
     await caughtBy('LIST_CONFLICTS', () => press('conflictReview'));
     expect(find('#vm-status').textContent).toBe('errorVaultLocked');
