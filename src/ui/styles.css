@@ -113,6 +113,10 @@ body {
   font:
     14px/1.5 system-ui,
     sans-serif;
+  /* A page's title and what a person searches for may have nowhere to break — a file name, a run of
+     one letter — and both are shown in notices, dialog headings and empty lists. Inherited, so none
+     of those has to ask for it; a row that ends in an ellipsis does not wrap and keeps it. */
+  overflow-wrap: break-word;
 }
 
 *:focus-visible {
