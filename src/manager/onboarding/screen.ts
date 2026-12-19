@@ -19,7 +19,7 @@ import { onBroadcast, send, type ErrorCode } from '../../shared/messages.js';
 import { adoptVaultForm } from '../../ui/adopt-form.js';
 import { incognitoSteps } from '../../ui/incognito-prompt.js';
 import { createVaultForm } from '../../ui/create-form.js';
-import { h, msg, render } from '../../ui/dom.js';
+import { h, msg, render, renderKeepingFocus } from '../../ui/dom.js';
 import { historyCleanupPanel } from '../../ui/history-cleanup.js';
 import { errorText } from '../../ui/strings.js';
 import {
@@ -59,6 +59,8 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
   let separate = false;
   /** Drive is the tier in use: setup can be replayed by someone who has long connected it. */
   let drive = false;
+  /** Re-check was pressed. Until then nothing was looked for, so nothing is "still off". */
+  let rechecked = false;
 
   const body = h('div', { class: 'vm-onboarding-body' });
   const dots = h('ol', { class: 'vm-onboarding-dots', 'aria-hidden': 'true' });
@@ -209,7 +211,8 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
     // still `canAdvance` — this only decides how the refusal reads.
     nextButton.classList.toggle('vm-button--quiet', !canAdvance(progress));
 
-    render(body, screenFor(step));
+    // Re-check is pressed until it has nothing left to find, and then it goes. Finish is next.
+    renderKeepingFocus(body, step === 'incognito' ? () => nextButton : null, screenFor(step));
   }
 
   function screenFor(step: ReturnType<typeof stepAt>): HTMLElement {
@@ -495,6 +498,7 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
     const result = h('p', {
       class: `vm-notice${allowed ? ' vm-notice--ok' : ' vm-notice--warning'}`,
       role: 'status',
+      hidden: !allowed && !rechecked,
     });
     result.textContent = msg(allowed ? 'incognitoNowOn' : 'incognitoStillOff');
 
@@ -505,12 +509,13 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
         class: 'vm-button',
         onclick: () => {
           void (async () => {
-            const rechecked = await send({ type: 'INCOGNITO_ACCESS', recheck: true });
-            if (rechecked.type === 'ERROR') {
-              say(errorText(rechecked.code), 'danger');
+            const access = await send({ type: 'INCOGNITO_ACCESS', recheck: true });
+            if (access.type === 'ERROR') {
+              say(errorText(access.code), 'danger');
               return;
             }
-            progress.incognitoAllowed = rechecked.allowed;
+            progress.incognitoAllowed = access.allowed;
+            rechecked = true;
             paint();
           })();
         },
@@ -544,16 +549,19 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
       h('h2', null, msg('incognitoHeading')),
       h('p', null, msg('incognitoWhy')),
       // The same three steps as the guided prompt, from the same function: two screens asking for
-      // the same thing in two sets of words is how one of them ends up out of date.
-      incognitoSteps(() => {
-        void chrome.tabs.create({ url: settingsUrl });
-      }),
+      // the same thing in two sets of words is how one of them ends up out of date. And, like
+      // there, gone with their button once there is nothing left to switch on.
+      allowed
+        ? null
+        : incognitoSteps(() => {
+            void chrome.tabs.create({ url: settingsUrl });
+          }),
       // Said before the thing happens, because it looks exactly like a crash otherwise: ticking the
       // checkbox reloads the extension and Chrome closes every page it has open, this tab included.
       // Only worth saying while the toggle is still off — afterwards this tab is already gone.
       allowed ? null : h('p', { class: 'vm-small vm-muted' }, msg('onboardingIncognitoTabCloses')),
       result,
-      h('div', { class: 'vm-onboarding-actions' }, recheck, allowed ? null : skip),
+      allowed ? null : h('div', { class: 'vm-onboarding-actions' }, recheck, skip),
       // Only worth saying while it is still off — after that the nudge is not coming.
       allowed ? null : h('p', { class: 'vm-small vm-muted' }, msg('onboardingIncognitoSkipHint')),
     );

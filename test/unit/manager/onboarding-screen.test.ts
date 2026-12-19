@@ -279,3 +279,48 @@ describe('the sync step', () => {
     expect(root.querySelector('.vm-onboarding-step .vm-notice')).toBe(null);
   });
 });
+
+describe('the incognito step', () => {
+  const result = (root: HTMLElement): string | null => {
+    const notice = root.querySelector<HTMLElement>('.vm-onboarding-step .vm-notice');
+    return notice === null || notice.hidden ? null : notice.textContent;
+  };
+
+  it('says the setting is still off only once that has been checked', async () => {
+    const root = await openSetup(INCOGNITO);
+    expect(result(root)).toBe(null);
+
+    const recheck = button(root, 'incognitoRecheck');
+    recheck.focus();
+    recheck.click();
+    await messagesAnswered(mock);
+    expect(result(root)).toBe('incognitoStillOff');
+    // The button was drawn again with the answer, and is the one to press again.
+    expect(document.activeElement).toBe(button(root, 'incognitoRecheck'));
+  });
+
+  it('puts the keyboard on Finish when the check finds it on, and takes the instructions away', async () => {
+    const root = await openSetup(INCOGNITO);
+    mock.incognitoAccess = true;
+    button(root, 'incognitoRecheck').focus();
+    await press(root, 'incognitoRecheck');
+
+    expect(result(root)).toBe('incognitoNowOn');
+    expect(root.querySelector('.vm-steps')).toBe(null);
+    expect(has(root, 'incognitoRecheck')).toBe(false);
+    expect(document.activeElement).toBe(button(root, 'onboardingFinish'));
+
+    await press(root, 'onboardingFinish');
+    expect(onFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it('has nothing to ask for when the setting is on already', async () => {
+    mock.incognitoAccess = true;
+    const root = await openSetup(INCOGNITO);
+    expect(result(root)).toBe('incognitoNowOn');
+    expect(root.querySelector('.vm-steps')).toBe(null);
+    for (const label of ['incognitoRecheck', 'onboardingIncognitoSkip']) {
+      expect(has(root, label), label).toBe(false);
+    }
+  });
+});

@@ -23,7 +23,7 @@
  * a bookmark manager that keeps its promise and one that quietly stops keeping it.
  */
 
-import { h, msg, render } from './dom.js';
+import { h, msg, renderKeepingFocus } from './dom.js';
 
 export interface IncognitoPromptOptions {
   /** Re-read the toggle. Resolves to the new state, which this screen renders itself. */
@@ -57,31 +57,42 @@ function renderPrompt(
   options: IncognitoPromptOptions,
   recheck: RecheckState,
 ): void {
-  const status = h('p', { class: 'vm-notice', role: 'status', hidden: recheck === null });
+  const status = h('p', {
+    class: 'vm-notice',
+    role: 'status',
+    tabindex: '-1',
+    hidden: recheck === null,
+  });
   if (recheck !== null) {
     status.textContent = msg(recheck ? 'incognitoNowOn' : 'incognitoStillOff');
     status.classList.toggle('vm-notice--warning', !recheck);
   }
 
-  render(
+  // Once it is on there is nothing left to follow or to check, so the steps and the button go, and
+  // the answer takes the keyboard from the button that asked for it.
+  const on = recheck === true;
+  renderKeepingFocus(
     root,
+    () => status,
     h('h2', null, msg('incognitoHeading')),
     h('p', null, msg('incognitoWhy')),
-    incognitoSteps(options.onOpenSettings),
+    on ? null : incognitoSteps(options.onOpenSettings),
     status,
-    h(
-      'button',
-      {
-        class: 'vm-button',
-        type: 'button',
-        onclick: () => {
-          void (async () => {
-            renderPrompt(root, options, await options.onRecheck());
-          })();
-        },
-      },
-      msg('incognitoRecheck'),
-    ),
+    on
+      ? null
+      : h(
+          'button',
+          {
+            class: 'vm-button',
+            type: 'button',
+            onclick: () => {
+              void (async () => {
+                renderPrompt(root, options, await options.onRecheck());
+              })();
+            },
+          },
+          msg('incognitoRecheck'),
+        ),
     ...fallbackSection(options),
   );
 }

@@ -47,7 +47,8 @@ sense.
 4. Steps 3 and 4 are read-only and a permission button respectively.
 5. Step 5 cannot be completed from here by anybody: the "Allow in Incognito" checkbox is on a Chrome
    page no extension can reach. **Open that page** is a button that really opens it, *Re-check* asks
-   the API rather than the tab, and *Skip for now* is a real answer that finishes setup and leaves a
+   the API rather than the tab and keeps the keyboard until the setting is on — the button is gone
+   then, and *Finish setup* has it — and *Skip for now* is a real answer that finishes setup and leaves a
    persistent nudge in the manager. **Enter** on *Finish setup* once the toggle is on — though
    turning it on reloads the extension and closes this tab first, which the screen says before it
    happens. It is the last step, so nothing is lost.

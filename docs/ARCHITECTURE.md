@@ -3042,7 +3042,8 @@ checkbox on `chrome://extensions`. So the prompt:
 2. **opens `chrome://extensions/?id=<our id>` in a tab**, from a button (`chrome.tabs.create`)
 3. illustrates the toggle's location in words plus a bundled screenshot asset (words only until the
    store assets land in Phase 13)
-4. offers **Re-check** (calls `isAllowedIncognitoAccess()` again and updates live)
+4. offers **Re-check** (calls `isAllowedIncognitoAccess()` again and updates live; once it is on, the
+   steps and the button go)
 5. offers the fallback: *Open in a normal window this once* — with a plain warning that the visit
    will be recorded in history, plus an opt-in checkbox to queue a history cleanup for that domain
    afterwards (Phase 9)
