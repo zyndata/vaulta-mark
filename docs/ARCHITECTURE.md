@@ -1769,6 +1769,15 @@ after the push succeeded**, because the base means
 exactly one thing — *this is what the remote has* — and writing it earlier would be a lie the next
 merge believes.
 
+**Open pages are told what a merge changed once it is written here, before the push** — one
+`VAULT_CHANGED` for a merge that changed an item, none for a merge that changed nothing or for a run
+that only pushes. The merge stays here whatever becomes of the push, and the next run, finding it,
+changes nothing. Announced after the push, as it used to be, it was never announced when the push
+failed: an open manager went on listing bookmarks where they had been until some other change was
+announced. The push does not wait for the pages to take the message, so a busy one cannot hold it up.
+If a lock has closed the vault by then, that is what the pages are told, and nothing of the merge is
+announced after it. What became of the push is in the status sent when the run ends (`SYNC_CHANGED`).
+
 **A merge pushes against the stamp it pulled at, and records that one — never a fresher stamp.**
 It is the stamp of the `peek()` that started the run, or the one carried by the `PreconditionFailed`
 that sent the run to the merge: read *before* the pull either way. Decrypting, merging and rewriting
@@ -2606,12 +2615,11 @@ flipped. Nor is the record of a push this computer left unfinished in the backen
 (`vm.pushStarted`, §6.3): the move's own push into the target writes the same record before its first
 byte and clears it once it has landed, so a move that does not happen puts back the one it found —
 the backend in force is the one whose push it is to finish. An adoption's merge is already written
-locally by then and stays: it only brings the
-target's vault into this one, and it travels through the provider still in force. So open pages are
-told as soon as it is written — before the push, not after it, which a failed push skipped — and a
-failure from then on carries `merged` in its result. The sentence that reports it says the vault has
-not moved and that what was there was merged in all the same; every one of them used to end "so
-nothing was changed", over a list that had just grown by the other computer's bookmarks.
+locally by then and stays: it only brings the target's vault into this one, and it travels through
+the provider still in force. So open pages are told as soon as it is written, as after any merge
+(§6.3), and a failure from then on carries `merged` in its result. The sentence that reports it says
+the vault has not moved and that what was there was merged in all the same; every one of them used to
+end "so nothing was changed", over a list that had just grown by the other computer's bookmarks.
 
 **A migration has the engine to itself** (`holdSync`): it starts once the sync in flight is over,
 and a sync asked for while it runs waits and then goes through whichever provider it left in force.
