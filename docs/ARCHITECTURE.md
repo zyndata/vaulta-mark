@@ -3418,7 +3418,8 @@ merge, an import or a rollback leaves behind — and a bookmark's *host* can sto
 without any delete running at all, which is not true of an item id. The keyed live hosts are
 compared against the names in the `vm.iconsOnDrive.<name>` entries (§5.1) as well, and the entries
 of hosts that have left go with them — those of icons the 1 MB cap evicted first included, which
-have no bytes here for the sweep to find, as for the thumbnails (§14.6).
+have no bytes here for the sweep to find, as for the thumbnails (§14.6). Nothing is swept while
+*Undo the import* is on offer (§14.6).
 
 **A third way out, and the rarest: a repair with no room** (§5.4.2). A repair at unlock that Chrome
 refuses for room, with Drive the provider, takes once as much of the two caches as it needs, and
@@ -3551,7 +3552,10 @@ Import modes:
   until when?" is answerable without a key. Restoring consumes it, and any later import deletes it —
   a merge, or a copy from Chrome's bookmarks: the undo offers to put back the vault from before *the
   last* import, and restoring the replace's snapshot then would take that import away as well, with
-  everything done since. A later replace takes a snapshot of its own. An expired one is deleted
+  everything done since. A later replace takes a snapshot of its own. The snapshot holds items, not
+  the previews and icons stored beside them, so while it is on offer this computer's housekeeping
+  deletes none of those, here or on Drive, and the undo finds them where they were; §14.6 says what
+  that does not cover, another computer's housekeeping above all. An expired one is deleted
   rather than merely hidden, so an unused snapshot does not become a second copy of the vault that
   nobody knows is there. The housekeeping alarm deletes it (§7.3), locked or not: waiting for the
   screen that offers the undo to ask would keep exactly the snapshots nobody went back for. While
@@ -4667,6 +4671,30 @@ once the sync in flight is over: a sync can be writing a record that names these
 same picture captured again on the other computer. And it removes nothing if a capture on this
 computer started, finished or was still writing since it read the records (*A view that overlaps a
 capture*, below): a capture's picture reaches the cache before its record does.
+
+**While *Undo the import* is on offer, the sweeps delete nothing.** A replace import (§11.1) takes out
+of the vault whatever its file does not hold, and may bring an item back without the picture its
+record named; for up to 24 hours its undo puts all of that back. A sweep in between took the
+pictures and icons of the first here and on Drive, and the pictures of the second here, and the undo
+brought back bookmarks without them. So while `vm.rollbackMeta` is there both sweeps stand down
+whole: the bytes here, their LRU entries, the notes of what Drive holds and Drive's files. `purge()`
+still runs. The alarm deletes an expired snapshot before it sweeps, so the firing that ends the
+offer is the one that sweeps. A sweep asks for the note after it has read the items, never before: a
+replace keeps its snapshot before it changes them, so one that lands in the middle of a run is seen
+as well.
+
+That holds back the sweeps of this computer and nothing else. The caps still evict, and a repair or a
+save short of room still takes from the caches (§5.1, §5.4.2). What is done to a bookmark after the
+import is done: an address edit or a refresh drops or replaces its picture here and on Drive, and a
+view of one whose record now names another picture drops the cached one (below), which on the Chrome
+tier is the only copy. And **another computer does not know of the offer**. The replace reaches it at
+its next sync, with the items the file does not hold simply gone — not tombstones, so there are no
+90 days to wait — unless it had edited them since (§6.4, *Purges*); and its own next sweep deletes
+the pictures and icons it has cached for them, there and on Drive. An undo after that brings the
+bookmarks back on every computer, and their previews only where a cache still holds them: elsewhere
+the card says the picture is not on this computer (§14.5) until the page is captured again, as
+nothing uploads a cached picture a second time (§14.1). An icon comes back there from Chrome's own
+cache, if it has one (§10.1).
 
 **A lock ends a housekeeping run where it is.** The sweeps wait — on `storage.local`, on Drive for
 each file they delete, and on a sync in flight — and a lock during a wait takes the keys and the
