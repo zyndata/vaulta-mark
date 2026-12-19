@@ -407,3 +407,44 @@ describe('the search box', () => {
     expect(marked()).toEqual(['navAllBookmarks']);
   });
 });
+
+/* ------------------------------------------------------------------ the sync line */
+
+it('says how long ago the last sync was, without moving the focus or telling anybody', async () => {
+  // The clock runs as it does, and can be put forward.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+  vi.spyOn(chrome.i18n, 'getMessage').mockImplementation(
+    (name, substitutions) => `${name} ${String(substitutions ?? '')}`,
+  );
+  const synced = Date.now() - 50_000;
+  vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
+    const answer = (await mock.sendMessage(message)) as object;
+    return message.type === 'GET_SYNC_STATUS'
+      ? { ...answer, phase: 'idle', error: null, lastSyncedAt: synced }
+      : answer;
+  }) as never);
+  await mount();
+  const line = find('.vm-sync');
+  expect(line.textContent).toMatch(/ 5\d /u);
+  line.focus();
+  const announced: string[] = [];
+  const watch = new MutationObserver((records) => {
+    for (const { target } of records) {
+      const element = target instanceof Element ? target : target.parentElement;
+      if (element?.closest('[role="status"], [role="alert"], [aria-live]')) announced.push(element.outerHTML);
+    }
+  });
+  watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+
+  // In the words of whichever language this computer is in.
+  const ago = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  for (const minutes of [2, 3]) {
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(find('.vm-sync')).toBe(line);
+    expect(line.textContent).toContain(ago.format(-minutes, 'minute'));
+    expect(document.activeElement).toBe(line);
+  }
+  await settled();
+  watch.disconnect();
+  expect(announced).toEqual([]);
+});

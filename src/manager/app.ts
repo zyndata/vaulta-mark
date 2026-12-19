@@ -91,6 +91,9 @@ const UNDO_MS = 8_000;
 /** A dragged or arrowed column width settles before it is written to settings. */
 const WIDTH_SAVE_MS = 300;
 
+/** How often "Last synced 3 minutes ago" is worked out again. */
+const SYNC_LINE_MS = 60_000;
+
 export interface ManagerOptions {
   /**
    * Which screen to open on, when something outside the manager asked for one.
@@ -530,6 +533,7 @@ export function mountManager(
 
   applyPaneWidths();
   paintSync();
+  keepSyncLine();
 
   /* ---------------------------------------------------------------- painting */
 
@@ -783,17 +787,33 @@ export function mountManager(
 
   /* ---------------------------------------------------------------- sync */
 
+  function syncButton(): HTMLElement {
+    return syncStatusButton({
+      status: syncState,
+      busy: syncing,
+      onSyncNow: () => {
+        void runSync();
+      },
+    });
+  }
+
+  /**
+   * "Last synced 1 minute ago" is true for a minute, and the page stays open for hours.
+   *
+   * Only the words are changed, in the button that is there: whoever is on it stays on it, and the
+   * conflict banner, which is read out whenever it is drawn, is not drawn.
+   */
+  function keepSyncLine(): void {
+    after(SYNC_LINE_MS, () => {
+      const line = syncSlot.querySelector('button');
+      const words = syncButton().textContent;
+      if (line !== null && line.textContent !== words) line.textContent = words;
+      keepSyncLine();
+    });
+  }
+
   function paintSync(): void {
-    render(
-      syncSlot,
-      syncStatusButton({
-        status: syncState,
-        busy: syncing,
-        onSyncNow: () => {
-          void runSync();
-        },
-      }),
-    );
+    renderKeepingFocus(syncSlot, () => syncSlot.querySelector('button'), syncButton());
     const pending = syncState?.conflicts ?? 0;
     render(
       bannerSlot,
