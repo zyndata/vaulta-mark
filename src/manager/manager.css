@@ -787,7 +787,8 @@ body.vm-manager {
 .vm-toast-slot {
   position: fixed;
   left: 50%;
-  bottom: 1rem;
+  /* Above the status line, which says what was just done while this offers to undo it. */
+  bottom: 3.25rem;
   transform: translateX(-50%);
   z-index: 5;
 }
