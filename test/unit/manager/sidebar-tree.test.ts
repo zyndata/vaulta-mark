@@ -107,6 +107,11 @@ it('draws every level A–Z, whatever order the folders arrive in', () => {
   expect(titles).toEqual(['Banking', 'Recipes', 'Work']);
 });
 
+it('has each folder’s whole name for the pointer, the column cuts long ones', () => {
+  const titles = [...mount().querySelectorAll<HTMLElement>('.vm-tree-title')];
+  expect(titles.map((title) => title.title)).toEqual(['Banking', 'Recipes', 'Work']);
+});
+
 it('takes a drop on the top or bottom edge of a folder row into that folder', () => {
   const into: string[] = [];
   const nav = mount({ onDropInFolder: (id) => into.push(id) });

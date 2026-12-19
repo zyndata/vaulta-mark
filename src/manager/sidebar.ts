@@ -270,7 +270,8 @@ function treeItem(
     // draggable at all. The list's rows spell it the same way, for the same reason.
     { class: 'vm-tree-row', draggable: 'true' },
     twisty,
-    h('span', { class: 'vm-tree-title' }, node.title),
+    // The whole name for the pointer, where the column cuts it: the tag rows have a tooltip too.
+    h('span', { class: 'vm-tree-title', title: node.title }, node.title),
     // A space for the text, not the layout: whitespace between flex items is not rendered, but
     // without it the row's text reads "Kitchen2", which no accessible name can contain.
     ' ',

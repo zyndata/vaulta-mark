@@ -344,7 +344,7 @@ body.vm-manager {
 }
 
 .vm-nav-button:hover,
-.vm-tree-item:hover > .vm-tree-row,
+.vm-tree-row:hover,
 .vm-tag:hover {
   background: var(--vm-surface);
 }
@@ -359,6 +359,18 @@ body.vm-manager {
 
 .vm-tree-item {
   cursor: pointer;
+}
+
+/*
+ * The focus is on the item, and an open folder's item holds every row under it: its ring went round
+ * the whole branch. It is drawn on the folder's own row, as the hover above is.
+ */
+.vm-tree-item:focus-visible {
+  outline: none;
+}
+
+.vm-tree-item:focus-visible > .vm-tree-row {
+  outline: var(--vm-focus);
 }
 
 /*
