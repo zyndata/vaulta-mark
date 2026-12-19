@@ -11,7 +11,7 @@
  * route is the one that holds a refresh token, and so the one with most ways to lose it.
  */
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DRIVE_SCOPE } from '../../../src/sync/drive/auth.js';
 import {
@@ -53,10 +53,6 @@ async function connect(): Promise<void> {
   mock.identity.authFlowUrls.length = 0;
   mock.identity.calls.length = 0;
 }
-
-beforeAll(() => {
-  vi.setConfig({ testTimeout: 30_000 });
-});
 
 beforeEach(async () => {
   mock = installChromeMock({ grantedPermissions: ['identity'] });

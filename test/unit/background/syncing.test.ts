@@ -8,7 +8,7 @@
  * leaves behind is two items.
  */
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { onBroadcast, type ConflictView } from '../../../src/shared/messages.js';
 import type { Conflict } from '../../../src/sync/merge.js';
@@ -74,12 +74,6 @@ async function addBookmark(url: string, title: string): Promise<string> {
 async function itemsOf(): Promise<VaultItem[]> {
   return [...(await repository()).getAll()];
 }
-
-beforeAll(() => {
-  // PBKDF2 at 600,000 iterations is half a second; each test creates its own vault, so the file
-  // stays honest about a cold start at the cost of a few seconds.
-  vi.setConfig({ testTimeout: 30_000 });
-});
 
 beforeEach(async () => {
   mock = installChromeMock();
