@@ -14,7 +14,11 @@
  * - **The notice is about a bookmark, and goes when the bookmark does.** The popup ignores
  *   `VAULT_CHANGED`, so after deleting the row the notice sits on, nothing else would take it down:
  *   it went on saying the page was saved, above a toast saying it had just been deleted, and its
- *   button asked to refresh the tombstone. An undo puts it back.
+ *   button asked to refresh the tombstone. An undo puts it back. "Saved …", after *Add this page*,
+ *   is the same kind of notice.
+ *
+ * With it, two things about the rows under it that only the page decides as well: what a name too
+ * long for its place says when pointed at, and what becomes of an open preview when they scroll.
  *
  * `src/popup/**` is excluded from the coverage gates as page glue; this is here for the reason
  * `manager/dnd.test.ts` is — the decision under test is wrong in ways a screenshot would not show,
@@ -302,6 +306,17 @@ describe('deleting the page the notice is about', () => {
     });
     expect(notice(screen).textContent).toContain('vaultAlreadySaved');
     expect(refreshButton(screen)).not.toBe(null);
+  });
+
+  it('takes down the notice that the page has just been saved as well', async () => {
+    openPage('https://example.org/new');
+    const screen = await openPopup();
+    document.querySelector<HTMLButtonElement>('.vm-add-button')?.click();
+    await messagesAnswered(mock);
+    expect(notice(screen).textContent).toBe('vaultAdded');
+
+    await deleteTopRow(screen);
+    expect(notice(screen).hidden).toBe(true);
   });
 
   it('leaves the notice alone when the row deleted is another page', async () => {

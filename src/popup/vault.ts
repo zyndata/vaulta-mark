@@ -226,12 +226,13 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
    */
   let moved = false;
   /**
-   * The bookmark the notice is about while it is the "already in your vault" one, or `null`.
+   * The bookmark the notice is about while it says that one is in the vault — already there, or just
+   * saved — or `null`.
    *
-   * That is the one notice that stays true only for as long as a bookmark exists, and nothing from
-   * the worker takes it down when it stops: the popup ignores `VAULT_CHANGED` (`popup.ts`) and
+   * Those are the notices that stay true only for as long as a bookmark exists, and nothing from
+   * the worker takes them down when it stops: the popup ignores `VAULT_CHANGED` (`popup.ts`) and
    * re-reads only what it changed itself. Deleting that page's own row from the list under it is
-   * the change made here that falsifies it, so the delete asks.
+   * the change made here that falsifies them, so the delete asks.
    */
   let noticeAbout: string | null = null;
 
@@ -770,6 +771,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
         ? msg('vaultAdded', [response.item.title])
         : msg('vaultAddedTo', [response.item.title, target.title]),
     );
+    noticeAbout = response.item.id;
     filter.value = '';
     await reload();
     if (response.offerThumbnails === true) await offerThumbnails();
@@ -897,15 +899,15 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
       showNotice(deps.errorText(response.code), 'danger');
       return;
     }
-    // Left up, "already in your vault" sat above the toast saying the page had just been deleted,
-    // and its button asked the worker to refresh a bookmark that was gone.
+    // Left up, "already in your vault" or "Saved" sat above the toast saying the page had just been
+    // deleted, and the first one's button asked the worker to refresh a bookmark that was gone.
     const wasNoticed = noticeAbout === item.id;
     if (wasNoticed) showNotice(null);
     await reload();
     showUndoToast(item, wasNoticed);
   }
 
-  /** `renotice`: the delete took the "already in your vault" notice down, so an undo puts it back. */
+  /** `renotice`: the delete took down the notice that the page is in the vault, so an undo asks again. */
   function showUndoToast(item: BookmarkRow, renotice: boolean): void {
     const toast = h(
       'div',
