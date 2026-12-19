@@ -14,6 +14,7 @@ import { onBroadcast, type ConflictView } from '../../../src/shared/messages.js'
 import type { Conflict } from '../../../src/sync/merge.js';
 import type { VaultItem } from '../../../src/vault/types.js';
 import { fakeDrive } from '../../helpers/provider.js';
+import { drainWorker } from '../../helpers/worker.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -87,15 +88,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  const { resetSync, syncNow } = await import('../../../src/sync/engine.js');
-  // Drain first, then reset.
-  //
-  // Writing to `chrome.storage.sync` fires this worker's own `onChanged` listener, which starts a
-  // sync it does not await — so a test that pushes can end with a run still in flight. `syncNow()`
-  // joins one rather than starting a second, and without this the tail of that run lands in the
-  // *next* test's storage mock and leaves it holding a vault it never created.
-  await syncNow();
-  resetSync();
+  await drainWorker();
   mock.terminateWorker();
   uninstallChromeMock();
 });

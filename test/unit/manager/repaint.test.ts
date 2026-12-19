@@ -16,6 +16,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { drainWorker } from '../../helpers/worker.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -103,11 +104,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // Drain before tearing down, as `organize.test.ts` does: a coalesced write left in flight lands in
-  // the next test's storage.
-  const session = await import('../../../src/background/session.js');
-  await (await session.currentRepository())?.flush();
-  (await import('../../../src/sync/engine.js')).resetSync();
+  await drainWorker();
   document.body.replaceChildren();
   uninstallChromeMock();
 });

@@ -170,8 +170,6 @@ beforeEach(async () => {
   openPage(PAGE);
 });
 
-// The sync debounce an add leaves and the probe 3 s after a start outlived the test that made them,
-// and fired in the next test or the one after it, syncing a vault nobody was asking about any more.
 afterEach(drainWorker);
 
 afterAll(() => {

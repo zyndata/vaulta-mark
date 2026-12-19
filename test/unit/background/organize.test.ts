@@ -174,18 +174,10 @@ async function addDuplicatePair(path: string): Promise<[string, string]> {
 
 /* ---------------------------------------------------------------- harness */
 
-// Every test drains its worker before the browser goes (`helpers/worker.ts`): a timer or a sync it
-// left running reached the next test's storage mock, which is the mechanism behind every "a
-// bookmark from another test appeared in this list" failure this file has ever produced.
-
 beforeAll(async () => {
   mock = installChromeMock();
   await startWorker();
   await send({ type: 'CREATE_VAULT', password: PASSWORD });
-  // The worker that made the seed goes the same way. Its probe came due about 3 s into the file —
-  // near its end, where the duplicates are — synced the seed vault into that test's Chrome sync
-  // area, and turned that test's next sync into a merge: a revision of its own, between the two
-  // that "exactly one revision" counts.
   await drainWorker();
   seededLocal = structuredClone(mock.storage.local.snapshot());
   seededSession = structuredClone(mock.storage.session.snapshot());

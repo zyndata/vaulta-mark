@@ -62,8 +62,6 @@ beforeAll(async () => {
     const items = (await send({ type: 'LIST_ITEMS' }))['items'] as unknown[];
     expect(items).toHaveLength(VAULTED.length);
   });
-  // The worker that made the seed was left running: its probe and its debounce came due in the
-  // last tests of this file, and synced the seed vault into theirs.
   await drainWorker();
   seededLocal = mock.storage.local.snapshot();
   seededSession = mock.storage.session.snapshot();

@@ -10,6 +10,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { formatDiagnostics, type Diagnostics } from '../../../src/shared/diagnostics.js';
+import { drainWorker } from '../../helpers/worker.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -49,9 +50,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  const { resetSync, syncNow } = await import('../../../src/sync/engine.js');
-  await syncNow();
-  resetSync();
+  await drainWorker();
   mock.terminateWorker();
   uninstallChromeMock();
 });

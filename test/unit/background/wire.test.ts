@@ -365,9 +365,6 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // Drained before the browser goes: the repository's coalesced write, the sync debounce and a sync
-  // still running outlive the row that started them (`helpers/worker.ts`). Runs begun in one row
-  // were ending rows later, pushing into those rows' Chrome sync, whose own workers synced in turn.
   await drainWorker();
   vi.unstubAllGlobals();
   uninstallChromeMock();

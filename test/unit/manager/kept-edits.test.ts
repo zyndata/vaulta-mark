@@ -15,6 +15,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { drainWorker } from '../../helpers/worker.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -224,8 +225,6 @@ beforeAll(async () => {
   mock = installChromeMock();
   await startWorker();
   await mock.sendMessage({ type: 'CREATE_VAULT', password: PASSWORD });
-  // Its sync is due three seconds from now, in whichever test is running then.
-  (await import('../../../src/sync/engine.js')).resetSync();
   seededLocal = structuredClone(mock.storage.local.snapshot());
   seededSession = structuredClone(mock.storage.session.snapshot());
   mock.terminateWorker();
@@ -255,11 +254,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  // Drain before tearing down, as `repaint.test.ts` does: a coalesced write left in flight lands in
-  // the next test's storage.
-  const session = await import('../../../src/background/session.js');
-  await (await session.currentRepository())?.flush();
-  (await import('../../../src/sync/engine.js')).resetSync();
+  await drainWorker();
   document.body.replaceChildren();
   uninstallChromeMock();
 });

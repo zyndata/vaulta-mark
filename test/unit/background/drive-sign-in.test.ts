@@ -19,6 +19,7 @@ import {
   patchDriveRecord,
   readDriveRecord,
 } from '../../../src/sync/drive/record.js';
+import { drainWorker } from '../../helpers/worker.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 import { DriveMock } from '../../mocks/drive.js';
 
@@ -73,9 +74,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  const { resetSync, syncNow } = await import('../../../src/sync/engine.js');
-  await syncNow();
-  resetSync();
+  await drainWorker();
   mock.terminateWorker();
   vi.unstubAllGlobals();
   uninstallChromeMock();
