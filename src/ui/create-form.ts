@@ -16,7 +16,7 @@
 
 import { MIN_PASSWORD_LENGTH, estimateStrength, passwordLength } from '../crypto/password.js';
 import type { ErrorCode } from '../shared/messages.js';
-import { h, matchesPhrase, msg, render } from './dom.js';
+import { h, matchesPhrase, msg, on, render } from './dom.js';
 import { WARNING_KEYS, errorText } from './strings.js';
 
 export interface CreateFormOptions {
@@ -138,12 +138,12 @@ export function createVaultForm(options: CreateFormOptions): HTMLFormElement {
     options.onCreated();
   }
 
-  password.addEventListener('input', () => {
+  on(password, 'input', () => {
     void refreshStrength();
     refreshSubmit();
   });
-  confirm.addEventListener('input', refreshSubmit);
-  phrase.addEventListener('input', refreshSubmit);
+  on(confirm, 'input', refreshSubmit);
+  on(phrase, 'input', refreshSubmit);
 
   refreshSubmit();
 

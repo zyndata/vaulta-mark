@@ -2856,10 +2856,11 @@ they went on reading the vault again, out of sight. A locked manager page never 
 - **The page's live region is left as it is.** What is said there never names anything of the vault:
   no title, no address, no tag.
 
-ESLint refuses the ways round this in `src/manager/`: a listener added by hand, a timer, an observer,
-a message sent directly. So a screen added later is covered without having to know this section. What
-the rule cannot see is a variable of a module, and one that holds anything read from the vault has to
-be emptied at the lock (`onEnd` in `life.ts`).
+ESLint refuses the usual ways round this in `src/manager/`, by the name of the method whatever it is
+called on: a listener added by hand, a timer, an observer, a message sent directly. So a screen added
+later is covered without having to know this section, but for one thing the rule cannot see: a module's
+own variable that holds anything read from the vault has to be emptied at the lock (`onEnd` in
+`life.ts`).
 
 What was typed into the detail pane and not saved goes with the rest, the edits kept for a bookmark
 that had left the list among it (ACCESSIBILITY §2.3): that text is in the page's memory and nowhere
