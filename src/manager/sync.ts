@@ -50,15 +50,17 @@ const BUSY_PHASES = new Set(['peeking', 'pulling', 'merging', 'pushing']);
 export function syncStatusButton(deps: SyncStatusDeps): HTMLElement {
   const status = deps.status;
   const busy = deps.busy === true || (status !== null && BUSY_PHASES.has(status.phase));
-  const failure = busy ? null : (status?.error ?? null);
+  const failure =
+    busy || status === null || status.error === null
+      ? null
+      : syncErrorText(status.error, status.providerId);
 
   const label = busy
     ? msg('syncBusy')
-    : failure !== null
-      ? syncErrorText(failure)
-      : status?.lastSyncedAt == null
+    : (failure ??
+      (status?.lastSyncedAt == null
         ? msg('syncNever')
-        : msg('syncLastSynced', [relativeTime(status.lastSyncedAt)]);
+        : msg('syncLastSynced', [relativeTime(status.lastSyncedAt)])));
 
   return h(
     'button',
@@ -66,7 +68,7 @@ export function syncStatusButton(deps: SyncStatusDeps): HTMLElement {
       type: 'button',
       class: `vm-sync${failure === null ? '' : ' vm-sync--error'}${busy ? ' vm-sync--busy' : ''}`,
       disabled: busy,
-      title: failure === null ? msg('syncNowButton') : syncErrorText(failure),
+      title: failure ?? msg('syncNowButton'),
       onclick: deps.onSyncNow,
     },
     label,
@@ -108,11 +110,17 @@ const BLOCK_RATIO = 0.95;
  * is a red bar, not a sentence someone has to parse.
  *
  * Red says "almost full", never "full": nothing is refused at 95 % (§5.3), and a push that no
- * longer fits is reported by the sync status in its own words.
+ * longer fits is reported by the sync status in its own words — next to this, so this then says
+ * nothing.
+ *
+ * The first warning is Chrome sync's alone. On Google Drive the figures are the whole account's:
+ * three quarters of fifteen gigabytes says nothing about the vault, and there is nowhere bigger to
+ * send anyone.
  */
 export function syncQuotaBar(status: SyncStatusResponse): HTMLElement {
   const ratio = status.quotaBytes === 0 ? 0 : status.usedBytes / status.quotaBytes;
-  const level = ratio >= BLOCK_RATIO ? 'full' : ratio >= WARN_RATIO ? 'warn' : 'ok';
+  const drive = status.providerId === 'drive';
+  const level = ratio >= BLOCK_RATIO ? 'full' : ratio >= WARN_RATIO && !drive ? 'warn' : 'ok';
 
   return h(
     'div',
@@ -141,12 +149,18 @@ export function syncQuotaBar(status: SyncStatusResponse): HTMLElement {
       { class: 'vm-small vm-muted' },
       msg('syncQuotaUsed', [storageSize(status.usedBytes), storageSize(status.quotaBytes)]),
     ),
-    level === 'ok'
+    level === 'ok' || status.error === 'QUOTA_EXCEEDED'
       ? null
       : h(
           'p',
           { class: `vm-notice${level === 'full' ? ' vm-notice--danger' : ''}` },
-          msg(level === 'full' ? 'syncQuotaAlmostFull' : 'syncQuotaWarn'),
+          msg(
+            level === 'warn'
+              ? 'syncQuotaWarn'
+              : drive
+                ? 'syncQuotaDriveAlmostFull'
+                : 'syncQuotaAlmostFull',
+          ),
         ),
   );
 }

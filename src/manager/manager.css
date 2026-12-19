@@ -1346,10 +1346,11 @@ body.vm-manager {
 
 /*
  * The slot Settings → Sync draws what is wrong into, and what can be done about it, again after
- * every sync that changes it (`manager/settings.ts`). `contents` for the same reasons as the one
- * above — and its sentences are the section's own, so they lose their margins as the section's do.
+ * every sync that changes it (`manager/settings.ts`), and the one for how full the storage is.
+ * `contents` for the same reasons as the one above — and its sentences are the section's own, so
+ * they lose their margins as the section's do.
  */
-.vm-settings-page .vm-sync-problem {
+.vm-settings-page :is(.vm-sync-problem, .vm-sync-quota) {
   display: contents;
 }
 

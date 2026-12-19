@@ -1139,9 +1139,13 @@ and again at 95 %, where Settings → Sync's bar turns red — a warning, not a 
 deletes go on as before. Only when a push no longer fits does anything stop: the provider measures
 what it would write before writing any of it, refuses with `QuotaExceeded` (`QUOTA_EXCEEDED` on the
 wire), and the sync status says Chrome sync storage is full and to delete some bookmarks or connect
-Drive. Nothing is written, so the synced copy stays whole at its last revision, and the changes stay
-on this computer until a push fits again. The one place 95 % refuses anything is a move from Drive to
-Chrome sync (§6.6), which does not start a vault already past it.
+Drive. The bar then leaves it at that: "almost full" is not said under "full". Nothing is written,
+so the synced copy stays whole at its last revision, and the changes stay on this computer until a
+push fits again. The one place 95 % refuses anything is a move from Drive to Chrome sync (§6.6),
+which does not start a vault already past it.
+
+On Google Drive the bar is the whole account's storage, of which the vault is a small part. So there
+is no warning at 70 %, and the one at 95 % and the error name Drive and say to free up space there.
 
 Note also `MAX_ITEMS = 512`: at 7,600 chars/part, 512 parts would be 3.9 MB — the byte quota binds
 first, so item count is never the limiting factor.
@@ -2854,8 +2858,9 @@ they went on reading the vault again, out of sight. A locked manager page never 
   arrives after the lock by design, and a save, an import, a sync, a settled conflict, a history
   clean-up, a change of password or a move to or from Drive that the lock caught half way still says
   how it ended. Nothing comes after that sentence: the screen that would open next is not opened, as
-  its refusal would be said in the sentence's place. This is why the page is not simply reloaded: the
-  sentence would go with it. What waits for such an answer keeps the manager's variables alive until
+  its refusal would be said in the sentence's place. Nor is a *Sync now* from Settings that failed:
+  one pressed during a destroy is answered after it, and an error stays until something else is
+  said. This is why the page is not simply reloaded: the sentence would go with it. What waits for such an answer keeps the manager's variables alive until
   it comes — as long as Google's consent window is open, say — so the state is emptied at the lock
   as well: it is one object, put back to what it was before anything was read. Only the request
   itself, with what it was about, lasts until its answer.

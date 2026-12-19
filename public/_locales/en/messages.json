@@ -1945,6 +1945,10 @@
     "message": "Chrome sync storage is full. Delete some bookmarks, or connect Google Drive for more room.",
     "description": "Sync error: the vault no longer fits in chrome.storage.sync."
   },
+  "syncErrorDriveFull": {
+    "message": "Google Drive is full. Free up space there to sync.",
+    "description": "Sync error: the user's Google storage, which the vault is a small part of, has no room left."
+  },
   "syncErrorRateLimited": {
     "message": "Syncing too often. This will catch up on its own in a moment.",
     "description": "Sync error: the write-rate budget is spent."
@@ -2188,6 +2192,10 @@
   "syncQuotaAlmostFull": {
     "message": "Chrome sync storage is almost full. Delete some bookmarks or connect Google Drive.",
     "description": "Shown in red when sync storage passes 95% full. A warning, not a block: changes still sync until one no longer fits, which the sync status reports separately."
+  },
+  "syncQuotaDriveAlmostFull": {
+    "message": "Google Drive is almost full. Free up space there.",
+    "description": "The same warning when the vault syncs through Google Drive. The figures are the whole Google account's."
   },
   "conflictBanner_one": {
     "message": "One bookmark changed on two devices at once.",

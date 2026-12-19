@@ -2009,6 +2009,9 @@
   "syncErrorQuotaExceeded": {
     "message": "Pamięć synchronizacji Chrome jest pełna. Usuń część zakładek albo podłącz Dysk Google, aby mieć więcej miejsca."
   },
+  "syncErrorDriveFull": {
+    "message": "Dysk Google jest pełny. Zwolnij na nim miejsce, aby synchronizować."
+  },
   "syncErrorRateLimited": {
     "message": "Zbyt częsta synchronizacja. Za chwilę sama nadrobi zaległości."
   },
@@ -2216,6 +2219,9 @@
   },
   "syncQuotaAlmostFull": {
     "message": "Pamięć synchronizacji Chrome jest prawie pełna. Usuń część zakładek albo podłącz Dysk Google."
+  },
+  "syncQuotaDriveAlmostFull": {
+    "message": "Dysk Google jest prawie pełny. Zwolnij na nim miejsce."
   },
   "conflictBanner_one": {
     "message": "Jedna zakładka zmieniła się na dwóch urządzeniach naraz.",

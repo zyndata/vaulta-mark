@@ -865,7 +865,7 @@ export function mountManager(
     syncState = response;
     paintSync();
     if (response.error !== null) {
-      say(syncErrorText(response.error), 'danger');
+      say(syncErrorText(response.error, response.providerId), 'danger');
       return;
     }
     // Said out loud rather than left to the label. Two syncs a few seconds apart both leave it

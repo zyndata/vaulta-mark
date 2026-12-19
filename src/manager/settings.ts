@@ -38,7 +38,7 @@ import { historyCleanupPanel } from '../ui/history-cleanup.js';
 import { errorText, syncErrorText } from '../ui/strings.js';
 import { offerTrackingCleanup } from '../ui/tracking.js';
 import { historyDeps } from './history.js';
-import { onBroadcast, send } from './life.js';
+import { after, ended, onBroadcast, send } from './life.js';
 import {
   IDLE_TIMEOUT_CHOICES,
   IDLE_TIMEOUT_NEVER,
@@ -62,6 +62,9 @@ import { relativeTime, syncQuotaBar } from './sync.js';
  * INV-3 is not involved: that invariant is about absolute *http(s)* URLs leaving the package.
  */
 const SHORTCUTS_URL = 'chrome://extensions/shortcuts';
+
+/** How often a time said as "3 minutes ago" is written again. */
+const AGO_MS = 60_000;
 
 export interface SettingsDeps {
   readonly settings: VaultSettings;
@@ -303,29 +306,40 @@ function sync(
   drive: DriveStateResponse | null,
   deps: SettingsDeps,
 ): HTMLElement[] {
+  const provider = h('p', { class: 'vm-small vm-muted' });
   const line = h('p', { class: 'vm-small vm-muted' });
   const problem = h('div', { class: 'vm-sync-problem' });
+  const quota = h('div', { class: 'vm-sync-quota' });
   /**
    * *Sign in to Google again*, for as long as sync says it needs that (§13.2). The Drive section
    * places it and this fills it, because what decides it is the status followed here.
    */
   const signIn = h('div', { class: 'vm-sync-problem' });
   let drawn: string | null = null;
+  let lastSyncedAt = status.lastSyncedAt;
+  const drawLine = (): void => {
+    line.textContent =
+      lastSyncedAt === null ? msg('syncNever') : msg('syncLastSynced', [relativeTime(lastSyncedAt)]);
+  };
   /**
-   * The line that says when, and the part that says what is wrong and what can be done about it,
-   * from a sync's status — the one this screen opened with, and every one after it.
+   * What follows a sync's status — the one this screen opened with, and every one after it: where
+   * the vault syncs, when it last did, how full that is, and what is wrong and can be done about it.
    *
    * What the worker knows of the last verdict is held in memory, and one that has just woken knows
    * nothing until its next sync: the probe on waking, or *Sync now*. Drawn once, at opening, this
    * showed neither the error nor the day's offer to anyone who opened it after the worker had idled
-   * (§6.3). The part is drawn again only when what it shows changes, so a first press armed on it
-   * survives a sync that found the same.
+   * (§6.3). What is wrong is drawn again only when it changes, so a first press armed on it survives
+   * a sync that found the same.
    */
   const draw = (next: SyncStatusResponse): void => {
-    line.textContent =
-      next.lastSyncedAt === null
-        ? msg('syncNever')
-        : msg('syncLastSynced', [relativeTime(next.lastSyncedAt)]);
+    provider.textContent = msg(
+      next.providerId === 'drive' ? 'syncProviderDrive' : 'syncProviderChrome',
+    );
+    lastSyncedAt = next.lastSyncedAt;
+    drawLine();
+    // Drive reports no ceiling for a Workspace account with pooled storage, and a bar with no
+    // maximum is a bar that means nothing.
+    render(quota, next.quotaBytes === 0 ? null : syncQuotaBar(next));
     const shows = [next.providerId, next.error, next.waitedOut, next.incomplete].map(String).join(':');
     if (shows === drawn) return;
     drawn = shows;
@@ -333,7 +347,9 @@ function sync(
       problem,
       // The last error, in its own line rather than only on the toolbar button: this is the screen
       // someone opens *because* something is not syncing.
-      ...(next.error === null ? [] : [h('p', { class: 'vm-notice' }, syncErrorText(next.error))]),
+      ...(next.error === null
+        ? []
+        : [h('p', { class: 'vm-notice' }, syncErrorText(next.error, next.providerId))]),
       ...(next.error === 'VAULT_MISMATCH'
         ? mismatchChoices(
             { from: next.providerId, keepLocal: replaceRemote, incomplete: next.incomplete },
@@ -360,6 +376,17 @@ function sync(
     }
     if (message.type === 'SYNC_CHANGED') draw(message.status);
   });
+
+  /** The line alone, every minute: nothing else here is out of date for having stood a while. */
+  const keepLine = (): void => {
+    after(AGO_MS, () => {
+      if (!line.isConnected) return;
+      drawLine();
+      keepLine();
+    });
+  };
+  keepLine();
+
   /**
    * Sync now — and, until this pass, the only button on this screen that answered a press with
    * nothing at all.
@@ -373,6 +400,10 @@ function sync(
    * So: the label says it is working, the button refuses a second press while it is, and the
    * outcome is said out loud whichever way it went. The line still updates, because "when" is worth
    * having after the confirmation has cleared.
+   *
+   * A failure is not said once the vault is locked. An error stays up until something else is said,
+   * and a sync pressed while the vault is being destroyed is answered after the destroy: "you are
+   * offline" would stand where what became of the vault stood.
    */
   const now = h('button', { type: 'button', class: 'vm-button vm-button--quiet' }, msg('syncNowButton'));
   on(now, 'click', () => {
@@ -387,26 +418,24 @@ function sync(
         now.textContent = msg('syncNowButton');
       }
 
+      const failed = (text: string): void => {
+        if (!ended()) deps.say(text, 'danger');
+      };
       if (next.type === 'ERROR') {
-        deps.say(errorText(next.code));
+        failed(errorText(next.code));
         return;
       }
       draw(next);
-      deps.say(next.error === null ? msg('syncNowDone') : syncErrorText(next.error));
+      if (next.error === null) deps.say(msg('syncNowDone'));
+      else failed(syncErrorText(next.error, next.providerId));
     })();
   });
 
   return [
-    h(
-      'p',
-      { class: 'vm-small vm-muted' },
-      msg(status.providerId === 'drive' ? 'syncProviderDrive' : 'syncProviderChrome'),
-    ),
+    provider,
     line,
     problem,
-    // Drive reports no ceiling for a Workspace account with pooled storage, and a bar with no
-    // maximum is a bar that means nothing.
-    ...(status.quotaBytes === 0 ? [] : [syncQuotaBar(status)]),
+    quota,
     now,
     ...(drive === null ? [] : driveSection(drive, deps, signIn)),
   ];
@@ -441,7 +470,7 @@ function sync(
 async function replaceRemote(): Promise<string | null> {
   const next = await send({ type: 'REPLACE_REMOTE_VAULT', offer: 'mismatch' });
   if (next.type === 'ERROR') return errorText(next.code);
-  return next.error === null ? null : syncErrorText(next.error);
+  return next.error === null ? null : syncErrorText(next.error, next.providerId);
 }
 
 /**
@@ -606,7 +635,7 @@ function waitedOutChoice(deps: SettingsDeps): HTMLElement[] {
       if (next.type === 'ERROR') failure = errorText(next.code);
       else if (next.error === 'REMOTE_UNFINISHED' || next.error === 'CORRUPT_REMOTE') {
         failure = msg('syncWaitedOutRefused');
-      } else if (next.error !== null) failure = syncErrorText(next.error);
+      } else if (next.error !== null) failure = syncErrorText(next.error, next.providerId);
       if (failure !== null) {
         refuse(status, failure, deps);
         return;

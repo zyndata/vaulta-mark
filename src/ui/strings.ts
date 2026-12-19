@@ -11,7 +11,12 @@
  */
 
 import { MIN_PASSWORD_LENGTH, type PasswordWarning } from '../crypto/password.js';
-import type { ErrorCode, LockReason, SyncErrorCode } from '../shared/messages.js';
+import type {
+  ErrorCode,
+  LockReason,
+  SyncErrorCode,
+  SyncStatusResponse,
+} from '../shared/messages.js';
 import { msg } from './dom.js';
 
 export const ERROR_KEYS: Record<ErrorCode, string> = {
@@ -60,7 +65,16 @@ export const SYNC_ERROR_KEYS: Record<SyncErrorCode, string> = {
   UNKNOWN: 'syncErrorUnknown',
 };
 
-export function syncErrorText(code: SyncErrorCode): string {
+/**
+ * @param provider the backend the error is about, from the same status. A full one is the error the
+ *   two do not share an answer to: room is made in Chrome sync by deleting bookmarks or connecting
+ *   Drive, and on Drive, where the limit is the whole account's, by neither.
+ */
+export function syncErrorText(
+  code: SyncErrorCode,
+  provider: SyncStatusResponse['providerId'],
+): string {
+  if (code === 'QUOTA_EXCEEDED' && provider === 'drive') return msg('syncErrorDriveFull');
   return msg(SYNC_ERROR_KEYS[code]);
 }
 
