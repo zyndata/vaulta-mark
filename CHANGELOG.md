@@ -60,11 +60,13 @@ below.
   adding at the top level could fail, and sync failed on the computer that had to combine it, even
   after it was deleted. Such details are now left out when the vault is read, so a vault that
   already holds one works again by itself; a bookmark or folder with no usable identity is left out
-  whole, since deleting one could delete everything at the top level. Restoring a file that holds
-  such a bookmark is refused as damaged before anything changes — also a backup an earlier version
-  made from a vault that already held one; a new backup made after updating restores. And *Replace
-  this vault entirely* no longer hides bookmarks a file puts in a folder it does not have: they
-  arrive at the top level, as with *Merge into this vault*.
+  whole, since deleting one could delete everything at the top level. So is a bookmark whose address
+  is a script or a page of its own (`javascript:` or `data:`): VaultaMark has never saved one, so only
+  a crafted file could bring one in. Restoring a file that holds such a bookmark is refused as
+  damaged before anything changes — also a backup an earlier version made from a vault that already
+  held one; a new backup made after updating restores. And *Replace this vault entirely* no longer
+  hides bookmarks a file puts in a folder it does not have: they arrive at the top level, as with
+  *Merge into this vault*.
 - **A crafted backup can no longer keep your vault from unlocking.** A file can say how hard its
   password is to check, and nothing set an upper limit: a file asking for billions of rounds kept
   VaultaMark checking for minutes or hours, and until it was done the vault could not be unlocked,

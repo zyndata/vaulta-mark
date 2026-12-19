@@ -15,7 +15,7 @@ import { CorruptVaultError, UnsupportedSchemaError, WrongPasswordError } from '.
 import { MAX_KDF_ITERATIONS, MIN_KDF_ITERATIONS } from '../../../src/crypto/kdf.js';
 import { VMV_MAGIC, exportVault, serializeVmv, type VmvFile } from '../../../src/io/export-encrypted.js';
 import { applyImport, openVmv, parseVmv, previewOf } from '../../../src/io/import-encrypted.js';
-import { restoreRollback } from '../../../src/io/rollback.js';
+import { restoreRollback, saveRollback } from '../../../src/io/rollback.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { ROOT_ID, SCHEMA_VERSION, type VaultItem } from '../../../src/vault/types.js';
 import { T0, bookmark, deleted, folder, itemMap } from '../../helpers/items.js';
@@ -145,6 +145,8 @@ describe('openVmv', () => {
     ['tags that are a number', { tags: 5 }],
     ['an unusable order key', { order: '~' }],
     ["the root's id", { id: 'root' }],
+    ['a script for an address', { url: 'java\nscript:alert(document.domain)' }],
+    ['a page of its own for an address', { url: ' DATA:text/html,<script>alert(1)</script>' }],
   ])(
     'refuses a file holding an item with %s, before anything is written, naming only its position',
     async (_label, change) => {
@@ -341,6 +343,15 @@ describe('applyImport, with the vault in use', () => {
 
     await restoreRollback(repo, T0);
     expect(repo.getAll().map((item) => item.title)).toEqual(['Added meanwhile']);
+  }, 30_000);
+
+  it('undoes a replace without bringing back a script saved as a bookmark', async () => {
+    // The snapshot an earlier version took of a vault that held one (§3.3). What the undo puts back
+    // is what a backup is made of, and a restore refuses a file holding one.
+    const vault = itemMap(bookmark('good'), bookmark('evil', { url: 'javascript:alert(1)' }));
+    await saveRollback(repo, vault, T0);
+    expect(await restoreRollback(repo, T0)).toBe(1);
+    expect(repo.getAll({ includeDeleted: true }).map((item) => item.id)).toEqual(['good']);
   }, 30_000);
 });
 

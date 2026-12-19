@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { CorruptVaultError, UnsupportedSchemaError } from '../../../src/crypto/errors.js';
 import { merge } from '../../../src/sync/merge.js';
 import { MIGRATIONS, migrate, needsMigration } from '../../../src/vault/migrate.js';
-import { addItem, allTags, listChildren, toItemMap } from '../../../src/vault/model.js';
+import {
+  addItem,
+  allTags,
+  listChildren,
+  normalizeUrl,
+  toItemMap,
+} from '../../../src/vault/model.js';
 import { FIRST_ORDER, compareOrder, isOrderKey } from '../../../src/vault/order.js';
 import { buildSearchIndex, search } from '../../../src/vault/search.js';
 import {
@@ -121,6 +127,56 @@ describe('migrate', () => {
     expect(MIGRATIONS.map((step) => [step.from, step.to])).toEqual([[1, 2]]);
   });
 });
+
+/**
+ * Addresses that are a script or a page of their own, spelled every way `URL` — so the browser — still
+ * reads as one: spaces and control characters in front, tabs and line breaks anywhere, any case.
+ */
+const PAYLOAD_URLS = [
+  'javascript:alert(1)',
+  'JavaScript:alert(1)',
+  ' javascript:alert(1)',
+  '\u0001javascript:alert(1)',
+  '\t\u0000 \n\u001fjavascript:alert(1)',
+  'java\nscript:alert(1)',
+  'java\tscript:alert(1)',
+  'j\r\na\tvascript\n:alert(1)',
+  // Nothing `URL` can parse, until `normalizeUrl` trims it.
+  '\u00a0javascript:alert(1)',
+  '\ufeff\u2003\u0001data:text/html,x',
+  'javascript:',
+  'javascript://example.com/%0aalert(1)',
+  'data:text/html,<script>alert(1)</script>',
+  'DATA:text/html;base64,PHNjcmlwdD4=',
+  '\u0000dA\tTa:,x',
+  'data:',
+];
+
+/** Addresses that are neither, near misses first. `URL` cannot parse some, so they have no scheme. */
+const CARRIED_URLS = [
+  'https://example.com/?u=javascript:alert(1)',
+  'https://example.com/#data:text/html,x',
+  'http://data/',
+  'http://javascript/',
+  'javascript',
+  'data',
+  'java script:alert(1)',
+  'javascript\u0000:alert(1)',
+  '/javascript:alert(1)',
+  '\u0001\u00a0javascript:alert(1)',
+  '\u200bjavascript:alert(1)',
+  'x-javascript:alert(1)',
+  'javascripts:alert(1)',
+  'dat:1234',
+  'database://example.com/',
+  'view-source:javascript:alert(1)',
+  'file:///D:/data:/page.html',
+  'chrome://settings/',
+  'about:blank',
+  'mailto:d@example.com',
+  '',
+  `https://example.com/${'d'.repeat(5_000)}`,
+];
 
 /**
  * Items of the wrong shape, as a crafted `.vmv` can carry them past an older build's import and into
@@ -271,6 +327,30 @@ describe('migrate, given an item of the wrong shape', () => {
     expect(items[1]).toBe(raw[4]);
   });
 
+  it.each(PAYLOAD_URLS)('leaves out a bookmark whose address is %j, and keeps the rest', (url) => {
+    // A script or a page of its own, which no version ever saved (§3.5). The deletion of one is left
+    // out with it: a strict read refuses both, and this has to leave nothing one would refuse.
+    const raw = [
+      { ...GOOD, id: 'first' },
+      { ...GOOD, url },
+      { ...GOOD, id: 'gone', url, deleted: true, deletedAt: 2 },
+      { ...GOOD, id: 'last' },
+    ];
+    const items = migrate({ items: raw }, 2).items;
+    expect(items.map((item) => item.id)).toEqual(['first', 'last']);
+    expect(items[0]).toBe(raw[0]);
+    expect(items[1]).toBe(raw[3]);
+  });
+
+  it.each(CARRIED_URLS)('keeps a bookmark whose address is %j, as the very object it was given', (url) => {
+    // Not an allowlist: what VaultaMark would not save today is still what somebody saved (§3.5).
+    const raw = { ...GOOD, url };
+    expect(migrate({ items: [raw] }, 2).items[0]).toBe(raw);
+    // And it stays one however often it is written: an edit stores what `normalizeUrl` makes of it.
+    const rewritten = { ...GOOD, url: normalizeUrl(url) };
+    expect(migrate({ items: [rewritten] }, 2).items[0]).toBe(rewritten);
+  });
+
   it('keeps an item that is its own parent, as the very object it was given', () => {
     // Nothing a listing can reach, but nothing lost: a merge or an import brings it back to the top
     // level (§6.4), so reading leaves it for them.
@@ -315,6 +395,11 @@ describe('migrate, strictly, as an import reads a file', () => {
     ['an empty id', { id: '' }],
     ["the root's id", { id: ROOT_ID }],
     ["the root's id, as a folder", { id: ROOT_ID, type: 'folder', url: undefined }],
+    ...PAYLOAD_URLS.map((url): [string, Record<string, unknown>] => [
+      `the address ${JSON.stringify(url)}`,
+      { url: `${url}/secret` },
+    ]),
+    ['a deletion of a script address', { url: 'javascript:secret()', deleted: true, deletedAt: 2 }],
     ['an unknown type', { type: 'https://secret.example/' }],
     ['a title that is not a string', { title: 5 }],
   ])('refuses an item with %s, naming its position and nothing it holds', (_label, change) => {
@@ -340,6 +425,11 @@ describe('migrate, strictly, as an import reads a file', () => {
     items.forEach((item, index) => {
       expect(out[index]).toBe(item);
     });
+  });
+
+  it.each(CARRIED_URLS)('accepts the address %j, which a vault may hold', (url) => {
+    const item = { ...GOOD, url };
+    expect(migrate({ items: [item] }, 2, SCHEMA_VERSION, true).items[0]).toBe(item);
   });
 
   it('accepts an item that is its own parent, which either import mode brings to the top level', () => {

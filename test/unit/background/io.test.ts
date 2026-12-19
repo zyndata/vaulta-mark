@@ -237,6 +237,10 @@ describe('importing', () => {
       'an item VaultaMark would not write',
       () => backup('wrong-shape', [{ ...ITEM, tags: 5 } as unknown as VaultItem]),
     ],
+    [
+      'a bookmark that is a script',
+      () => backup('script', [{ ...ITEM, url: 'java\tscript:alert(1)' }]),
+    ],
   ])('says of %s that the file is damaged, not the vault', async (_label, file) => {
     await unlock();
     const request = { file: await file(), password: PASSWORD };

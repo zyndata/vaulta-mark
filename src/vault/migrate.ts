@@ -157,6 +157,29 @@ const OPTIONAL_FIELDS: readonly (readonly [string, (value: unknown) => boolean])
 ];
 
 /**
+ * Whether an address is a script or a document of its own rather than a place: `javascript:` or
+ * `data:` (ARCHITECTURE §3.5). No version ever saved one — every way in is held to an allowlist — so
+ * only a file made or edited by something else brings one.
+ *
+ * `URL` decides, as it does when the address is opened: it drops spaces and control characters in
+ * front and tabs and line breaks anywhere, and ignores case. Trimmed first, because `normalizeUrl`
+ * trims more than `URL` does: one behind a no-break space is no address to `URL`, and became a script
+ * the first time anything here wrote it again. What `URL` still cannot parse has no scheme, and is
+ * left alone.
+ *
+ * Asked of every bookmark at every unlock, so an address is parsed only if its first visible
+ * character could start either scheme.
+ */
+export function isPayloadUrl(url: string): boolean {
+  if (!/^[\s\p{Cc}]*[dj]/iu.test(url)) return false;
+  try {
+    return ['javascript:', 'data:'].includes(new URL(url.trim()).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The one place a decrypted payload becomes a typed `VaultItem` (ARCHITECTURE §3.3).
  *
  * A required field that is missing or mistyped refuses the payload: that is a migration step that
@@ -173,8 +196,9 @@ const OPTIONAL_FIELDS: readonly (readonly [string, (value: unknown) => boolean])
  *
  * An item under an id no build mints — empty, or the root's — is left out (`null`): the id is the
  * item, so there is nothing to tidy. One named after the root is the parent of the whole top level,
- * and deleting it deletes all of that; an empty one cannot be opened, edited or deleted. An item
- * that is its own parent is kept, since a merge or an import puts it at the top level.
+ * and deleting it deletes all of that; an empty one cannot be opened, edited or deleted. A bookmark
+ * whose address is a script or a page of its own is left out too ({@link isPayloadUrl}). An item that
+ * is its own parent is kept, since a merge or an import puts it at the top level.
  *
  * `strict` (an import, §11.1) refuses whatever would be tidied or left out, because there the user
  * still has the file and nothing has been written. Reading leaves nothing behind that this refuses,
@@ -201,6 +225,9 @@ function asVaultItem(
 
   const id = raw['id'];
   if (id === '' || id === ROOT_ID) return strict ? fail('an unusable "id"') : null;
+  if (type === 'bookmark' && isPayloadUrl(raw['url'] as string)) {
+    return strict ? fail('an unusable "url"') : null;
+  }
   let item = raw;
   const tidied = (field: string): Record<string, unknown> => {
     if (strict) fail(`an unusable "${field}"`);

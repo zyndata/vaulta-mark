@@ -27,8 +27,14 @@ import {
 } from '../storage/local.js';
 import type { VaultCipher } from '../storage/repo.js';
 import { toItemMap } from '../vault/model.js';
-import { migrate } from '../vault/migrate.js';
-import { SCHEMA_VERSION, type BaseMeta, type ItemMap, type VaultItem } from '../vault/types.js';
+import { isPayloadUrl, migrate } from '../vault/migrate.js';
+import {
+  SCHEMA_VERSION,
+  isBookmark,
+  type BaseMeta,
+  type ItemMap,
+  type VaultItem,
+} from '../vault/types.js';
 import type { Conflict, ConflictField, ConflictKind } from './merge.js';
 
 /* ------------------------------------------------------------------ the merge base */
@@ -115,6 +121,9 @@ function parseConflicts(raw: unknown): Conflict[] {
       !isConflictKind(record.kind) ||
       !isItem(record.mine) ||
       !isItem(record.theirs) ||
+      // Left out wherever a vault is read (§3.3), so there is nothing left to choose — and answered
+      // "keep theirs" it would be in the vault again, and in a backup its own restore refuses.
+      (isBookmark(record.theirs) && isPayloadUrl(record.theirs.url)) ||
       typeof record.detectedAt !== 'number'
     ) {
       continue;

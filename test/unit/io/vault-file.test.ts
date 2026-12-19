@@ -205,13 +205,17 @@ describe('opening a sync container', () => {
     );
   }, 30_000);
 
-  it('refuses a sync file holding an item of the wrong shape, naming only its position', async () => {
+  it.each<[string, Record<string, unknown>]>([
+    ['an item of the wrong shape', { tags: 5 }],
+    ['a script for an address', { url: 'JavaScript:alert("example.com")' }],
+    ['a page of its own for an address', { url: '\u0001data:text/html,example.com' }],
+  ])('refuses a sync file holding %s, naming only its position', async (_label, change) => {
     // A container another build — or an earlier version's import of a crafted file — sealed with
     // such an item still opens under the password; the import refuses it as a whole (§11.1).
     const repo = new VaultRepository({ now: () => T0, coalesceMs: 60_000 });
     await repo.create(PASSWORD);
-    const crafted = { ...bookmark('evil', { title: 'Private title' }), tags: 5 };
-    await repo.replaceAll(itemMap(crafted as unknown as VaultItem), repo.header());
+    const crafted = { ...bookmark('evil', { title: 'Private title' }), ...change };
+    await repo.replaceAll(itemMap(crafted), repo.header());
     await repo.flush();
     const text = new TextDecoder().decode(encodeVault(await repo.exportEncrypted()));
     await repo.lock({ flush: false });
@@ -289,6 +293,22 @@ describe('restoring what this build wrote', () => {
     }
     // Left out when the vault was read (§3.3), so neither file carried them.
     expect(liveIds(held)).toEqual(['good']);
+  }, 60_000);
+
+  it('restores both from a vault holding a script and a page of its own for addresses', async () => {
+    const { held, files } = await writtenFrom(
+      bookmark('good'),
+      bookmark('script', { url: 'javascript:alert(1)' }),
+      bookmark('page', { url: ' data:text/html,x', deleted: true, deletedAt: T0 }),
+      // Not what VaultaMark saves either, and still somebody's: carried as they are (§3.5).
+      bookmark('local', { url: 'file:///C:/notes.html' }),
+      bookmark('odd', { url: 'not an address' }),
+    );
+    for (const text of files) {
+      const items = await openVaultFile(parseVaultFile(text), PASSWORD);
+      expect([...items.keys()].sort()).toEqual(['good', 'local', 'odd']);
+    }
+    expect([...held.keys()].sort()).toEqual(['good', 'local', 'odd']);
   }, 60_000);
 });
 

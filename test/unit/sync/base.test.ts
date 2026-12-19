@@ -85,6 +85,14 @@ describe('the merge base', () => {
     for (const secret of SECRETS) expect(text).not.toContain(secret);
   });
 
+  it('is read without a bookmark whose address is a script, as the vault beside it is', async () => {
+    // Left in here and out of both vaults, it would read as deleted on both and settle the same; left
+    // in here and kept by the other computer, as an edit. Every read agrees instead (§3.3).
+    const evil = bookmark('evil', { url: ' javascript:alert(1)' });
+    await saveBase(cipher, itemMap(bookmark('a'), evil), META);
+    expect([...(await loadBase(cipher))!.keys()]).toEqual(['a']);
+  });
+
   it('is forgotten on request, bookkeeping and all', async () => {
     await saveBase(cipher, SAMPLE, META);
     await clearBase();
@@ -160,6 +168,24 @@ describe('pending conflicts', () => {
     expect(loaded.map((entry) => entry.id)).toEqual(['ok']);
     expect(loaded[0]?.fields).toEqual([]);
     expect(loaded[0]?.base).toBeNull();
+  });
+
+  it('drops a record whose other side is a script or a page of its own, and keeps the rest', async () => {
+    // What an earlier version's merge import of a crafted file left waiting. A vault leaves such a
+    // bookmark out when it is read (§3.3); answered "keep theirs", this would put it back in one.
+    const evil = (id: string, url: string): Conflict => ({
+      ...conflict(id),
+      theirs: bookmark(id, { url }),
+    });
+    await saveConflicts(cipher, [
+      evil('script', 'java\tscript:alert(1)'),
+      evil('page', 'Data:text/html,x'),
+      evil('file', 'file:///C:/notes.html'),
+      // This device's side is the one left out: the other is still a bookmark, and still the answer.
+      { ...conflict('mine'), mine: bookmark('mine', { url: 'javascript:alert(1)' }) },
+      { ...conflict('folder'), mine: folder('folder'), theirs: folder('folder', { title: 'data:' }) },
+    ]);
+    expect((await loadConflicts(cipher)).map((entry) => entry.id)).toEqual(['file', 'mine', 'folder']);
   });
 
   it('reports a file that is not a conflict file at all', async () => {

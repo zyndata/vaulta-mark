@@ -1036,6 +1036,70 @@ describe('two devices, one vault', () => {
       expect([...restored.keys()], device.name).toEqual(['own']);
     }
   }, 60_000);
+
+  it('settles, trades no pushes and loses nothing else, over a script an older import saved', async () => {
+    // What an earlier version's import of a crafted file left behind (ARCHITECTURE §3.3): bookmarks
+    // whose addresses are a script and a page of their own, one of them tagged and one deleted again.
+    // Alice holds them in memory until she unlocks on this build, and sends them, as a computer on
+    // that version does; Bob reads what she sends, and leaves them out.
+    await add(alice, 'own', 'Own');
+    await add(alice, 'other', 'Other');
+    await settle([alice, bob]);
+    useDevice(alice);
+    const own = alice.repo.getItem('own');
+    const crafted = [
+      { ...own, id: 'script', url: 'Java\nScript:alert(1)', tags: ['crafted'] },
+      { ...own, id: 'page', url: ' data:text/html,x', deleted: true, deletedAt: clock.now() },
+    ] as unknown as VaultItem[];
+    await applyImport(alice.repo, new Map(crafted.map((item) => [item.id, item])), 'merge', {
+      now: () => clock.now(),
+    });
+    await alice.repo.flush();
+
+    const phases: string[] = [(await sync(alice)).phase];
+    /** Sync both twice over, with the remote left exactly as it was. */
+    const nothingMoves = async (why: string): Promise<void> => {
+      const before = backend.remoteFingerprint();
+      for (const device of [bob, alice, bob, alice]) phases.push((await sync(device)).phase);
+      expect(backend.remoteFingerprint(), why).toBe(before);
+    };
+    await nothingMoves('after the crafted file');
+    expect(liveIds(bob)).toEqual(['other', 'own']);
+    useDevice(bob);
+    expect(allTags(bob.repo.items())).toEqual([]);
+
+    // Her edit reaches him, and he has nothing to send back for it.
+    await edit(alice, 'own', { title: 'Edited on Alice' });
+    phases.push((await sync(alice)).phase);
+    await nothingMoves('after an edit on Alice');
+    expect(titles(bob)).toEqual({ other: 'Other', own: 'Edited on Alice' });
+
+    // His goes out without them. She still holds them and says so once, and that is the end of it.
+    await edit(bob, 'other', { title: 'Edited on Bob' });
+    for (const device of [bob, alice]) phases.push((await sync(device)).phase);
+    await nothingMoves('after an edit on Bob');
+    expect(titles(alice)).toMatchObject({ other: 'Edited on Bob', own: 'Edited on Alice' });
+
+    // Alice runs this build from here on: her next unlock reads what she stored, and neither the
+    // reading nor the sync after it is a change.
+    alice = await unlockWith(alice, PASSWORD);
+    expect(liveIds(alice)).toEqual(['other', 'own']);
+    await nothingMoves('after Alice unlocks');
+
+    await edit(alice, 'own', { title: 'Edited again' });
+    for (const device of [alice, bob, alice, bob]) phases.push((await sync(device)).phase);
+    for (const device of [alice, bob]) {
+      expect(await conflictCount(device), device.name).toBe(0);
+      expect(titles(device), device.name).toEqual({ other: 'Edited on Bob', own: 'Edited again' });
+      useDevice(device);
+      const file = new TextDecoder().decode(
+        encodeVault(await device.repo.sealSnapshot(device.repo.items())),
+      );
+      const restored = await openVaultFile(parseVaultFile(file), PASSWORD);
+      expect([...restored.keys()].sort(), device.name).toEqual(['other', 'own']);
+    }
+    expect(phases.every((phase) => phase === 'idle'), phases.join(' ')).toBe(true);
+  }, 60_000);
 });
 
 /* ---------------------------------------------------------------- an answer during a sync */
