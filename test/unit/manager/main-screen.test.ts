@@ -574,3 +574,19 @@ it('offers Tag… only for what can have one', async () => {
   await select(one);
   expect(button('actionTag').disabled).toBe(false);
 });
+
+it('puts an open preview away when the list scrolls from under it', async () => {
+  const one = await addBookmark('One');
+  vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
+    const answer = (await mock.sendMessage(message)) as { items: { hasPreview: boolean }[] };
+    if (message.type === 'LIST_VIEW') for (const row of answer.items) row.hasPreview = true;
+    return answer;
+  }) as never);
+  await mount();
+  await select(one);
+  key(find('[role="listbox"]'), 'p');
+  await settled();
+  expect(document.querySelector('.vm-thumb-card')).not.toBeNull();
+  find('[role="listbox"]').dispatchEvent(new Event('scroll'));
+  expect(document.querySelector('.vm-thumb-card')).toBeNull();
+});

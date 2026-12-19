@@ -451,6 +451,11 @@ export function mountManager(
     fetch: async (id) => toThumbData(await send({ type: 'GET_THUMB', id })),
   });
 
+  // The card is beside the row it was opened on, and the rows move under it.
+  on(list.element, 'scroll', () => {
+    preview.close();
+  });
+
   /** A `THUMB` answer, or the shape "there is nothing here" when the worker refused. */
   function toThumbData(response: Awaited<ReturnType<typeof send>>): ThumbData {
     if (response.type !== 'THUMB')
