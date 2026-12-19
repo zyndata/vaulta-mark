@@ -205,6 +205,12 @@ body {
   font: inherit;
 }
 
+/* Example text is text: Chrome's own grey for it is under 4.5:1 on the dark theme's fields. */
+::placeholder {
+  color: var(--vm-muted);
+  opacity: 1;
+}
+
 .vm-checkbox {
   display: flex;
   gap: 0.5rem;
