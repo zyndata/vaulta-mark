@@ -680,6 +680,14 @@ body.vm-manager {
   white-space: nowrap;
 }
 
+/* In the pane a tag may be as long as a tag can be: it wraps, or its remove button is out of reach. */
+.vm-detail .vm-chip {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .vm-chip--small {
   max-width: 6rem;
   overflow: hidden;
@@ -1584,6 +1592,11 @@ body.vm-manager {
 .vm-detail-preview h3 {
   margin: 0;
   font-weight: 600;
+}
+
+/* Only the button: the picture above it takes the column's whole width. */
+.vm-detail-preview > .vm-button {
+  align-self: flex-start;
 }
 
 /*
