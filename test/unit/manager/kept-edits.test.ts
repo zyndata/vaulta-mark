@@ -172,6 +172,15 @@ async function answer(value?: string): Promise<void> {
   await settled();
 }
 
+/** Drag `from`, a row of the list or of the tree, onto a folder in the tree. */
+function drop(from: Element, folder: string): void {
+  const dataTransfer = { types: ['application/x-vaultamark-items'], setData: () => undefined };
+  const drag = (name: string): Event =>
+    Object.assign(new Event(name, { bubbles: true, cancelable: true }), { dataTransfer });
+  from.dispatchEvent(drag('dragstart'));
+  document.querySelector(`[data-key="${folder}"] .vm-tree-row`)!.dispatchEvent(drag('drop'));
+}
+
 async function openFolder(id: string): Promise<void> {
   document.querySelector<HTMLElement>(`[role="treeitem"][data-key="${id}"]`)!.click();
   await settled();
@@ -215,6 +224,8 @@ beforeAll(async () => {
   mock = installChromeMock();
   await startWorker();
   await mock.sendMessage({ type: 'CREATE_VAULT', password: PASSWORD });
+  // Its sync is due three seconds from now, in whichever test is running then.
+  (await import('../../../src/sync/engine.js')).resetSync();
   seededLocal = structuredClone(mock.storage.local.snapshot());
   seededSession = structuredClone(mock.storage.session.snapshot());
   mock.terminateWorker();
@@ -417,6 +428,194 @@ describe('what was typed is kept when a change elsewhere takes its bookmark out 
   });
 });
 
+/* ------------------------------------------------------------------ not announced */
+
+/**
+ * A sync writes its merge into the vault, sends the result, and only then says the vault changed: for
+ * the length of the send the list is answered without a bookmark the page was not told about, and
+ * after a send that failed, until something else is announced.
+ */
+describe.each([
+  ['while the merge is being sent', false],
+  ['after it could not be sent', true],
+])('also when the page finds it gone before a sync has said so, %s', (_when, fails) => {
+  /**
+   * Another computer moved `id` to `folder` and synced; this one has not heard of it, and has a
+   * bookmark of its own to send. For before `mount`: the worker starts again.
+   */
+  async function movedOnAnotherComputer(id: string, folder: string): Promise<void> {
+    await elsewhere({ type: 'SYNC_NOW' });
+    const before = structuredClone(mock.storage.local.snapshot());
+    await elsewhere({ type: 'MOVE_ITEMS', ids: [id], parentId: folder });
+    await elsewhere({ type: 'SYNC_NOW' });
+    // The worker that did this leaves no timer behind: it would sync in the middle of the test.
+    (await import('../../../src/sync/engine.js')).resetSync();
+    await mock.storage.local.clear();
+    await mock.storage.local.set(before);
+    await startWorker();
+    expect((await stored(id))['path']).toEqual([]);
+    await addBookmark('Unsent');
+  }
+
+  let release: () => void = () => undefined;
+  let run: Promise<unknown> = Promise.resolve();
+
+  /** Sync as far as the send, which is held or refused. */
+  async function merge(id: string): Promise<void> {
+    let sending = false;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const set = mock.storage.sync.set;
+    vi.spyOn(mock.storage.sync, 'set').mockImplementation(async (items) => {
+      sending = true;
+      if (fails) throw new Error('refused');
+      await held;
+      await set(items);
+    });
+    const { syncNow } = await import('../../../src/sync/engine.js');
+    run = syncNow({ force: true });
+    await until(() => sending, 'the send');
+    if (fails) await run;
+    await settled();
+    // Merged, and the page knows nothing of it.
+    expect((await stored(id))['path']).toHaveLength(1);
+    expect(row(id)).not.toBeNull();
+  }
+
+  afterEach(async () => {
+    release();
+    await run;
+  });
+
+  /** Change the sort order, which asks the same question again. */
+  async function sort(): Promise<void> {
+    const order = document.querySelector<HTMLSelectElement>('.vm-sort select')!;
+    order.value = 'title';
+    order.dispatchEvent(new Event('change', { bubbles: true }));
+    await settled();
+  }
+
+  it.each<[string, () => Promise<void>]>([
+    ['another sort order', () => sort()],
+    ['Escape in a search box with nothing in it', () => clearSearch()],
+    [
+      'a folder renamed here',
+      async () => {
+        await press('folderEditAction');
+        await answer('Food');
+      },
+    ],
+  ])('%s', async (_name, reread) => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    await movedOnAnotherComputer(one, recipes);
+    await mount();
+    await select(one);
+    type('note', 'half a paragraph');
+
+    await merge(one);
+    await reread();
+    expect(row(one)).toBeNull();
+    expect(shown()).toBeNull();
+    release();
+    await run;
+    await settled();
+
+    await openFolder(recipes);
+    await select(one);
+    expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
+  });
+
+  // A send that failed is not followed by an announcement.
+  if (!fails) {
+    it('and it says so just as a change made here is about to be sent', async () => {
+      const recipes = await addFolder('Recipes');
+      const one = await addBookmark('One');
+      await movedOnAnotherComputer(one, recipes);
+      await mount();
+      await select(one);
+      type('note', 'half a paragraph');
+      await merge(one);
+
+      // The list read ahead of the change is overtaken by the one the announcement asks for, and that
+      // one is answered with the change on its way: it was asked before it all the same.
+      const order: string[] = [];
+      let sent: () => void = () => undefined;
+      const sending = new Promise<void>((resolve) => (sent = resolve));
+      vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
+        order.push(message.type);
+        if (message.type === 'UPDATE_ITEM') sent();
+        const lists = order.filter((type) => type === 'LIST_VIEW').length;
+        const answer = await mock.sendMessage(message);
+        if (message.type !== 'LIST_VIEW' || lists > 2) return answer;
+        if (lists === 1) release();
+        await (lists === 1 ? run : sending);
+        return answer;
+      }) as never);
+      await press('folderEditAction');
+      await answer('Food');
+      expect(order.filter((type) => /^(?:LIST|VAULT|UPDATE)_/u.test(type)).slice(0, 4)).toEqual([
+        'LIST_VIEW',
+        'VAULT_CHANGED',
+        'LIST_VIEW',
+        'UPDATE_ITEM',
+      ]);
+
+      await openFolder(recipes);
+      await select(one);
+      expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
+    });
+  }
+
+  it.each<[string, string, (folder: string) => Promise<void>]>([
+    [
+      'was refused',
+      'MOVE_ITEMS',
+      async (folder) => {
+        drop(document.querySelector('[role="treeitem"] .vm-tree-row')!, folder);
+        await settled();
+      },
+    ],
+    [
+      'changed nothing',
+      'TAG_ITEMS',
+      async () => {
+        await press('actionTag');
+        await answer('news');
+      },
+    ],
+  ])('a change made here before it, if that %s', async (name, request, change) => {
+    await addFolder('Cakes'); // the one dragged: the first in the tree
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    await elsewhere({ type: 'TAG_ITEMS', ids: [one], add: ['news'], remove: [] });
+    await movedOnAnotherComputer(one, recipes);
+    await mount();
+    await select(one);
+    type('note', 'half a paragraph');
+
+    const seen: string[] = [];
+    vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
+      seen.push(message.type);
+      if (message.type === request && name === 'was refused') return { type: 'ERROR', code: 'UNKNOWN' };
+      return await mock.sendMessage(message);
+    }) as never);
+    await change(recipes);
+    expect(seen).toContain(request);
+    expect(seen).not.toContain('VAULT_CHANGED');
+    expect(shown()).toMatchObject({ note: 'half a paragraph' });
+
+    await merge(one);
+    await sort();
+    expect(shown()).toBeNull();
+    release();
+    await run;
+    await settled();
+    await openFolder(recipes);
+    await select(one);
+    expect(shown()).toMatchObject({ note: 'half a paragraph' });
+  });
+});
+
 /* ------------------------------------------------------------------ not kept */
 
 describe('nothing is kept that was not typed', () => {
@@ -533,11 +732,7 @@ describe.each([
     [
       'a drop on a folder',
       async (folder) => {
-        const dataTransfer = { types: ['application/x-vaultamark-items'], setData: () => undefined };
-        const drag = (name: string): Event =>
-          Object.assign(new Event(name, { bubbles: true, cancelable: true }), { dataTransfer });
-        document.querySelector('[role="option"][aria-selected="true"]')!.dispatchEvent(drag('dragstart'));
-        document.querySelector(`[data-key="${folder}"] .vm-tree-row`)!.dispatchEvent(drag('drop'));
+        drop(document.querySelector('[role="option"][aria-selected="true"]')!, folder);
         await settled();
       },
     ],

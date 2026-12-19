@@ -65,6 +65,7 @@ import {
   refreshView,
   reorderParent,
   rowsOf,
+  settleOwnChange,
   soleSelection,
   type ManagerState,
   type Scope,
@@ -655,18 +656,17 @@ export function mountManager(
     detailDrawn = '';
   }
 
-  /** Whether the next `VAULT_CHANGED` is this window's own: see {@link change}. */
-  let changing = false;
-
   /**
    * `send`, for a change of the user's own that can take a bookmark out of the list. What was typed
-   * for it goes with it, unlike for a change made elsewhere. The worker announces a change before it
-   * answers the request, so the announcement that comes first is this one's.
+   * for it goes with it, unlike for a change made elsewhere — so with something typed the list is
+   * read first, for what one of those took already. The worker announces a change before it answers
+   * the request, so the announcement that comes first is this one's.
    */
   const change: typeof send = async (request) => {
-    changing = true;
+    if (editsIn(detailSlot.firstElementChild) !== undefined) await reloadView();
+    state.ownChange = 'sent';
     const response = await send(request);
-    changing = false;
+    settleOwnChange(state, 'none'); // not announced: refused, or it changed nothing
     return response;
   };
 
@@ -1906,8 +1906,7 @@ export function mountManager(
       return;
     }
     if (message.type === 'VAULT_CHANGED') {
-      if (!changing) state.changedElsewhere = true;
-      changing = false;
+      settleOwnChange(state, 'made');
       void reloadAll();
       // A bookmark that was just added is the likeliest thing in the vault to be in history — it is
       // usually the page the tab was sitting on — so this is exactly when the warning has to appear

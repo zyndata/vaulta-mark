@@ -54,11 +54,15 @@ export interface ManagerState {
   inHistory: ReadonlySet<string>;
   /** The scope and search `view` answers. */
   asked: string;
-  /** A change made elsewhere has been announced, and `view` does not show it yet. */
-  changedElsewhere: boolean;
   /**
-   * Selected rows that such a change took out of the list, until the detail pane shows them again:
-   * what was typed for one of them is kept (`paintDetail`). Not the ones the user left.
+   * A change of the user's own that can take rows out of the list: `sent`, or `made` and not in
+   * `view` yet. With neither, a row missing from the answer to the same question was taken elsewhere,
+   * announced or not: a sync says what it merged only once it has sent it, if it could.
+   */
+  ownChange: 'none' | 'sent' | 'made';
+  /**
+   * Selected rows that a change made elsewhere took out of the list, until the detail pane shows them
+   * again: what was typed for one of them is kept (`paintDetail`). Not the ones the user left.
    */
   readonly taken: Set<string>;
   /** The last thing that went wrong, for the status line. */
@@ -77,7 +81,7 @@ export function initialState(): ManagerState {
     detail: null,
     inHistory: new Set(),
     asked: '',
-    changedElsewhere: false,
+    ownChange: 'none',
     taken: new Set(),
     error: null,
   };
@@ -172,6 +176,11 @@ export async function refreshTree(state: ManagerState): Promise<void> {
   state.tree = response;
 }
 
+/** What became of the {@link ManagerState.ownChange} that was sent, if it is not known already. */
+export function settleOwnChange(state: ManagerState, as: 'made' | 'none'): void {
+  if (state.ownChange === 'sent') state.ownChange = as;
+}
+
 /**
  * The token guarding against an out-of-order answer.
  *
@@ -185,6 +194,7 @@ export async function refreshView(state: ManagerState): Promise<void> {
   const token = ++latestView;
   const query = state.query.trim();
   const asked = JSON.stringify([state.scope, query]);
+  const own = state.ownChange;
   const response = await send({
     type: 'LIST_VIEW',
     sort: state.sort,
@@ -206,8 +216,8 @@ export async function refreshView(state: ManagerState): Promise<void> {
   state.view = response;
 
   // A row missing from the answer to another question was left behind by the user's own search.
-  const taking = state.changedElsewhere && asked === state.asked;
-  state.changedElsewhere = false;
+  const taking = asked === state.asked && own === 'none';
+  if (own === 'made' && state.ownChange === 'made') state.ownChange = 'none';
   state.asked = asked;
 
   // A selection survives a re-render only as far as the rows do. Keeping ids that are no longer on
