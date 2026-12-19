@@ -443,6 +443,8 @@ below.
 - **The history check no longer says "None of the 1 sites".** When it finds nothing, a vault with
   one site is now told that site has nothing in Chrome's history, and an empty vault that it has no
   sites to check. In Polish too.
+- **The toolbar menu's "This page is already in your vault." no longer touches the button beside
+  it.**
 
 ### Changed
 

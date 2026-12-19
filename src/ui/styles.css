@@ -391,6 +391,24 @@ body {
   border-left-color: var(--vm-ok);
 }
 
+/*
+ * A notice with a button beside its sentence. The sentence and the button are separate elements with
+ * no space between them in the markup, so without a gap they touch. The gap is this box's and not a
+ * margin on the button, which would stay behind as an indent once the button wraps onto a line of
+ * its own — and in a longer language it does.
+ */
+.vm-notice--actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+}
+
+/* `display: flex` above beats the UA's `[hidden]`, so it has to be spelled out. */
+.vm-notice--actions[hidden] {
+  display: none;
+}
+
 .vm-notice p {
   margin: 0 0 0.35rem;
 }

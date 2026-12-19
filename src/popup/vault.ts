@@ -260,14 +260,16 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
     render(notice, text);
     notice.hidden = text === null;
     notice.classList.toggle('vm-notice--danger', kind === 'danger');
+    notice.classList.remove('vm-notice--actions');
     noticeAbout = null;
   }
 
-  /** A notice with actions next to it — "already vaulted, open it?". */
+  /** A notice with actions next to it — "already vaulted", and the way to refresh its preview. */
   function showNoticeWith(text: string, ...actions: HTMLElement[]): void {
     render(notice, h('span', null, text), ...actions);
     notice.hidden = false;
     notice.classList.remove('vm-notice--danger');
+    notice.classList.add('vm-notice--actions');
     noticeAbout = null;
   }
 
