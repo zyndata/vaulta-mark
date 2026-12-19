@@ -57,6 +57,11 @@ export interface HistoryCleanupDeps {
    * *Remove* beside each site in the review list sends.
    */
   readonly clear: (domains?: readonly string[]) => Promise<number | null>;
+  /**
+   * Where to say how many entries went when the panel has left the page before the answer came: a
+   * lock takes the screen it is on (ARCHITECTURE §7.4), and the history is gone all the same.
+   */
+  readonly say?: (text: string) => void;
   /** Whether the permission is already granted, as of mount. */
   readonly granted: boolean;
 }
@@ -305,7 +310,8 @@ async function confirmAndClearOne(
  *
  * Deleting is a `deleteUrl` per entry, so a few hundred of them is a few seconds during which the
  * panel would otherwise still be offering the button that started it. Answers `null` when the
- * deletion failed, having already said so — the callers have nothing to add.
+ * deletion failed, having already said so — the callers have nothing to add — and when the panel is
+ * no longer there to draw in.
  */
 async function clearing(
   root: HTMLElement,
@@ -316,6 +322,9 @@ async function clearing(
   const removed = await deps.clear(domains);
   if (removed === null) {
     render(root, h('p', { class: 'vm-notice vm-notice--danger', role: 'alert' }, msg('historyCheckFailed')));
+  } else if (!root.isConnected && deps.say !== undefined) {
+    deps.say(clearedText(removed));
+    return null;
   }
   return removed;
 }

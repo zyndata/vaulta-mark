@@ -648,6 +648,37 @@ describe('the answer to what somebody asked for is said over the locked page', (
     expect(find('#vm-status').textContent).toContain('ioImportDoneDiffer');
   });
 
+  it.each<[string, string, ResponseMap['CLEAR_VAULTED_HISTORY'] | ErrorResponse, string]>([
+    ['', 'historyClearButton', { type: 'COUNT', count: 3 }, 'historyCleared'],
+    [' of one site', 'historyReviewRemove', { type: 'COUNT', count: 3 }, 'historyCleared'],
+    [
+      ' that was refused',
+      'historyClearButton',
+      { type: 'ERROR', code: 'VAULT_LOCKED' },
+      'errorVaultLocked',
+    ],
+  ])('a history clean-up%s', async (_which, button, answer, sentence) => {
+    mock.grantedPermissions.add('history');
+    answers.PREVIEW_HISTORY_CLEANUP = {
+      type: 'HISTORY_PREVIEW',
+      granted: true,
+      domains: [
+        { domain: 'zq.example', entries: 3 },
+        { domain: 'zq.invalid', entries: 1 },
+      ],
+      searched: 2,
+      entries: 4,
+    };
+    answers.CLEAR_VAULTED_HISTORY = answer;
+    await caughtBy('CLEAR_VAULTED_HISTORY', async () => {
+      await press('managerSettingsButton');
+      await press('historyCheckButton');
+      await press(button);
+      await submit('dialog form');
+    });
+    expect(find('#vm-status').textContent).toContain(sentence);
+  });
+
   it('and a confirmation clears itself, as it does on the open page', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await caughtBy('SYNC_NOW', async () => {
