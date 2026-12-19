@@ -207,7 +207,7 @@ test('a fresh profile, from first run to a restored backup, without touching the
   await expect(row(page, 'Overnight bread')).toBeVisible();
   await row(page, 'Mushroom risotto').click();
   await row(page, 'Overnight bread').click({ modifiers: ['ControlOrMeta'] });
-  await expect(page.getByText('2 selected')).toBeVisible();
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Move to…' }).click();
   await page.getByLabel('Move to a folder').selectOption({ label: 'Cooking' });
