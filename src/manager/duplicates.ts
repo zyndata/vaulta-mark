@@ -99,7 +99,7 @@ function contents(
   const selection = new Set<string>();
   const removeButton = h('button', {
     type: 'button',
-    class: 'vm-button vm-button--danger',
+    class: 'vm-button vm-button--danger vm-button--inline',
     disabled: true,
   });
 

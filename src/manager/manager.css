@@ -1740,6 +1740,11 @@ body.vm-manager {
   margin: 0;
 }
 
+/* In line with the heading above it: the padding is the screen's. */
+.vm-dupes .vm-placeholder {
+  margin: 1rem 0;
+}
+
 /*
  * The one removal button, and it stays reachable while the reader is forty groups down the page:
  * the selection spans every group, so a button that scrolled away with the first one would make a
@@ -1779,6 +1784,11 @@ body.vm-manager {
 
 .vm-dupes-group-head p {
   margin: 0;
+}
+
+/* "3 copies" stays on one line; the address is what wraps. */
+.vm-dupes-group-head p:last-child {
+  flex: none;
 }
 
 /*
