@@ -132,7 +132,7 @@ deleting it here, even if the delete is undone; a folder deleted around it does 
 | **Home** / **End** | First / last visible folder |
 | **Enter** / **Space** | Go to that folder |
 | **F2** | Open that folder's panel — rename it, or delete it |
-| **Delete** | Delete the folder, after asking what happens to its contents |
+| **Delete** | Delete the folder, after asking — about its contents too, if it has any |
 
 Opening and closing a folder is not going to it: the list, the search, the selection and what is
 typed in the detail pane stay as they are.

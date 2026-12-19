@@ -542,8 +542,10 @@ async function deleteTheTag(): Promise<void> {
   await answer();
 }
 
-/** The pencil beside the one folder there is, down to what becomes of its contents. */
-async function deleteTheFolder(how: 'folderDeleteReparent' | 'folderDeleteRecursive'): Promise<void> {
+/** The pencil beside the one folder there is, down to what becomes of its contents, if it has any. */
+async function deleteTheFolder(
+  how: 'folderDeleteReparent' | 'folderDeleteRecursive' | 'folderDelete',
+): Promise<void> {
   await press('folderEditAction');
   await press('folderDeleteAction');
   await press(how);
@@ -863,7 +865,7 @@ describe.each([
   });
 
   it.each<[string, () => Promise<void>]>([
-    ['a folder beside it', () => deleteTheFolder('folderDeleteRecursive')],
+    ['an empty folder beside it', () => deleteTheFolder('folderDelete')],
     [
       'another copy of its address',
       async () => {
@@ -1381,7 +1383,7 @@ describe.each([
     document.querySelector<HTMLElement>(`[data-key="${cakes}"] .vm-tree-edit`)!.click();
     await settled();
     await press('folderDeleteAction');
-    await press('folderDeleteRecursive');
+    await press('folderDelete');
     await elsewhere({ type: 'RESTORE_ITEMS', ids: [cakes] });
     await nav('navAllBookmarks');
     await select(cakes);

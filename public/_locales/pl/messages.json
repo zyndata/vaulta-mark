@@ -1215,7 +1215,7 @@
     "message": "Wyczyść zaznaczenie"
   },
   "deletedCount_one": {
-    "message": "Usunięto 1 zakładkę.",
+    "message": "Usunięto 1 element.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1224,7 +1224,7 @@
     }
   },
   "deletedCount_few": {
-    "message": "Usunięto $COUNT$ zakładki.",
+    "message": "Usunięto $COUNT$ elementy.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1233,7 +1233,7 @@
     }
   },
   "deletedCount_many": {
-    "message": "Usunięto $COUNT$ zakładek.",
+    "message": "Usunięto $COUNT$ elementów.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1242,7 +1242,7 @@
     }
   },
   "deletedCount_other": {
-    "message": "Usunięto $COUNT$ zakładki.",
+    "message": "Usunięto $COUNT$ elementu.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1595,10 +1595,10 @@
     }
   },
   "folderDeleteReparent": {
-    "message": "Zachowaj je, poziom wyżej"
+    "message": "Zachowaj, poziom wyżej"
   },
   "folderDeleteRecursive": {
-    "message": "Usuń je również"
+    "message": "Usuń również"
   },
   "moveHeading": {
     "message": "Przenieś do folderu"
@@ -1867,6 +1867,9 @@
         "example": "7"
       }
     }
+  },
+  "deleteConfirmFolders": {
+    "message": "Razem z folderem znika wszystko, co w nim jest."
   },
   "deleteConfirmBody": {
     "message": "Zaraz potem przez chwilę można to cofnąć. Później już nie da się tego odwrócić."

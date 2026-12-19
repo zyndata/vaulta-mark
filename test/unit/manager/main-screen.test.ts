@@ -283,3 +283,76 @@ describe('a tag still in its box when Save is pressed', () => {
     expect(find('.vm-detail .vm-chip').firstChild?.textContent).toBe(kept);
   });
 });
+
+/* ------------------------------------------------------------------ deleting a folder */
+
+/** The sentences of the open dialog. */
+function question(): (string | null)[] {
+  const lines = [...find('dialog').querySelectorAll<HTMLElement>('h2, p:not([hidden] *)')];
+  return lines.filter((line) => !line.hidden).map((line) => line.textContent);
+}
+
+describe('deleting a folder says what goes with it', () => {
+  it.each<[string, (folderId: string) => Promise<unknown>]>([
+    ['a bookmark', (id) => addBookmark('Inside', id)],
+    ['only another folder', (id) => addFolder('Inside', id)],
+  ])('from the list, one holding %s, and the undo brings all of it back', async (_what, fill) => {
+    const folderId = await addFolder('Outer');
+    await fill(folderId);
+    await addBookmark('Beside');
+    await mount();
+    await select(folderId);
+    const before = find('.vm-sidebar').textContent;
+
+    await press('actionDelete');
+    expect(question()).toContain('deleteConfirmFolders');
+    expect(question()).toContain('deleteConfirmBody');
+    await press('deleteConfirmButton');
+    expect(titles()).toEqual(['Beside']);
+
+    await press('vaultUndo');
+    expect(titles()).toEqual(['Outer', 'Beside']);
+    expect(find('.vm-sidebar').textContent).toBe(before);
+    folder(folderId).click();
+    await settled();
+    expect(titles()).toEqual(['Inside']);
+  });
+
+  it('but not of an empty one, or of a bookmark beside a full one', async () => {
+    const empty = await addFolder('Empty');
+    const full = await addFolder('Full');
+    await addBookmark('Inside', full);
+    const one = await addBookmark('One');
+    await mount();
+    await select(one);
+    await select(empty, { ctrlKey: true });
+    await press('actionDelete');
+    expect(question()).not.toContain('deleteConfirmFolders');
+  });
+});
+
+describe('the question about a folder’s contents', () => {
+  it('is asked of one that holds only another folder', async () => {
+    const outer = await addFolder('Outer');
+    await addFolder('Inner', outer);
+    await mount();
+    key(folder(outer), 'Delete');
+    expect(question()).toContain('folderDeleteQuestion_other');
+    await press('folderDeleteReparent');
+    expect(titles()).toEqual(['Inner']);
+  });
+
+  it('is not asked of an empty one, whose contents by then are not deleted unasked', async () => {
+    const empty = await addFolder('Empty');
+    const one = await addBookmark('One');
+    await mount();
+    key(folder(empty), 'Delete');
+    expect(question()).toEqual(['folderDeleteHeading', 'listEmptyFolder']);
+
+    // Filled from another window while the dialog was up.
+    await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: empty });
+    await press('folderDelete');
+    expect(document.querySelector('[role="treeitem"]')).toBeNull();
+    expect(titles()).toEqual(['One']);
+  });
+});

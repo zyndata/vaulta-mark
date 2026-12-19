@@ -269,7 +269,7 @@ test('creates a folder, tags an item, finds it, bulk-moves it, and undoes a dele
   // Confirmed first, undoable after — the same pair the popup offers.
   await expect(page.getByRole('dialog')).toContainText('Delete 2 items?');
   await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByText('Deleted 2 bookmarks.')).toBeVisible();
+  await expect(page.getByText('Deleted 2 items.')).toBeVisible();
   await expect(page.locator('.vm-row')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Undo' }).click();
@@ -832,9 +832,8 @@ test('the tag panel can take a tag off everything without deleting a bookmark', 
  * The same pencil, on a folder in the tree.
  *
  * Renaming a folder used to mean finding it as a *row in the list* first, which is a trip that only
- * makes sense to whoever built it. Delete hands to the question that was always asked about a
- * folder's contents, so that path is covered by the keyboard-Delete test below and only the door is
- * asserted here.
+ * makes sense to whoever built it. Delete hands to the question the keyboard's Delete asks, which is
+ * covered below, so only the door is asserted here.
  */
 test('the pencil beside a folder renames it from the tree', async () => {
   const page = await openPage('manager.html');
@@ -1043,10 +1042,12 @@ test('drags a folder onto another folder in the sidebar, and deletes one with th
   await page.keyboard.press('Delete');
 
   // The same question the detail pane asks, because it is the same code path: a folder deleted with
-  // a confirmation in one pane and without one in the other would be two products.
+  // a confirmation in one pane and without one in the other would be two products. This one is
+  // empty, so there are no contents to ask about.
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Delete “Doomed folder”?');
-  await dialog.getByRole('button', { name: 'Keep them, one level up' }).click();
+  await expect(dialog).toContainText('This folder is empty.');
+  await dialog.getByRole('button', { name: 'Delete folder' }).click();
 
   await expect(doomed).toHaveCount(0);
   await expect(page.locator('#vm-status .vm-notice--danger')).toHaveCount(0);
@@ -1328,7 +1329,7 @@ test('finds an address saved twice, removes a copy, and undoes it', async () => 
   await expect(page.getByRole('dialog')).toContainText('Remove 1 bookmark?');
   await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
 
-  await expect(page.getByText('Deleted 1 bookmark.')).toBeVisible();
+  await expect(page.getByText('Deleted 1 item.')).toBeVisible();
   // The screen re-read itself: one copy left is not a duplicate.
   await expect(page.getByText('No address is saved twice.')).toBeVisible();
 

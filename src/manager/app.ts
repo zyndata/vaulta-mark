@@ -1439,6 +1439,15 @@ export function mountManager(
     await reloadAll();
   }
 
+  /** Whether there is anything in a folder, another folder included. Yes, while nobody knows. */
+  function holdsSomething(folder: {
+    readonly id: string;
+    readonly descendants?: number | undefined;
+  }): boolean {
+    if ((folder.descendants ?? 0) > 0) return true;
+    return state.tree?.folders.some(({ parentId }) => parentId === folder.id) ?? true;
+  }
+
   /**
    * Delete a folder, having asked what happens to what is inside it.
    *
@@ -1456,14 +1465,28 @@ export function mountManager(
     readonly title: string;
     readonly descendants?: number | undefined;
   }): Promise<void> {
-    const mode = await chooseDialog<'reparent' | 'recursive'>({
-      heading: msg('folderDeleteHeading', [item.title]),
-      body: [dialogPlural('folderDeleteQuestion', item.descendants ?? 0, [String(item.descendants ?? 0)])],
-      choices: [
-        { label: msg('folderDeleteReparent'), value: 'reparent' },
-        { label: msg('folderDeleteRecursive'), value: 'recursive', danger: true },
-      ],
-    });
+    const heading = msg('folderDeleteHeading', [item.title]);
+    let mode: 'reparent' | 'recursive' | null;
+    if (holdsSomething(item)) {
+      mode = await chooseDialog<'reparent' | 'recursive'>({
+        heading,
+        body: [dialogPlural('folderDeleteQuestion', item.descendants ?? 0, [String(item.descendants ?? 0)])],
+        choices: [
+          { label: msg('folderDeleteReparent'), value: 'reparent' },
+          { label: msg('folderDeleteRecursive'), value: 'recursive', danger: true },
+        ],
+      });
+    } else {
+      // Nothing to ask about. And should another window put something in it while this one asks,
+      // that moves up a level: only an answer deletes a bookmark.
+      const confirmed = await confirmDialog({
+        heading,
+        body: [dialogText('listEmptyFolder')],
+        confirmLabel: msg('folderDelete'),
+        danger: true,
+      });
+      mode = confirmed ? 'reparent' : null;
+    }
     if (mode === null) return;
 
     const response = await send({ type: 'DELETE_FOLDER', id: item.id, mode });
@@ -1643,12 +1666,19 @@ export function mountManager(
     // focus without the user noticing — which no toast catches, because it is gone by the time
     // anyone looks up.
     const sole = soleSelection(state);
+    // A selected folder goes with everything in it, and the count in the heading is of the rows.
+    const withContents = rowsOf(state).some(
+      (row) => row.type === 'folder' && state.selection.has(row.id) && holdsSomething(row),
+    );
     const confirmed = await confirmDialog({
       heading:
         ids.length === 1 && sole !== undefined
           ? msg('deleteConfirmHeadingTitled', [sole.title])
           : plural('deleteConfirmHeading', ids.length, [String(ids.length)]),
-      body: [dialogText('deleteConfirmBody')],
+      body: [
+        ...(withContents ? [dialogText('deleteConfirmFolders')] : []),
+        dialogText('deleteConfirmBody'),
+      ],
       confirmLabel: msg('deleteConfirmButton'),
       danger: true,
     });

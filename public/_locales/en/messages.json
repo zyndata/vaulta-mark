@@ -1115,7 +1115,7 @@
   },
   "listEmptyFolder": {
     "message": "This folder is empty.",
-    "description": "Shown instead of the list when an open folder holds nothing."
+    "description": "Shown instead of the list when an open folder holds nothing, and in the question before an empty folder is deleted."
   },
   "listEmptySearch": {
     "message": "Nothing matches that search.",
@@ -1220,8 +1220,8 @@
     "description": "Bulk action: deselect everything."
   },
   "deletedCount_one": {
-    "message": "Deleted 1 bookmark.",
-    "description": "Undo toast after a bulk delete. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "message": "Deleted 1 item.",
+    "description": "Undo toast after a delete in the manager. Items and not bookmarks: a folder counts as one, whatever was in it. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1230,8 +1230,8 @@
     }
   },
   "deletedCount_other": {
-    "message": "Deleted $COUNT$ bookmarks.",
-    "description": "Undo toast after a bulk delete. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "message": "Deleted $COUNT$ items.",
+    "description": "Undo toast after a delete in the manager. Items and not bookmarks: a folder counts as one, whatever was in it. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -1532,12 +1532,12 @@
     }
   },
   "folderDeleteReparent": {
-    "message": "Keep them, one level up",
-    "description": "Delete-folder choice: move the children to the folder's parent."
+    "message": "Keep, one level up",
+    "description": "Delete-folder choice: move what is in the folder to the folder around it. Names no number, so it fits one bookmark and many."
   },
   "folderDeleteRecursive": {
-    "message": "Delete them too",
-    "description": "Delete-folder choice: tombstone the whole subtree."
+    "message": "Delete as well",
+    "description": "Delete-folder choice: delete what is in the folder with it. Names no number, so it fits one bookmark and many."
   },
   "moveHeading": {
     "message": "Move to a folder",
@@ -1758,6 +1758,10 @@
         "example": "7"
       }
     }
+  },
+  "deleteConfirmFolders": {
+    "message": "Everything in a folder is deleted with it.",
+    "description": "Body of the delete confirmation in the manager's list, above deleteConfirmBody, when a selected folder has something in it."
   },
   "deleteConfirmBody": {
     "message": "Undo is offered briefly afterwards. After that this cannot be reversed.",
