@@ -548,6 +548,9 @@ describe.each([
       }) as never);
       await press('folderEditAction');
       await answer('Food');
+      // A list held above has been answered as far as the mock knows, so the wait in `answer` can end
+      // before the rename goes out.
+      await until(() => order.includes('UPDATE_ITEM'), 'the rename to be sent');
       expect(order.filter((type) => /^(?:LIST|VAULT|UPDATE)_/u.test(type)).slice(0, 4)).toEqual([
         'LIST_VIEW',
         'VAULT_CHANGED',
