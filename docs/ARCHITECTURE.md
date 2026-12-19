@@ -4604,7 +4604,8 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
 - **Graceful absence**: an item with `thumb` metadata whose bytes are unavailable (authored on a
   Drive machine, viewed on a Chrome-tier machine, captured on a Chrome-tier machine with local-only
   previews and viewed on any other, evicted from the cache, or — on Drive — not yet the picture the
-  record names, §14.6, or a first picture Drive has not received, §14.1) renders favicon + title
+  record names, §14.6, a first picture Drive has not received, §14.1, or a file there that will not
+  open) renders favicon + title
   with a quiet "The preview picture is not on this computer." note. No spinner, no layout shift, no
   error toast. The stored `w`/`h` travel with the `remote` answer precisely so the box keeps its
   shape.
@@ -4620,10 +4621,13 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
   `og:image` nearly always publishes an `og:title` and the capture keeps the words whatever becomes
   of the picture — or, on a page with no words, that there was no preview, beside the eye that said
   there was one. A record that names a picture is now answered `remote` when Drive has no file for
-  it, and the note appears with the words or without them; `none` is left for an item whose record
-  names no picture, and for a Drive file this vault cannot open. Telling the `remote` paths apart
-  would take a provenance field in `ThumbMeta` — a vault format change for one sentence — so the page
-  shows the one sentence that is true on all of them, whatever the provider.
+  it, and the note appears with the words or without them. So it is when Drive's file will not open —
+  damaged, or sealed by another vault: the record still names a picture, and what Drive holds is not
+  it, as when it holds the one before. Nothing is cached, so the next view asks again, and capturing
+  the page again replaces the file. `none` is left for an item whose record names no picture.
+  Telling the `remote` paths apart would take a provenance field in `ThumbMeta` — a vault format
+  change for one sentence — so the page shows the one sentence that is true on all of them, whatever
+  the provider.
 
 ### 14.6 Cache management
 
