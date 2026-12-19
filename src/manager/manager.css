@@ -50,6 +50,11 @@ body.vm-manager {
   color: var(--vm-muted);
 }
 
+/* The one message that is the whole page: VaultaMark is not answering. */
+#vm-root > .vm-notice {
+  margin: 2rem;
+}
+
 /* ------------------------------------------------------------------ top bar */
 
 .vm-topbar {
@@ -763,6 +768,11 @@ body.vm-manager {
   width: auto;
 }
 
+/* Close to the checkbox it explains, and clear of the button after it. */
+.vm-guide .vm-hint {
+  margin: -0.4rem 0 var(--vm-gap);
+}
+
 .vm-steps {
   margin: 0 0 1rem;
   padding-left: 1.25rem;
@@ -770,6 +780,11 @@ body.vm-manager {
 
 .vm-steps li {
   margin-bottom: 0.5rem;
+}
+
+/* In a line of text, and on a line of its own wherever the sentence before it is long. */
+.vm-steps .vm-button {
+  margin-block: 0.25rem;
 }
 
 .vm-address {

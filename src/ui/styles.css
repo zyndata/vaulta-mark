@@ -265,6 +265,12 @@ body {
   font-size: 0.8125rem;
 }
 
+/* The other way out of a form, under the button that submits it ("Create a separate vault instead").
+   Only there: the rows of buttons in a footer or a dialog are not a form's own children. */
+form > .vm-button + .vm-button--inline {
+  margin-top: 0.5rem;
+}
+
 /*
  * Hover, for everything that can be clicked.
  *
@@ -589,6 +595,11 @@ body {
 
 .vm-dialog-body p {
   margin: 0 0 0.5rem;
+}
+
+/* Under a field, where the rule above would leave it touching. A hint that stands alone keeps it. */
+.vm-dialog-body .vm-field .vm-hint {
+  margin: 0.4rem 0 0;
 }
 
 .vm-dialog-invalid {

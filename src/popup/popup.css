@@ -429,7 +429,8 @@ button.vm-crumb:hover {
   gap: 0.5rem;
   align-items: center;
   justify-content: space-between;
-  margin-top: 0.5rem;
+  /* Below as well: the footer's line is right under it, and a toast standing on it reads as part. */
+  margin: 0.5rem 0;
   padding: 0.4rem 0.5rem;
   border-radius: var(--vm-radius);
   background: var(--vm-surface);
@@ -507,8 +508,10 @@ button.vm-crumb:hover {
   border-top: 1px solid var(--vm-border);
 }
 
+/* Under a button, not a checkbox, so without the checkbox's indent: it would push the line off centre. */
 .vm-settings-more .vm-hint {
   margin: 0.4rem 0 0;
+  padding-left: 0;
   text-align: center;
 }
 
