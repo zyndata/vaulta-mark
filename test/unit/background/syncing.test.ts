@@ -223,11 +223,15 @@ describe('what a sync merged, told to open pages before it is sent', () => {
     });
     await addBookmark('https://example.com/unsent', 'Unsent');
     await (await repository()).flush();
+    listen();
+  });
+
+  function listen(): void {
     heard = [];
     onBroadcast((message) => {
       heard.push(message.type);
     });
-  });
+  }
 
   /** Stop the next call of `name` on one storage area, until `go` lets it run or refuses it. */
   function hold(
@@ -252,7 +256,8 @@ describe('what a sync merged, told to open pages before it is sent', () => {
     return { reached, go };
   }
 
-  const told = (): string[] => heard.filter((type) => type !== 'SYNC_CHANGED');
+  const told = (): string[] =>
+    heard.filter((type) => type !== 'SYNC_CHANGED' && type !== 'MIGRATION_PROGRESS');
 
   /** Long enough for a message, or a sync, that should not come to have come. */
   async function quiet(): Promise<void> {
@@ -345,6 +350,60 @@ describe('what a sync merged, told to open pages before it is sent', () => {
     const { ChromeSyncProvider } = await import('../../../src/sync/chrome-provider.js');
     const synced = await (await repository()).openEncrypted((await new ChromeSyncProvider().pullLight())!);
     expect([...synced.values()].map((item) => item.title).sort()).toEqual(['One', 'Recipes', 'Unsent']);
+  });
+
+  /** The vault found in the backend it moves to is merged in by the engine's own merge (§6.6). */
+  describe('and the same of what a move found and merged', () => {
+    const move = { type: 'DISCONNECT_DRIVE' };
+
+    /** A bookmark only the copy has: one both sides have and differ on is asked about instead. */
+    beforeEach(async () => {
+      await onAnotherComputer(mock, startWorker, async () => {
+        await addBookmark('https://example.com/theirs', 'Theirs');
+      });
+      await addBookmark('https://example.com/unsent-too', 'Unsent too');
+      await (await repository()).flush();
+      listen();
+    });
+
+    it('which does not wait for the pages to take it', async () => {
+      let announced = 0;
+      vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation(((message: { type: string }) => {
+        if (message.type !== 'VAULT_CHANGED') return mock.sendMessage(message);
+        announced += 1;
+        return new Promise<never>(() => undefined);
+      }) as never);
+
+      expect(await send(move)).toMatchObject({ type: 'MIGRATION', ok: true });
+      expect(announced).toBe(1);
+      expect((await itemsOf()).map((item) => item.title)).toContain('Theirs');
+    });
+
+    it.each([
+      ['panic lock', { type: 'LOCK', panic: true }],
+      ['lock', { type: 'LOCK' }],
+    ])('and says nothing of it after a %s', async (_name, lock) => {
+      const recording = hold('local', 'remove', (keys) => keys === 'vm.conflicts');
+      const run = send(move);
+      await recording.reached;
+      await send(lock);
+      recording.go();
+      // It stays, and the answer still says so.
+      expect(await run).toMatchObject({ type: 'MIGRATION', ok: false, merged: true });
+      await quiet();
+      expect(told()).toEqual(['SESSION_LOCKED']);
+    });
+
+    it('before a lock that lands in the send', async () => {
+      const sending = hold('sync', 'set');
+      const run = send(move);
+      await sending.reached;
+      await send({ type: 'LOCK' });
+      sending.go();
+      await run;
+      await quiet();
+      expect(told()).toEqual(['VAULT_CHANGED', 'SESSION_LOCKED']);
+    });
   });
 });
 

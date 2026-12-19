@@ -120,12 +120,6 @@ export interface MigrationDeps {
    */
   readonly provider: (id: ProviderId) => SyncProvider;
   readonly onPhase?: (phase: MigrationPhase) => void;
-  /**
-   * Told when adopting the vault found in the target changed the local item set, so open pages
-   * reload. Told when it happens rather than at the end: the merge stays written here even if the
-   * migration goes on to fail.
-   */
-  readonly onVaultChanged?: () => void | Promise<void>;
   readonly now?: () => number;
   /**
    * Take the vault out of the backend being left.
@@ -356,7 +350,7 @@ async function placeVault(
         expect = null;
       }
       if (found !== null) {
-        return await adopt(repo, to, pulled.header, found, expect, deps, adoption);
+        return await adopt(repo, to, pulled.header, found, expect, adoption);
       }
     }
   }
@@ -421,8 +415,8 @@ async function readable<T>(
  * the merge had been written here answered "that did not work" instead of how much would fit.
  *
  * Once the merge is written here it stays, whatever happens to the push, the read-back and the
- * flip. Open pages are told then rather than after the push, which a failure skipped, and so is
- * the result: settings used to report such a failure as "nothing was changed".
+ * flip. Open pages are told then, by the merge itself as in a sync (§6.3), and the result says so:
+ * settings used to report such a failure as "nothing was changed".
  */
 async function adopt(
   repo: VaultRepository,
@@ -430,7 +424,6 @@ async function adopt(
   header: VaultHeader,
   found: { readonly items: ItemMap; readonly settings: SyncedSettings },
   expect: RemoteStamp | null,
-  deps: MigrationDeps,
   adoption: Adoption,
 ): Promise<Placed | Refused> {
   const pending = await loadConflicts(repo.cipher());
@@ -449,11 +442,10 @@ async function adopt(
     found,
     pending,
     expect,
-    async (plan) => {
+    (plan) => {
       // New bookmarks, or a new question about one: either is something on screen that was not.
       const fresh = plan.conflicts.some((conflict) => !asked.has(conflict.id));
       if (plan.changed || fresh) adoption.merged = true;
-      if (plan.changed) await deps.onVaultChanged?.();
     },
   );
   return {

@@ -147,8 +147,9 @@ export interface EngineDeps {
   readonly provider?: (id: ProviderId) => SyncProvider;
   readonly now?: () => number;
   /**
-   * Told once a merge that changed the local item set is written, so open UIs reload — before the
-   * push, which does not wait for this and must not fail for it: it may not throw or reject.
+   * Told once a merge that changed the local item set is written, so open UIs reload: a run's, and
+   * an adoption's in a provider migration (§6.6). Before the push, which does not wait for this and
+   * must not fail for it: it may not throw or reject.
    */
   readonly onVaultChanged?: () => void | Promise<void>;
   /**
@@ -823,12 +824,7 @@ async function reconcile(
     remote,
     pending,
     seen,
-    async (plan) => {
-      // Before the push and not waited for: it may fail, and a busy page may take its time. Asked of
-      // the vault in the same tick, so nothing is announced after the lock that closed it (§6.3).
-      if (plan.changed && !repo.locked) void deps?.onVaultChanged?.();
-      await noteReplaced(baseSalt, local, pulled.header);
-    },
+    () => noteReplaced(baseSalt, local, pulled.header),
   );
   await saveBase(cipher, settled.outbound, {
     lastSyncedRev: settled.vaultRev,
@@ -968,9 +964,9 @@ export function planMerge(
  * backend it is moving to (§6.6) answers both differently: the stored base describes the backend
  * being left, and the next one must not be written until the flip to the new one has happened.
  * The order of writes is the engine's either way — local first, conflicts next, then the push —
- * and nothing is awaited between reading this vault and writing the merge over it. `onWritten` is
- * told between the conflicts and the push: a push failing after that point leaves this vault
- * changed, which is when open pages are told, and what a migration that fails has to say.
+ * and nothing is awaited between reading this vault and writing the merge over it. Open pages are
+ * told between the conflicts and the push, for both callers, and so is `onWritten`: a push failing
+ * after that point leaves this vault changed, which a migration that fails has to say.
  *
  * `baseSalt` is the wrapping of the key the base was written against (see {@link wrapSide}). A
  * migration passes one although its item base is null — the wrapping this device and the copy last
@@ -994,6 +990,15 @@ export async function mergeRemote(
   const { merged, conflicts, outbound, settings, settingsMoved } = plan;
   const done = conflicts.length > 0 ? 'conflict' : 'idle';
   const wrap = wrapSide(baseSalt, header, remoteHeader);
+  const write = async (next: VaultHeader): Promise<void> => {
+    await repo.replaceAll(merged, next, settings);
+    if (settingsMoved) await adoptSettings(settings);
+    await saveConflicts(cipher, conflicts);
+    // Before the push and not waited for: it may fail, and a busy page may take its time. Asked of
+    // the vault in the same tick, so nothing is announced after the lock that closed it (§6.3).
+    if (plan.changed && !repo.locked) void deps?.onVaultChanged?.();
+    await onWritten?.(plan);
+  };
 
   /*
    * The remote already holds what we were about to send it.
@@ -1013,10 +1018,7 @@ export async function mergeRemote(
     sameItems(outbound, remote.items) &&
     sameSyncedSettings(settings, remote.settings)
   ) {
-    await repo.replaceAll(merged, remoteHeader, settings);
-    if (settingsMoved) await adoptSettings(settings);
-    await saveConflicts(cipher, conflicts);
-    await onWritten?.(plan);
+    await write(remoteHeader);
     phase = done;
     return {
       outbound,
@@ -1027,10 +1029,7 @@ export async function mergeRemote(
   }
 
   const rev = Math.max(header.vaultRev, remoteHeader.vaultRev) + 1;
-  await repo.replaceAll(merged, adoptHeader(header, remoteHeader, rev, wrap), settings);
-  if (settingsMoved) await adoptSettings(settings);
-  await saveConflicts(cipher, conflicts);
-  await onWritten?.(plan);
+  await write(adoptHeader(header, remoteHeader, rev, wrap));
   const pushed = await push(repo, provider, outbound, rev, seen);
   phase = done;
   return {

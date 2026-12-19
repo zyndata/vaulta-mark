@@ -114,12 +114,16 @@ async function connect(
   use(device);
   resetSync();
   reloads = 0;
-  return await migrateProvider(target, {
+  // The merge of what it finds is the engine's, and so is telling pages of it.
+  configureSync({
     repository: () => Promise.resolve(device.repo),
-    provider,
     onVaultChanged: () => {
       reloads++;
     },
+  });
+  return await migrateProvider(target, {
+    repository: () => Promise.resolve(device.repo),
+    provider,
     now: () => clock.now(),
   });
 }
