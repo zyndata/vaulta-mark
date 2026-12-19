@@ -609,6 +609,45 @@ describe('the answer to what somebody asked for is said over the locked page', (
     expect(find('#vm-status').textContent).toContain('ioImportDone');
   });
 
+  /** What the worker answers once the vault is shut. The requests still open had theirs before. */
+  function shut(): void {
+    const locked: ErrorResponse = { type: 'ERROR', code: 'VAULT_LOCKED' };
+    for (const name of ['GET_TREE', 'LIST_VIEW', 'GET_ITEM', 'LIST_CONFLICTS'] as const) {
+      answers[name] = locked;
+    }
+  }
+
+  it('a settled conflict, and not that the next ones cannot be shown', async () => {
+    answers.RESOLVE_CONFLICTS = { type: 'COUNT', count: 1 };
+    await caughtBy('RESOLVE_CONFLICTS', async () => {
+      await press('conflictReview');
+      await press('conflictKeepMine');
+      shut();
+    });
+    expect(find('#vm-status').textContent).toContain('conflictResolved');
+  });
+
+  it('a settled conflict, when the lock comes as the next ones are asked for', async () => {
+    answers.RESOLVE_CONFLICTS = { type: 'COUNT', count: 1 };
+    await open();
+    await press('conflictReview');
+    holding.add('LIST_CONFLICTS');
+    await press('conflictKeepMine');
+    await lock();
+    await release();
+    expect(find('#vm-status').textContent).toContain('conflictResolved');
+  });
+
+  it('an import that left conflicts, and not that they cannot be shown', async () => {
+    const { IMPORT_VAULT } = VAULT;
+    answers.IMPORT_VAULT = { ...(IMPORT_VAULT as ResponseMap['IMPORT_VAULT']), conflicts: 2 };
+    await caughtBy('IMPORT_VAULT', async () => {
+      await pickBackup('merge');
+      shut();
+    });
+    expect(find('#vm-status').textContent).toContain('ioImportDoneDiffer');
+  });
+
   it('and a confirmation clears itself, as it does on the open page', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await caughtBy('SYNC_NOW', async () => {

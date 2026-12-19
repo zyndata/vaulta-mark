@@ -49,7 +49,17 @@ import { ThumbPopover, releasePictures, type ThumbData } from '../ui/thumb.js';
 import { detailPane, dropAllEdits, dropEdits, editsIn } from './detail.js';
 import { duplicatesScreen } from './duplicates.js';
 import { ioScreen, paintProgress, refreshUndo } from './io.js';
-import { after, begin, end, liveRegion, onBroadcast, onDocument, onEnd, send } from './life.js';
+import {
+  after,
+  begin,
+  end,
+  ended,
+  liveRegion,
+  onBroadcast,
+  onDocument,
+  onEnd,
+  send,
+} from './life.js';
 import { BookmarkList } from './list.js';
 import { settingsScreen } from './settings.js';
 import { sidebar, tagQuery } from './sidebar.js';
@@ -784,7 +794,7 @@ export function mountManager(
       pending === 0
         ? null
         : conflictBanner(pending, () => {
-            void showConflicts();
+            void showConflicts(true);
           }),
       incognitoNudge,
     );
@@ -834,11 +844,14 @@ export function mountManager(
    * A screen rather than a modal: settling a disagreement means reading two versions of a note and
    * possibly going to look at something else first, and a dialog that has to be dismissed to do
    * that is a dialog people dismiss without deciding.
+   *
+   * @param asked somebody pressed for it. Otherwise it follows an import or a conflict settled, which
+   *   has just said how it ended, and a lock must not put its refusal in that sentence's place.
    */
-  async function showConflicts(): Promise<void> {
+  async function showConflicts(asked = false): Promise<void> {
     const response = await send({ type: 'LIST_CONFLICTS' });
     if (response.type === 'ERROR') {
-      warn(response.code);
+      if (asked || !ended()) warn(response.code);
       return;
     }
     showScreen('conflicts');

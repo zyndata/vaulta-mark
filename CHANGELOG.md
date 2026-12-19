@@ -371,9 +371,10 @@ below.
 - **Adding a page when the vault locks during the add no longer reports a failure.** The page was
   saved, but the toolbar showed the lock badge, and with Drive sync the page's icon was never sent
   to your other devices.
-- **A new password or a move to or from Google Drive says how it ended when the vault locks first.**
-  The outcome was written on the settings screen, which the lock had just taken away, so you could
-  not tell which password the vault now had.
+- **A new password, a move to or from Google Drive and an import that found conflicts say how they
+  ended when the vault locks first.** The outcome was on a screen the lock had just taken away, or
+  *The vault is locked.* was said in its place, so you could not tell which password the vault now
+  had.
 - **Settings → Sync shows what sync finds while it is open.** The sync error, and the choices that
   go with it, were drawn only as Settings opened — and once the extension had been asleep, not even
   then — so they could be missing until Settings was opened again after a sync, *Sync now* included.

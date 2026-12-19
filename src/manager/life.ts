@@ -87,6 +87,11 @@ function takeApart(node: Node | undefined): void {
   for (const name of node.getAttributeNames()) node.removeAttribute(name);
 }
 
+/** Whether the manager has ended. */
+export function ended(): boolean {
+  return over;
+}
+
 /**
  * Have `undo` called when the manager ends — at once, if it has. Answers with how to call it off,
  * for what is done with before that.
