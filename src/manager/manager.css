@@ -942,6 +942,10 @@ body.vm-manager {
   gap: 0.35rem;
 }
 
+.vm-quota > p {
+  margin: 0;
+}
+
 .vm-quota-track {
   height: 0.5rem;
   border-radius: 999px;
@@ -1157,6 +1161,7 @@ body.vm-manager {
  * still have its title where the eye expects it, not pushed off the right edge.
  */
 .vm-native-tree {
+  box-sizing: border-box;
   width: 100%;
   max-height: 22rem;
   overflow-y: auto;
@@ -1269,8 +1274,11 @@ body.vm-manager {
  * A card, not a rule-separated band. `.vm-settings-section` in `ui/styles.css` is a top border, which
  * is right for one narrow column in the popup and wrong for two side by side: two stacks of
  * horizontal rules read as one table with nothing in the cells.
+ *
+ * `relative` for the lines in it that have nothing to say yet, below.
  */
 .vm-settings-page .vm-settings-section {
+  position: relative;
   display: grid;
   gap: 0.85rem;
   align-content: start;
@@ -1291,10 +1299,22 @@ body.vm-manager {
  * A toggle is a label and the sentence under it, and `.vm-checkbox`'s bottom margin put more space
  * between those two than between one toggle and the next — so the hint for "Reuse the incognito
  * window" read as the introduction to "Remove tracking parameters". The section's gap now separates
- * the controls, and each control holds its own explanation close.
+ * the controls, and each control holds its own explanation close. So whatever joins the section's
+ * grid leaves its own margins behind: a paragraph or an `h4` that kept the browser's stood twice as
+ * far from its neighbours as everything else in the card.
  */
-.vm-settings-page .vm-settings-section > p {
+.vm-settings-page .vm-settings-section > :is(h4, p, .vm-steps) {
   margin: 0;
+}
+
+/*
+ * A line that will say how something went, and has nothing to say yet. In the flow it took a row of
+ * the grid, or a paragraph's margins, and left a hole at the foot of the card. Out of it rather than
+ * `display: none`: a live region has to be there before it is written into, or what is written is
+ * not read out.
+ */
+.vm-settings-page p[role='status']:empty {
+  position: absolute;
 }
 
 .vm-settings-page .vm-settings-section > .vm-field,
@@ -1331,6 +1351,24 @@ body.vm-manager {
   display: contents;
 }
 
+.vm-settings-page .vm-danger-zone > * {
+  margin: 0;
+}
+
+/* The history panel and the slot it is in, for the same reason: what it shows is the card's own. */
+.vm-settings-page :is(.vm-history, .vm-cleanup) {
+  display: contents;
+}
+
+.vm-settings-page .vm-cleanup > * {
+  margin: 0;
+}
+
+/* The one form that is a block of its own, with the spacing of a form. Its outcome is not a field. */
+.vm-password-form > p {
+  margin: 0.85rem 0 0;
+}
+
 /*
  * The slot the "two vaults, one sync area" answers are painted into.
  *
@@ -1347,14 +1385,14 @@ body.vm-manager {
 /*
  * The slot Settings → Sync draws what is wrong into, and what can be done about it, again after
  * every sync that changes it (`manager/settings.ts`), and the one for how full the storage is.
- * `contents` for the same reasons as the one above — and its sentences are the section's own, so
- * they lose their margins as the section's do.
+ * `contents` for the same reasons as the one above — and the sentences in both are the section's
+ * own, so they lose their margins as the section's do.
  */
 .vm-settings-page :is(.vm-sync-problem, .vm-sync-quota) {
   display: contents;
 }
 
-.vm-settings-page .vm-sync-problem > p {
+.vm-settings-page :is(.vm-mismatch, .vm-sync-problem) > p {
   margin: 0;
 }
 
@@ -1623,15 +1661,25 @@ body.vm-manager {
  *
  * `display: grid` with a gap because the panel is a slot that is empty until the button is pressed
  * and then holds three things — the settings section's own grid gap does not reach inside a child.
+ * Nor does it reach what stands above the slot: the sentence and the button that fills it.
  */
+.vm-diagnostics-panel > p {
+  margin: 0 0 0.85rem;
+}
+
 .vm-diagnostics {
   display: grid;
   gap: 0.5rem;
+  margin-top: 0.5rem;
   justify-items: start;
 }
 
 .vm-diagnostics:empty {
   display: none;
+}
+
+.vm-diagnostics > p {
+  margin: 0;
 }
 
 /*

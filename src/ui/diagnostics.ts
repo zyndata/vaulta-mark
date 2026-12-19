@@ -46,7 +46,13 @@ export function diagnosticsPanel(deps: DiagnosticsPanelDeps): HTMLElement {
     })();
   });
 
-  return h('div', null, h('p', { class: 'vm-small vm-muted' }, msg('diagnosticsHint')), button, slot);
+  return h(
+    'div',
+    { class: 'vm-diagnostics-panel' },
+    h('p', { class: 'vm-small vm-muted' }, msg('diagnosticsHint')),
+    button,
+    slot,
+  );
 }
 
 function report(text: string, deps: DiagnosticsPanelDeps): HTMLElement[] {

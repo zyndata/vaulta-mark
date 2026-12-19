@@ -225,7 +225,7 @@ function privacy(deps: SettingsDeps, historyGranted: boolean): HTMLElement[] {
         return found;
       },
     });
-  const slot = h('div', null, panel());
+  const slot = h('div', { class: 'vm-history' }, panel());
 
   /** For a switch. The panel is made again only for news: it may be showing what it found. */
   const ask = async (): Promise<boolean> => {
@@ -1468,7 +1468,7 @@ function changePassword(deps: SettingsDeps): HTMLElement {
 
   return h(
     'div',
-    null,
+    { class: 'vm-password-form' },
     dialogField('settingsCurrentPassword', current),
     dialogField('settingsNewPassword', next),
     meter,

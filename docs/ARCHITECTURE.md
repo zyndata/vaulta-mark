@@ -2860,10 +2860,11 @@ they went on reading the vault again, out of sight. A locked manager page never 
   how it ended. Nothing comes after that sentence: the screen that would open next is not opened, as
   its refusal would be said in the sentence's place. Nor is a *Sync now* from Settings that failed:
   one pressed during a destroy is answered after it, and an error stays until something else is
-  said. This is why the page is not simply reloaded: the sentence would go with it. What waits for such an answer keeps the manager's variables alive until
-  it comes — as long as Google's consent window is open, say — so the state is emptied at the lock
-  as well: it is one object, put back to what it was before anything was read. Only the request
-  itself, with what it was about, lasts until its answer.
+  said. This is why the page is not simply reloaded: the sentence would go with it. What waits for
+  such an answer keeps the manager's variables alive until it comes — as long as Google's consent
+  window is open, say — so the state is emptied at the lock as well: it is one object, put back to
+  what it was before anything was read. Only the request itself, with what it was about, lasts until
+  its answer.
 - **The page's live region is left as it is.** What is said there never names anything of the vault:
   no title, no address, no tag.
 
