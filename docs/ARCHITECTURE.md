@@ -2809,11 +2809,15 @@ session with no watch at all.
 Every lock takes the open pages' dialogs down (§17.2), and with them what the pages drew from the
 vault: the popup and the manager repaint as locked, and onboarding repaints the step it is on,
 which puts its history list away (§12.5) — it does not say the vault is locked. The guided
-incognito prompt draws nothing from the vault and stays as it was. The panic lock — the
-`panic-lock` shortcut, and `LOCK { panic: true }`, which is the same lock sent as a message —
-promises more (PLAN Phase 4): **nothing of VaultaMark's is left on screen.** A tab that says "The
-vault is locked." still says what is installed and what was being looked at a second ago, to
-exactly the person that shortcut is pressed for. In order:
+incognito prompt draws nothing from the vault and stays as it was. The manager forgets, too, what was
+typed into its detail pane and not saved, the edits it was keeping for a bookmark that had left the
+list among it (ACCESSIBILITY §2.3): that text is in the page's memory and nowhere else, and no unlock
+brings it back.
+
+The panic lock — the `panic-lock` shortcut, and `LOCK { panic: true }`, which is the same lock sent
+as a message — promises more (PLAN Phase 4): **nothing of VaultaMark's is left on screen.** A tab
+that says "The vault is locked." still says what is installed and what was being looked at a second
+ago, to exactly the person that shortcut is pressed for. In order:
 
 1. **The key first.** No flush and no history hook (§5.4.1, §12.2); `storage.session` is cleared
    before anything awaits a write, and `SESSION_LOCKED` is broadcast. This is the lock itself,
