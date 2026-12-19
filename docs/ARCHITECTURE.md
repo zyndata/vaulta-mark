@@ -3518,6 +3518,16 @@ VaultaMark file*, not as a vault that needs recovering. The container path re-ap
 (§4.2), and the KDF algorithm now checked in `parseHeader` itself, since `VaultHeader.kdf.alg` is a
 literal type that a cast was asserting without anything having checked it.
 
+**A refused file is reported as a damaged file, never as a damaged vault.** Everything in a file that
+is not what VaultaMark writes — not JSON, not ours, cut short, altered, or holding an item refused
+below — is a `CorruptVaultError` where it is read and `FILE_DAMAGED` on the wire: *This file is
+damaged or was not made by VaultaMark.* It used to arrive as `CORRUPT_VAULT`, whose sentence is about
+the vault on this computer and ends in advice to restore a backup, shown to someone whose vault was
+fine and who was restoring one. The worker wraps the two calls that read the file and nothing else
+(`DamagedFileError`, `background/io.ts`): a wrong password is still `WRONG_PASSWORD`, a file from a
+newer build still `UNSUPPORTED_SCHEMA`, and damage met in the vault on this computer while a file is
+being applied still `CORRUPT_VAULT`.
+
 A container carries no `createdBy` and no creation date — it is the live vault, not a snapshot taken
 at a moment — so the preview reports `header.updatedAt` as "last changed" and says which of the two
 kinds of file it is holding. `includesThumbs` is false for a container as a fact rather than a
