@@ -65,7 +65,7 @@ src/
 ├─ popup/               popup.ts (shell + create/unlock)  vault.ts (the unlocked screen, §19)
 ├─ manager/             manager.ts (entry/router)  app.ts (the shell)
 │  ├─ state.ts          what the tab is looking at; the only thing that fetches
-│  ├─ life.ts           requests, broadcasts, timers: what a lock ends (§7.4)
+│  ├─ life.ts           requests, broadcasts, timers, elements: what a lock ends (§7.4)
 │  ├─ sidebar.ts  list.ts  detail.ts  settings.ts  dnd.ts  sync.ts  io.ts
 │  ├─ duplicates.ts    the cleanup screen
 │  └─ onboarding/       steps.ts (the gates, pure)  screen.ts (the five screens)
@@ -2831,23 +2831,35 @@ bookmark in the detail pane, the search. The manager's listeners held it, and af
 they went on reading the vault again, out of sight. A locked manager page never opens again by itself
 — it is reloaded — so on `SESSION_LOCKED`, once the screen is blank, it lets go of all of it:
 
-- **What it set up outside its own elements ends**: its listeners on the document and for broadcasts,
-  its timers, the stored icons (§10.1) and every picture's object URL. All of it is set up through
-  `src/manager/life.ts`, which is what ends it, and ESLint keeps the rest of `src/manager/` from
-  going round it, so a screen added later is covered without having to know this section.
+- **What it set up ends**: its listeners, for broadcasts, on the document and on every element it
+  drew, its timers, the stored icons (§10.1) and every picture's object URL. All of it is set up
+  through `src/manager/life.ts` or, on an element, through `h` and `on` in `src/ui/dom.ts`, which is
+  what ends it.
+- **What it drew is taken apart**: no text, no attribute and nothing typed is left in an element, and
+  none is joined to another. Chrome keeps hold of elements by itself. The one clicked, right-clicked
+  or dragged last is in its hands until there is a next one, with everything it was part of, also
+  when a repaint took it off the page long before the lock (measured 2026-12-19 in heap snapshots,
+  Chromium 160). A page cannot ask which they are, so the manager notes every element that leaves the
+  page, weakly, and at the lock takes apart each one still in memory.
 - **It asks for nothing more.** A request made after the lock is answered `VAULT_LOCKED` without being
   sent, no dialog is opened, and an answer that is part of the vault and comes after the lock is
   turned away.
 - **The answer to something the user asked for is still said.** What became of a destroy (§5.1)
-  arrives after the lock by design, and a save, an import, a sync, a change of password or a move to
-  or from Drive that the lock caught half way still says how it ended. This is why the page is not
-  simply reloaded: the sentence would go with it. What waits for such an answer keeps the manager's
-  variables alive until it comes — as long as Google's consent window is open, say — so they are
-  emptied at the lock as well: the state is one object, put back to what it was before anything was
-  read, and the elements taken off the page are taken apart. Only the request itself, with what it
-  was about, lasts until its answer.
+  arrives after the lock by design, and a save, an import, a sync, a settled conflict, a history
+  clean-up, a change of password or a move to or from Drive that the lock caught half way still says
+  how it ended. Nothing comes after that sentence: the screen that would open next is not opened, as
+  its refusal would be said in the sentence's place. This is why the page is not simply reloaded: the
+  sentence would go with it. What waits for such an answer keeps the manager's variables alive until
+  it comes — as long as Google's consent window is open, say — so the state is emptied at the lock
+  as well: it is one object, put back to what it was before anything was read. Only the request
+  itself, with what it was about, lasts until its answer.
 - **The page's live region is left as it is.** What is said there never names anything of the vault:
   no title, no address, no tag.
+
+ESLint refuses the ways round this in `src/manager/`: a listener added by hand, a timer, an observer,
+a message sent directly. So a screen added later is covered without having to know this section. What
+the rule cannot see is a variable of a module, and one that holds anything read from the vault has to
+be emptied at the lock (`onEnd` in `life.ts`).
 
 What was typed into the detail pane and not saved goes with the rest, the edits kept for a bookmark
 that had left the list among it (ACCESSIBILITY §2.3): that text is in the page's memory and nowhere
