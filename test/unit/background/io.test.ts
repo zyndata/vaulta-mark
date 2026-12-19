@@ -14,6 +14,7 @@ import { VaultRepository } from '../../../src/storage/repo.js';
 import { ROOT_ID, type VaultItem } from '../../../src/vault/types.js';
 import { parseVmv } from '../../../src/io/import-encrypted.js';
 import { exportVault, serializeVmv } from '../../../src/io/export-encrypted.js';
+import { LOCAL_CHANGE_DEBOUNCE_MS } from '../../../src/sync/engine.js';
 import {
   installChromeMock,
   uninstallChromeMock,
@@ -430,12 +431,26 @@ describe('the undo of a replace', () => {
     });
     expect(await stored()).toEqual(['vm.rollback', 'vm.rollbackMeta']);
 
-    await expect(mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] })).resolves.toMatchObject({
-      bookmarks: 0,
-      folders: 0,
-      duplicates: 1,
-    });
+    /** Copy the same bookmark in again, and say what that set going. */
+    const copyAgain = async (): Promise<{ told: number; syncs: number }> => {
+      const seen = mock.observeMessages();
+      const timers = vi.spyOn(globalThis, 'setTimeout');
+      await expect(mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] })).resolves.toMatchObject({
+        bookmarks: 0,
+        folders: 0,
+        duplicates: 1,
+      });
+      const syncs = timers.mock.calls.filter(([, wait]) => wait === LOCAL_CHANGE_DEBOUNCE_MS).length;
+      timers.mockRestore();
+      const told = seen.filter((message) => (message as { type: string }).type === 'VAULT_CHANGED');
+      return { told: told.length, syncs };
+    };
+
+    // Another tab may be offering the undo, and VAULT_CHANGED is what it asks again on. The vault
+    // itself is as it was, so there is nothing to send — and nobody to tell, once there is no undo.
+    await expect(copyAgain()).resolves.toEqual({ told: 1, syncs: 0 });
     expect(await stored()).toEqual([]);
+    await expect(copyAgain()).resolves.toEqual({ told: 0, syncs: 0 });
   }, 60_000);
 
   it('is kept by the housekeeping alarm while its day lasts', async () => {
@@ -535,6 +550,17 @@ describe('native bookmarks', () => {
     // The import is a read. Deleting is a different message, sent by a different button, behind a
     // different confirmation.
     expect(mock.removedBookmarks).toEqual([]);
+  }, 60_000);
+
+  it('tells open pages once about an import that brought something in, and sends it', async () => {
+    await unlock();
+    const seen = mock.observeMessages();
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    await expect(mock.sendMessage({ type: 'IMPORT_NATIVE', ids: ['10'] })).resolves.toMatchObject({
+      bookmarks: 1,
+    });
+    expect(timers.mock.calls.map(([, wait]) => wait)).toContain(LOCAL_CHANGE_DEBOUNCE_MS);
+    expect(seen.filter((message) => (message as { type: string }).type === 'VAULT_CHANGED')).toHaveLength(1);
   }, 60_000);
 
   it('names the Chrome bookmarks it skipped, so deleting the originals can leave them', async () => {

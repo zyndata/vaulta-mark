@@ -148,6 +148,21 @@ describe('the undo offer on an open Import/Export screen', () => {
     await until(() => button('ioUndoButton') === undefined, 'the offer to come down');
   }, 15_000);
 
+  it('comes down when a copy from Chrome in another tab finds everything already there', async () => {
+    // Nothing changes in the vault, and the undo is given up all the same: it offers the vault from
+    // before the last import. The offer stayed until it was pressed, and the press refused.
+    await send({ type: 'IMPORT_NATIVE', ids: ['10'] });
+    await offerUndo(Date.now() + 23 * HOUR);
+    await openIo();
+
+    await expect(send({ type: 'IMPORT_NATIVE', ids: ['10'] })).resolves.toMatchObject({
+      bookmarks: 0,
+      folders: 0,
+    });
+
+    await until(() => button('ioUndoButton') === undefined, 'the offer to come down');
+  }, 15_000);
+
   it('comes down when its time is up with the screen open', async () => {
     await offerUndo(Date.now() + 400);
     await openIo();

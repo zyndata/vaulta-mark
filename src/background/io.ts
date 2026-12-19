@@ -218,13 +218,14 @@ export async function importFromNative(
   });
   // Any import gives up the undo of an earlier replace, this one too — even when it found
   // everything already there: the undo offers the vault from before "the last import" (§11.1).
+  const undo = await rollbackOffer(Date.now());
   await clearRollback();
 
   await session.touch();
-  if (result.bookmarks > 0 || result.folders > 0) {
-    await broadcast({ type: 'VAULT_CHANGED' });
-    scheduleSync();
-  }
+  const changed = result.bookmarks > 0 || result.folders > 0;
+  // The end of an undo is news too: a screen in another tab still offers it, and asks again on this.
+  if (changed || undo.available) await broadcast({ type: 'VAULT_CHANGED' });
+  if (changed) scheduleSync();
   return { type: 'NATIVE_IMPORT', ...result };
 }
 

@@ -584,9 +584,9 @@ async function paintUndo(deps: Io): Promise<void> {
           if (!confirmed) return;
           const response = await deps.busy(async () => await send({ type: 'ROLLBACK_IMPORT' }));
           if (response.type === 'ERROR') {
-            // The offer can still outlive its undo — a copy from Chrome that adds nothing ends it
-            // with no `VAULT_CHANGED` to repaint on. Ask again, so a gone offer comes down and one
-            // a failed write left in place stays (§11.1).
+            // The offer can still outlive its undo: a press can beat the repaint that takes it down,
+            // and a lost sealed copy is found out only here. Ask again, so a gone offer comes down
+            // and one a failed write left in place stays (§11.1).
             await paintUndo(deps);
             deps.say(
               response.code === 'VAULT_STATE' ? msg('ioUndoGone') : errorText(response.code),

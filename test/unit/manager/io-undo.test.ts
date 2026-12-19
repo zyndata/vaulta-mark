@@ -2,13 +2,12 @@
  * The offer to undo a replace, pressed after the undo it offers is gone (ARCHITECTURE §11.1).
  *
  * The screen asks again on every `VAULT_CHANGED` and when the offer's time is up
- * (`io-undo-live.test.ts`), but an offer can still be pressed after its undo is gone: a copy from
- * Chrome that adds nothing gives the undo up with no `VAULT_CHANGED` to repaint on, and a press can
- * race the repaint. The worker answers such a press with `VAULT_STATE`
- * (`test/unit/background/io.test.ts` proves that over the real router); this is the page's half. It
- * used to put `errorText` on whatever came back — which, when the worker still answered
- * `CORRUPT_VAULT`, was "The vault data on this device is damaged. Restore a backup to recover it."
- * — and left the offer up to be pressed again.
+ * (`io-undo-live.test.ts`), but an offer can still be pressed after its undo is gone: a press can
+ * race the repaint, and a sealed copy lost from storage is found out only by asking for it. The
+ * worker answers such a press with `VAULT_STATE` (`test/unit/background/io.test.ts` proves that over
+ * the real router); this is the page's half. It used to put `errorText` on whatever came back —
+ * which, when the worker still answered `CORRUPT_VAULT`, was "The vault data on this device is
+ * damaged. Restore a backup to recover it." — and left the offer up to be pressed again.
  *
  * The worker is stood in for by a listener, so the offer and the answer can be exactly what each
  * case needs.
