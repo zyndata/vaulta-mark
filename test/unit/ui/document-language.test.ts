@@ -14,7 +14,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
+import { messagesAnswered } from '../../helpers/settle.js';
+import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 const ENTRIES = {
   popup: {
@@ -27,13 +28,12 @@ const ENTRIES = {
   },
 } as const;
 
-/** Let the entry's first request be answered, so nothing is left running into the next case. */
-async function settle(): Promise<void> {
-  for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
-}
+let mock: ChromeMock;
 
 afterEach(async () => {
-  await settle();
+  // The entry's first request, and what it paints on the answer: into this document, which the next
+  // case shares.
+  await messagesAnswered(mock);
   document.body.replaceChildren();
   document.documentElement.removeAttribute('lang');
   uninstallChromeMock();
@@ -48,9 +48,9 @@ describe.each(Object.keys(ENTRIES) as (keyof typeof ENTRIES)[])('the %s document
     ['de', 'en'],
     ['ru', 'en'],
   ])('in a %s browser declares %s', async (uiLanguage, expected) => {
-    const mock = installChromeMock({ uiLanguage });
+    mock = installChromeMock({ uiLanguage });
     // Something to hold the focus beacon's port, as the worker does. Unheld, the page keeps
-    // reconnecting on a timer that outlives this case and its mock.
+    // reconnecting on a timer.
     mock.chrome.runtime.onConnect.addListener(() => undefined);
     vi.resetModules();
     document.documentElement.removeAttribute('lang');

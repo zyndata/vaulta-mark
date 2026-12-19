@@ -19,6 +19,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 import { withOldFlush } from '../../helpers/old-flush.js';
+import { messagesAnswered } from '../../helpers/settle.js';
 import { VaultRepository } from '../../../src/storage/repo.js';
 import type { StorageSnapshot } from '../../mocks/chrome.js';
 import type { VaultHeader } from '../../../src/vault/types.js';
@@ -28,11 +29,6 @@ const PASSWORD = 'a reasonably long master password';
 let mock: ChromeMock;
 /** A vault whose one bookmark was renamed by a flush that stopped before its header. */
 let torn: StorageSnapshot;
-
-/** Let every message already sent be answered. The worker's replies are a few awaits deep. */
-async function settle(): Promise<void> {
-  for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
-}
 
 /** Start the worker and open the popup over `storage`, as a fresh popup document does. */
 async function openPopup(storage: StorageSnapshot): Promise<void> {
@@ -102,7 +98,7 @@ describe('after an unlock that repaired the vault', () => {
     await vi.waitFor(() => {
       expect(document.querySelector('.vm-vault')).not.toBe(null);
     });
-    await settle();
+    await messagesAnswered(mock);
     expect(notices()).toContain('unlockRepaired');
     expect(notices()).not.toContain('unlockRepairedEvicted');
   }, 30_000);
@@ -114,7 +110,7 @@ describe('after an unlock that repaired the vault', () => {
     await vi.waitFor(() => {
       expect(document.querySelector('.vm-vault')).not.toBe(null);
     });
-    await settle();
+    await messagesAnswered(mock);
     expect(notices()).toEqual(expect.arrayContaining(['unlockRepaired', 'unlockRepairedEvicted']));
     const said = notices();
     expect(said.indexOf('unlockRepairedEvicted')).toBe(said.indexOf('unlockRepaired') + 1);
@@ -128,7 +124,7 @@ describe('after an unlock that repaired the vault', () => {
     await vi.waitFor(() => {
       expect(document.querySelector('.vm-vault')).not.toBe(null);
     });
-    await settle();
+    await messagesAnswered(mock);
     expect(notices()).not.toContain('unlockRepaired');
     expect(notices()).not.toContain('unlockRepairedEvicted');
   }, 30_000);
@@ -142,7 +138,7 @@ describe('after an unlock that repaired the vault', () => {
     await vi.waitFor(() => {
       expect(document.querySelector('.vm-vault')).not.toBe(null);
     });
-    await settle();
+    await messagesAnswered(mock);
     expect(notices()).toContain('unlockRepairedMissing');
   }, 30_000);
 
@@ -160,7 +156,7 @@ describe('after an unlock that repaired the vault', () => {
     await vi.waitFor(() => {
       expect(document.querySelector('.vm-vault')).not.toBe(null);
     });
-    await settle();
+    await messagesAnswered(mock);
     expect(notices()).not.toContain('unlockRepaired');
   }, 30_000);
 });

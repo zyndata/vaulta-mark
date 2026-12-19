@@ -24,6 +24,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
+import { messagesAnswered } from '../../helpers/settle.js';
 import { drainWorker } from '../../helpers/worker.js';
 import { toBase64Url } from '../../../src/crypto/codec.js';
 import type { StateResponse, ThumbResponse } from '../../../src/shared/messages.js';
@@ -93,20 +94,6 @@ function stubImagePlatform(): void {
   };
 }
 
-/**
- * Let every message already sent be answered, and the page act on the answers.
- *
- * Turns of the event loop until nothing is unanswered, rather than a fixed count of timer ticks: a
- * `setTimeout(0)` waits for the system timer — about 15.6 ms on Windows — so the fifty this used
- * to wait took most of a second per call, and past the 5 s budget on a loaded machine. The page
- * sends its next request in the same turn it reads an answer, so the count only reaches zero once
- * the exchange is over, however long the worker's crypto takes.
- */
-async function settle(): Promise<void> {
-  do await new Promise((resolve) => setImmediate(resolve));
-  while (mock.messagesInFlight() > 0);
-}
-
 /** Open the popup over the page in front, the way the shell draws the unlocked screen. */
 async function openPopup(): Promise<HTMLElement> {
   const state = (await mock.sendMessage({ type: 'GET_STATE' })) as StateResponse;
@@ -126,7 +113,7 @@ async function openPopup(): Promise<HTMLElement> {
   await vi.waitFor(() => {
     expect(screen.querySelector('.vm-row')).not.toBe(null);
   });
-  await settle();
+  await messagesAnswered(mock);
   return screen;
 }
 
@@ -156,7 +143,7 @@ async function deleteTopRow(screen: HTMLElement): Promise<void> {
   await vi.waitFor(() => {
     expect(screen.querySelector('.vm-toast')).not.toBe(null);
   });
-  await settle();
+  await messagesAnswered(mock);
 }
 
 beforeEach(async () => {
@@ -198,7 +185,7 @@ describe('the refresh, by tier', () => {
     const screen = await openPopup();
 
     document.querySelector<HTMLButtonElement>('.vm-add-button')?.click();
-    await settle();
+    await messagesAnswered(mock);
     expect(notice(screen).textContent).toBe('vaultAlreadySaved');
     expect(refreshButton(screen)).toBe(null);
   });
