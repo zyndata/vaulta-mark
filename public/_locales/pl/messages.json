@@ -3258,7 +3258,7 @@
     }
   },
   "ioNativeDeleteKept_one": {
-    "message": "1 zakładka pominięta przy imporcie zostaje w Chrome.",
+    "message": "1 zakładka bez dokładnej kopii w sejfie zostaje w Chrome.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -3267,7 +3267,7 @@
     }
   },
   "ioNativeDeleteKept_few": {
-    "message": "$COUNT$ zakładki pominięte przy imporcie zostają w Chrome.",
+    "message": "$COUNT$ zakładki bez dokładnej kopii w sejfie zostają w Chrome.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -3276,7 +3276,7 @@
     }
   },
   "ioNativeDeleteKept_many": {
-    "message": "$COUNT$ zakładek pominiętych przy imporcie zostaje w Chrome.",
+    "message": "$COUNT$ zakładek bez dokładnej kopii w sejfie zostaje w Chrome.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -3285,7 +3285,7 @@
     }
   },
   "ioNativeDeleteKept_other": {
-    "message": "$COUNT$ zakładki pominiętej przy imporcie zostaje w Chrome.",
+    "message": "$COUNT$ zakładki bez dokładnej kopii w sejfie zostaje w Chrome.",
     "placeholders": {
       "count": {
         "content": "$1",

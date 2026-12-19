@@ -194,3 +194,22 @@ describe('the undo promised before a replace', () => {
     expect(catalogue[key]?.message).toMatch(BOTH_ENDS[locale]);
   });
 });
+
+/*
+ * What the deletion of the originals says it keeps back in Chrome (§11.1). Two kinds of bookmark are
+ * in that number: ones the vault refuses, and ones the summary a moment earlier counted apart as a
+ * saved page with another anchor. "Skipped by the import" described the first kind only; what both
+ * have in common, and why both stay, is that the vault has no exact copy of them.
+ */
+describe('the line about originals that stay in Chrome', () => {
+  it.each(SHIPPED_LOCALES.map((locale) => [locale]))('gives the reason true of all of them, in %s', (locale) => {
+    const messages = JSON.parse(
+      readFileSync(resolve(`public/_locales/${locale}/messages.json`), 'utf8'),
+    ) as Record<string, { message: string }>;
+    const family = Object.entries(messages).filter(([key]) => key.startsWith('ioNativeDeleteKept_'));
+    expect(family.length).toBeGreaterThan(1);
+    for (const [key, { message }] of family) {
+      expect(message, key).toMatch(locale === 'pl' ? /bez dokładnej kopii w sejfie/u : /no exact copy in the vault/u);
+    }
+  });
+});

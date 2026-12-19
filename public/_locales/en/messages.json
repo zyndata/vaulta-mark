@@ -2988,8 +2988,8 @@
     }
   },
   "ioNativeDeleteKept_one": {
-    "message": "1 bookmark the import skipped stays in Chrome.",
-    "description": "Line of the native-deletion confirmation, or said alone when nothing else is left to delete: bookmarks an import skipped (a bookmarklet, a Chrome page, a local file, an address too long to save, or a duplicate whose address differs from the saved one after the #) are unticked and kept in Chrome, because the vault has no copy of them. Plural family (src/ui/plural.ts), the \"one\" form.",
+    "message": "1 bookmark with no exact copy in the vault stays in Chrome.",
+    "description": "Line of the native-deletion confirmation, or said alone when nothing else is left to delete: bookmarks an import skipped (a bookmarklet, a Chrome page, a local file, an address too long to save, or a duplicate whose address differs from the saved one after the #) are unticked and kept in Chrome, because the vault has no exact copy of them. Plural family (src/ui/plural.ts), the \"one\" form.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -2998,8 +2998,8 @@
     }
   },
   "ioNativeDeleteKept_other": {
-    "message": "$COUNT$ bookmarks the import skipped stay in Chrome.",
-    "description": "Line of the native-deletion confirmation, or said alone when nothing else is left to delete: bookmarks an import skipped (a bookmarklet, a Chrome page, a local file, an address too long to save, or a duplicate whose address differs from the saved one after the #) are unticked and kept in Chrome, because the vault has no copy of them. Plural family (src/ui/plural.ts), the \"other\" form.",
+    "message": "$COUNT$ bookmarks with no exact copy in the vault stay in Chrome.",
+    "description": "Line of the native-deletion confirmation, or said alone when nothing else is left to delete: bookmarks an import skipped (a bookmarklet, a Chrome page, a local file, an address too long to save, or a duplicate whose address differs from the saved one after the #) are unticked and kept in Chrome, because the vault has no exact copy of them. Plural family (src/ui/plural.ts), the \"other\" form.",
     "placeholders": {
       "count": {
         "content": "$1",

@@ -3670,8 +3670,9 @@ open, across imports and visits to the screen. An id a later import is sent and 
 again is let go of: that import took it — its address was fixed in Chrome, or the strip brought it
 under the limit — and the vault holds it now. When the deletion is pressed, any of them still
 ticked are unticked first, which unticks every folder that holds one, so `removeTree` is never
-asked for a folder with one inside; the confirmation says in one sentence how many stay in Chrome,
-and when nothing else is left ticked that sentence is all there is, with nothing to confirm.
+asked for a folder with one inside; the confirmation says in one sentence how many have no exact copy
+in the vault and stay in Chrome, which is true of the refused and of the duplicates below alike, and
+when nothing else is left ticked that sentence is all there is, with nothing to confirm.
 
 A duplicate is among them when the vault holds its page under another address. `duplicateKeyOf`
 keeps a route (`…/#/inbox` and `…/#/settings` are two pages, and both are imported) but drops any
