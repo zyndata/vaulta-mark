@@ -3606,8 +3606,9 @@ Import modes:
   against. The page takes the offer down and says the import can no longer be undone. It seldom
   gets that far: while the screen is open it asks again on every `VAULT_CHANGED` — one read of the
   plaintext note, no walk of the vault — and once more when the offer's time is up, so an undo ended
-  in another tab or by the clock comes down by itself. A copy from Chrome that adds nothing ends it
-  without a `VAULT_CHANGED`, and only that one is still found out by pressing it.
+  in another tab or by the clock comes down by itself. A copy from Chrome that finds everything
+  already there changes nothing but the undo, so it broadcasts `VAULT_CHANGED` when there was one on
+  offer to end, and asks for no sync.
 
 **Either mode takes a file's bookmarks as the file holds them.** The rules §3.5 applies at the doors
 — the scheme allowlist, the 2,048-character limit on an address — are not applied again: a `.vmv` is
