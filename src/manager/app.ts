@@ -1840,6 +1840,9 @@ export function mountManager(
       state.query = search.value;
       state.selection.clear();
       state.cursor = -1;
+      // The box is above every screen and its answer is on one of them.
+      if (state.query.trim() !== '' && screen !== 'list') showScreen('list');
+      paintSidebar(); // which entry is marked depends on the query
       void reloadView();
     });
   });
@@ -1848,6 +1851,7 @@ export function mountManager(
     cancelSearchTimer();
     search.value = '';
     state.query = '';
+    paintSidebar();
     void reloadView();
   });
 

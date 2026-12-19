@@ -356,3 +356,54 @@ describe('the question about a folder’s contents', () => {
     expect(titles()).toEqual(['One']);
   });
 });
+
+/* ------------------------------------------------------------------ the search box */
+
+describe('the search box', () => {
+  function marked(): (string | undefined)[] {
+    return [...document.querySelectorAll<HTMLElement>('.vm-sidebar .is-current')].map(
+      (entry) => entry.dataset['key'] ?? entry.querySelector('.vm-tag-name')?.textContent,
+    );
+  }
+
+  it.each(['managerSettingsButton', 'managerIoButton', 'navDuplicates'])(
+    'brings the list back from the screen behind %s',
+    async (screen) => {
+      await addBookmark('One');
+      await addBookmark('Two');
+      await mount();
+      await press(screen);
+      expect(find('.vm-layout').hidden).toBe(true);
+
+      searchBox().focus();
+      // Spaces look for nothing, and there is nothing to show for them.
+      await search('  ');
+      expect(find('.vm-layout').hidden).toBe(true);
+      await search('two');
+      expect(find('.vm-layout').hidden).toBe(false);
+      expect(titles()).toEqual(['Two']);
+      expect(document.activeElement).toBe(searchBox());
+    },
+  );
+
+  it('keeps the sidebar’s mark on what the list shows', async () => {
+    const one = await addBookmark('One');
+    await elsewhere({ type: 'TAG_ITEMS', ids: [one], add: ['news'], remove: [] });
+    await mount();
+    expect(marked()).toEqual(['navAllBookmarks']);
+
+    find('.vm-tag').click();
+    await settled();
+    expect(marked()).toEqual(['news']);
+    key(searchBox(), 'Escape');
+    await settled();
+    expect(marked()).toEqual(['navAllBookmarks']);
+
+    await search('tag:news');
+    expect(marked()).toEqual(['news']);
+    await search('one');
+    expect(marked()).toEqual([]);
+    await search('');
+    expect(marked()).toEqual(['navAllBookmarks']);
+  });
+});
