@@ -359,12 +359,24 @@ describe('the detail pane keeps what is typed into it', () => {
  * told of the first only once the second had succeeded, so after a send that failed it went on
  * showing the bookmark where it had been (ARCHITECTURE §6.3).
  */
-describe('what a sync brought in is shown although it could not send', () => {
+describe('what a sync brought in is shown although it did not finish', () => {
   function rows(): string[] {
     return [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((row) => row.id);
   }
 
-  it('a bookmark moved on another computer, in its new place', async () => {
+  it.each<[string, () => void]>([
+    ['send', () => void vi.spyOn(mock.storage.sync, 'set').mockRejectedValue(new Error('refused'))],
+    [
+      'store all of it here',
+      () => {
+        const remove = mock.storage.local.remove;
+        vi.spyOn(mock.storage.local, 'remove').mockImplementation(async (keys) => {
+          if (keys === 'vm.conflicts') throw new Error('refused');
+          await remove(keys);
+        });
+      },
+    ],
+  ])('a bookmark moved on another computer, in its new place, when it could not %s', async (_what, refuse) => {
     const recipes = await addFolder('Recipes');
     const one = await addBookmark('https://example.com/one', 'One');
     await onAnotherComputer(mock, startWorker, async () => {
@@ -375,7 +387,7 @@ describe('what a sync brought in is shown although it could not send', () => {
     await until(() => rows().includes(unsent), 'the rows');
     expect(rows()).toContain(one);
 
-    vi.spyOn(mock.storage.sync, 'set').mockRejectedValue(new Error('refused'));
+    refuse();
     expect(await send({ type: 'SYNC_NOW' })).toMatchObject({ phase: 'error', error: 'UNKNOWN' });
     await until(() => !rows().includes(one), 'the bookmark to leave where it was');
     expect(rows()).toContain(unsent);

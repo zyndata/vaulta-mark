@@ -292,6 +292,26 @@ function syncHeld(device: Device, at: 'pullLight' | 'pushLight'): HeldSync {
   return { run: syncNow(), reached, release };
 }
 
+/**
+ * Refuse this device's next `storage.local` write that touches `key`, as Chrome does with a full
+ * disk: a `set` that carries it, or a `remove` of it.
+ */
+function refuseNextLocalWrite(device: Device, key: string): void {
+  const area = device.mock.storage.local;
+  const { set, remove } = area;
+  const next =
+    <T>(original: (arg: T) => Promise<void>, touches: (arg: T) => boolean) =>
+    (arg: T): Promise<void> => {
+      if (!touches(arg)) return original(arg);
+      Object.assign(area, { set, remove });
+      return Promise.reject(new Error('The write was refused.'));
+    };
+  Object.assign(area, {
+    set: next(set, (items) => key in items),
+    remove: next(remove, (keys) => [keys].flat().includes(key)),
+  });
+}
+
 /** A note nothing compresses much, so that a few of them grow a bucket past one sync part. */
 function noise(seed: number, length: number): string {
   const random = seededRandom(seed);
@@ -2770,6 +2790,63 @@ describe('what a merge changed is announced before it is sent (§6.3)', () => {
     expect(told.map((entry) => entry.by)).toEqual(['bob', 'alice']);
   }, 30_000);
 
+  /**
+   * The vault answers from memory, and holds the merge from before its first write here: a page that
+   * asks is shown it whichever of them fails, and the next run finds nothing left to change.
+   */
+  it.each([
+    ['the vault', 'vm.meta'],
+    ['a preference that came with it', 'vm.settings'],
+    ['the conflicts', 'vm.conflicts'],
+  ])('also when this computer refuses to store %s, and not again after', async (_what, key) => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await edit(alice, 'a', { title: 'Renamed by Alice' });
+    await setSetting(alice, { theme: 'dark' }, clock.now());
+    await sync(alice);
+    told = [];
+
+    refuseNextLocalWrite(bob, key);
+    expect(await sync(bob)).toMatchObject({ phase: 'error', error: 'UNKNOWN' });
+    expect(told).toMatchObject([{ by: 'bob', titles: { a: 'Renamed by Alice' } }]);
+
+    expect((await sync(bob)).error).toBeNull();
+    expect(told).toHaveLength(1);
+    expect(titles(bob)).toEqual({ a: 'Renamed by Alice' });
+  }, 30_000);
+
+  it('but not when the merge never got into the vault', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await edit(alice, 'a', { title: 'Renamed by Alice' });
+    await sync(alice);
+    told = [];
+
+    // An edit of Bob's, saved on its own a moment later, is refused while his run is pulling: the
+    // vault says so at the next thing asked of it, which is the merge, and takes nothing of that.
+    const { run, reached, release } = syncHeld(bob, 'pullLight');
+    await reached;
+    const refused = new Promise<void>((resolve) => {
+      refuseNextLocalWrite(bob, 'vm.meta');
+      const set = bob.mock.storage.local.set;
+      bob.mock.storage.local.set = async (items) => {
+        if ('vm.meta' in items) setTimeout(resolve, 0);
+        await set(items);
+      };
+    });
+    await bob.repo.apply([
+      { kind: 'add', input: { type: 'bookmark', id: 'b', url: 'https://example.com/b', title: 'Beta' } },
+    ]);
+    await refused;
+    release();
+    expect((await run).error).toBe('UNKNOWN');
+    expect(titles(bob)).toEqual({ a: 'Alpha', b: 'Beta' });
+    expect(told).toEqual([]);
+
+    expect((await sync(bob)).error).toBeNull();
+    expect(told).toMatchObject([{ by: 'bob', titles: { a: 'Renamed by Alice', b: 'Beta' } }]);
+  }, 30_000);
+
   it('once for each merge that brought something, however often a send is overtaken', async () => {
     await add(alice, 'a', 'Alpha');
     await settle([alice, bob]);
@@ -3092,6 +3169,26 @@ describe('the computer whose password change lost is told, and no other (§6.3)'
     await settle([alice, bob]);
     expect(await answers(bob, BOB_PASSWORD)).toBe('wrong');
     expect(await answers(alice, BOB_PASSWORD)).toBe('wrong');
+  }, 60_000);
+
+  // The next merge finds the two wrappings the same, and has nothing to tell him from.
+  it.each([
+    ['the vault', 'vm.meta'],
+    ['the conflicts', 'vm.conflicts'],
+  ])('says so when the merge that took hers could not store %s', async (_what, key) => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+
+    await changePassword(alice, PASSWORD, ALICE_PASSWORD);
+    await changePassword(bob, PASSWORD, BOB_PASSWORD);
+    expect((await sync(alice)).error).toBeNull();
+    refuseNextLocalWrite(bob, key);
+    expect((await sync(bob)).error).toBe('UNKNOWN');
+    expect((await sync(bob)).error).toBeNull();
+
+    expect(await answers(bob, BOB_PASSWORD)).toBe('elsewhere');
+    expect(await answers(alice, BOB_PASSWORD)).toBe('wrong');
+    expect(await answers(bob, ALICE_PASSWORD)).toBe('opens');
   }, 60_000);
 
   it('says so after a change that was locked before it was pushed', async () => {

@@ -428,12 +428,9 @@ describe('what was typed is kept when a change elsewhere takes its bookmark out 
 /**
  * A sync says the vault changed once its merge is written, before it is sent (ARCHITECTURE §6.3). The
  * list is answered from the merge a little earlier, while it is being written: without a bookmark
- * the page was not told about, and if the writing fails, until something else is announced.
+ * the page was not told about.
  */
-describe.each([
-  ['while the merge is being written', false],
-  ['after it could not be written whole', true],
-])('also when the page finds it gone before a sync has said so, %s', (_when, fails) => {
+describe('also when the page finds it gone before a sync has said so', () => {
   /**
    * Another computer moved `id` to `folder` and synced; this one has not heard of it, and has a
    * bookmark of its own to send. For before `mount`: the worker starts again.
@@ -455,7 +452,7 @@ describe.each([
   let release: () => void = () => undefined;
   let run: Promise<unknown> = Promise.resolve();
 
-  /** Sync as far as the last of the merge's writes, its conflicts, which is held or refused. */
+  /** Sync as far as the last of the merge's writes, its conflicts, which is held. */
   async function merge(id: string): Promise<void> {
     let writing = false;
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -463,7 +460,6 @@ describe.each([
     vi.spyOn(mock.storage.local, 'remove').mockImplementation(async (keys) => {
       if (keys === 'vm.conflicts') {
         writing = true;
-        if (fails) throw new Error('refused');
         await held;
       }
       await remove(keys);
@@ -471,7 +467,6 @@ describe.each([
     const { syncNow } = await import('../../../src/sync/engine.js');
     run = syncNow({ force: true });
     await until(() => writing, 'the conflicts');
-    if (fails) await run;
     await settled();
     // Merged, and the page knows nothing of it.
     expect((await stored(id))['path']).toHaveLength(1);
@@ -522,49 +517,46 @@ describe.each([
     expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
   });
 
-  // A merge that was not written whole is not followed by an announcement.
-  if (!fails) {
-    it('and it says so just as a change made here is about to be sent', async () => {
-      const recipes = await addFolder('Recipes');
-      const one = await addBookmark('One');
-      await movedOnAnotherComputer(one, recipes);
-      await mount();
-      await select(one);
-      type('note', 'half a paragraph');
-      await merge(one);
+  it('and it says so just as a change made here is about to be sent', async () => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    await movedOnAnotherComputer(one, recipes);
+    await mount();
+    await select(one);
+    type('note', 'half a paragraph');
+    await merge(one);
 
-      // The list read ahead of the change is overtaken by the one the announcement asks for, and that
-      // one is answered with the change on its way: it was asked before it all the same.
-      const order: string[] = [];
-      let sent: () => void = () => undefined;
-      const sending = new Promise<void>((resolve) => (sent = resolve));
-      vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
-        order.push(message.type);
-        if (message.type === 'UPDATE_ITEM') sent();
-        const lists = order.filter((type) => type === 'LIST_VIEW').length;
-        const answer = await mock.sendMessage(message);
-        if (message.type !== 'LIST_VIEW' || lists > 2) return answer;
-        if (lists === 1) release();
-        await (lists === 1 ? run : sending);
-        return answer;
-      }) as never);
-      await press('folderEditAction');
-      await answer('Food');
-      // A list held above has been answered as far as the mock knows, so the wait in `answer` can end
-      // before the rename goes out.
-      await until(() => order.includes('UPDATE_ITEM'), 'the rename to be sent');
-      expect(order.filter((type) => /^(?:LIST|VAULT|UPDATE)_/u.test(type)).slice(0, 4)).toEqual([
-        'LIST_VIEW',
-        'VAULT_CHANGED',
-        'LIST_VIEW',
-        'UPDATE_ITEM',
-      ]);
+    // The list read ahead of the change is overtaken by the one the announcement asks for, and that
+    // one is answered with the change on its way: it was asked before it all the same.
+    const order: string[] = [];
+    let sent: () => void = () => undefined;
+    const sending = new Promise<void>((resolve) => (sent = resolve));
+    vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
+      order.push(message.type);
+      if (message.type === 'UPDATE_ITEM') sent();
+      const lists = order.filter((type) => type === 'LIST_VIEW').length;
+      const answer = await mock.sendMessage(message);
+      if (message.type !== 'LIST_VIEW' || lists > 2) return answer;
+      if (lists === 1) release();
+      await (lists === 1 ? run : sending);
+      return answer;
+    }) as never);
+    await press('folderEditAction');
+    await answer('Food');
+    // A list held above has been answered as far as the mock knows, so the wait in `answer` can end
+    // before the rename goes out.
+    await until(() => order.includes('UPDATE_ITEM'), 'the rename to be sent');
+    expect(order.filter((type) => /^(?:LIST|VAULT|UPDATE)_/u.test(type)).slice(0, 4)).toEqual([
+      'LIST_VIEW',
+      'VAULT_CHANGED',
+      'LIST_VIEW',
+      'UPDATE_ITEM',
+    ]);
 
-      await openFolder(recipes);
-      await select(one);
-      expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
-    });
-  }
+    await openFolder(recipes);
+    await select(one);
+    expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
+  });
 
   it.each<[string, string, (folder: string) => Promise<void>]>([
     [

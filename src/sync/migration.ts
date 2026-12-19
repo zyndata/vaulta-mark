@@ -442,9 +442,9 @@ async function adopt(
     found,
     pending,
     expect,
-    (plan) => {
+    (plan, recorded) => {
       // New bookmarks, or a new question about one: either is something on screen that was not.
-      const fresh = plan.conflicts.some((conflict) => !asked.has(conflict.id));
+      const fresh = recorded && plan.conflicts.some((conflict) => !asked.has(conflict.id));
       if (plan.changed || fresh) adoption.merged = true;
     },
   );

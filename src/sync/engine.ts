@@ -147,9 +147,9 @@ export interface EngineDeps {
   readonly provider?: (id: ProviderId) => SyncProvider;
   readonly now?: () => number;
   /**
-   * Told once a merge that changed the local item set is written, so open UIs reload: a run's, and
-   * an adoption's in a provider migration (§6.6). Before the push, which does not wait for this and
-   * must not fail for it: it may not throw or reject.
+   * Told once a merge that changed the local item set is written, or one of its writes refused, so
+   * open UIs reload: a run's, and an adoption's in a provider migration (§6.6). Before the push,
+   * which does not wait for this and must not fail for it: it may not throw or reject.
    */
   readonly onVaultChanged?: () => void | Promise<void>;
   /**
@@ -965,8 +965,9 @@ export function planMerge(
  * being left, and the next one must not be written until the flip to the new one has happened.
  * The order of writes is the engine's either way — local first, conflicts next, then the push —
  * and nothing is awaited between reading this vault and writing the merge over it. Open pages are
- * told between the conflicts and the push, for both callers, and so is `onWritten`: a push failing
- * after that point leaves this vault changed, which a migration that fails has to say.
+ * told between the conflicts and the push, for both callers, and so is `onMerged` — also when one of
+ * the writes here was refused, with `recorded` false if the conflicts are then not stored. Whatever
+ * fails from there on leaves this vault changed, which a migration that fails has to say.
  *
  * `baseSalt` is the wrapping of the key the base was written against (see {@link wrapSide}). A
  * migration passes one although its item base is null — the wrapping this device and the copy last
@@ -982,7 +983,7 @@ export async function mergeRemote(
   remote: { readonly items: ItemMap; readonly settings: SyncedSettings },
   pending: readonly Conflict[],
   seen: RemoteStamp | null,
-  onWritten?: (plan: MergePlan) => void | Promise<void>,
+  onMerged?: (plan: MergePlan, recorded: boolean) => void | Promise<void>,
 ): Promise<Settled> {
   const cipher = repo.cipher();
   const header = repo.header();
@@ -991,13 +992,25 @@ export async function mergeRemote(
   const done = conflicts.length > 0 ? 'conflict' : 'idle';
   const wrap = wrapSide(baseSalt, header, remoteHeader);
   const write = async (next: VaultHeader): Promise<void> => {
-    await repo.replaceAll(merged, next, settings);
-    if (settingsMoved) await adoptSettings(settings);
-    await saveConflicts(cipher, conflicts);
-    // Before the push and not waited for: it may fail, and a busy page may take its time. Asked of
-    // the vault in the same tick, so nothing is announced after the lock that closed it (§6.3).
-    if (plan.changed && !repo.locked) void deps?.onVaultChanged?.();
-    await onWritten?.(plan);
+    const writing = repo.replaceAll(merged, next, settings);
+    // It takes the items before its first write, or not at all.
+    const taken = repo.items() === merged;
+    let recorded = false;
+    try {
+      await writing;
+      if (settingsMoved) await adoptSettings(settings);
+      await saveConflicts(cipher, conflicts);
+      recorded = true;
+    } finally {
+      // Also when one of those was refused: the vault answers with the merge all the same, and the
+      // next run finds nothing left to change. Before the push and not waited for: it may fail, and
+      // a busy page may take its time. Asked of the vault in the same tick, so nothing is announced
+      // after the lock that closed it (§6.3).
+      if (taken) {
+        if (plan.changed && !repo.locked) void deps?.onVaultChanged?.();
+        await onMerged?.(plan, recorded);
+      }
+    }
   };
 
   /*
@@ -1166,8 +1179,8 @@ export function wrapSide(
 /**
  * Keep the notice that a password change of this computer's own was just replaced by another
  * computer's, for the next wrong password here to say so (§6.3). Run by a sync's merge once it is
- * in `vm.meta` and before the push, which may fail; never by a migration's adoption, whose base
- * cannot prove the copy's wrapping another computer's.
+ * written, or a write of it refused, and before the push, which may fail; never by a migration's
+ * adoption, whose base cannot prove the copy's wrapping another computer's.
  *
  * Its own change is a wrapping it made that no push has begun to carry (`vm.ownWrapping`, which a
  * push's first byte takes off), and not the base's. Off the base alone is not enough: a merge that

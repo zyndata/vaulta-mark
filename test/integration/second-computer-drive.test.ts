@@ -163,6 +163,15 @@ function offlineAtUpload(): (id: ProviderId) => SyncProvider {
   };
 }
 
+/** From here on, this device's `storage.local` refuses anything that touches `key`. */
+function refuseWritesOf(device: Device, key: string): void {
+  const area = device.mock.storage.local;
+  const { set, remove } = area;
+  const refused = (): Promise<void> => Promise.reject(new Error('The write was refused.'));
+  area.set = (items) => (key in items ? refused() : set(items));
+  area.remove = (keys) => ([keys].flat().includes(key) ? refused() : remove(keys));
+}
+
 function nextTurn(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -415,6 +424,43 @@ describe('a second computer connecting Drive', () => {
     });
     expect(titles(bob)['z']).toBe('Zeta');
     expect(reloads).toBe(1);
+  }, 60_000);
+
+  /** The vault holds the merge from before the first of its writes, whichever of them is refused. */
+  it.each([
+    ['the vault', 'vm.meta'],
+    ['the conflicts', 'vm.conflicts'],
+  ])('says so too when this computer then refuses to store %s', async (_what, key) => {
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await add(alice, 'z', 'Zeta');
+    await sync(alice);
+    await sync(bob);
+
+    refuseWritesOf(bob, key);
+    expect(await connect(bob, 'drive')).toEqual({
+      ok: false,
+      providerId: 'chrome',
+      reason: 'unknown',
+      merged: true,
+    });
+    expect(titles(bob)['z']).toBe('Zeta');
+    expect(reloads).toBe(1);
+  }, 60_000);
+
+  it('but not over a question it then could not store, which is on no screen', async () => {
+    expect(await connect(alice, 'drive')).toEqual({ ok: true, providerId: 'drive' });
+    await sync(bob);
+    await rename(bob, 'b', 'Beta, renamed on Chrome');
+    await sync(bob);
+
+    refuseWritesOf(bob, 'vm.conflicts');
+    expect(await connect(bob, 'drive')).toEqual({
+      ok: false,
+      providerId: 'chrome',
+      reason: 'unknown',
+    });
+    expect(await conflictIds(bob)).toEqual([]);
+    expect(reloads).toBe(0);
   }, 60_000);
 
   it('says nothing of a merge when there was nothing there to merge', async () => {

@@ -334,6 +334,21 @@ describe('what a sync merged, told to open pages before it is sent', () => {
     expect(mock.storage.session.snapshot()).toEqual({});
   });
 
+  it.each([
+    ['panic lock', { type: 'LOCK', panic: true }],
+    ['lock', { type: 'LOCK' }],
+  ])('nor after a %s, when the write it landed in is refused', async (_name, lock) => {
+    const recording = hold('local', 'remove', (keys) => keys === 'vm.conflicts');
+    const run = send({ type: 'SYNC_NOW' });
+    await recording.reached;
+    await send(lock);
+    recording.go(new Error('refused'));
+    await run;
+    await quiet();
+    expect(told()).toEqual(['SESSION_LOCKED']);
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+
   it.each<[string, () => Promise<never>]>([
     ['reaches nobody', () => Promise.reject(new Error('Receiving end does not exist.'))],
     ['is never answered', () => new Promise<never>(() => undefined)],
