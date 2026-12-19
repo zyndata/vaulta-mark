@@ -471,7 +471,7 @@
   },
   "thumbNotHere": {
     "message": "The preview picture is not on this computer.",
-    "description": "Shown when an item has a preview picture whose bytes this computer does not hold: kept on another computer only, evicted from this one, not uploaded to Google Drive (yet, or ever, after a failed upload), or refreshed while Google Drive still holds the picture before it. Says where the picture is not, never where it is (ARCHITECTURE §14.5)."
+    "description": "Shown when an item has a preview picture whose bytes this computer does not hold: kept on another computer only, evicted from this one, not uploaded to Google Drive (yet, or ever, after a failed upload), refreshed while Google Drive still holds the picture before it, or held there in a file that will not open. Says where the picture is not, never where it is (ARCHITECTURE §14.5)."
   },
   "thumbRefresh": {
     "message": "Refresh preview and icon",
