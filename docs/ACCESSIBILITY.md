@@ -91,14 +91,16 @@ pressed — *Clear selection*, with nothing selected — hands the keyboard to t
 into the detail pane and not yet saved stays, caret and all, while the pane still shows that
 bookmark; a field you have not touched shows the change made elsewhere.
 
-**A change made elsewhere that takes the bookmark out of the list empties the pane** — moved or
-deleted there, or no longer in the search or *Untagged*. The keyboard then stays on the pane, not the
-list: there, keys typed for a note would run the list's commands — Enter would open another bookmark.
-What was typed is kept for that bookmark: the next time it is selected, wherever it is now, the text
-is back in its fields, still unsaved. It is kept in this page only, until the vault locks or the page
-closes. Leaving the bookmark yourself drops what was typed, as it always did — selecting another row,
-opening a folder, a search — and so does a change of your own here that takes it out of the list:
-moving it, tagging it, deleting it.
+**A change that takes the bookmark out of the list empties the pane** — made elsewhere or here: the
+bookmark moved or deleted, or no longer in the search, tag or *Untagged* being shown. If you were
+typing in the pane, the keyboard stays on it, not the list: there, keys typed for a note would run the
+list's commands — Enter would open another bookmark. What was typed is kept for that bookmark: the
+next time it is selected, wherever it is now, the text is back in its fields, still unsaved, and the
+fields you had not touched show what the change made of them. The tags are one field: if you had
+typed a tag there, one added from the toolbar is not shown beside it. The text is kept in this page
+only, until the vault locks or the page closes. Leaving the bookmark yourself drops what was typed, as
+it always did — selecting another row, opening a folder or a tag, a search — and so do saving it and
+deleting it here, even if the delete is undone; a folder deleted around it does not.
 
 **In the list** (a multi-selectable `listbox`; its `aria-description` says most of this out loud):
 
