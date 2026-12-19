@@ -87,6 +87,11 @@ part a person recognises in a toolbar.
 | 4 | `screenshot-4-sync.png` | Settings: both tiers, Drive disconnected, the quota bar. Light. |
 | 5 | `screenshot-5-no-recovery.png` | Setup step 2 — the no-recovery warning, and the phrase you have to type. Dark. |
 
+**Retaken for 1.3.0: shot 2**, for the *Recent* and *Folders* tabs and the folder named after an
+address. *Pending upload:* the dashboard still has the old one, and takes the new one by hand; the
+Polish listing shows the same file. The other four differ only in how the newer Chromium smooths
+text, so they stay as they were.
+
 **Retaken for 1.2.0: shots 1, 3 and 4.** Both sidebar shots gained the *Duplicates* row, shot 1
 gained the *Show QR code* button in the detail pane, and shot 4 was the one that had to be retaken
 rather than merely could be: it showed a *Locking* checkbox reading **"Lock when I switch to another
