@@ -268,6 +268,11 @@ body.vm-popup {
   box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
 }
 
+.vm-tab:hover:not([aria-selected='true']) {
+  background: var(--vm-hover);
+  color: var(--vm-fg);
+}
+
 /* The box the list used to be: it takes what the filter, the tabs and the footer leave, and the
    list inside it scrolls exactly as before — same edges, so the scrollbar stays in the filter's
    column (`test/e2e/focus-ring.spec.ts`). */
@@ -310,6 +315,10 @@ body.vm-popup {
   font: inherit;
   line-height: 1.4;
   cursor: pointer;
+}
+
+.vm-crumbs-up:hover {
+  background: var(--vm-hover);
 }
 
 .vm-crumb {
