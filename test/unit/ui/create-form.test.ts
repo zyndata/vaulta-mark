@@ -82,9 +82,16 @@ async function fillValid(form: HTMLFormElement): Promise<void> {
   await settle();
 }
 
+/** Scrolled into view, in order: jsdom lays nothing out, so it has no such method of its own. */
+let shown: Element[];
+
 beforeEach(() => {
   installChromeMock();
   document.body.replaceChildren();
+  shown = [];
+  Element.prototype.scrollIntoView = function scrollIntoView(this: Element): void {
+    shown.push(this);
+  };
 });
 
 afterEach(() => {
@@ -192,6 +199,38 @@ describe('a weak password', () => {
     await settle();
     expect(create).toHaveBeenCalledWith('password123');
   });
+
+  it('keeps the button in view, which the question above it pushes down', async () => {
+    const { form } = build();
+    const { password, confirm, phrase, submit } = fields(form);
+    type(password, 'password123');
+    type(confirm, 'password123');
+    type(phrase, PHRASE);
+    await settle();
+    expect(shown).toEqual([]);
+
+    submit.click();
+    await settle();
+    expect(shown).toEqual([submit]);
+  });
+});
+
+describe('the strength meter', () => {
+  it('shows no score, not the worst one, while there is no password', async () => {
+    const { form } = build();
+    const { password } = fields(form);
+    const score = (): string | null =>
+      form.querySelector('.vm-meter')?.getAttribute('data-score') ?? null;
+    expect(score()).toBe('');
+
+    type(password, 'password');
+    await settle();
+    expect(score()).toBe('0');
+
+    type(password, '');
+    await settle();
+    expect(score()).toBe('');
+  });
 });
 
 describe('creating', () => {
@@ -227,6 +266,8 @@ describe('creating', () => {
     expect(form.querySelector('[role="alert"]')?.textContent).toBe('errorVaultState');
     expect(onCreated).not.toHaveBeenCalled();
     expect(fields(form).submit.disabled).toBe(false);
+    // Below the sentence that says what went wrong, which has just pushed it down.
+    expect(shown).toEqual([fields(form).submit]);
   });
 });
 
