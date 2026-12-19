@@ -1105,6 +1105,10 @@
     "message": "Remove",
     "description": "Confirm button on the duplicates removal confirmation."
   },
+  "skipToList": {
+    "message": "Skip to bookmarks",
+    "description": "The manager's first Tab stop, shown only while focused: a link past the toolbar and the sidebar, to the list."
+  },
   "listLabel": {
     "message": "Bookmarks",
     "description": "Accessible name for the manager's main list."

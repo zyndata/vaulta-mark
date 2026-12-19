@@ -20,7 +20,7 @@ import type {
   StateResponse,
   SyncStatusResponse,
 } from '../shared/messages.js';
-import { applyTheme, h, msg, on, qs, render, renderKeepingFocus } from '../ui/dom.js';
+import { applyTheme, h, msg, on, qs, render, renderKeepingFocus, unlisten } from '../ui/dom.js';
 import { forgetStoredIcons, useStoredIcons, type StoredIconLookup } from '../ui/favicon.js';
 import { errorText, syncErrorText } from '../ui/strings.js';
 import { normalizeTags } from '../vault/model.js';
@@ -153,7 +153,8 @@ export function mountManager(
     'aria-label': msg('actionsLabel'),
   });
   const countSlot = h('p', { class: 'vm-count-line vm-small vm-muted', role: 'status' });
-  const emptySlot = h('p', { class: 'vm-list-empty vm-muted' });
+  // Focusable by script only, for the skip link: it stands where the list would be.
+  const emptySlot = h('p', { class: 'vm-list-empty vm-muted', tabindex: -1 });
   const toastSlot = h('div', { class: 'vm-toast-slot' });
   const syncSlot = h('div', { class: 'vm-sync-slot' });
   const bannerSlot = h('div', { class: 'vm-banner-slot' });
@@ -1888,6 +1889,23 @@ export function mountManager(
     paintSidebar();
     void reloadView();
   });
+
+  // The link past the toolbar and the sidebar is in manager.html, first in the document. On the page
+  // only while the list is: locked, or before there is a vault, it would lead nowhere.
+  const skip = document.querySelector<HTMLAnchorElement>('.vm-skip');
+  if (skip !== null) {
+    skip.hidden = false;
+    onEnd(() => {
+      skip.hidden = true;
+      unlisten(skip);
+    });
+    on(skip, 'click', (event) => {
+      event.preventDefault();
+      if (screen !== 'list') showScreen('list');
+      if (list.element.hidden) emptySlot.focus();
+      else list.focus();
+    });
+  }
 
   // A drag dropped on nothing still has to end. Without this the last drag's ids would still be
   // there for the next drop target that asked.

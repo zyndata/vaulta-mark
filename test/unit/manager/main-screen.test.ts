@@ -525,3 +525,39 @@ describe('Shift+↑ and Shift+↓', () => {
     expect(selected()).toEqual(['Four']);
   });
 });
+
+/* ------------------------------------------------------------------ the rest of the list */
+
+describe('the link past the toolbar and the sidebar', () => {
+  it('goes to the list, from another screen too, and to the sentence where there is no list', async () => {
+    const empty = await addFolder('Empty');
+    await mount();
+    const skip = find('.vm-skip');
+    expect(skip.hidden).toBe(false);
+
+    skip.click();
+    expect(document.activeElement).toBe(find('[role="listbox"]'));
+    key(document.activeElement!, 'ArrowDown');
+    await settled();
+    expect(selected()).toEqual(['Empty']);
+
+    await press('managerSettingsButton');
+    skip.click();
+    expect(find('.vm-layout').hidden).toBe(false);
+    expect(document.activeElement).toBe(find('[role="listbox"]'));
+
+    folder(empty).click();
+    await settled();
+    skip.click();
+    expect(document.activeElement?.textContent).toBe('listEmptyFolder');
+  });
+
+  it('goes with the list when the vault locks', async () => {
+    await mount();
+    expect(find('.vm-skip').hidden).toBe(false);
+    await mock.sendMessage({ type: 'LOCK' });
+    await settled();
+    expect(find('#vm-root').textContent).toBe('managerLocked');
+    expect(find('.vm-skip').hidden).toBe(true);
+  });
+});

@@ -1085,6 +1085,9 @@
   "dupesConfirmButton": {
     "message": "Usuń"
   },
+  "skipToList": {
+    "message": "Przejdź do zakładek"
+  },
   "listLabel": {
     "message": "Zakładki"
   },

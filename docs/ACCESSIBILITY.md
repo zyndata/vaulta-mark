@@ -84,7 +84,9 @@ it, as it does any Chrome popup.
 
 The window is four tab stops in order: the search box, the sidebar tree, the list, the detail pane.
 The sidebar and the list are **one stop each**, not one per row — that is what a roving tabindex and
-`aria-activedescendant` buy, and it is why Tab does not take forty presses to cross a vault.
+`aria-activedescendant` buy, and it is why Tab does not take forty presses to cross a vault. The very
+first **Tab** shows *Skip to bookmarks*: **Enter** on it goes to the list, from any of the manager's
+screens.
 
 **A repaint does not move the keyboard.** The sidebar, the toolbar and the detail pane are drawn
 again whenever what they show changes — your own navigation, or a change made elsewhere: a bookmark
