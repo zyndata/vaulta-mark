@@ -170,7 +170,7 @@ const OPTIONAL_FIELDS: readonly (readonly [string, (value: unknown) => boolean])
  * Asked of every bookmark at every unlock, so an address is parsed only if its first visible
  * character could start either scheme.
  */
-export function isPayloadUrl(url: string): boolean {
+function isPayloadUrl(url: string): boolean {
   if (!/^[\s\p{Cc}]*[dj]/iu.test(url)) return false;
   try {
     return ['javascript:', 'data:'].includes(new URL(url.trim()).protocol);

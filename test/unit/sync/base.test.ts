@@ -13,7 +13,7 @@ import { LOCAL_KEYS } from '../../../src/storage/local.js';
 import { VaultRepository, type VaultCipher } from '../../../src/storage/repo.js';
 import { clearBase, loadBase, loadConflicts, saveBase, saveConflicts } from '../../../src/sync/base.js';
 import type { Conflict } from '../../../src/sync/merge.js';
-import type { BaseMeta } from '../../../src/vault/types.js';
+import { ROOT_ID, type BaseMeta } from '../../../src/vault/types.js';
 import { T0, bookmark, folder, itemMap } from '../../helpers/items.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
@@ -186,6 +186,27 @@ describe('pending conflicts', () => {
       { ...conflict('folder'), mine: folder('folder'), theirs: folder('folder', { title: 'data:' }) },
     ]);
     expect((await loadConflicts(cipher)).map((entry) => entry.id)).toEqual(['file', 'mine', 'folder']);
+  });
+
+  it('reads the other side as a vault reads an item: one it leaves out has no record to answer', async () => {
+    // The same import of a crafted file, on items no vault holds (§3.3) or holds tidied. One put in
+    // as it stands would be out again at the next unlock — and under the root's id everything at the
+    // top level hangs off it until then.
+    const other = (id: string, theirs: Record<string, unknown>): Conflict => ({
+      ...conflict('x'),
+      id,
+      theirs: { ...bookmark(id), ...theirs },
+    });
+    await saveConflicts(cipher, [
+      other(ROOT_ID, { type: 'folder', url: undefined }),
+      other('', {}),
+      other('no-url', { url: undefined }),
+      other('tidied', { title: 'Theirs', tags: 5, note: {}, order: '' }),
+    ]);
+
+    const loaded = await loadConflicts(cipher);
+    expect(loaded.map((entry) => entry.id)).toEqual(['tidied']);
+    expect(loaded[0]?.theirs).toEqual(bookmark('tidied', { title: 'Theirs' }));
   });
 
   it('reports a file that is not a conflict file at all', async () => {

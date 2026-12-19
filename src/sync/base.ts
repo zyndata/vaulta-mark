@@ -27,14 +27,8 @@ import {
 } from '../storage/local.js';
 import type { VaultCipher } from '../storage/repo.js';
 import { toItemMap } from '../vault/model.js';
-import { isPayloadUrl, migrate } from '../vault/migrate.js';
-import {
-  SCHEMA_VERSION,
-  isBookmark,
-  type BaseMeta,
-  type ItemMap,
-  type VaultItem,
-} from '../vault/types.js';
+import { migrate } from '../vault/migrate.js';
+import { SCHEMA_VERSION, type BaseMeta, type ItemMap, type VaultItem } from '../vault/types.js';
 import type { Conflict, ConflictField, ConflictKind } from './merge.js';
 
 /* ------------------------------------------------------------------ the merge base */
@@ -116,14 +110,12 @@ function parseConflicts(raw: unknown): Conflict[] {
   for (const entry of list) {
     if (entry === null || typeof entry !== 'object') continue;
     const record = entry as Partial<Conflict>;
+    const theirs = readSide(record.theirs);
     if (
       typeof record.id !== 'string' ||
       !isConflictKind(record.kind) ||
       !isItem(record.mine) ||
-      !isItem(record.theirs) ||
-      // Left out wherever a vault is read (§3.3), so there is nothing left to choose — and answered
-      // "keep theirs" it would be in the vault again, and in a backup its own restore refuses.
-      (isBookmark(record.theirs) && isPayloadUrl(record.theirs.url)) ||
+      theirs === null ||
       typeof record.detectedAt !== 'number'
     ) {
       continue;
@@ -135,7 +127,7 @@ function parseConflicts(raw: unknown): Conflict[] {
         ? (record.fields.filter((field) => typeof field === 'string') as ConflictField[])
         : [],
       mine: record.mine,
-      theirs: record.theirs,
+      theirs,
       base: isItem(record.base) ? record.base : null,
       detectedAt: record.detectedAt,
       ...(typeof record.remoteDevice === 'string' ? { remoteDevice: record.remoteDevice } : {}),
@@ -145,6 +137,23 @@ function parseConflicts(raw: unknown): Conflict[] {
     });
   }
   return out;
+}
+
+/**
+ * The other side of a record, read as a vault reads an item (§3.3): tidied where it has to be, and
+ * `null` where it is left out. Answered "keep theirs" it goes into this vault, and the next unlock
+ * would leave it out again — or, under the root's id, everything at the top level would hang off it
+ * until then. With it left out there is nothing to choose, so the record is dropped.
+ *
+ * Only this side. A record whose `mine` is left out still holds back, and still offers, the other
+ * device's bookmark (§6.5).
+ */
+function readSide(raw: unknown): VaultItem | null {
+  try {
+    return migrate({ items: [raw] }, SCHEMA_VERSION).items[0] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function isConflictKind(value: unknown): value is ConflictKind {
