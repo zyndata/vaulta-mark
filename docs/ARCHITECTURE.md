@@ -65,6 +65,7 @@ src/
 ├─ popup/               popup.ts (shell + create/unlock)  vault.ts (the unlocked screen, §19)
 ├─ manager/             manager.ts (entry/router)  app.ts (the shell)
 │  ├─ state.ts          what the tab is looking at; the only thing that fetches
+│  ├─ life.ts           requests, broadcasts, timers: what a lock ends (§7.4)
 │  ├─ sidebar.ts  list.ts  detail.ts  settings.ts  dnd.ts  sync.ts  io.ts
 │  ├─ duplicates.ts    the cleanup screen
 │  └─ onboarding/       steps.ts (the gates, pure)  screen.ts (the five screens)
@@ -2822,10 +2823,37 @@ session with no watch at all.
 Every lock takes the open pages' dialogs down (§17.2), and with them what the pages drew from the
 vault: the popup and the manager repaint as locked, and onboarding repaints the step it is on,
 which puts its history list away (§12.5) — it does not say the vault is locked. The guided
-incognito prompt draws nothing from the vault and stays as it was. The manager forgets, too, what was
-typed into its detail pane and not saved, the edits it was keeping for a bookmark that had left the
-list among it (ACCESSIBILITY §2.3): that text is in the page's memory and nowhere else, and no unlock
-brings it back.
+incognito prompt draws nothing from the vault and stays as it was.
+
+**The manager is taken down, not only blanked.** Nothing was left on screen, but everything behind it
+stayed in the page's memory for as long as the tab was open: the list, the folders and tags, the
+bookmark in the detail pane, the search. The manager's listeners held it, and after the next unlock
+they went on reading the vault again, out of sight. A locked manager page never opens again by itself
+— it is reloaded — so on `SESSION_LOCKED`, once the screen is blank, it lets go of all of it:
+
+- **What it set up outside its own elements ends**: its listeners on the document and for broadcasts,
+  its timers, the stored icons (§10.1) and every picture's object URL. All of it is set up through
+  `src/manager/life.ts`, which is what ends it, and ESLint keeps the rest of `src/manager/` from
+  going round it, so a screen added later is covered without having to know this section.
+- **It asks for nothing more.** A request made after the lock is answered `VAULT_LOCKED` without being
+  sent, no dialog is opened, and an answer that is part of the vault and comes after the lock is
+  turned away.
+- **The answer to something the user asked for is still said.** What became of a destroy (§5.1)
+  arrives after the lock by design, and a save, an import or a sync that the lock caught half way
+  still says how it ended. This is why the page is not simply reloaded: the sentence would go with
+  it. What waits for such an answer keeps the manager's variables alive until it comes — as long as
+  Google's consent window is open, say — so they are emptied at the lock as well: the state is one
+  object, put back to what it was before anything was read, and the elements taken off the page are
+  taken apart. Only the request itself, with what it was about, lasts until its answer.
+- **The page's live region is left as it is.** What is said there never names anything of the vault:
+  no title, no address, no tag.
+
+What was typed into the detail pane and not saved goes with the rest, the edits kept for a bookmark
+that had left the list among it (ACCESSIBILITY §2.3): that text is in the page's memory and nowhere
+else, and no unlock brings it back. What stays belongs to the page and not to the manager
+(`manager.ts`): it follows the theme and reports its focus (§7.3). All of this is about what the page
+holds on to; when Chrome overwrites the memory it lets go of is Chrome's business, as it is for a key
+(§4.5).
 
 The panic lock — the `panic-lock` shortcut, and `LOCK { panic: true }`, which is the same lock sent
 as a message — promises more (PLAN Phase 4): **nothing of VaultaMark's is left on screen.** A tab
