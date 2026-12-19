@@ -1410,7 +1410,8 @@ function changePassword(deps: SettingsDeps): HTMLElement {
   const confirm = h('input', { type: 'password', autocomplete: 'new-password' });
   const meter = h(
     'div',
-    { class: 'vm-meter', 'data-score': '0', 'aria-hidden': 'true' },
+    // No score, rather than the worst one, until there is a password to give one to.
+    { class: 'vm-meter', 'data-score': '', 'aria-hidden': 'true' },
     ...Array.from({ length: 5 }, () => h('span')),
   );
   const status = h('p', { class: 'vm-small', role: 'status' });
@@ -1421,7 +1422,7 @@ function changePassword(deps: SettingsDeps): HTMLElement {
     const token = ++latest;
     const typed = next.value;
     if (typed === '') {
-      meter.setAttribute('data-score', '0');
+      meter.setAttribute('data-score', '');
       return;
     }
     void estimateStrength(typed).then((estimate) => {
@@ -1431,6 +1432,7 @@ function changePassword(deps: SettingsDeps): HTMLElement {
 
   on(submit, 'click', () => {
     void (async () => {
+      status.textContent = '';
       status.classList.remove('vm-danger', 'vm-ok');
       if (passwordLength(next.value) < MIN_PASSWORD_LENGTH) {
         status.classList.add('vm-danger');
@@ -1458,7 +1460,7 @@ function changePassword(deps: SettingsDeps): HTMLElement {
       current.value = '';
       next.value = '';
       confirm.value = '';
-      meter.setAttribute('data-score', '0');
+      meter.setAttribute('data-score', '');
       status.classList.add('vm-ok');
       sayOutcome(status, deps, msg('settingsPasswordChanged'));
     })();
@@ -1514,6 +1516,7 @@ function destroyVault(deps: SettingsDeps): HTMLElement {
     }
     void (async () => {
       button.disabled = true;
+      status.textContent = '';
       const response = await send({ type: 'DESTROY_VAULT', deleteRemote: alsoRemote.checked });
       // Locked before the destroy could start, which leaves everything as it was, the synced copy
       // included — and the lock that refused it repaints this screen away, before this answer or
