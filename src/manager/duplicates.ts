@@ -22,7 +22,7 @@
 
 import type { DuplicateGroupView, DuplicateRow } from '../shared/messages.js';
 import { confirmDialog, dialogPlural, dialogText } from '../ui/dialog.js';
-import { append, h, msg, render } from '../ui/dom.js';
+import { append, h, msg, on, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import { errorText } from '../ui/strings.js';
 import { send } from './life.js';
@@ -109,7 +109,7 @@ function contents(
   }
   paintRemove();
 
-  removeButton.addEventListener('click', () => {
+  on(removeButton, 'click', () => {
     void (async () => {
       if (await confirmRemoval(groups, selection, deps)) await reload(body, deps);
     })();

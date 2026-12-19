@@ -402,16 +402,22 @@ describe('a locked manager page', () => {
 
   it('has nothing of the vault in the elements it took off the page, or in a picture', async () => {
     await open();
+    const drawn = (): HTMLInputElement[] => [...find('#vm-root').querySelectorAll<never>('*')];
+    const before = drawn();
     await selectRow();
     type('.vm-detail [name="note"]', 'zq typed');
     type('.vm-search', 'zq search');
-    const taken = [...find('#vm-root').querySelectorAll<HTMLInputElement>('*')];
+    const taken = drawn();
     expect(taken.filter((element) => element.textContent.includes(MARK)).length).toBeGreaterThan(9);
+    // What a repaint took off earlier is out of the manager's sight, and Chrome may still hold it.
+    const gone = before.filter((element) => !element.isConnected);
+    expect(gone.filter((element) => element.textContent.includes(MARK)).length).toBeGreaterThan(5);
     expect(objectUrls.size).toBeGreaterThan(0);
 
     await lock();
-    for (const element of taken) {
+    for (const element of [...taken, ...gone]) {
       expect(element.childNodes).toHaveLength(0);
+      expect(element.outerHTML).not.toContain(MARK);
       if (element.matches('input, textarea')) expect(element.value).toBe('');
     }
     expect(objectUrls.size).toBe(0);

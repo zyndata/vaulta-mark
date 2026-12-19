@@ -15,7 +15,7 @@
  * and the one that asks for less is the one people learn the habit from.
  */
 
-import { append, h, msg, type Child } from './dom.js';
+import { append, h, msg, on, type Child } from './dom.js';
 import { plural } from './plural.js';
 
 export interface DialogOptions<T> {
@@ -129,7 +129,7 @@ function present<T, W>(
     dialog.close();
     dialog.remove();
   };
-  dialog.addEventListener('close', () => {
+  on(dialog, 'close', () => {
     showing.delete(withdraw);
     dialog.remove();
     resolve(outcome());
@@ -181,7 +181,7 @@ function ask<T, W>(options: DialogOptions<T>, withdrawn: W): Promise<T | null | 
     );
 
     // The complaint is about a value that no longer exists once the user starts fixing it.
-    form.addEventListener('input', () => {
+    on(form, 'input', () => {
       if (complaint.hidden) return;
       complaint.hidden = true;
       options.focus?.removeAttribute('aria-invalid');
@@ -192,7 +192,7 @@ function ask<T, W>(options: DialogOptions<T>, withdrawn: W): Promise<T | null | 
       { type: 'button', class: 'vm-button vm-button--quiet vm-button--inline' },
       msg(options.confirmLabel === undefined ? 'dialogClose' : 'dialogCancel'),
     );
-    cancel.addEventListener('click', () => {
+    on(cancel, 'click', () => {
       dialog.close();
     });
 
@@ -208,7 +208,7 @@ function ask<T, W>(options: DialogOptions<T>, withdrawn: W): Promise<T | null | 
         },
         action.label,
       );
-      button.addEventListener('click', () => {
+      on(button, 'click', () => {
         outcome = action.value;
         dialog.close();
       });
@@ -251,7 +251,7 @@ function ask<T, W>(options: DialogOptions<T>, withdrawn: W): Promise<T | null | 
       options.focus?.focus();
     }
 
-    form.addEventListener('submit', (event) => {
+    on(form, 'submit', (event) => {
       // The default `method="dialog"` submit closes the dialog before we can refuse: a field that
       // is still empty has to be able to keep it open.
       event.preventDefault();
@@ -291,7 +291,7 @@ function ask<T, W>(options: DialogOptions<T>, withdrawn: W): Promise<T | null | 
 
     const dialog = h('dialog', { class: 'vm-dialog' }, form);
     // Escape is the one way out that does not go through a button, so it needs the same guard.
-    dialog.addEventListener('cancel', (event) => {
+    on(dialog, 'cancel', (event) => {
       if (deciding) event.preventDefault();
     });
 
@@ -391,7 +391,7 @@ export function chooseDialog<T>(options: {
       { type: 'button', class: 'vm-button vm-button--quiet vm-button--inline' },
       msg('dialogCancel'),
     );
-    cancel.addEventListener('click', () => {
+    on(cancel, 'click', () => {
       dialog.close();
     });
 
@@ -404,7 +404,7 @@ export function chooseDialog<T>(options: {
         },
         choice.label,
       );
-      button.addEventListener('click', () => {
+      on(button, 'click', () => {
         outcome = choice.value;
         dialog.close();
       });

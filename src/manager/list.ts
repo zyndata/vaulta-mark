@@ -19,7 +19,7 @@
  * gesture is unavailable to a keyboard and awkward on a list five thousand rows long.
  */
 
-import { h, msg } from '../ui/dom.js';
+import { h, msg, on } from '../ui/dom.js';
 import { displayHost, faviconImage } from '../ui/favicon.js';
 import { highlight } from '../ui/highlight.js';
 import { VirtualList } from '../ui/virtual-list.js';
@@ -117,7 +117,7 @@ export class BookmarkList {
       renderRow: (row, index) => this.#renderRow(row, index),
     });
     this.element = this.#list.element;
-    this.element.addEventListener('keydown', (event) => {
+    on(this.element, 'keydown', (event) => {
       deps.onKey(event);
     });
   }
@@ -185,7 +185,7 @@ export class BookmarkList {
       'aria-selected': selected ? 'true' : 'false',
     });
 
-    element.addEventListener('mousedown', (event: MouseEvent) => {
+    on(element, 'mousedown', (event: MouseEvent) => {
       // Deliberately *not* `preventDefault()`: that would stop the listbox taking focus, and a
       // listbox without focus is one where Delete deletes nothing and the arrow keys only scroll.
       // The text selection a shift-click would otherwise paint is handled by `user-select: none`
@@ -198,7 +198,7 @@ export class BookmarkList {
       this.#pendingCollapse = null;
       this.#deps.onSelect(index, { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey });
     });
-    element.addEventListener('mouseup', (event: MouseEvent) => {
+    on(element, 'mouseup', (event: MouseEvent) => {
       if (this.#pendingCollapse === index) {
         this.#pendingCollapse = null;
         this.#deps.onSelect(index, { toggle: false, range: false });
@@ -224,7 +224,7 @@ export class BookmarkList {
       this.#deps.onActivate(row);
     });
 
-    element.addEventListener('dragstart', (event: DragEvent) => {
+    on(element, 'dragstart', (event: DragEvent) => {
       // The drag won the race against `mouseup`, so the selection it started from is the one to
       // carry — and the collapse it was holding is now the wrong answer.
       this.#pendingCollapse = null;
@@ -250,10 +250,10 @@ export class BookmarkList {
     });
 
     if (row.hasPreview) {
-      element.addEventListener('mouseenter', () => {
+      on(element, 'mouseenter', () => {
         this.#deps.onHover(row, element);
       });
-      element.addEventListener('mouseleave', () => {
+      on(element, 'mouseleave', () => {
         this.#deps.onHoverEnd();
       });
     }
@@ -320,14 +320,14 @@ export class BookmarkList {
       { class: 'vm-row-eye is-present', title: msg('listHasThumb'), 'aria-hidden': 'true' },
       '👁',
     );
-    eye.addEventListener('mousedown', (event: MouseEvent) => {
+    on(eye, 'mousedown', (event: MouseEvent) => {
       event.stopPropagation();
       event.preventDefault();
     });
-    eye.addEventListener('mouseup', (event: MouseEvent) => {
+    on(eye, 'mouseup', (event: MouseEvent) => {
       event.stopPropagation();
     });
-    eye.addEventListener('click', (event: MouseEvent) => {
+    on(eye, 'click', (event: MouseEvent) => {
       event.stopPropagation();
       this.#deps.onPreview(row, anchor);
     });

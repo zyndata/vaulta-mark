@@ -23,7 +23,7 @@
  * plaintext by design. The two built-in filters below need nothing persisted.
  */
 
-import { h, msg, render } from '../ui/dom.js';
+import { h, msg, on, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import type { FolderNode, TagCount, TreeResponse } from '../shared/messages.js';
 import { ROOT_ID } from '../vault/types.js';
@@ -179,13 +179,13 @@ function folderTree(deps: SidebarDeps, folders: readonly FolderNode[]): HTMLElem
 
   // Then the stop follows the focus, however it got there: an arrow key, a click, or a repaint
   // putting it back on a folder that is not the open one (`renderKeepingFocus`).
-  root.addEventListener('focusin', (event: FocusEvent) => {
+  on(root, 'focusin', (event: FocusEvent) => {
     const focused = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]');
     if (focused === null) return;
     for (const item of root.querySelectorAll<HTMLElement>('[role="treeitem"]')) item.tabIndex = -1;
     focused.tabIndex = 0;
   });
-  root.addEventListener('keydown', (event: KeyboardEvent) => {
+  on(root, 'keydown', (event: KeyboardEvent) => {
     onTreeKeydown(event, deps, byId);
   });
   return root;
@@ -278,7 +278,7 @@ function treeItem(
     edit,
   );
 
-  row.addEventListener('dragstart', (event: DragEvent) => {
+  on(row, 'dragstart', (event: DragEvent) => {
     // `preventDefault` on a refusal, because the default action of `dragstart` is to *start* the
     // drag: returning without it would begin a drag carrying no payload, which every drop target
     // would then decline for the wrong reason.

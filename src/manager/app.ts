@@ -20,7 +20,7 @@ import type {
   StateResponse,
   SyncStatusResponse,
 } from '../shared/messages.js';
-import { applyTheme, h, msg, qs, render, renderKeepingFocus } from '../ui/dom.js';
+import { applyTheme, h, msg, on, qs, render, renderKeepingFocus } from '../ui/dom.js';
 import { forgetStoredIcons, useStoredIcons, type StoredIconLookup } from '../ui/favicon.js';
 import { errorText, syncErrorText } from '../ui/strings.js';
 import { normalizeTags } from '../vault/model.js';
@@ -46,7 +46,7 @@ import {
 import { plural } from '../ui/plural.js';
 import { qrPanel } from '../ui/qr.js';
 import { ThumbPopover, releasePictures, type ThumbData } from '../ui/thumb.js';
-import { detailPane, dropEdits, editsIn } from './detail.js';
+import { detailPane, dropAllEdits, dropEdits, editsIn } from './detail.js';
 import { duplicatesScreen } from './duplicates.js';
 import { ioScreen, paintProgress, refreshUndo } from './io.js';
 import { after, begin, end, liveRegion, onBroadcast, onDocument, onEnd, send } from './life.js';
@@ -360,7 +360,7 @@ export function mountManager(
     });
     resizers.set(pane, handle);
 
-    handle.addEventListener('pointerdown', (event: PointerEvent) => {
+    on(handle, 'pointerdown', (event: PointerEvent) => {
       // Pointer capture rather than listeners on the window: the pointer leaves a handle this
       // narrow on the first move, and the drag has to keep following it after it has.
       handle.setPointerCapture(event.pointerId);
@@ -368,7 +368,7 @@ export function mountManager(
       event.preventDefault();
     });
 
-    handle.addEventListener('pointermove', (event: PointerEvent) => {
+    on(handle, 'pointermove', (event: PointerEvent) => {
       if (!handle.hasPointerCapture(event.pointerId)) return;
       const box = layout.getBoundingClientRect();
       setPaneWidth(pane, pane === 'sidebar' ? event.clientX - box.left : box.right - event.clientX);
@@ -380,15 +380,15 @@ export function mountManager(
       handle.classList.remove('is-dragging');
       savePaneWidths();
     };
-    handle.addEventListener('pointerup', release);
-    handle.addEventListener('pointercancel', release);
+    on(handle, 'pointerup', release);
+    on(handle, 'pointercancel', release);
 
-    handle.addEventListener('dblclick', () => {
+    on(handle, 'dblclick', () => {
       setPaneWidth(pane, spec.bounds.initial);
       savePaneWidths();
     });
 
-    handle.addEventListener('keydown', (event: KeyboardEvent) => {
+    on(handle, 'keydown', (event: KeyboardEvent) => {
       // Right always means "the separator moves right", which grows the sidebar and shrinks the
       // detail pane. Anything else makes one of the two handles feel inverted.
       const step = (event.shiftKey ? 64 : 16) * (pane === 'sidebar' ? 1 : -1);
@@ -1779,7 +1779,7 @@ export function mountManager(
     cancelSearch = null;
   }
 
-  search.addEventListener('input', () => {
+  on(search, 'input', () => {
     cancelSearchTimer();
     cancelSearch = after(SEARCH_DEBOUNCE_MS, () => {
       cancelSearch = null;
@@ -1794,7 +1794,7 @@ export function mountManager(
       void reloadView();
     });
   });
-  search.addEventListener('keydown', (event: KeyboardEvent) => {
+  on(search, 'keydown', (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
     cancelSearchTimer();
     search.value = '';
@@ -1878,22 +1878,14 @@ export function mountManager(
    * Once `end` has run nothing calls in here any more and all of this is garbage, unless a request is
    * still being answered: what waits for it keeps every variable of `mountManager` until the answer
    * comes, and Google's consent window can be open for minutes. So what they hold of the vault is
-   * emptied too: `state`, and the elements, cut loose from one another because any one of them still
-   * held would hold the whole of what was on the page.
+   * emptied too: `state` here, and by `end` the elements, which have to be off the page by then.
    */
   function unmount(): void {
-    const drawn = [...root.querySelectorAll<HTMLElement>('*')];
     render(root, h('p', { class: 'vm-placeholder' }, msg('managerLocked')));
     // A number about the window, not the vault; the timer it waits for is about to go.
     if (cancelWidthSave !== null) writePaneWidths();
     end();
     Object.assign(state, initialState());
-    for (const element of drawn) {
-      element.replaceChildren();
-      if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-        element.value = '';
-      }
-    }
   }
 
   useStoredIcons(storedIconLookup());
@@ -1902,6 +1894,7 @@ export function mountManager(
     refuseDialogs(true);
     list.destroy();
     preview.destroy();
+    dropAllEdits();
     // A locked vault has no key to open an icon with.
     forgetStoredIcons();
     releasePictures();

@@ -21,6 +21,36 @@ type Listener = (event: Event) => void;
  */
 export type Attrs = Record<string, string | number | boolean | Listener | undefined>;
 
+/** The listeners on each element, for {@link unlisten}. */
+const listeners = new WeakMap<Element, [type: string, handler: Listener][]>();
+
+/**
+ * Listen on an element.
+ *
+ * The way to do it on anything drawn from the vault, and what `h` does with an `onclick`: a listener
+ * holds whatever it was written over, and only one set up here can be taken off again when the page
+ * has to let go of what it drew. Written down rather than tied to one `AbortSignal` for them all,
+ * which was measured to make each repaint of the list a tenth slower.
+ */
+export function on<K extends keyof HTMLElementEventMap>(
+  element: HTMLElement,
+  type: K,
+  handler: (event: HTMLElementEventMap[K]) => void,
+): void {
+  element.addEventListener(type, handler);
+  const own = listeners.get(element);
+  if (own === undefined) listeners.set(element, [[type, handler as Listener]]);
+  else own.push([type, handler as Listener]);
+}
+
+/** Take every listener off an element that was set up here (§7.4). */
+export function unlisten(element: Element): void {
+  for (const [type, handler] of listeners.get(element) ?? []) {
+    element.removeEventListener(type, handler);
+  }
+  listeners.delete(element);
+}
+
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   attrs?: Attrs | null,
@@ -30,7 +60,8 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   for (const [name, value] of Object.entries(attrs ?? {})) {
     if (value === undefined || value === false) continue;
     if (typeof value === 'function') {
-      element.addEventListener(name.replace(/^on/, '').toLowerCase(), value);
+      const type = name.replace(/^on/, '').toLowerCase();
+      on(element, type as keyof HTMLElementEventMap, value);
       continue;
     }
     element.setAttribute(name, value === true ? '' : String(value));

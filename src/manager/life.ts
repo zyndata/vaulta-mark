@@ -21,7 +21,7 @@ import {
   type Response,
   type ResponseFor,
 } from '../shared/messages.js';
-import { h, render } from '../ui/dom.js';
+import { h, render, unlisten } from '../ui/dom.js';
 
 /** How long a confirmation sits in the live region before it clears itself. */
 const STATUS_MS = 6_000;
@@ -31,18 +31,60 @@ let over = false;
 /** How to undo each thing set up and still standing. */
 const standing = new Set<() => void>();
 
+/** Everything that has left the page and is not garbage yet, and what finds out that it has left. */
+const gone = new Set<WeakRef<Node>>();
+const collected = new FinalizationRegistry<WeakRef<Node>>((ref) => gone.delete(ref));
+let leaving: MutationObserver | null = null;
+
 /** A manager is being mounted. One left over from before it ends. */
 export function begin(): void {
   end();
   over = false;
+  leaving = new MutationObserver(note);
+  leaving.observe(document.body, { childList: true, subtree: true });
 }
 
-/** The vault is locked: nothing set up here happens from now on. */
+/**
+ * The vault is locked: nothing set up here happens from now on, and nothing the manager drew is left,
+ * what left the page long before included.
+ *
+ * Chrome holds on to the element that was clicked, right-clicked or dragged last until there is a
+ * next one, and with it all that it was part of, the listeners on that, and what those were written
+ * over. A page cannot ask which element it is, so every one that is still there is taken apart.
+ */
 export function end(): void {
   over = true;
+  note(leaving?.takeRecords() ?? []);
+  leaving?.disconnect();
+  for (const ref of gone) takeApart(ref.deref());
+  gone.clear();
+
   const undos = [...standing];
   standing.clear();
   for (const undo of undos) undo();
+}
+
+function note(records: readonly MutationRecord[]): void {
+  for (const { removedNodes } of records) {
+    for (const node of removedNodes) {
+      // Put back by the same repaint, as the sort control is by each one.
+      if (node.isConnected) continue;
+      const ref = new WeakRef(node);
+      gone.add(ref);
+      collected.register(node, ref);
+    }
+  }
+}
+
+/** Leave no text in a node or under it, no attribute or listener, nothing typed, and nothing joined. */
+function takeApart(node: Node | undefined): void {
+  if (node instanceof CharacterData) node.data = '';
+  if (!(node instanceof Element)) return;
+  unlisten(node);
+  for (const child of [...node.childNodes]) takeApart(child);
+  node.replaceChildren();
+  if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) node.value = '';
+  for (const name of node.getAttributeNames()) node.removeAttribute(name);
 }
 
 /**

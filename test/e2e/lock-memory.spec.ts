@@ -143,6 +143,14 @@ async function lock(manager: Page): Promise<void> {
   await expect(manager.getByText('The vault is locked.')).toBeVisible();
 }
 
+/** Lock from another page. The manager is not touched, as it is not by the clock or by the popup. */
+async function lockElsewhere(manager: Page): Promise<void> {
+  const page = await openManager();
+  await page.evaluate(() => chrome.runtime.sendMessage({ type: 'LOCK' }));
+  await page.close();
+  await expect(manager.getByText('The vault is locked.')).toBeVisible();
+}
+
 test('a lock leaves nothing of the vault in the memory of the manager page', async () => {
   await fillTheVault();
   const manager = await busyManager();
@@ -174,3 +182,33 @@ test('nor does one that catches a request the worker has not answered', async ()
   expect(waiting).toHaveLength(1);
   expect(await held(manager)).toEqual([]);
 });
+
+/*
+ * What was clicked, right-clicked or dragged last stays in Chrome's own hands until the next time,
+ * off the page or not, and everything it was part of with it. Pressing the manager's own Lock button
+ * is a next time, so here the lock comes from elsewhere.
+ */
+const LAST_TOUCHED: [string, (manager: Page) => Promise<void>][] = [
+  // `busyManager` has just done it, and a second click this soon would open the bookmark.
+  ['a bookmark was clicked', () => Promise.resolve()],
+  [
+    'a field was right-clicked',
+    (manager) => manager.locator('.vm-detail textarea').click({ button: 'right' }),
+  ],
+  [
+    'a folder was dragged',
+    (manager) => manager.locator('.vm-tree-row').dragTo(manager.locator('.vm-search')),
+  ],
+];
+
+for (const [what, touch] of LAST_TOUCHED) {
+  test(`nor does one from elsewhere, where ${what} last`, async () => {
+    await fillTheVault();
+    const manager = await busyManager();
+    await touch(manager);
+    expect(await held(manager)).toEqual(Object.keys(MARKS));
+
+    await lockElsewhere(manager);
+    expect(await held(manager)).toEqual([]);
+  });
+}

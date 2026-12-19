@@ -22,7 +22,7 @@
  * here, so there is one place to learn rather than two.
  */
 
-import { h, msg, render } from '../ui/dom.js';
+import { h, msg, on, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import { inlinePreview, type ThumbData } from '../ui/thumb.js';
 import type { ItemDetail } from '../shared/messages.js';
@@ -96,7 +96,7 @@ export interface Edits {
   readonly tag: string;
 }
 
-const editReaders = new WeakMap<Element, () => Edits>();
+let editReaders = new WeakMap<Element, () => Edits>();
 
 /** The unsaved edits in `pane`: `undefined` when nothing was typed, or `detailPane` did not build it. */
 export function editsIn(pane: Element | null): Edits | undefined {
@@ -108,6 +108,11 @@ export function editsIn(pane: Element | null): Edits | undefined {
 /** What is in `pane` is done with — saved, or deleted: it is nobody's edit any more. */
 export function dropEdits(pane: Element): void {
   editReaders.delete(pane);
+}
+
+/** So is what is in any pane, on the page or off it: each reader holds the bookmark it compares with. */
+export function dropAllEdits(): void {
+  editReaders = new WeakMap();
 }
 
 export function detailPane(deps: DetailDeps): HTMLElement {
@@ -155,7 +160,7 @@ export function detailPane(deps: DetailDeps): HTMLElement {
       String(MAX_NOTE_LENGTH),
     ]);
   };
-  note.addEventListener('input', updateCounter);
+  on(note, 'input', updateCounter);
   updateCounter();
 
   const tags = tagField(kept?.tags ?? item.tags, kept?.tag);
@@ -437,7 +442,7 @@ function tagField(initial: readonly string[], typed = ''): TagField {
     paint();
   };
 
-  input.addEventListener('keydown', (event: KeyboardEvent) => {
+  on(input, 'keydown', (event: KeyboardEvent) => {
     if (event.key === 'Enter' || event.key === ',') {
       // Enter inside a form submits it; committing a tag is not submitting the item.
       event.preventDefault();
@@ -450,7 +455,7 @@ function tagField(initial: readonly string[], typed = ''): TagField {
     }
   });
   // A tag typed and left uncommitted when the user reaches for Save should still count.
-  input.addEventListener('blur', commit);
+  on(input, 'blur', commit);
 
   return {
     element: h('span', { class: 'vm-tag-field' }, chips, input),

@@ -17,6 +17,8 @@
  * ours?". The payload is still set, because a drag with no data does not start in every browser.
  */
 
+import { on } from '../ui/dom.js';
+
 /** Private to this extension; the browser never surfaces it to a web page. */
 export const DRAG_TYPE = 'application/x-vaultamark-items';
 
@@ -48,7 +50,7 @@ export function dropZone(element: HTMLElement, options: DropZoneOptions): void {
     element.classList.remove(DROP_TARGET_CLASS);
   };
 
-  element.addEventListener('dragover', (event: DragEvent) => {
+  on(element, 'dragover', (event: DragEvent) => {
     if (!isItemDrag(event) || !options.accepts()) return;
     event.preventDefault();
     event.stopPropagation();
@@ -58,13 +60,13 @@ export function dropZone(element: HTMLElement, options: DropZoneOptions): void {
 
   // `dragleave` fires when the pointer crosses into a *child* as well, which would flicker the
   // highlight off over any target that has one. `relatedTarget` is where the pointer went.
-  element.addEventListener('dragleave', (event: DragEvent) => {
+  on(element, 'dragleave', (event: DragEvent) => {
     const to = event.relatedTarget;
     if (to instanceof Node && element.contains(to)) return;
     leave();
   });
 
-  element.addEventListener('drop', (event: DragEvent) => {
+  on(element, 'drop', (event: DragEvent) => {
     if (!isItemDrag(event) || !options.accepts()) return;
     event.preventDefault();
     event.stopPropagation();
@@ -73,7 +75,7 @@ export function dropZone(element: HTMLElement, options: DropZoneOptions): void {
   });
 
   // A drag that ends anywhere else still has to clear this target's highlight.
-  element.addEventListener('dragend', leave);
+  on(element, 'dragend', leave);
 }
 
 /** Put the dragged ids on the event. Returns false when the drag should not start. */
@@ -142,7 +144,7 @@ export function reorderZone(element: HTMLElement, options: ReorderZoneOptions): 
     return fraction < 0.5 ? 'before' : 'after';
   };
 
-  element.addEventListener('dragover', (event: DragEvent) => {
+  on(element, 'dragover', (event: DragEvent) => {
     if (!isItemDrag(event)) return;
     const placement = placementAt(event);
     if (placement === null) return;
@@ -157,13 +159,13 @@ export function reorderZone(element: HTMLElement, options: ReorderZoneOptions): 
     current = placement;
   });
 
-  element.addEventListener('dragleave', (event: DragEvent) => {
+  on(element, 'dragleave', (event: DragEvent) => {
     const to = event.relatedTarget;
     if (to instanceof Node && element.contains(to)) return;
     clear();
   });
 
-  element.addEventListener('drop', (event: DragEvent) => {
+  on(element, 'drop', (event: DragEvent) => {
     if (!isItemDrag(event)) return;
     const placement = placementAt(event);
     if (placement === null) return;
@@ -173,5 +175,5 @@ export function reorderZone(element: HTMLElement, options: ReorderZoneOptions): 
     options.onDrop(placement);
   });
 
-  element.addEventListener('dragend', clear);
+  on(element, 'dragend', clear);
 }

@@ -16,9 +16,11 @@ import {
   localize,
   matchesPhrase,
   msg,
+  on,
   qs,
   render,
   renderKeepingFocus,
+  unlisten,
 } from '../../../src/ui/dom.js';
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
 
@@ -57,6 +59,29 @@ describe('h', () => {
 
   it('accepts no attributes at all', () => {
     expect(h('span').outerHTML).toBe('<span></span>');
+  });
+});
+
+describe('on and unlisten', () => {
+  it('takes off every listener an element was given, by `h` or after, and no other element’s', () => {
+    const heard = vi.fn();
+    const button = h('button', { onclick: heard });
+    const other = h('button', { onclick: heard });
+    on(button, 'click', () => {
+      heard();
+    });
+    on(button, 'keydown', heard);
+    button.click();
+    button.dispatchEvent(new KeyboardEvent('keydown'));
+    expect(heard).toHaveBeenCalledTimes(3);
+
+    unlisten(button);
+    button.click();
+    button.dispatchEvent(new KeyboardEvent('keydown'));
+    expect(heard).toHaveBeenCalledTimes(3);
+
+    other.click();
+    expect(heard).toHaveBeenCalledTimes(4);
   });
 });
 

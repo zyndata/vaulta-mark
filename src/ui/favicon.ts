@@ -20,6 +20,7 @@
  * visited these sites every row still renders exactly as it did.
  */
 
+import { on } from './dom.js';
 import { thumbObjectUrl } from './thumb.js';
 
 /** Default favicon edge, in CSS pixels. 32 covers a 16 px row on a 2× display. */
@@ -191,7 +192,7 @@ export function faviconImage(
   img.decoding = 'async';
   img.loading = 'lazy';
   img.src = faviconUrl(pageUrl, size);
-  img.addEventListener('error', () => {
+  on(img, 'error', () => {
     img.replaceWith(letterAvatar(pageUrl));
   });
   void showStoredIcon(img, pageUrl);
@@ -213,7 +214,7 @@ async function showStoredIcon(img: HTMLImageElement, pageUrl: string): Promise<v
   const image = await storedIconFor(pageUrl);
   if (image === null) return;
   const { url, revoke } = thumbObjectUrl(image);
-  img.addEventListener('load', revoke);
-  img.addEventListener('error', revoke);
+  on(img, 'load', revoke);
+  on(img, 'error', revoke);
   img.src = url;
 }

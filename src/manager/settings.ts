@@ -32,7 +32,7 @@ import type {
   SyncStatusResponse,
 } from '../shared/messages.js';
 import { dialogField, dialogText, openDialog } from '../ui/dialog.js';
-import { h, matchesPhrase, msg, render } from '../ui/dom.js';
+import { h, matchesPhrase, msg, on, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import { historyCleanupPanel } from '../ui/history-cleanup.js';
 import { errorText, syncErrorText } from '../ui/strings.js';
@@ -375,7 +375,7 @@ function sync(
    * having after the confirmation has cleared.
    */
   const now = h('button', { type: 'button', class: 'vm-button vm-button--quiet' }, msg('syncNowButton'));
-  now.addEventListener('click', () => {
+  on(now, 'click', () => {
     void (async () => {
       now.disabled = true;
       now.textContent = msg('syncBusy');
@@ -490,7 +490,7 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
     { type: 'button', class: 'vm-button' },
     msg('syncMismatchKeepRemote'),
   );
-  adopt.addEventListener('click', () => {
+  on(adopt, 'click', () => {
     void (async () => {
       if (!(await askAdoptRemote(mismatch.from))) return;
       // Everything on screen belongs to a vault that is no longer here. The worker has already
@@ -508,7 +508,7 @@ function mismatchChoices(mismatch: MismatchDeps, deps: SettingsDeps): HTMLElemen
   );
 
   let armed = false;
-  replace.addEventListener('click', () => {
+  on(replace, 'click', () => {
     if (!armed) {
       armed = true;
       status.classList.add('vm-danger');
@@ -587,7 +587,7 @@ function waitedOutChoice(deps: SettingsDeps): HTMLElement[] {
   );
 
   let armed = false;
-  replace.addEventListener('click', () => {
+  on(replace, 'click', () => {
     if (!armed) {
       armed = true;
       status.classList.add('vm-danger');
@@ -787,7 +787,7 @@ function driveSection(
       { type: 'button', class: 'vm-button vm-button--quiet' },
       msg('syncDriveDisconnect'),
     );
-    disconnect.addEventListener('click', () => {
+    on(disconnect, 'click', () => {
       void (async () => {
         const answer = await askDisconnect();
         if (answer === null) return;
@@ -810,7 +810,7 @@ function driveSection(
   }
 
   const connect = h('button', { type: 'button', class: 'vm-button' }, msg('syncDriveConnect'));
-  connect.addEventListener('click', () => {
+  on(connect, 'click', () => {
     void (async () => {
       // The permission has to be asked for **here**: `chrome.permissions.request` works only from a
       // page during a user gesture, and a service worker cannot ask at all. The worker refuses the
@@ -851,7 +851,7 @@ function driveSection(
 function signInAgain(deps: SettingsDeps): HTMLElement[] {
   const status = h('p', { class: 'vm-small', role: 'status' });
   const button = h('button', { type: 'button', class: 'vm-button' }, msg('syncDriveSignIn'));
-  button.addEventListener('click', () => {
+  on(button, 'click', () => {
     void (async () => {
       if (!(await requestDrivePermissions())) {
         refuse(status, msg('syncDriveSignInFailed'), deps);
@@ -1334,7 +1334,7 @@ function changePassword(deps: SettingsDeps): HTMLElement {
   const submit = h('button', { class: 'vm-button', type: 'button' }, msg('settingsChangePassword'));
 
   let latest = 0;
-  next.addEventListener('input', () => {
+  on(next, 'input', () => {
     const token = ++latest;
     const typed = next.value;
     if (typed === '') {
@@ -1346,7 +1346,7 @@ function changePassword(deps: SettingsDeps): HTMLElement {
     });
   });
 
-  submit.addEventListener('click', () => {
+  on(submit, 'click', () => {
     void (async () => {
       status.classList.remove('vm-danger', 'vm-ok');
       if (passwordLength(next.value) < MIN_PASSWORD_LENGTH) {
@@ -1414,7 +1414,7 @@ function destroyVault(deps: SettingsDeps): HTMLElement {
   /** Set once the user has been asked a second time. The second press is the one that erases. */
   let armed = false;
 
-  typed.addEventListener('input', () => {
+  on(typed, 'input', () => {
     button.disabled = !matchesPhrase(typed.value, phrase);
     if (button.disabled && armed) {
       armed = false;
@@ -1422,7 +1422,7 @@ function destroyVault(deps: SettingsDeps): HTMLElement {
     }
   });
 
-  button.addEventListener('click', () => {
+  on(button, 'click', () => {
     if (!armed) {
       armed = true;
       status.classList.add('vm-danger');

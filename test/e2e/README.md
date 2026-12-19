@@ -3,7 +3,7 @@
 | Spec | Phase | Covers |
 | --- | --- | --- |
 | `lock.spec.ts` | 4 | create a vault, unlock, wrong password, auto-lock on an expired session, panic-lock — which closes every page of ours and keeps a window that held only the manager (ARCHITECTURE §7.4); dialogs and onboarding's review list taken down on a lock |
-| `lock-memory.spec.ts` | 4 | a locked manager page holds nothing of the vault: a heap snapshot before the lock and one after, with and without a request still unanswered (ARCHITECTURE §7.4) |
+| `lock-memory.spec.ts` | 4 | a locked manager page holds nothing of the vault: a heap snapshot before the lock and one after, also with a request still unanswered, and after a click, a right click and a drag, each of which Chrome holds on to by itself (ARCHITECTURE §7.4) |
 | `popup.spec.ts` | 5 | list, filter, open (guided incognito prompt + fallback), delete, undo, **INV-4** |
 | `manager.spec.ts` | 6 | folders, tags, search, bulk move, undo, drag-and-drop, resizable columns, a11y, 5,000 rows |
 | `adopt.spec.ts` | 7 | a second profile joining a synced vault with the master password alone |

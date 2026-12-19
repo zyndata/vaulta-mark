@@ -24,7 +24,7 @@ import type {
   NativeNodeView,
 } from '../shared/messages.js';
 import { confirmDialog, dialogField, dialogPlural, dialogText, openDialog } from '../ui/dialog.js';
-import { append, h, msg, render } from '../ui/dom.js';
+import { append, h, msg, on, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import { confirmReplaceImport } from '../ui/export-gate.js';
 import { errorText } from '../ui/strings.js';
@@ -239,8 +239,8 @@ async function askExportPassword(): Promise<BackupFile | null> {
     if (!useOther.checked) confirm.value = '';
     password.setAttribute('autocomplete', useOther.checked ? 'new-password' : 'current-password');
   };
-  useVault.addEventListener('change', sync);
-  useOther.addEventListener('change', sync);
+  on(useVault, 'change', sync);
+  on(useOther, 'change', sync);
   sync();
 
   let refusal = msg('ioBackupPasswordRequired');
@@ -304,7 +304,7 @@ async function askExportPassword(): Promise<BackupFile | null> {
 function restoreSection(deps: Io): HTMLElement {
   const picker = h('input', { type: 'file', accept: '.vmv,application/json', class: 'vm-file' });
 
-  picker.addEventListener('change', () => {
+  on(picker, 'change', () => {
     const file = picker.files?.[0];
     picker.value = '';
     if (file === undefined) return;
