@@ -1397,7 +1397,7 @@
   },
   "detailAtTopLevel": {
     "message": "At the top level",
-    "description": "Shown instead of detailInFolder when the item has no parent folder."
+    "description": "Shown instead of detailInFolder when the item has no parent folder, and as the folder of such a side in the conflict comparison."
   },
   "detailInHistory": {
     "message": "This page is still in Chrome's browsing history.",
@@ -2296,6 +2296,10 @@
   "conflictFieldTags": {
     "message": "Tags",
     "description": "Field name in the conflict comparison."
+  },
+  "conflictFieldEmpty": {
+    "message": "None",
+    "description": "In the conflict comparison, in place of the note or the tags of the side that has none when the other side has some."
   },
   "conflictBack": {
     "message": "Back to bookmarks",

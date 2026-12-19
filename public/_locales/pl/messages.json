@@ -2340,6 +2340,9 @@
   "conflictFieldTags": {
     "message": "Etykiety"
   },
+  "conflictFieldEmpty": {
+    "message": "Brak"
+  },
   "conflictBack": {
     "message": "Wróć do zakładek"
   },

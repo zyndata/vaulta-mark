@@ -297,11 +297,37 @@ function choice(labelKey: string, onClick: () => void): HTMLElement {
 }
 
 /** Which stored field a displayed row corresponds to, so the marking follows the merge engine. */
-const ROWS: readonly { readonly labelKey: string; readonly field: string; readonly read: (side: ConflictSide) => string }[] = [
-  { labelKey: 'conflictFieldUrl', field: 'url', read: (side) => side.url ?? '' },
-  { labelKey: 'conflictFieldNote', field: 'note', read: (side) => side.note },
-  { labelKey: 'conflictFieldTags', field: 'tags', read: (side) => side.tags.join(', ') },
-  { labelKey: 'conflictFieldFolder', field: 'parentId', read: (side) => side.folder },
+const ROWS: readonly {
+  readonly labelKey: string;
+  readonly field: string;
+  readonly read: (side: ConflictSide) => string;
+  /** What stands in for the value a side does not have. */
+  readonly emptyKey: string;
+}[] = [
+  {
+    labelKey: 'conflictFieldUrl',
+    field: 'url',
+    read: (side) => side.url ?? '',
+    emptyKey: 'conflictFieldEmpty',
+  },
+  {
+    labelKey: 'conflictFieldNote',
+    field: 'note',
+    read: (side) => side.note,
+    emptyKey: 'conflictFieldEmpty',
+  },
+  {
+    labelKey: 'conflictFieldTags',
+    field: 'tags',
+    read: (side) => side.tags.join(', '),
+    emptyKey: 'conflictFieldEmpty',
+  },
+  {
+    labelKey: 'conflictFieldFolder',
+    field: 'parentId',
+    read: (side) => side.folder,
+    emptyKey: 'detailAtTopLevel',
+  },
 ];
 
 function sideColumn(
@@ -322,8 +348,9 @@ function sideColumn(
     { class: 'vm-conflict-side' },
     h('h4', null, msg(headingKey)),
     field('conflictFieldTitle', side.title, disagreeing.has('title')),
-    ...ROWS.filter((row) => row.read(side) !== '').map((row) =>
-      field(row.labelKey, row.read(side), disagreeing.has(row.field)),
+    // A side with no folder, note or tags says so where that is the difference.
+    ...ROWS.filter((row) => row.read(side) !== '' || disagreeing.has(row.field)).map((row) =>
+      field(row.labelKey, row.read(side) || msg(row.emptyKey), disagreeing.has(row.field)),
     ),
   );
 }
