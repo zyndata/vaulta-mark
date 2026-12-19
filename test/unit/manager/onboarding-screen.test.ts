@@ -258,3 +258,24 @@ describe('step 2 while the world changes under it', () => {
     expect(shown(root)).toBe(SYNC);
   });
 });
+
+describe('the sync step', () => {
+  const badges = (root: HTMLElement): (string | null)[] =>
+    [...root.querySelectorAll('thead th')].map(
+      (head) => head.querySelector('.vm-badge')?.textContent ?? null,
+    );
+
+  it('marks Chrome sync as the one in use', async () => {
+    const root = await openSetup(SYNC);
+    expect(badges(root)).toEqual(['onboardingSyncDefault', 'onboardingSyncLater']);
+    expect(root.textContent).toContain('onboardingSyncActive');
+  });
+
+  it('marks Drive, when setup is replayed by someone who uses it', async () => {
+    await mock.storage.local.set({ 'vm.settings': { providerId: 'drive' } });
+    const root = await openSetup(SYNC);
+    expect(badges(root)).toEqual([null, 'onboardingSyncDriveActive']);
+    // "Chrome sync is on and needs nothing from you" would be about the other one.
+    expect(root.querySelector('.vm-onboarding-step .vm-notice')).toBe(null);
+  });
+});

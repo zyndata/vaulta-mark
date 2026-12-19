@@ -57,6 +57,8 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
   let adoptable = false;
   /** They were offered that vault and want one of their own here instead. */
   let separate = false;
+  /** Drive is the tier in use: setup can be replayed by someone who has long connected it. */
+  let drive = false;
 
   const body = h('div', { class: 'vm-onboarding-body' });
   const dots = h('ol', { class: 'vm-onboarding-dots', 'aria-hidden': 'true' });
@@ -137,6 +139,7 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
     progress.vaultExists = state.exists;
     adoptable = state.adoptable;
     separate &&= adoptable;
+    drive = state.settings.providerId === 'drive';
   }
 
   /**
@@ -351,7 +354,8 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
    * sync believing it is the only option and then finds their vault capped at a thousand bookmarks
    * (PLAN §9 Phase 9 asks for exactly this). Since Phase 10 it is something they can switch on the
    * same day — the badge says "Optional", not "coming later" — and the way to it is Settings → Sync,
-   * which is what the two lines under the table say.
+   * which is what the two lines under the table say. The badges follow the tier in use, because the
+   * guide can be replayed by somebody on Drive.
    */
   function syncStep(): HTMLElement {
     const cell = (key: string): HTMLElement => h('td', null, msg(key));
@@ -375,14 +379,18 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
               { scope: 'col' },
               msg('onboardingSyncChrome'),
               ' ',
-              h('span', { class: 'vm-badge' }, msg('onboardingSyncDefault')),
+              drive ? null : h('span', { class: 'vm-badge' }, msg('onboardingSyncDefault')),
             ),
             h(
               'th',
               { scope: 'col' },
               msg('onboardingSyncDrive'),
               ' ',
-              h('span', { class: 'vm-badge' }, msg('onboardingSyncLater')),
+              h(
+                'span',
+                { class: 'vm-badge' },
+                msg(drive ? 'onboardingSyncDriveActive' : 'onboardingSyncLater'),
+              ),
             ),
           ),
         ),
@@ -419,7 +427,7 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
           ),
         ),
       ),
-      h('p', { class: 'vm-notice' }, msg('onboardingSyncActive')),
+      drive ? null : h('p', { class: 'vm-notice' }, msg('onboardingSyncActive')),
       h('p', { class: 'vm-small vm-muted' }, msg('onboardingSyncChangeLater')),
     );
   }

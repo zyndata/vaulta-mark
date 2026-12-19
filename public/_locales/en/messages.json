@@ -3131,11 +3131,15 @@
   },
   "onboardingSyncDefault": {
     "message": "Active",
-    "description": "Badge on the tier currently in use."
+    "description": "Badge on the Chrome sync column while it is the tier in use."
   },
   "onboardingSyncLater": {
     "message": "Optional",
-    "description": "Badge on the Drive tier, which is not built yet."
+    "description": "Badge on the Drive tier while Chrome sync is the one in use."
+  },
+  "onboardingSyncDriveActive": {
+    "message": "Active",
+    "description": "Badge on the Google Drive column when Drive is the tier in use. Separate from onboardingSyncDefault because the two nouns differ in gender in some languages."
   },
   "onboardingSyncRowSetup": {
     "message": "Setup",
