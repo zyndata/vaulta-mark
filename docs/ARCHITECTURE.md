@@ -4637,8 +4637,10 @@ it is a decision for a later phase, and it starts with a PLAN change, not with a
   expansion", and the manager's list is windowed (`ui/virtual-list.ts`) with one fixed row height
   that the scroll arithmetic multiplies by: a row that grew to hold a picture would put every row
   below it at the wrong offset. Click-to-pin and hover therefore open the same card, positioned to
-  stay inside the layout and never over the row it belongs to. The **detail pane**, which is not
-  windowed, does show its preview inline — that is where the word applies.
+  stay inside the layout and never over the row it belongs to: a picture that fits on neither side of
+  the row is drawn smaller, and no other is. In the popup a scroll of the list puts the card away,
+  because its row has moved. The **detail pane**, which is not windowed, does show its preview inline
+  — that is where the word applies.
 - **Hover preview** after 200 ms, suppressed under `prefers-reduced-motion` and on touch/coarse
   pointers. The card is `pointer-events: none`: one that could take a `mouseleave` from the row
   underneath would flicker itself open and closed. **Pinning drops a hover still waiting out its

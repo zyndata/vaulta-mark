@@ -34,7 +34,7 @@ import {
   type ThumbResponse,
 } from '../shared/messages.js';
 import { confirmDialog, dialogText, offerDialog } from '../ui/dialog.js';
-import { append, h, msg, render } from '../ui/dom.js';
+import { append, h, msg, on, render } from '../ui/dom.js';
 import { displayHost, faviconImage } from '../ui/favicon.js';
 import { highlight } from '../ui/highlight.js';
 import { plural } from '../ui/plural.js';
@@ -178,6 +178,10 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
 
   const notice = h('p', { class: 'vm-notice', role: 'status', hidden: true });
   const listBox = h('ul', { class: 'vm-list' });
+  // An open preview is beside its row, and stays there when the row scrolls away.
+  on(listBox, 'scroll', () => {
+    popover.close();
+  });
   const crumbsBox = h('nav', { class: 'vm-crumbs', 'aria-label': msg('popupFolderPath') });
   const summary = h('p', { class: 'vm-small vm-muted vm-count', role: 'status' });
   const toastBox = h('div', { class: 'vm-toast-slot' });
@@ -400,6 +404,7 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
         {
           class: 'vm-row-open',
           type: 'button',
+          title: entry.title,
           'data-id': entry.id,
           'aria-label': plural('navCountedLabel', count, [entry.title, String(count)]),
           onclick: (event: Event) => {
@@ -660,14 +665,15 @@ export function vaultScreen(deps: VaultScreenDeps): HTMLElement {
    */
   function whereItIs(folder: readonly string[] | undefined): Node[] {
     if (folder === undefined || folder.length === 0) return [];
+    const path = folder.join(' › ');
     return [
       document.createTextNode(' '),
       h(
         'span',
-        { class: 'vm-row-path' },
+        { class: 'vm-row-path', title: path },
         h('span', { 'aria-hidden': 'true' }, '· 📁 '),
         h('span', { class: 'vm-visually-hidden' }, `${msg('popupInFolder')} `),
-        folder.join(' › '),
+        path,
       ),
     ];
   }

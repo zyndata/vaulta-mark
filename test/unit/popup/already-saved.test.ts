@@ -336,3 +336,36 @@ describe('deleting the page the notice is about', () => {
     expect(refreshButton(screen)).not.toBe(null);
   });
 });
+
+describe('the rows', () => {
+  it('say in full, when pointed at, the folder name there was no room for', async () => {
+    const folder = await mock.sendMessage({ type: 'CREATE_FOLDER', title: 'A long folder name' });
+    await mock.sendMessage({ type: 'ADD_ACTIVE_TAB', parentId: (folder as { id: string }).id });
+
+    const screen = await openPopup();
+    expect(screen.querySelector('.vm-row-path')?.getAttribute('title')).toBe('A long folder name');
+
+    document.querySelector<HTMLButtonElement>('#vm-tab-folders')?.click();
+    await messagesAnswered(mock);
+    expect(screen.querySelector('.vm-row--folder button')?.getAttribute('title')).toBe(
+      'A long folder name',
+    );
+  });
+
+  it('take an open preview down when they scroll away from under it', async () => {
+    URL.createObjectURL = () => 'blob:vaultamark/preview';
+    URL.revokeObjectURL = () => undefined;
+    await mock.sendMessage({ type: 'SET_SETTINGS', settings: { localThumbnails: true } });
+    mock.captureResult = captured();
+    await mock.sendMessage({ type: 'ADD_ACTIVE_TAB' });
+
+    const screen = await openPopup();
+    screen.querySelector<HTMLButtonElement>('.vm-row-eye')?.click();
+    await vi.waitFor(() => {
+      expect(screen.querySelector('.vm-thumb-card')).not.toBe(null);
+    });
+
+    screen.querySelector('.vm-list')?.dispatchEvent(new Event('scroll'));
+    expect(screen.querySelector('.vm-thumb-card')).toBe(null);
+  });
+});
