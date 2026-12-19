@@ -367,9 +367,13 @@ in sequence. Rules:
   long one, a `file:` or `chrome:` one, and one `URL` cannot parse are carried as they are (§3.5).
   The question is put to every bookmark at every unlock, so an address is parsed only if its first
   visible character is a `d` or a `j`: 5,000 ordinary bookmarks are read in 0.9 ms, where it was
-  0.8 (measured 2026-12-19). A pending conflict (§6.5) whose other side is such a bookmark is
-  dropped when the records are read: there is nothing left to choose, and choosing it would put the
-  address into the vault, and from there into a backup that its own restore refuses.
+  0.8 (measured 2026-12-19).
+
+  The other side of a pending conflict (§6.5) is read the same way, because *keep theirs* puts it
+  into the vault. Tidied, it is still an answer; left out, for its address or its id, there is
+  nothing to choose, and the record is dropped when the records are read. A record whose *own* side
+  is the one left out stays: the other device's bookmark is a good one, and the record is what keeps
+  it on the remote and offers it.
 
   Authentication does not make the bytes ours. A `.vmv` opens under a password its author chose, so
   it proves only that whoever made the file knew that password, and an import (§11.1) can bring in
@@ -2331,6 +2335,10 @@ that device's copy of the item it deleted never took the other side's edits, the
 older values as changes, and pushing them would undo an edit nobody chose to undo. Only sync records
 are re-measured: an imported file's side is not on the remote and does not move (§11.1).
 
+A record follows the remote also when the vault holds nothing under its id any more (below). Its
+`mine` stays as it was, and `theirs` moves; left standing, it traded pushes with a device that had
+merely opened the bookmark.
+
 **A second disagreement inherits the first.** One found on an item whose record is still pending
 replaces that record — its two sides are the current ones — but takes over what it was holding back
 (`foldConflicts`): the older record's `fields` join the newer one's, and an edit-versus-delete stays
@@ -2347,6 +2355,19 @@ new id and a `(conflicted copy)` title suffix), plus batch versions of each. *Ke
 when one side is a deletion — keeping both would mean keeping a deletion. Resolving builds the same
 mutations the manager would build if a person had typed the answer, applies them, and drops the
 record; the item then rejoins the outbound view and is pushed.
+
+**This device's side is what the vault holds now, not what the record says.** Between two merges the
+two part: the bookmark is deleted here while the question waits, a replace import (§11.1) takes it
+out, its tombstone is purged, or an unlock leaves it out (§3.3). The question is shown and answered
+from the vault. An item it does not hold is shown as deleted on this side, *keep both* is withheld
+as for any deletion, and *keep mine* keeps it gone. *Keep theirs* restores a deleted one, and adds
+one the vault does not hold: under the same id and title, so that the other device sees its own
+bookmark and not a copy in its place, in the folder the other version is in if the vault has it and
+at the top level if not, with its preview. An item the vault does hold is not moved to a folder it
+does not. Answered from the record, it was an edit to an item that was not there, which is refused —
+and with it every other answer in the same batch, so one such record kept *keep theirs* for all of
+them from settling any. For the same reason each answer in a batch is worked out on the vault as the
+ones before it leave it: one may delete the folder the next one's bookmark is in, or bring it back.
 
 *Keep mine* changes no bookmark at all — the item already holds this device's version, and the only
 thing that moved is the record that was keeping it out of the outbound view. The sync that follows a
