@@ -3419,7 +3419,8 @@ without any delete running at all, which is not true of an item id. The keyed li
 compared against the names in the `vm.iconsOnDrive.<name>` entries (§5.1) as well, and the entries
 of hosts that have left go with them — those of icons the 1 MB cap evicted first included, which
 have no bytes here for the sweep to find, as for the thumbnails (§14.6). Nothing is swept while
-*Undo the import* is on offer (§14.6).
+*Undo the import* is on offer, and a change to the vault ends a sweep under way: a host may have come
+back (§14.6).
 
 **A third way out, and the rarest: a repair with no room** (§5.4.2). A repair at unlock that Chrome
 refuses for room, with Drive the provider, takes once as much of the two caches as it needs, and
@@ -4710,6 +4711,19 @@ For that one to find the rest, a sweep deletes an orphan at a time, Drive's file
 here after it: it deletes on Drive only what it finds stored here, so a run that had dropped every
 copy here first and was cut short — by a lock, or by the end of the worker — would leave the files
 it had not reached on Drive for good.
+
+**What comes back into the vault while a sweep deletes is kept.** A sweep compares first and deletes
+after, an orphan at a time with a round trip or two to Drive for each, and in the run after a
+replace's undo has ended that can be hundreds. In that time a merge import or a sync can bring an
+item back, and an add can need the very icon that is next: it finds it stored here, so it asks
+neither Chrome nor the page for one (§10.1). So a sweep compares again in the tick it issues each
+deletion, of Drive's file and of the copy here, and it forgets the notes of what Drive holds after
+those, compared again as well. A picture is compared by its item's id. An icon would need every host
+keyed again, so the icon sweep asks only whether the items are still the ones it read: any change to
+them ends the run there, and the alarm's next firing compares afresh and finds the rest still stored
+here. What cannot be taken back is a deletion Drive has already been asked for: the copy here is
+kept, and Drive has none until the page is captured again, as nothing uploads a cached picture or
+icon a second time (§14.1).
 
 **They are also dropped when the bookmark stops pointing at the page they came from.** Editing a
 bookmark's URL in the detail pane clears `thumb` and `og` in the same batch as the edit — one
