@@ -14,7 +14,7 @@ import { onBroadcast, type ConflictView } from '../../../src/shared/messages.js'
 import type { Conflict } from '../../../src/sync/merge.js';
 import type { VaultItem } from '../../../src/vault/types.js';
 import { fakeDrive } from '../../helpers/provider.js';
-import { drainWorker } from '../../helpers/worker.js';
+import { drainWorker, onAnotherComputer } from '../../helpers/worker.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -203,6 +203,148 @@ describe('sync status', () => {
     const synced = JSON.stringify(mock.storage.sync.snapshot());
     expect(synced).not.toContain('Secret bookmark title');
     expect(synced).not.toContain('very-private.example');
+  });
+});
+
+/* ------------------------------------------------------------------ telling open pages (§6.3) */
+
+describe('what a sync merged, told to open pages before it is sent', () => {
+  let folder: string;
+  let one: string;
+  /** What every open page has been sent, by type, in order. */
+  let heard: string[];
+
+  /** Another computer moved `one` to `folder`; this one has a bookmark of its own to send. */
+  beforeEach(async () => {
+    folder = (await send({ type: 'CREATE_FOLDER', title: 'Recipes' }))['id'] as string;
+    one = await addBookmark('https://example.com/one', 'One');
+    await onAnotherComputer(mock, startWorker, async () => {
+      await send({ type: 'MOVE_ITEMS', ids: [one], parentId: folder });
+    });
+    await addBookmark('https://example.com/unsent', 'Unsent');
+    await (await repository()).flush();
+    heard = [];
+    onBroadcast((message) => {
+      heard.push(message.type);
+    });
+  });
+
+  /** Stop the next call of `name` on one storage area, until `go` lets it run or refuses it. */
+  function hold(
+    area: 'local' | 'sync',
+    name: 'set' | 'remove',
+    when: (arg: unknown) => boolean = () => true,
+  ): { reached: Promise<void>; go: (refused?: Error) => void } {
+    const target = mock.storage[area] as unknown as Record<string, (arg: unknown) => Promise<unknown>>;
+    const original = target[name]!;
+    let reach: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => (reach = resolve));
+    let go: (refused?: Error) => void = () => undefined;
+    const gate = new Promise<Error | undefined>((resolve) => (go = resolve));
+    target[name] = async (arg) => {
+      if (!when(arg)) return await original(arg);
+      target[name] = original;
+      reach();
+      const refused = await gate;
+      if (refused !== undefined) throw refused;
+      return await original(arg);
+    };
+    return { reached, go };
+  }
+
+  const told = (): string[] => heard.filter((type) => type !== 'SYNC_CHANGED');
+
+  /** Long enough for a message, or a sync, that should not come to have come. */
+  async function quiet(): Promise<void> {
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it('who can ask for it at once, while the send is still going', async () => {
+    const asked: Promise<Record<string, unknown>>[] = [];
+    onBroadcast((message) => {
+      if (message.type !== 'VAULT_CHANGED') return;
+      asked.push(
+        send({ type: 'GET_TREE' }),
+        send({ type: 'LIST_VIEW', folderId: folder, sort: 'title' }),
+        send({ type: 'GET_SYNC_STATUS' }),
+        send({ type: 'GET_STATE' }),
+      );
+    });
+    const sending = hold('sync', 'set');
+    const run = send({ type: 'SYNC_NOW' });
+    await sending.reached;
+    expect(told()).toEqual(['VAULT_CHANGED']);
+
+    // Answered with the send held: none of them waits for it, or for the engine.
+    const [tree, view, status, state] = await Promise.all(asked);
+    expect(tree).toMatchObject({ type: 'TREE' });
+    expect(JSON.stringify(tree)).toContain(folder);
+    expect((view!['items'] as { id: string }[]).map((row) => row.id)).toEqual([one]);
+    expect(status).toMatchObject({ type: 'SYNC_STATUS', phase: 'pushing', error: null });
+    expect(state).toMatchObject({ type: 'STATE', locked: false });
+
+    sending.go(new Error('refused'));
+    expect(await run).toMatchObject({ phase: 'error', error: 'UNKNOWN' });
+    await quiet();
+    // One run, and one announcement: nothing that was asked started another sync.
+    expect(heard).toEqual(['VAULT_CHANGED', 'SYNC_CHANGED']);
+
+    expect(await send({ type: 'SYNC_NOW' })).toMatchObject({ error: null });
+    expect(told()).toEqual(['VAULT_CHANGED']);
+  });
+
+  it.each([
+    ['panic lock', { type: 'LOCK', panic: true }],
+    ['lock', { type: 'LOCK' }],
+  ])('before a %s that lands in the send, and nothing after it', async (_name, lock) => {
+    const sending = hold('sync', 'set');
+    const run = send({ type: 'SYNC_NOW' });
+    await sending.reached;
+    await send(lock);
+    expect(told()).toEqual(['VAULT_CHANGED', 'SESSION_LOCKED']);
+
+    sending.go();
+    await run;
+    await quiet();
+    expect(told()).toEqual(['VAULT_CHANGED', 'SESSION_LOCKED']);
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+
+  it.each([
+    ['panic lock', { type: 'LOCK', panic: true }],
+    ['lock', { type: 'LOCK' }],
+  ])('unless a %s came first', async (_name, lock) => {
+    // The merge is written, and its conflicts are being recorded: none, so the key is removed.
+    const recording = hold('local', 'remove', (keys) => keys === 'vm.conflicts');
+    const sent = vi.spyOn(mock.storage.sync, 'set');
+    const run = send({ type: 'SYNC_NOW' });
+    await recording.reached;
+    await send(lock);
+    recording.go();
+    await run;
+    await quiet();
+
+    expect(told()).toEqual(['SESSION_LOCKED']);
+    expect(sent).not.toHaveBeenCalled();
+    expect(mock.storage.session.snapshot()).toEqual({});
+  });
+
+  it.each<[string, () => Promise<never>]>([
+    ['reaches nobody', () => Promise.reject(new Error('Receiving end does not exist.'))],
+    ['is never answered', () => new Promise<never>(() => undefined)],
+  ])('also when the message %s', async (_name, outcome) => {
+    let announced = 0;
+    vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation(((message: { type: string }) => {
+      if (message.type !== 'VAULT_CHANGED') return mock.sendMessage(message);
+      announced += 1;
+      return outcome();
+    }) as never);
+
+    expect(await send({ type: 'SYNC_NOW' })).toMatchObject({ error: null });
+    expect(announced).toBe(1);
+    const { ChromeSyncProvider } = await import('../../../src/sync/chrome-provider.js');
+    const synced = await (await repository()).openEncrypted((await new ChromeSyncProvider().pullLight())!);
+    expect([...synced.values()].map((item) => item.title).sort()).toEqual(['One', 'Recipes', 'Unsent']);
   });
 });
 
@@ -582,6 +724,24 @@ describe('resolving a conflict', () => {
     expect(item?.type === 'bookmark' && item.url).toBe('https://example.com/theirs');
     expect(item?.type === 'bookmark' && item.note).toBe('their note');
     expect(item?.type === 'bookmark' && item.tags).toEqual(['theirs']);
+  });
+
+  it('tells open pages once, the sync that sends the answer included', async () => {
+    const id = await addBookmark('https://example.com/one', 'Mine');
+    await onAnotherComputer(mock, startWorker, async () => {
+      await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Theirs' } });
+    });
+    await send({ type: 'UPDATE_ITEM', id, patch: { title: 'Mine, edited' } });
+    expect(await send({ type: 'SYNC_NOW' })).toMatchObject({ phase: 'conflict', conflicts: 1 });
+
+    let told = 0;
+    onBroadcast((message) => {
+      if (message.type === 'VAULT_CHANGED') told += 1;
+    });
+    await send({ type: 'RESOLVE_CONFLICTS', ids: [id], resolution: 'theirs' });
+    expect((await send({ type: 'SYNC_NOW' }))['phase']).toBe('idle');
+    expect((await itemsOf()).map((item) => item.title)).toEqual(['Theirs']);
+    expect(told).toBe(1);
   });
 
   it('applies their deletion when theirs is a tombstone', async () => {

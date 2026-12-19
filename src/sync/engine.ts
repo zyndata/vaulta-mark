@@ -14,7 +14,8 @@
  *    merge it computed, which is the one copy nobody else can reconstruct.
  * 2. **Conflicts are persisted next**, before anything is pushed, so a crash cannot lose the record
  *    of a disagreement while still pushing the resolution of it.
- * 3. **Then the push**, buckets before header (the provider's job).
+ * 3. **Then the push**, buckets before header (the provider's job). Open pages are told what the
+ *    merge changed just before it: the merge stays here whatever becomes of the push.
  * 4. **The merge base is written last, and only after the push succeeded**, because the base means
  *    exactly one thing: *this is what the remote has*. Writing it earlier would be a lie the next
  *    merge believes.
@@ -145,7 +146,10 @@ export interface EngineDeps {
   readonly repository: () => Promise<VaultRepository | null>;
   readonly provider?: (id: ProviderId) => SyncProvider;
   readonly now?: () => number;
-  /** Told after a sync changed the local item set, so open UIs reload. */
+  /**
+   * Told once a merge that changed the local item set is written, so open UIs reload — before the
+   * push, which does not wait for this and must not fail for it: it may not throw or reject.
+   */
   readonly onVaultChanged?: () => void | Promise<void>;
   /**
    * Told after a merge brought settings across from another device.
@@ -648,10 +652,9 @@ async function attempt(force: boolean): Promise<SyncStatus> {
 
     try {
       await provider.init();
-      const changed = await run(repo, provider, settings.providerId, force);
+      await run(repo, provider, settings.providerId, force);
       // Read first so that the ordinary run, with nothing waited on, writes nothing.
       if ((await readWaitingOn()) !== null) await clearWaitingOn();
-      if (changed) await deps?.onVaultChanged?.();
     } catch (error) {
       fail(error);
       await noteWaiting(provider, settings.providerId, error);
@@ -685,13 +688,13 @@ function fail(error: unknown): void {
   retryAfterMs = error instanceof RateLimited ? error.retryAfterMs : null;
 }
 
-/** The state machine proper. Returns whether the local item set changed. */
+/** The state machine proper. */
 async function run(
   repo: VaultRepository,
   provider: SyncProvider,
   providerId: ProviderId,
   force: boolean,
-): Promise<boolean> {
+): Promise<void> {
   const cipher = repo.cipher();
   // Anything the coalescer is still holding is part of "what this device has", and a push that
   // raced it would send a vault one edit behind and immediately need another round trip.
@@ -707,7 +710,7 @@ async function run(
   if (remote === null) {
     // Nothing there yet: this device is the one that creates the remote vault.
     await publish(repo, provider, providerId, repo.items(), conflicts, header.vaultRev, null);
-    return false;
+    return;
   }
 
   const remoteMoved = meta?.remoteHash !== remote.contentHash;
@@ -715,14 +718,14 @@ async function run(
 
   if (!remoteMoved && !localMoved && !force) {
     phase = conflicts.length > 0 ? 'conflict' : 'idle';
-    return false;
+    return;
   }
 
   let seen: RemoteStamp | null = remote;
   if (!remoteMoved) {
     try {
       await publish(repo, provider, providerId, repo.items(), conflicts, header.vaultRev, remote);
-      return false;
+      return;
     } catch (error) {
       // Someone wrote between the peek and the push. Their stamp is on the error, so there is
       // nothing to re-read: fall straight through to the merge. A refusal with no stamp on it is
@@ -734,7 +737,7 @@ async function run(
     }
   }
 
-  return await reconcile(repo, provider, providerId, conflicts, seen, meta?.kdfSalt ?? null);
+  await reconcile(repo, provider, providerId, conflicts, seen, meta?.kdfSalt ?? null);
 }
 
 /**
@@ -764,7 +767,7 @@ async function reconcile(
   pending: readonly Conflict[],
   seen: RemoteStamp | null,
   baseSalt: string | null,
-): Promise<boolean> {
+): Promise<void> {
   phase = 'pulling';
   const cipher = repo.cipher();
 
@@ -783,11 +786,12 @@ async function reconcile(
         incomplete: true,
       });
     }
-    return await unfinished(repo, provider, providerId, pending, seen, error);
+    await unfinished(repo, provider, providerId, pending, seen, error);
+    return;
   }
   if (pulled === null) {
     await publish(repo, provider, providerId, repo.items(), pending, repo.header().vaultRev, null);
-    return false;
+    return;
   }
 
   phase = 'merging';
@@ -803,7 +807,8 @@ async function reconcile(
     if (!(await repo.recognises(pulled))) {
       throw new VaultMismatch('The synced vault was written by a different vault.', { cause: error });
     }
-    return await unfinished(repo, provider, providerId, pending, seen, error);
+    await unfinished(repo, provider, providerId, pending, seen, error);
+    return;
   }
 
   const base = await loadBase(cipher);
@@ -818,7 +823,12 @@ async function reconcile(
     remote,
     pending,
     seen,
-    () => noteReplaced(baseSalt, local, pulled.header),
+    async (plan) => {
+      // Before the push and not waited for: it may fail, and a busy page may take its time. Asked of
+      // the vault in the same tick, so nothing is announced after the lock that closed it (§6.3).
+      if (plan.changed && !repo.locked) void deps?.onVaultChanged?.();
+      await noteReplaced(baseSalt, local, pulled.header);
+    },
   );
   await saveBase(cipher, settled.outbound, {
     lastSyncedRev: settled.vaultRev,
@@ -827,7 +837,6 @@ async function reconcile(
     remoteHash: settled.remoteHash,
     kdfSalt: settled.kdfSalt,
   });
-  return settled.changed;
 }
 
 /**
@@ -859,7 +868,7 @@ async function unfinished(
   pending: readonly Conflict[],
   seen: RemoteStamp | null,
   cause: unknown,
-): Promise<false> {
+): Promise<void> {
   const started = await readPushStarted();
   const mine =
     seen !== null &&
@@ -881,7 +890,6 @@ async function unfinished(
     });
   }
   await publish(repo, provider, providerId, repo.items(), pending, repo.header().vaultRev, seen);
-  return false;
 }
 
 /**
@@ -901,8 +909,6 @@ export interface Settled {
   readonly remoteHash: string;
   /** The salt of the wrapping the remote now holds, for the next base. See {@link wrapSide}. */
   readonly kdfSalt: string;
-  /** Whether the local item set changed, so open pages reload. */
-  readonly changed: boolean;
 }
 
 /** A merge worked out against the vault as it stands, with nothing written anywhere. */
@@ -913,6 +919,7 @@ export interface MergePlan {
   readonly outbound: ItemMap;
   readonly settings: SyncedSettings;
   readonly settingsMoved: boolean;
+  /** Whether the merge changes the local item set, so open pages reload. */
   readonly changed: boolean;
 }
 
@@ -962,8 +969,8 @@ export function planMerge(
  * being left, and the next one must not be written until the flip to the new one has happened.
  * The order of writes is the engine's either way — local first, conflicts next, then the push —
  * and nothing is awaited between reading this vault and writing the merge over it. `onWritten` is
- * told between the conflicts and the push, for a migration that has to know a push failing after
- * that point leaves this vault changed.
+ * told between the conflicts and the push: a push failing after that point leaves this vault
+ * changed, which is when open pages are told, and what a migration that fails has to say.
  *
  * `baseSalt` is the wrapping of the key the base was written against (see {@link wrapSide}). A
  * migration passes one although its item base is null — the wrapping this device and the copy last
@@ -984,7 +991,7 @@ export async function mergeRemote(
   const cipher = repo.cipher();
   const header = repo.header();
   const plan = planMerge(repo, base, remoteHeader, remote, pending);
-  const { merged, conflicts, outbound, settings, settingsMoved, changed } = plan;
+  const { merged, conflicts, outbound, settings, settingsMoved } = plan;
   const done = conflicts.length > 0 ? 'conflict' : 'idle';
   const wrap = wrapSide(baseSalt, header, remoteHeader);
 
@@ -1016,7 +1023,6 @@ export async function mergeRemote(
       vaultRev: remoteHeader.vaultRev,
       remoteHash: seen?.contentHash ?? '',
       kdfSalt: remoteHeader.kdf.salt,
-      changed,
     };
   }
 
@@ -1032,7 +1038,6 @@ export async function mergeRemote(
     vaultRev: rev,
     remoteHash: pushed.stamp.contentHash,
     kdfSalt: pushed.kdfSalt,
-    changed,
   };
 }
 

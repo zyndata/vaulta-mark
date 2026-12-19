@@ -282,6 +282,10 @@ below.
   the moment the vault opened — the check meant to run when the browser starts always found the
   vault still locked — so they arrived only with the next edit here, or after pressing *Sync now*.
   Unlocking now syncs straight away.
+- **What your other computers changed shows in the manager as soon as it arrives.** A sync takes in
+  their changes and then sends this computer's own, and an open manager was told only after the
+  sending. If that failed — Chrome sync was full, or the connection to Google Drive dropped — it
+  went on showing a bookmark where it had been until something else changed. It is now told first.
 - **"Clear this site from my history afterwards" no longer leaves the site in your history.** The
   list of sites waiting to be cleared lived in memory only, so closing Chrome, an extension update
   or the panic shortcut lost it without a word. The list is now also kept on this computer,

@@ -16,7 +16,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { drainWorker } from '../../helpers/worker.js';
+import { drainWorker, onAnotherComputer } from '../../helpers/worker.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
 
 const PASSWORD = 'a reasonably long master password';
@@ -349,5 +349,39 @@ describe('the detail pane keeps what is typed into it', () => {
     expect(await stored(id)).toMatchObject({ title: 'Spaced out', url: 'https://example.com/one' });
     expect(field('title')!.value).toBe('Spaced out');
     expect(field('url')!.value).toBe('https://example.com/one');
+  });
+});
+
+/* ------------------------------------------------------------------ what a sync merged */
+
+/**
+ * A sync writes what another computer changed into the vault, and then sends its own. The page was
+ * told of the first only once the second had succeeded, so after a send that failed it went on
+ * showing the bookmark where it had been (ARCHITECTURE §6.3).
+ */
+describe('what a sync brought in is shown although it could not send', () => {
+  function rows(): string[] {
+    return [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((row) => row.id);
+  }
+
+  it('a bookmark moved on another computer, in its new place', async () => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('https://example.com/one', 'One');
+    await onAnotherComputer(mock, startWorker, async () => {
+      await send({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+    });
+    const unsent = await addBookmark('https://example.com/unsent', 'Unsent');
+    await mount();
+    await until(() => rows().includes(unsent), 'the rows');
+    expect(rows()).toContain(one);
+
+    vi.spyOn(mock.storage.sync, 'set').mockRejectedValue(new Error('refused'));
+    expect(await send({ type: 'SYNC_NOW' })).toMatchObject({ phase: 'error', error: 'UNKNOWN' });
+    await until(() => !rows().includes(one), 'the bookmark to leave where it was');
+    expect(rows()).toContain(unsent);
+
+    document.querySelector<HTMLElement>(`[role="treeitem"][data-key="${recipes}"]`)!.click();
+    await until(() => rows().includes(one), 'the bookmark in its folder');
+    expect(rows()).toEqual([one]);
   });
 });

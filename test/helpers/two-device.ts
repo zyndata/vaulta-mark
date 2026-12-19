@@ -56,8 +56,12 @@ import {
 import type { Conflict } from '../../src/sync/merge.js';
 import { migrateProvider, type MigrationResult } from '../../src/sync/migration.js';
 import {
+  AuthRequired,
   CorruptRemote,
   Offline,
+  PreconditionFailed,
+  QuotaExceeded,
+  RateLimited,
   type ProviderId,
   type RemoteStamp,
   type SyncProvider,
@@ -172,8 +176,14 @@ function configure(device: Device, provider: SyncProvider): void {
     repository: () => Promise.resolve(device.repo),
     provider: () => provider,
     now: () => clock.now(),
+    onVaultChanged: () => {
+      onVaultChanged(device);
+    },
   });
 }
+
+/** Told when a sync of `device` tells its open pages that the vault changed. */
+let onVaultChanged: (device: Device) => void = () => undefined;
 
 /**
  * Sync `device`, with `meanwhile` happening after its pull has been read and before anything the
@@ -498,6 +508,7 @@ export function describeTwoDeviceSync(chosen: Backend): void {
 
   beforeEach(async () => {
     resetSync();
+    onVaultChanged = () => undefined;
     backend.reset(clock);
     alice = await makeDevice('alice');
     bob = await makeDevice('bob');
@@ -2679,6 +2690,136 @@ describe('a push that lands while the other device is merging', () => {
 
     expect(liveIds(bob)).toEqual(['a', 'x']);
     expect(fingerprint(alice)).toEqual(fingerprint(bob));
+  }, 30_000);
+});
+
+/* ---------------------------------------------------------------- telling open pages */
+
+/**
+ * A merge is written here before it is sent, and stays here if the send fails. Announced only once
+ * a send had succeeded, what the other device changed was in the vault and on no open page: the run
+ * that failed said nothing, and the next one found nothing left to change.
+ */
+describe('what a merge changed is announced before it is sent (§6.3)', () => {
+  interface Told {
+    readonly by: string;
+    readonly titles: Record<string, string>;
+    /** The remote at that moment: what it was before the merge went out. */
+    readonly remote: string;
+  }
+  let told: Told[] = [];
+
+  beforeEach(() => {
+    told = [];
+    onVaultChanged = (device) => {
+      const held = device.repo.getAll().map((item) => [item.id, item.title]);
+      told.push({
+        by: device.name,
+        titles: Object.fromEntries(held) as Record<string, string>,
+        remote: backend.remoteFingerprint(),
+      });
+    };
+  });
+
+  /** Sync `device` with each of its pushes handed to `send`, which may let it go out, or not. */
+  async function syncSending(
+    device: Device,
+    send: (push: () => Promise<RemoteStamp>) => Promise<RemoteStamp>,
+  ): Promise<SyncStatus> {
+    useDevice(device);
+    const inner = backend.provider();
+    const provider: SyncProvider = new Proxy(inner, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target);
+        if (typeof value !== 'function') return value;
+        // Bound to the real provider, whose private fields a proxy receiver cannot reach.
+        const bound = (value as (...args: unknown[]) => unknown).bind(target);
+        if (key !== 'pushLight') return bound;
+        return (...args: unknown[]) => send(() => bound(...args) as Promise<RemoteStamp>);
+      },
+    });
+    configure(device, provider);
+    return await syncNow();
+  }
+
+  it.each<[string, Error]>([
+    ['QUOTA_EXCEEDED', new QuotaExceeded(1, 1)],
+    ['RATE_LIMITED', new RateLimited(60_000)],
+    ['OFFLINE', new Offline('The connection dropped.')],
+    ['AUTH_REQUIRED', new AuthRequired('Signed out.')],
+    ['PRECONDITION_FAILED', new PreconditionFailed(null)],
+  ])('also when the send fails with %s, and not again once it succeeds', async (code, error) => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await edit(alice, 'a', { title: 'Renamed by Alice' });
+    await sync(alice);
+    await add(bob, 'b', 'Beta');
+    told = [];
+
+    const remote = backend.remoteFingerprint();
+    const failed = await syncSending(bob, () => Promise.reject(error));
+    expect(failed).toMatchObject({ phase: 'error', error: code });
+    expect(told).toMatchObject([{ by: 'bob', titles: { a: 'Renamed by Alice', b: 'Beta' } }]);
+    expect(told[0]!.remote === remote).toBe(true);
+
+    expect((await sync(bob)).error).toBeNull();
+    expect(backend.remoteFingerprint() === remote).toBe(false);
+    expect(told).toHaveLength(1);
+    await sync(alice);
+    expect(titles(alice)).toEqual(titles(bob));
+    expect(told.map((entry) => entry.by)).toEqual(['bob', 'alice']);
+  }, 30_000);
+
+  it('once for each merge that brought something, however often a send is overtaken', async () => {
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    await add(bob, 'b', 'Beta');
+    told = [];
+
+    // Alice sends a bookmark each time Bob is about to send. The first refusal takes his run to the
+    // merge, and the second ends it. (His run is set aside for hers, as in `syncAround`.)
+    let sends = 0;
+    const overtaken = await syncSending(bob, async (push) => {
+      sends += 1;
+      resetSync();
+      await add(alice, `alice-${String(sends)}`, 'Added by Alice');
+      await sync(alice);
+      useDevice(bob);
+      configure(bob, backend.provider());
+      return await push();
+    });
+    expect(sends).toBe(2);
+    expect(overtaken.error).toBe('PRECONDITION_FAILED');
+    const held = (): string[][] => told.map((entry) => Object.keys(entry.titles).sort());
+    expect(held()).toEqual([['a', 'alice-1', 'b']]);
+
+    expect((await sync(bob)).error).toBeNull();
+    await sync(bob);
+    expect(held()).toEqual([
+      ['a', 'alice-1', 'b'],
+      ['a', 'alice-1', 'alice-2', 'b'],
+    ]);
+    expect(told.map((entry) => entry.by)).toEqual(['bob', 'bob']);
+  }, 30_000);
+
+  it('and not at all by a run that only sends, or a merge that brought nothing', async () => {
+    await add(alice, 'a', 'Alpha');
+    await sync(alice);
+    await edit(alice, 'a', { title: 'Renamed by Alice' });
+    await sync(alice);
+    expect(told).toEqual([]);
+
+    // Nothing of Bob's to send: the merge takes what is there, and is announced all the same.
+    await sync(bob);
+    expect(told.map((entry) => entry.by)).toEqual(['bob']);
+    await sync(bob);
+
+    // A preference moves the remote and no bookmark. It has an announcement of its own.
+    await setSetting(alice, { theme: 'dark' }, clock.now());
+    await sync(alice);
+    await sync(bob);
+    expect((await settingsOf(bob)).theme).toBe('dark');
+    expect(told).toHaveLength(1);
   }, 30_000);
 });
 

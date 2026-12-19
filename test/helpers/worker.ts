@@ -1,3 +1,5 @@
+import type { ChromeMock } from '../mocks/chrome.js';
+
 /**
  * Land what the service worker started, and stop it.
  *
@@ -19,4 +21,27 @@ export async function drainWorker(): Promise<void> {
   // reset below has run, and stops at its first step.
   await engine.holdSync(() => Promise.resolve());
   engine.resetSync();
+}
+
+/**
+ * Make `change` on another computer, and sync it there.
+ *
+ * The other computer is this one a moment ahead: the same vault, changed and synced, after which
+ * what is stored here goes back to how it was before. So this computer's next sync is the first it
+ * hears of the change. `startWorker` starts the worker again, over the storage put back.
+ */
+export async function onAnotherComputer(
+  mock: ChromeMock,
+  startWorker: () => Promise<void>,
+  change: () => Promise<void>,
+): Promise<void> {
+  await mock.sendMessage({ type: 'SYNC_NOW' });
+  const before = structuredClone(mock.storage.local.snapshot());
+  await change();
+  await mock.sendMessage({ type: 'SYNC_NOW' });
+  // The worker that did this leaves no timer behind: it would sync in the middle of the test.
+  (await import('../../src/sync/engine.js')).resetSync();
+  await mock.storage.local.clear();
+  await mock.storage.local.set(before);
+  await startWorker();
 }

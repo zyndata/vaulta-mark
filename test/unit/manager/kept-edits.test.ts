@@ -426,13 +426,13 @@ describe('what was typed is kept when a change elsewhere takes its bookmark out 
 /* ------------------------------------------------------------------ not announced */
 
 /**
- * A sync writes its merge into the vault, sends the result, and only then says the vault changed: for
- * the length of the send the list is answered without a bookmark the page was not told about, and
- * after a send that failed, until something else is announced.
+ * A sync says the vault changed once its merge is written, before it is sent (ARCHITECTURE §6.3). The
+ * list is answered from the merge a little earlier, while it is being written: without a bookmark
+ * the page was not told about, and if the writing fails, until something else is announced.
  */
 describe.each([
-  ['while the merge is being sent', false],
-  ['after it could not be sent', true],
+  ['while the merge is being written', false],
+  ['after it could not be written whole', true],
 ])('also when the page finds it gone before a sync has said so, %s', (_when, fails) => {
   /**
    * Another computer moved `id` to `folder` and synced; this one has not heard of it, and has a
@@ -455,20 +455,22 @@ describe.each([
   let release: () => void = () => undefined;
   let run: Promise<unknown> = Promise.resolve();
 
-  /** Sync as far as the send, which is held or refused. */
+  /** Sync as far as the last of the merge's writes, its conflicts, which is held or refused. */
   async function merge(id: string): Promise<void> {
-    let sending = false;
+    let writing = false;
     const held = new Promise<void>((resolve) => (release = resolve));
-    const set = mock.storage.sync.set;
-    vi.spyOn(mock.storage.sync, 'set').mockImplementation(async (items) => {
-      sending = true;
-      if (fails) throw new Error('refused');
-      await held;
-      await set(items);
+    const remove = mock.storage.local.remove;
+    vi.spyOn(mock.storage.local, 'remove').mockImplementation(async (keys) => {
+      if (keys === 'vm.conflicts') {
+        writing = true;
+        if (fails) throw new Error('refused');
+        await held;
+      }
+      await remove(keys);
     });
     const { syncNow } = await import('../../../src/sync/engine.js');
     run = syncNow({ force: true });
-    await until(() => sending, 'the send');
+    await until(() => writing, 'the conflicts');
     if (fails) await run;
     await settled();
     // Merged, and the page knows nothing of it.
@@ -520,7 +522,7 @@ describe.each([
     expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
   });
 
-  // A send that failed is not followed by an announcement.
+  // A merge that was not written whole is not followed by an announcement.
   if (!fails) {
     it('and it says so just as a change made here is about to be sent', async () => {
       const recipes = await addFolder('Recipes');

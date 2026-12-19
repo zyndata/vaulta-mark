@@ -2277,7 +2277,12 @@ export function onRequest(handler: (request: Request) => Promise<Response>): voi
   });
 }
 
-/** Service worker → every open extension page. Nothing listening is the normal case. */
+/**
+ * Service worker → every open extension page. Nothing listening is the normal case.
+ *
+ * Never rejects. It settles once every open page has taken the message, which one that is busy can
+ * put off for as long as it likes: work that must not wait for a page does not await this.
+ */
 export async function broadcast(message: Broadcast): Promise<void> {
   try {
     await chrome.runtime.sendMessage(message);
