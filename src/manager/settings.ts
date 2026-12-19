@@ -20,7 +20,7 @@
  */
 
 import { estimateStrength, MIN_PASSWORD_LENGTH, passwordLength } from '../crypto/password.js';
-import { hasHistoryPermission, requestHistoryPermission } from '../history/cleanup.js';
+import { hasHistoryPermission } from '../history/cleanup.js';
 import { DRIVE_SCOPE, requestDrivePermissions } from '../sync/drive/auth.js';
 import { TOOLBAR_ICON_LABEL_KEYS, toolbarIconPaths } from '../shared/appearance.js';
 import { copyableValue } from '../ui/address.js';
@@ -149,7 +149,8 @@ export async function settingsScreen(deps: SettingsDeps): Promise<HTMLElement> {
 /* ------------------------------------------------------------------ privacy */
 
 /**
- * The history tools.
+ * The history tools: a panel and two switches, over one permission that any of the three may ask for
+ * and none of them may be wrong about.
  *
  * Everything here is off until someone reads it: both controls delete real browsing history, not
  * merely "VaultaMark-related entries". Chrome's own URL prediction is explained during onboarding
@@ -157,38 +158,91 @@ export async function settingsScreen(deps: SettingsDeps): Promise<HTMLElement> {
  * setting, not something this screen can do or undo.
  */
 function privacy(deps: SettingsDeps, historyGranted: boolean): HTMLElement[] {
-  return [
-    h('p', { class: 'vm-small vm-muted' }, msg('settingsHistoryIntro')),
-    historyCleanupPanel({ ...historyDeps(deps.say), granted: historyGranted }),
-    toggle(
+  const history = historyDeps(deps.say);
+  /** Whether Chrome allows it, as last heard. The panel asks for it exactly while it does not. */
+  let granted = historyGranted;
+  const stored = {
+    clearHistoryOnLock: deps.settings.clearHistoryOnLock,
+    quickClose: deps.settings.quickClose,
+  };
+
+  /**
+   * One of the two switches: on when it is set *and* Chrome allows what it does. Chrome lets the
+   * permission be taken back, and a switch that stood on while nothing was cleared on any lock is
+   * the worst kind of privacy setting. What was set is kept, and shows again once it is allowed.
+   */
+  const historySwitch = (
+    id: string,
+    labelKey: string,
+    hintKey: string,
+    setting: keyof typeof stored,
+  ): HTMLElement =>
+    toggle(id, labelKey, hintKey, granted && stored[setting], async (checked) => {
+      // The permission is asked for at the moment the switch goes on, from this click.
+      if (checked && !(await ask())) return false;
+      const kept = await deps.patch(
+        setting === 'quickClose' ? { quickClose: checked } : { clearHistoryOnLock: checked },
+      );
+      if (kept) stored[setting] = checked;
+      return kept;
+    });
+  const switches = {
+    clearHistoryOnLock: historySwitch(
       'vm-set-clear-on-lock',
       'settingsClearHistoryOnLock',
       'settingsClearHistoryOnLockHint',
-      deps.settings.clearHistoryOnLock,
-      async (checked) => {
-        // The permission is asked for at the moment the switch goes on, from this click. A toggle
-        // that stored `true` and then silently did nothing on every lock because nobody had granted
-        // `history` is the worst kind of privacy setting.
-        if (checked && !(await requestHistoryPermission())) {
-          deps.say(msg('historyRefused'));
-          return false;
-        }
-        return await deps.patch({ clearHistoryOnLock: checked });
-      },
+      'clearHistoryOnLock',
     ),
-    toggle(
+    quickClose: historySwitch(
       'vm-set-quick-close',
       'settingsQuickClose',
       'settingsQuickCloseHint',
-      deps.settings.quickClose,
-      async (checked) => {
-        if (checked && !(await requestHistoryPermission())) {
-          deps.say(msg('historyRefused'));
-          return false;
-        }
-        return await deps.patch({ quickClose: checked });
-      },
+      'quickClose',
     ),
+  };
+
+  /** Take note of what Chrome answered, and show the switches by it. */
+  const learn = (now: boolean): void => {
+    granted = now;
+    for (const setting of ['clearHistoryOnLock', 'quickClose'] as const) {
+      const box = switches[setting].querySelector('input');
+      // One that is disabled is the one being pressed, and shows its own answer when it has it.
+      if (box !== null && !box.disabled) box.checked = now && stored[setting];
+    }
+  };
+  const panel = (): HTMLElement =>
+    historyCleanupPanel({
+      ...history,
+      granted,
+      request: async () => {
+        const allowed = await history.request();
+        learn(allowed);
+        return allowed;
+      },
+      preview: async () => {
+        const found = await history.preview();
+        if (found !== null) learn(found.granted);
+        return found;
+      },
+    });
+  const slot = h('div', null, panel());
+
+  /** For a switch. The panel is made again only for news: it may be showing what it found. */
+  const ask = async (): Promise<boolean> => {
+    const allowed = await history.request();
+    if (allowed !== granted) {
+      learn(allowed);
+      render(slot, panel());
+    }
+    if (!allowed) deps.say(msg('historyRefused'));
+    return allowed;
+  };
+
+  return [
+    h('p', { class: 'vm-small vm-muted' }, msg('settingsHistoryIntro')),
+    slot,
+    switches.clearHistoryOnLock,
+    switches.quickClose,
   ];
 }
 

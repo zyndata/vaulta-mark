@@ -3877,6 +3877,12 @@ Non-vaulted domains are never passed to `deleteUrl`, nor to `search`: asking is 
 about somebody else's browsing. `test/unit/background/history.test.ts` asserts both call lists
 exactly.
 
+A refusal or a failure is said above the button it came from, never in its place: asking again has to
+stay possible. In Settings two switches need the same permission — *clear on lock* below and
+quick-close (§12.3) — and the panel and both show what Chrome last answered, whichever of them asked.
+Chrome lets the permission be taken back, so a switch is shown on only while it is there; what was
+set is kept, and shows again with it.
+
 **One site at a time.** The review list carries a *Remove* beside each site, and the button under it
 reads *Remove all*, because a review whose only answers are everything or nothing is not one — the
 list exists so the user can disagree with part of it. `CLEAR_VAULTED_HISTORY` takes an optional

@@ -21,7 +21,7 @@
  */
 
 import { confirmDialog, dialogPlural, dialogText } from './dialog.js';
-import { h, msg, render } from './dom.js';
+import { h, msg, render, renderKeepingFocus } from './dom.js';
 import { plural } from './plural.js';
 
 /** One vaulted domain and how many history entries it has. Mirrors the wire shape. */
@@ -79,27 +79,44 @@ export function historyCleanupPanel(deps: HistoryCleanupDeps): HTMLElement {
   return root;
 }
 
-function paintPermission(root: HTMLElement, deps: HistoryCleanupDeps): void {
+/**
+ * Not allowed yet: why it is needed, and the button that asks.
+ *
+ * @param refused it has just been asked for and refused. Said above the button and not in its place:
+ *   a prompt is easy to dismiss by mistake, and Chrome asks again as often as it is asked to.
+ */
+function paintPermission(root: HTMLElement, deps: HistoryCleanupDeps, refused = false): void {
   if (deps.granted) {
-    paintIdle(root, deps, null);
+    paintIdle(root, deps);
     return;
   }
-  render(
+  const grant = button('historyGrantButton', () => {
+    void (async () => {
+      // Requested here, in the page, during the click: `chrome.permissions.request` needs a user
+      // gesture and refuses to run in a service worker at all.
+      if (await deps.request()) paintIdle(root, { ...deps, granted: true });
+      else paintPermission(root, deps, true);
+    })();
+  });
+  renderKeepingFocus(
     root,
+    null,
+    refused ? notice('warning', msg('historyRefused')) : null,
     h('p', { class: 'vm-small vm-muted' }, msg('historyPermissionExplained')),
-    button('historyGrantButton', () => {
-      void (async () => {
-        // Requested here, in the page, during the click: `chrome.permissions.request` needs a user
-        // gesture and refuses to run in a service worker at all.
-        if (await deps.request()) paintIdle(root, { ...deps, granted: true }, null);
-        else render(root, h('p', { class: 'vm-notice vm-notice--warning' }, msg('historyRefused')));
-      })();
-    }),
+    grant,
   );
 }
 
-/** Granted, and nothing checked yet — or checked and then acted on, which lands back here. */
-function paintIdle(root: HTMLElement, deps: HistoryCleanupDeps, done: string | null): void {
+/**
+ * Granted, and nothing checked yet — or checked and then acted on, which lands back here.
+ *
+ * @param outcome what the last check or removal came to, when it left nothing else to show.
+ */
+function paintIdle(
+  root: HTMLElement,
+  deps: HistoryCleanupDeps,
+  outcome: HTMLElement | null = null,
+): void {
   const check = button('historyCheckButton', () => {
     void (async () => {
       // The dry run searches history once per vaulted domain, which on a vault of any size is
@@ -115,7 +132,7 @@ function paintIdle(root: HTMLElement, deps: HistoryCleanupDeps, done: string | n
         check.textContent = msg('historyCheckButton');
       }
       if (preview === null) {
-        render(root, h('p', { class: 'vm-notice vm-notice--danger', role: 'alert' }, msg('historyCheckFailed')));
+        paintIdle(root, deps, notice('danger', msg('historyCheckFailed')));
         return;
       }
       // The permission can have been revoked between mount and this click, from
@@ -129,9 +146,10 @@ function paintIdle(root: HTMLElement, deps: HistoryCleanupDeps, done: string | n
     })();
   });
 
-  render(
+  renderKeepingFocus(
     root,
-    done === null ? null : h('p', { class: 'vm-notice vm-notice--ok', role: 'status' }, done),
+    () => check,
+    outcome,
     h('p', { class: 'vm-small vm-muted' }, msg('historyCheckHint')),
     check,
   );
@@ -164,7 +182,7 @@ function paintPreview(
           : plural('historyDryRunNothing', preview.searched, [String(preview.searched)]),
       ),
       button('historyCheckAgainButton', () => {
-        paintIdle(root, deps, null);
+        paintIdle(root, deps);
       }),
     );
     return;
@@ -172,7 +190,7 @@ function paintPreview(
 
   render(
     root,
-    done === null ? null : h('p', { class: 'vm-notice vm-notice--ok', role: 'status' }, done),
+    done === null ? null : notice('ok', done),
     h(
       'p',
       { class: 'vm-notice vm-notice--warning', role: 'status' },
@@ -229,7 +247,7 @@ function paintPreview(
         'vm-button vm-button--danger',
       ),
       button('historyCancelButton', () => {
-        paintIdle(root, deps, null);
+        paintIdle(root, deps);
       }),
     ),
   );
@@ -254,7 +272,7 @@ async function confirmAndClear(
 
   const removed = await clearing(root, deps);
   if (removed === null) return;
-  paintIdle(root, deps, clearedText(removed));
+  paintIdle(root, deps, notice('ok', clearedText(removed)));
 }
 
 /**
@@ -287,7 +305,7 @@ async function confirmAndClearOne(
   const rest = preview.domains.filter((candidate) => candidate.domain !== entry.domain);
   const done = clearedText(removed);
   if (rest.length === 0) {
-    paintIdle(root, deps, done);
+    paintIdle(root, deps, notice('ok', done));
     return;
   }
   paintPreview(
@@ -321,12 +339,21 @@ async function clearing(
   render(root, h('p', { class: 'vm-notice', role: 'status' }, msg('historyClearing')));
   const removed = await deps.clear(domains);
   if (removed === null) {
-    render(root, h('p', { class: 'vm-notice vm-notice--danger', role: 'alert' }, msg('historyCheckFailed')));
+    paintIdle(root, deps, notice('danger', msg('historyCheckFailed')));
   } else if (!root.isConnected && deps.say !== undefined) {
     deps.say(clearedText(removed));
     return null;
   }
   return removed;
+}
+
+/** How something ended. What did not go as asked interrupts; what did waits its turn. */
+function notice(kind: 'ok' | 'warning' | 'danger', text: string): HTMLElement {
+  return h(
+    'p',
+    { class: `vm-notice vm-notice--${kind}`, role: kind === 'ok' ? 'status' : 'alert' },
+    text,
+  );
 }
 
 function clearedText(removed: number): string {

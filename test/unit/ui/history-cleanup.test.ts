@@ -111,15 +111,43 @@ describe('before the permission is granted', () => {
     expect(has(panel, 'historyCheckButton')).toBe(true);
   });
 
-  it('says so and stops when the request is refused', async () => {
-    const d = deps({ granted: false, request: vi.fn(() => Promise.resolve(false)) });
+  it('says so when the request is refused, and goes on offering to ask', async () => {
+    // The sentence used to take the place of the button, and the only way back to it was to leave
+    // the screen — in onboarding, to a screen that may never be seen again.
+    const answers = [false, false, true];
+    const d = deps({ granted: false, request: vi.fn(() => Promise.resolve(answers.shift() === true)) });
     const panel = historyCleanupPanel(d);
+
+    for (let refusals = 0; refusals < 2; refusals++) {
+      press(panel, 'historyGrantButton');
+      await settle();
+      expect(panel.querySelectorAll('[role="alert"]')).toHaveLength(1);
+      expect(has(panel, 'historyRefused')).toBe(true);
+      expect(has(panel, 'historyPermissionExplained')).toBe(true);
+    }
+    expect(d.preview).not.toHaveBeenCalled();
 
     press(panel, 'historyGrantButton');
     await settle();
+    expect(has(panel, 'historyRefused')).toBe(false);
+    expect(has(panel, 'historyGrantButton')).toBe(false);
+    expect(has(panel, 'historyCheckButton')).toBe(true);
+  });
 
-    expect(has(panel, 'historyRefused')).toBe(true);
-    expect(d.preview).not.toHaveBeenCalled();
+  it('leaves the keyboard on the button there is, whichever way it is answered', async () => {
+    const answers = [false, true];
+    const panel = historyCleanupPanel(
+      deps({ granted: false, request: () => Promise.resolve(answers.shift() === true) }),
+    );
+    document.body.append(panel);
+    panel.querySelector('button')?.focus();
+
+    press(panel, 'historyGrantButton');
+    await settle();
+    expect(document.activeElement?.textContent).toBe('historyGrantButton');
+    press(panel, 'historyGrantButton');
+    await settle();
+    expect(document.activeElement?.textContent).toBe('historyCheckButton');
   });
 });
 
@@ -218,6 +246,22 @@ describe('the dry run', () => {
 
     expect(has(panel, 'historyCheckFailed')).toBe(true);
     expect(d.clear).not.toHaveBeenCalled();
+  });
+
+  it('can be asked for again after a failure, which then goes', async () => {
+    const answers = [null, PREVIEW];
+    const panel = historyCleanupPanel(
+      deps({ preview: vi.fn(() => Promise.resolve(answers.shift() ?? null)) }),
+    );
+
+    press(panel, 'historyCheckButton');
+    await settle();
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe('historyCheckFailed');
+
+    press(panel, 'historyCheckButton');
+    await settle();
+    expect(has(panel, 'historyCheckFailed')).toBe(false);
+    expect(has(panel, 'historyClearButton')).toBe(true);
   });
 });
 
@@ -360,5 +404,6 @@ describe('deleting', () => {
     await settle();
 
     expect(has(panel, 'historyCheckFailed')).toBe(true);
+    expect(has(panel, 'historyCheckButton')).toBe(true);
   });
 });
