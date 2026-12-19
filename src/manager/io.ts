@@ -229,7 +229,7 @@ async function askExportPassword(): Promise<BackupFile | null> {
   const useOther = h('input', { type: 'radio', name: 'vm-export-pw', id: 'vm-export-pw-other' });
   const password = h('input', { type: 'password', autocomplete: 'current-password' });
   const confirm = h('input', { type: 'password', autocomplete: 'new-password' });
-  const confirmField = dialogField('ioBackupConfirmLabel', confirm, msg('ioBackupConfirmHint'));
+  const confirmField = dialogField('ioBackupConfirmLabel', confirm);
 
   // Hidden rather than disabled while the vault's own password is being used. A disabled box is
   // still a box, and a form that shows a field nobody may fill in is asking a question it has
@@ -758,7 +758,8 @@ export function nativeTree(nodes: readonly NativeNodeView[], checked: Set<string
         ),
         node.url === undefined
           ? null
-          : h('span', { class: 'vm-native-url vm-small vm-muted' }, node.url),
+          : // Cut to the row's width, so the whole of it is a hover away.
+            h('span', { class: 'vm-native-url vm-small vm-muted', title: node.url }, node.url),
       );
 
       if (node.children === undefined || node.children.length === 0) return row;

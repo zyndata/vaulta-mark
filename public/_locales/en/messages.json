@@ -2369,10 +2369,6 @@
     "message": "Confirm password",
     "description": "Confirmation field, used only for a different export password."
   },
-  "ioBackupConfirmHint": {
-    "message": "Only needed when the file gets a password of its own.",
-    "description": "Hint under the export confirmation field."
-  },
   "ioBackupNoRecovery": {
     "message": "There is no recovery for this file either. If you forget its password, the backup is gone.",
     "description": "Warning in the export dialog."
