@@ -608,7 +608,7 @@ body.vm-manager {
   display: flex;
   flex: none;
   gap: 0.2rem;
-  max-width: 12rem;
+  max-width: min(12rem, 35%);
   overflow: hidden;
 }
 
@@ -693,6 +693,11 @@ body.vm-manager {
   overflow: hidden;
   text-overflow: ellipsis;
   display: inline-block;
+}
+
+/* "+3" is a number, and half of it is another one: the tags beside it give way. */
+.vm-chip--more {
+  flex: none;
 }
 
 .vm-chip-remove {

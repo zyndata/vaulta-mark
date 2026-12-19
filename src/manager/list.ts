@@ -339,16 +339,21 @@ export class BookmarkList {
  * The tags on a row, trimmed to what fits.
  *
  * A bookmark may carry 32 tags and a row is one line; showing all of them would push the title off
- * the screen for the benefit of the one bookmark that has them. The detail pane shows the rest.
+ * the screen for the benefit of the one bookmark that has them. Two, because three shared so little
+ * room that none could be read. The detail pane shows the rest.
  */
 function tagChips(tags: readonly string[]): HTMLElement {
-  const shown = tags.slice(0, 3);
+  const shown = tags.slice(0, 2);
   return h(
     'span',
     { class: 'vm-row-tags' },
     ...shown.map((tag) => h('span', { class: 'vm-chip vm-chip--small' }, tag)),
     tags.length > shown.length
-      ? h('span', { class: 'vm-chip vm-chip--small vm-muted' }, `+${String(tags.length - shown.length)}`)
+      ? h(
+          'span',
+          { class: 'vm-chip vm-chip--small vm-chip--more vm-muted' },
+          `+${String(tags.length - shown.length)}`,
+        )
       : null,
   );
 }
