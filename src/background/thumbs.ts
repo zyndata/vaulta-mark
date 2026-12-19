@@ -640,8 +640,9 @@ export async function get(repo: VaultRepository, itemId: string): Promise<ThumbR
  * Then the pictures of items still here whose record names none — see {@link sweepUnnamed}.
  *
  * The items are read where they are compared, never kept across a wait: reading them throws
- * `VaultLockedError` once the vault is locked, which is what ends the sweep there. And nothing is
- * deleted while *Undo the import* is on offer — see {@link undoOnOffer}.
+ * `VaultLockedError` once the vault is locked, which is what ends the sweep there. The comparison is
+ * not kept either: an item can come back while the sweep deletes, so each is compared again when its
+ * turn comes. And nothing is deleted while *Undo the import* is on offer — see {@link undoOnOffer}.
  */
 export async function sweepOrphans(repo: VaultRepository): Promise<readonly string[]> {
   const noted = await listOnDrive('thumb');
@@ -651,13 +652,15 @@ export async function sweepOrphans(repo: VaultRepository): Promise<readonly stri
   const orphans = stored.filter(gone);
   const unnamed = stored.some((id) => unnamedIn(repo.items(), id));
   if (await undoOnOffer(repo)) return [];
-  if (left.length > 0) await forgetOnDrive('thumb', ...left);
+  let dropped: readonly string[] = [];
   if (orphans.length > 0) {
     const onDrive = (drive: SyncProvider, id: string): Promise<void> => drive.deleteThumb(id);
-    await dropOrphans(orphans, () => repo.items(), await activeProvider(), onDrive, deleteThumbs);
+    dropped = await dropOrphans(orphans, gone, await activeProvider(), onDrive, deleteThumbs);
   }
+  const forgotten = left.filter(gone);
+  if (forgotten.length > 0) await forgetOnDrive('thumb', ...forgotten);
   // Only when there is one to look at: the hold waits out a sync in flight, a round trip or three.
-  return unnamed ? [...orphans, ...(await holdSync(() => sweepUnnamed(repo)))] : orphans;
+  return unnamed ? [...dropped, ...(await holdSync(() => sweepUnnamed(repo)))] : dropped;
 }
 
 /**

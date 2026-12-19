@@ -329,7 +329,7 @@ describe('letting go', () => {
     const kept = await saveIcon(deps(drive), 'github.com', png(646, 3));
     const gone = await saveIcon(deps(drive), 'example.com', png(646, 5));
 
-    const swept = await sweepIcons(deps(drive), ['github.com'], () => repo.items());
+    const swept = await sweepIcons(deps(drive), ['github.com'], () => true);
 
     expect(swept).toEqual([gone.name]);
     expect(await readIcon(gone.name)).toBeNull();
@@ -341,7 +341,7 @@ describe('letting go', () => {
     const drive = fakeDrive();
     await saveIcon(deps(drive), 'github.com', png());
     const live = ['github.com', 'unrelated.example'];
-    expect(await sweepIcons(deps(drive), live, () => repo.items())).toEqual([]);
+    expect(await sweepIcons(deps(drive), live, () => true)).toEqual([]);
     expect(drive.deletedIcons).toEqual([]);
   });
 

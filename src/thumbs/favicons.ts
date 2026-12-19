@@ -302,29 +302,30 @@ export async function dropIcons(deps: IconStoreDeps, hosts: readonly string[]): 
  * What Drive is on record as holding is compared too, and not only for the icons stored here: one
  * the cap evicted before its host left leaves an entry nothing else would ever forget (§14.6).
  *
- * `open` throws once the vault is locked, and is asked after every wait: the cipher's keys outlive a
- * lock, and no host may be named with them, nor anything deleted, from then on.
+ * `unchanged` answers whether the vault still holds the items `liveHosts` was read from, and throws
+ * once it is locked. It is asked after every wait. Any change ends the sweep, as a host that came back
+ * cannot be told without keying them all again; and the cipher's keys outlive a lock, after which no
+ * host may be named with them, nor anything deleted.
  */
 export async function sweepIcons(
   deps: IconStoreDeps,
   liveHosts: Iterable<string>,
-  open: () => unknown,
+  unchanged: () => boolean,
 ): Promise<readonly string[]> {
   const stored = await listIconNames();
   const noted = await listOnDrive('icon');
   if (stored.length === 0 && noted.length === 0) return [];
   const live = new Set<string>();
   for (const host of new Set(liveHosts)) {
-    open();
+    if (!unchanged()) return [];
     live.add(await deps.cipher.name(host));
   }
-  open();
-  const left = noted.filter((name) => !live.has(name));
-  if (left.length > 0) await forgetOnDrive('icon', ...left);
-  const orphans = stored.filter((name) => !live.has(name));
+  const gone = (name: string): boolean => unchanged() && !live.has(name);
   const onDrive = (drive: SyncProvider, name: string): Promise<void> => drive.deleteIcon(name);
-  await dropOrphans(orphans, open, deps.provider, onDrive, deleteIcons);
-  return orphans;
+  const dropped = await dropOrphans(stored, gone, deps.provider, onDrive, deleteIcons);
+  const left = noted.filter(gone);
+  if (left.length > 0) await forgetOnDrive('icon', ...left);
+  return dropped;
 }
 
 /** Record that an icon was shown. The whole of the LRU's input. */

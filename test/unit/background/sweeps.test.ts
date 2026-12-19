@@ -8,12 +8,15 @@
  *
  * Both sweeps wait many times on the way, and a lock or an import can land in any of those waits. So
  * each is made to land in *every* wait in turn rather than in a chosen few: each operation a sweep
- * waits for is counted, and one run is made per count until a run ends without reaching it.
+ * waits for is counted, and one run is made per count until a run ends without reaching it. A bookmark
+ * coming back into the vault is the third thing that can land there: its picture and its icon are no
+ * longer anything to delete.
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  captureOnAdd,
   resetIconState,
   sweepOrphans as sweepIconsOf,
 } from '../../../src/background/favicons.js';
@@ -29,7 +32,12 @@ import { merge } from '../../../src/sync/merge.js';
 import { saveIcon } from '../../../src/thumbs/favicons.js';
 import { saveThumb } from '../../../src/thumbs/store.js';
 import { VaultLockedError } from '../../../src/vault/errors.js';
-import { ROLLBACK_TTL_MS, type Bookmark, type ItemMap } from '../../../src/vault/types.js';
+import {
+  ROLLBACK_TTL_MS,
+  type Bookmark,
+  type ItemMap,
+  type ThumbMeta,
+} from '../../../src/vault/types.js';
 import { notedNames } from '../../helpers/on-drive.js';
 import { fakeDrive, type FakeProvider } from '../../helpers/provider.js';
 import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
@@ -49,7 +57,13 @@ let vault: {
   /** The stored names of the two hosts still in the vault, and the first one alone. */
   readonly liveIcons: readonly string[];
   readonly keptIcon: string;
+  /** The stored names of the icons of the two hosts that have left. */
+  readonly goneIcons: Readonly<Record<Gone, string>>;
+  /** The two bookmarks that have left as a file or another computer holds them, pictures and all. */
+  readonly gone: Readonly<Record<Gone, Bookmark>>;
 };
+
+type Gone = 'gone-1' | 'gone-2';
 
 /**
  * Two bookmarks that stay, one of them with a picture its record no longer names; two that have
@@ -61,21 +75,29 @@ async function buildVault(): Promise<void> {
   repo = new VaultRepository({ coalesceMs: 0 });
   await repo.create(PASSWORD);
   drive = fakeDrive();
+  const records = new Map<string, ThumbMeta>();
   for (const id of ['kept', 'unnamed', 'gone-1', 'gone-2']) {
     const bytes = new Uint8Array(600).fill(id.length);
     const { sealedBytes } = await saveThumb({ cipher: repo.thumbCipher(), provider: drive }, id, bytes);
     const icons = { cipher: repo.iconCipher(), provider: drive };
     await saveIcon(icons, `${id}.example`, new Uint8Array(300).fill(id.length));
+    const digest = toBase64Url(await sha256(bytes));
+    const thumb = { sha256: digest, w: 1, h: 1, bytes: sealedBytes, src: 'og' as const, at: 1 };
+    records.set(id, thumb);
     if (id.startsWith('gone')) continue;
     const url = `https://${id}.example/`;
     await repo.apply([{ kind: 'add', input: { type: 'bookmark', id, title: id, url } }]);
-    if (id !== 'kept') continue;
-    const digest = toBase64Url(await sha256(bytes));
-    const thumb = { sha256: digest, w: 1, h: 1, bytes: sealedBytes, src: 'og' as const, at: 1 };
-    await repo.apply([{ kind: 'update', id, patch: { thumb } }]);
+    if (id === 'kept') await repo.apply([{ kind: 'update', id, patch: { thumb } }]);
   }
   await repo.flush();
   const keptIcon = await repo.iconCipher().name('kept.example');
+  const gone = (id: Gone): Bookmark => ({
+    ...(repo.getItem('kept') as Bookmark),
+    id,
+    title: id,
+    url: `https://${id}.example/`,
+    thumb: records.get(id)!,
+  });
   await chrome.storage.local.set({
     [onDriveKey('thumb', 'kept')]: 'digest',
     [onDriveKey('thumb', 'evicted')]: 'digest',
@@ -89,6 +111,11 @@ async function buildVault(): Promise<void> {
     dek: repo.exportDek(),
     liveIcons: [keptIcon, await repo.iconCipher().name('unnamed.example')].sort(),
     keptIcon,
+    goneIcons: {
+      'gone-1': await repo.iconCipher().name('gone-1.example'),
+      'gone-2': await repo.iconCipher().name('gone-2.example'),
+    },
+    gone: { 'gone-1': gone('gone-1'), 'gone-2': gone('gone-2') },
   };
   uninstallChromeMock();
 }
@@ -295,4 +322,101 @@ describe('while the undo of a replace import is on offer (§11.1)', () => {
       iconsOnDrive: [vault.keptIcon],
     });
   });
+});
+
+describe('a bookmark that comes back into the vault while a sweep runs', () => {
+  const BOTH: readonly Gone[] = ['gone-1', 'gone-2'];
+
+  /** Drive is on record as holding the pictures and icons of the two that have left as well. */
+  async function noted(): Promise<void> {
+    for (const id of BOTH) {
+      await chrome.storage.local.set({
+        [onDriveKey('thumb', id)]: 'digest',
+        [onDriveKey('icon', vault.goneIcons[id])]: 'digest',
+      });
+    }
+  }
+
+  /** Back by a merge import, as by a sync: the item, and the record naming its picture. */
+  async function back(id: Gone): Promise<void> {
+    await applyImport(repo, new Map([[id, vault.gone[id]]]), 'merge');
+  }
+
+  /** Run `event` for the one the sweep has not reached, while it deletes the other's file on Drive. */
+  function duringFirstDeletion(
+    method: 'deleteThumb' | 'deleteIcon',
+    event: (other: Gone) => Promise<void>,
+  ): void {
+    const original = drive[method].bind(drive);
+    vi.spyOn(drive, method).mockImplementationOnce(async (name) => {
+      await original(name);
+      await event(BOTH.find((id) => id !== name && vault.goneIcons[id] !== name)!);
+    });
+  }
+
+  it('keeps its picture, here and on Drive', async () => {
+    await noted();
+    let other: Gone | undefined;
+    duringFirstDeletion('deleteThumb', async (id) => {
+      other = id;
+      await back(id);
+      expect(await get(repo, id)).toMatchObject({ state: 'ready' });
+    });
+    await sweepThumbsOf(repo);
+
+    expect(await get(repo, other!)).toMatchObject({ state: 'ready' });
+    const after = await left();
+    expect(after['thumbsHere']).toEqual([other, 'kept']);
+    expect(after['thumbsOnDrive']).toEqual([other, 'kept', 'unnamed']);
+    expect(after['thumbNotes']).toEqual([other, 'kept']);
+  });
+
+  it('keeps the icon an add on its host found stored, here and on Drive', async () => {
+    await noted();
+    let other: Gone | undefined;
+    duringFirstDeletion('deleteIcon', async (id) => {
+      other = id;
+      const url = `https://${id}.example/new`;
+      await repo.apply([{ kind: 'add', input: { type: 'bookmark', title: id, url } }]);
+      await repo.flush();
+      // So neither Chrome nor the page is asked for another.
+      expect(await captureOnAdd(repo, url)).toBe('held');
+    });
+    await sweepIconsOf(repo);
+
+    const icon = vault.goneIcons[other!];
+    const after = await left();
+    expect(after['iconsHere']).toContain(icon);
+    expect(after['iconsOnDrive']).toContain(icon);
+    expect(after['iconNotes']).toContain(icon);
+  });
+
+  it('keeps what is still stored of it, wherever in a run it comes back', async () => {
+    let waits = 0;
+    for (;;) {
+      await start();
+      await noted();
+      let then: Record<string, readonly string[]> = {};
+      const run = during(waits + 1, async () => {
+        await back('gone-2');
+        then = await left();
+      });
+      await sweep();
+      vi.restoreAllMocks();
+      if (!run.landed()) break;
+      waits += 1;
+
+      const after = await left();
+      for (const [where, names] of Object.entries(then)) {
+        const its = names.filter((name) => name === 'gone-2' || name === vault.goneIcons['gone-2']);
+        expect(after[where], `${where}, back in wait ${waits}`).toEqual(expect.arrayContaining(its));
+      }
+      // The other one is still no bookmark's, and goes: in this run, or in the next.
+      await sweep();
+      const names = Object.values(await left()).flat();
+      expect(names, `back in wait ${waits}`).not.toContain('gone-1');
+      expect(names, `back in wait ${waits}`).not.toContain(vault.goneIcons['gone-1']);
+    }
+    expect(waits).toBeGreaterThan(15);
+  }, 60_000);
 });

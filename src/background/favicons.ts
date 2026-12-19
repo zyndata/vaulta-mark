@@ -235,20 +235,22 @@ async function keep(
  * a delete is a tombstone with an undo behind it, and a purge is the point at which the item is
  * really gone. The comparison is over *hosts*, which is a step further than the thumbnail sweep
  * goes — a host leaves the vault when its last bookmark does, and no delete ever mentions one.
- * Nothing is dropped while *Undo the import* is on offer, as there (`undoOnOffer`).
+ * Nothing is dropped while *Undo the import* is on offer, as there (`undoOnOffer`), nor after the
+ * vault has changed under the sweep.
  */
 export async function sweepOrphans(repo: VaultRepository): Promise<readonly string[]> {
   const provider = await activeProvider();
   const deps = storeDeps(repo, provider);
   const hosts = new Set<string>();
-  for (const item of repo.items().values()) {
+  const items = repo.items();
+  for (const item of items.values()) {
     if (!isBookmark(item)) continue;
     const host = iconHost(item.url);
     if (host !== null) hosts.add(host);
   }
   if (await undoOnOffer(repo)) return [];
-  // Reading the items is the question whether the vault is still open: it throws on a locked one.
-  return await sweepIcons(deps, hosts, () => repo.items());
+  // Every write makes a new map, and reading it throws on a locked vault.
+  return await sweepIcons(deps, hosts, () => repo.items() === items);
 }
 
 /** What one capture attempt came to. Reported to tests and to nobody else. */

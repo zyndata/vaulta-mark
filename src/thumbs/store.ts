@@ -281,29 +281,33 @@ export async function dropThumbs(deps: ThumbStoreDeps, itemIds: readonly string[
  * Delete what a housekeeping sweep found nothing in the vault for, pictures or icons, an entry at a
  * time: Drive's copy, then the one here (§14.6).
  *
- * `open` throws once the vault is locked. It is asked before every deletion, so a lock stops the
- * sweep with at most the one already asked for still to finish. Drive's copy goes first because a
- * sweep deletes there only what it finds stored here: cut short, it leaves the rest for the next one
- * to find. A deletion Drive refuses is swallowed, as in {@link dropThumbs}.
+ * `gone` is asked in the tick each deletion is issued: what has come back into the vault since the
+ * sweep compared is kept, and `gone` throws once the vault is locked, so a lock stops the sweep with
+ * at most the one already asked for still to finish. Drive's copy goes first because a sweep deletes
+ * there only what it finds stored here: cut short, it leaves the rest for the next one to find. A
+ * deletion Drive refuses is swallowed, as in {@link dropThumbs}. Answers what left this computer.
  */
 export async function dropOrphans(
   names: readonly string[],
-  open: () => unknown,
+  gone: (name: string) => boolean,
   provider: SyncProvider | null,
   onDrive: (drive: SyncProvider, name: string) => Promise<void>,
   here: (names: readonly string[]) => Promise<void>,
-): Promise<void> {
+): Promise<readonly string[]> {
   const drive = hasHeavyTier(provider) ? provider : null;
+  const dropped: string[] = [];
   for (const name of names) {
-    open();
+    if (!gone(name)) continue;
     try {
       if (drive !== null) await onDrive(drive, name);
     } catch {
       // See `dropThumbs`.
     }
-    open();
+    if (!gone(name)) continue;
     await here([name]);
+    dropped.push(name);
   }
+  return dropped;
 }
 
 /**
