@@ -1,0 +1,254 @@
+/**
+ * The manager's main screen, end to end: what a press does, and what it leaves alone.
+ *
+ * The real worker over `test/mocks/chrome.ts` and the real manager in jsdom, the way
+ * `kept-edits.test.ts` is, because each of these was a fault in the wiring between two parts that
+ * were right on their own: the tree and the list, the search box and the screens, the selection and
+ * the question about it. Where things are on the page is `test/e2e/layout-manager.spec.ts`.
+ */
+
+// @vitest-environment jsdom
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { drainWorker } from '../../helpers/worker.js';
+import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../mocks/chrome.js';
+
+const PASSWORD = 'a reasonably long master password';
+
+let mock: ChromeMock;
+let seededLocal: Record<string, unknown>;
+let seededSession: Record<string, unknown>;
+
+async function startWorker(): Promise<void> {
+  mock.terminateWorker();
+  vi.resetModules();
+  await import('../../../src/background/index.js');
+}
+
+/** Every request the page made has its answer, and the repaint after it has run. */
+async function settled(): Promise<void> {
+  for (let calm = 0, tries = 0; calm < 3; tries++) {
+    if (tries > 600) throw new Error('timed out waiting for the page to settle');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    calm = mock.messagesInFlight() === 0 ? calm + 1 : 0;
+  }
+}
+
+/** A message this page did not send: another window's, or the toolbar menu's. */
+async function elsewhere(message: unknown): Promise<Record<string, unknown>> {
+  const response = (await mock.sendMessage(message)) as Record<string, unknown>;
+  expect(response['type']).not.toBe('ERROR');
+  await settled();
+  return response;
+}
+
+async function addBookmark(title: string, parentId?: string): Promise<string> {
+  const url = `https://example.com/${title.toLowerCase().replaceAll(' ', '-')}`;
+  const id = ((await elsewhere({ type: 'ADD_URL', url, title }))['item'] as { id: string }).id;
+  if (parentId !== undefined) await elsewhere({ type: 'MOVE_ITEMS', ids: [id], parentId });
+  return id;
+}
+
+async function addFolder(title: string, parentId?: string): Promise<string> {
+  const inside = parentId === undefined ? {} : { parentId };
+  return (await elsewhere({ type: 'CREATE_FOLDER', title, ...inside }))['id'] as string;
+}
+
+async function mount(): Promise<void> {
+  document.body.innerHTML =
+    '<a class="vm-skip" href="#vm-root" hidden></a><div id="vm-root"></div><div id="vm-status"></div>';
+  const { mountManager } = await import('../../../src/manager/app.js');
+  const { parseResponse } = await import('../../../src/shared/messages.js');
+  const state = parseResponse(await mock.sendMessage({ type: 'GET_STATE' }));
+  if (state?.type !== 'STATE') throw new Error('no state');
+  mountManager(find('#vm-root'), state);
+  await settled();
+}
+
+/* ------------------------------------------------------------------ the page */
+
+function find(selector: string): HTMLElement {
+  const found = document.querySelector<HTMLElement>(selector);
+  if (found === null) throw new Error(`no ${selector}`);
+  return found;
+}
+
+function key(target: Element, name: string, init: KeyboardEventInit = {}): void {
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }),
+  );
+}
+
+/** The titles in the list, and of the selected ones. */
+function titles(selector = '.vm-row'): (string | null)[] {
+  return [...document.querySelectorAll(`${selector} .vm-row-title`)].map((row) => row.textContent);
+}
+
+function selected(): (string | null)[] {
+  return titles('.vm-row.is-selected');
+}
+
+async function select(id: string, init: MouseEventInit = {}): Promise<void> {
+  const row = find(`[role="option"][id="${id}"]`);
+  row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, ...init }));
+  row.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, ...init }));
+  await settled();
+}
+
+function folder(id: string): HTMLElement {
+  return find(`[role="treeitem"][data-key="${id}"]`);
+}
+
+/** The button that reads `label`, a count after it or not. The mock's i18n answers with the key. */
+function button(label: string): HTMLButtonElement {
+  // A dialog comes after the page, and its button is the one meant.
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('button')].reverse();
+  const found =
+    buttons.find((candidate) => candidate.textContent === label) ??
+    buttons.find((candidate) => candidate.textContent.startsWith(label));
+  if (found === undefined) throw new Error(`no ${label}`);
+  return found;
+}
+
+async function press(label: string): Promise<void> {
+  button(label).click();
+  await settled();
+}
+
+function searchBox(): HTMLInputElement {
+  return find('.vm-search') as HTMLInputElement;
+}
+
+async function search(query: string): Promise<void> {
+  searchBox().value = query;
+  searchBox().dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 140)); // the debounce
+  await settled();
+}
+
+function note(): HTMLTextAreaElement {
+  return find('.vm-detail [name="note"]') as HTMLTextAreaElement;
+}
+
+function typeNote(text: string): void {
+  note().focus();
+  note().value = text;
+  note().dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/* ------------------------------------------------------------------ harness */
+
+beforeAll(async () => {
+  mock = installChromeMock();
+  await startWorker();
+  await mock.sendMessage({ type: 'CREATE_VAULT', password: PASSWORD });
+  seededLocal = structuredClone(mock.storage.local.snapshot());
+  seededSession = structuredClone(mock.storage.session.snapshot());
+  mock.terminateWorker();
+  uninstallChromeMock();
+
+  // jsdom's `<dialog>` is inert: enough of one to open and answer.
+  Object.assign(window.HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      if (!this.open) return;
+      this.open = false;
+      this.dispatchEvent(new Event('close'));
+    },
+  });
+}, 60_000);
+
+beforeEach(async () => {
+  mock = installChromeMock();
+  await mock.storage.local.set(structuredClone(seededLocal));
+  await mock.storage.session.set(structuredClone(seededSession));
+  await startWorker();
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  await drainWorker();
+  document.body.replaceChildren();
+  uninstallChromeMock();
+});
+
+afterAll(() => {
+  uninstallChromeMock();
+});
+
+/* ------------------------------------------------------------------ the folder tree */
+
+describe('opening and closing a folder in the tree is not going to it', () => {
+  it.each<[string, (id: string) => void]>([
+    [
+      'the arrow beside it',
+      (id) => {
+        folder(id).querySelector<HTMLElement>('.vm-twisty')!.click();
+      },
+    ],
+    [
+      '→ and ←',
+      (id) => {
+        key(folder(id), folder(id).getAttribute('aria-expanded') === 'true' ? 'ArrowLeft' : 'ArrowRight');
+      },
+    ],
+  ])('with %s: the search, the selection and what is typed stay', async (_what, toggle) => {
+    const outer = await addFolder('Outer');
+    const inner = await addFolder('Inner', outer);
+    const one = await addBookmark('Page one');
+    const two = await addBookmark('Page two');
+    await mount();
+    await search('page');
+    await select(one);
+    typeNote('half a paragraph');
+
+    folder(outer).focus();
+    toggle(outer);
+    await settled();
+    expect(folder(outer).getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(folder(outer));
+    expect(folder(inner)).not.toBeNull();
+    expect(selected()).toEqual(['Page one']);
+    expect(note().value).toBe('half a paragraph');
+
+    // Several at once, and closed again.
+    await select(two, { ctrlKey: true });
+    folder(outer).focus();
+    toggle(outer);
+    await settled();
+    expect(folder(outer).getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(folder(outer));
+    expect(selected()).toHaveLength(2);
+    expect(searchBox().value).toBe('page');
+    expect(titles()).toHaveLength(2);
+  });
+
+  it('nor in a folder deleted elsewhere, where what was typed is waiting for its bookmark', async () => {
+    const outer = await addFolder('Outer');
+    await addFolder('Inner', outer);
+    const doomed = await addFolder('Doomed');
+    const one = await addBookmark('One', doomed);
+    await mount();
+    folder(doomed).click();
+    await settled();
+    await select(one);
+    typeNote('half a paragraph');
+
+    await elsewhere({ type: 'DELETE_FOLDER', id: doomed, mode: 'reparent' });
+    expect(titles()).toEqual([]);
+    folder(outer).focus();
+    key(folder(outer), 'ArrowRight');
+    await settled();
+    expect(folder(outer).getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(folder(outer));
+    expect(find('#vm-status').textContent).toBe('');
+
+    await press('navAllBookmarks');
+    await select(one);
+    expect(note().value).toBe('half a paragraph');
+  });
+});

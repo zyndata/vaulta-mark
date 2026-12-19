@@ -125,14 +125,14 @@ describe('the folder tree keeps the keyboard', () => {
     );
   }
 
-  it('on → ← and Enter, each of which navigates and so rebuilds the tree', async () => {
+  it('on → ← and Enter, each of which rebuilds the tree', async () => {
     const recipes = await addFolder('Recipes');
     await addFolder('Cakes', recipes);
     await addFolder('Work');
     await mount();
     await until(() => treeItem('Recipes') !== null, 'the tree');
 
-    // → on a closed folder opens it — and goes there, which repaints the whole sidebar.
+    // → on a closed folder opens it, which repaints the whole sidebar.
     const before = treeItem('Recipes')!;
     before.focus();
     key(before, 'ArrowRight');

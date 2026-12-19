@@ -43,6 +43,7 @@ function mount(overrides: Partial<SidebarDeps> = {}): HTMLElement {
     scope: { kind: 'folder', folderId: ROOT_ID },
     query: '',
     goTo: () => undefined,
+    repaint: () => undefined,
     searchFor: () => undefined,
     newFolder: () => undefined,
     editTag: () => undefined,
@@ -142,7 +143,7 @@ it('refuses a drop on a folder that cannot take it, rather than handing it to th
     acceptsDrop: (id) => id !== 'c',
     onDropInFolder: (id) => into.push(id),
   };
-  // The twisty opens the parent and asks the page to repaint (`goTo`); the repaint is a new mount.
+  // The twisty opens the parent and asks the page to repaint; the repaint is a new mount.
   const closed = mount(deps);
   closed.querySelector<HTMLElement>('.vm-twisty')?.click();
   closed.remove();

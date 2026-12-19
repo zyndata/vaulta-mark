@@ -545,6 +545,7 @@ export function mountManager(
         goTo: (scope) => {
           goTo(scope);
         },
+        repaint: paintSidebar,
         searchFor: (query) => {
           // The box is filled programmatically, so no `input` fires and no debounce is pending —
           // but one may be left over from typing a moment ago, and it must not overwrite this.

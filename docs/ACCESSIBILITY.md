@@ -134,6 +134,9 @@ deleting it here, even if the delete is undone; a folder deleted around it does 
 | **F2** | Open that folder's panel — rename it, or delete it |
 | **Delete** | Delete the folder, after asking what happens to its contents |
 
+Opening and closing a folder is not going to it: the list, the search, the selection and what is
+typed in the detail pane stay as they are.
+
 **Reordering is the one place where a pointer gesture needed a deliberate equivalent**, and Alt+arrow
 is it — not a lesser version but the same operation: repeated, it reaches every position, and it
 needs no "pick up / put down" mode for a screen reader to narrate. Re-parenting has always had its

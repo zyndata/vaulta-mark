@@ -35,6 +35,13 @@ export interface SidebarDeps {
   readonly scope: Scope;
   readonly query: string;
   readonly goTo: (scope: Scope) => void;
+  /**
+   * Draw the sidebar again: a folder was opened or closed, and nothing else changed.
+   *
+   * Not {@link goTo} with the folder already open, which is what it was: that is a navigation, and
+   * navigating drops the selection, the search and what is typed in the detail pane.
+   */
+  readonly repaint: () => void;
   readonly searchFor: (query: string) => void;
   readonly newFolder: () => void;
   /** The pencil beside a tag: rename it everywhere, or take it off everything. */
@@ -223,7 +230,7 @@ function treeItem(
             // The row navigates; the twisty only opens. Without this the two fight over one click.
             event.stopPropagation();
             toggle(node.id);
-            deps.goTo(deps.scope);
+            deps.repaint();
           },
         },
         open ? '▾' : '▸',
@@ -336,9 +343,10 @@ function toggle(id: string): void {
  * Arrow-key navigation, as the tree pattern prescribes — plus Delete.
  *
  * Right opens a closed folder and steps into an open one; Left closes an open folder and steps out
- * of a closed one. Up and Down walk the items that are actually visible, which is what
- * `querySelectorAll` over the rendered tree gives us for free — a collapsed subtree is not in the
- * DOM, so it cannot be stepped onto.
+ * of a closed one. Neither goes to the folder, so the list and the detail pane stay as they are. Up
+ * and Down walk the items that are actually visible, which is what `querySelectorAll` over the
+ * rendered tree gives us for free — a collapsed subtree is not in the DOM, so it cannot be stepped
+ * onto.
  *
  * **Delete acts on the focused folder, not on the current one.** They are usually the same, because
  * arrowing onto a folder does not navigate into it and clicking one does both — but "the folder the
@@ -383,13 +391,13 @@ function onTreeKeydown(
     case 'ArrowRight':
       if (hasChildren && !isOpen && id !== undefined) {
         toggle(id);
-        current.click();
+        deps.repaint();
       } else if (isOpen) focusAt(index + 1);
       break;
     case 'ArrowLeft':
       if (isOpen && id !== undefined) {
         toggle(id);
-        current.click();
+        deps.repaint();
       } else {
         const level = Number(current.getAttribute('aria-level'));
         for (let back = index - 1; back >= 0; back--) {
