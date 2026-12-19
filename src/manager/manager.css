@@ -149,12 +149,16 @@ body.vm-manager {
  *
  * The fallbacks are the defaults in `vault/types.ts`. They matter for the moment before the script
  * runs, and they are the reason a stylesheet-only reader can still see how wide the columns are.
+ *
+ * A width is what its column gets when there is room for it. Two columns dragged wide on a large
+ * screen used to leave the list nothing in a smaller window, so each gives way down to its own
+ * smallest width (the same file again) before the list goes below 16rem.
  */
 .vm-layout {
   display: grid;
   grid-template-columns:
-    var(--vm-sidebar-width, 16.5rem) auto minmax(0, 1fr)
-    auto var(--vm-detail-width, 24rem);
+    minmax(10rem, var(--vm-sidebar-width, 16.5rem)) auto minmax(16rem, 1fr)
+    auto minmax(15rem, var(--vm-detail-width, 24rem));
   flex: 1 1 auto;
   min-height: 0;
   /* The containing block for the floating preview card, which has to be free to sit outside the
