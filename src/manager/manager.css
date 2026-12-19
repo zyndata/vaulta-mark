@@ -57,9 +57,17 @@ body.vm-manager {
 
 /* ------------------------------------------------------------------ top bar */
 
+/*
+ * It wraps. What fits one line in English at 1024 px does not in Polish, and a sync error is a
+ * sentence in either: on one line it pushed Settings and Lock out of the window, and Lock has to be
+ * reachable whatever went wrong. A second line ends where the first does, so Lock stays in the
+ * corner it is looked for in.
+ */
 .vm-topbar {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--vm-gap);
+  justify-content: flex-end;
   align-items: center;
   flex: none;
   padding: 0.6rem 1rem;
@@ -72,9 +80,10 @@ body.vm-manager {
   font-size: 1.0625rem;
 }
 
+/* The basis is what it wraps at: the box at its narrowest, and the hint. */
 .vm-search-slot {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 17rem;
   gap: 0.5rem;
   align-items: baseline;
   min-width: 0;
@@ -93,8 +102,18 @@ body.vm-manager {
   font: inherit;
 }
 
+/* The box gives, and the hint beside it stays on one line. */
+.vm-search-slot > :not(.vm-search) {
+  flex: none;
+}
+
 .vm-sort {
   flex: none;
+}
+
+/* "Sorted by best match." takes the list's place in a search, and no more height than it had. */
+.vm-sort p {
+  margin: 0;
 }
 
 .vm-sort select {
@@ -104,6 +123,21 @@ body.vm-manager {
   background: var(--vm-bg);
   color: var(--vm-fg);
   font: inherit;
+}
+
+/* Wide enough for "Last synced 3 minutes ago"; an error wraps in it (`.vm-sync`). */
+.vm-sync-slot {
+  max-width: 20rem;
+}
+
+.vm-topbar-actions {
+  display: flex;
+  flex: none;
+  gap: var(--vm-gap);
+}
+
+.vm-topbar-actions .vm-button {
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------------ layout */
@@ -850,7 +884,7 @@ body.vm-manager {
   color: var(--vm-muted);
   font: inherit;
   font-size: 0.8125rem;
-  white-space: nowrap;
+  text-align: start;
   cursor: pointer;
 }
 

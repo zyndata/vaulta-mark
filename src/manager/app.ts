@@ -482,36 +482,41 @@ export function mountManager(
       ),
       sortSlot,
       syncSlot,
+      // One thing to the line it is on: wrapped one at a time, they left Lock alone under the rest.
       h(
-        'button',
-        {
-          type: 'button',
-          class: 'vm-button vm-button--quiet vm-button--inline',
-          onclick: openIo,
-        },
-        msg('managerIoButton'),
-      ),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'vm-button vm-button--quiet vm-button--inline',
-          onclick: () => {
-            void openSettings();
+        'div',
+        { class: 'vm-topbar-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'vm-button vm-button--quiet vm-button--inline',
+            onclick: openIo,
           },
-        },
-        msg('managerSettingsButton'),
-      ),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'vm-button vm-button--danger vm-button--inline',
-          onclick: () => {
-            void send({ type: 'LOCK' });
+          msg('managerIoButton'),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'vm-button vm-button--quiet vm-button--inline',
+            onclick: () => {
+              void openSettings();
+            },
           },
-        },
-        msg('managerLockButton'),
+          msg('managerSettingsButton'),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'vm-button vm-button--danger vm-button--inline',
+            onclick: () => {
+              void send({ type: 'LOCK' });
+            },
+          },
+          msg('managerLockButton'),
+        ),
       ),
     ),
     bannerSlot,
