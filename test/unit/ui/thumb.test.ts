@@ -451,4 +451,52 @@ describe('position', () => {
     position(card, anchor, host);
     expect(Number.parseInt(card.style.left, 10)).toBe(500 - 320 - 8);
   });
+
+  /**
+   * A card of a picture and `words` px of everything else, over a row in a popup-sized host. The
+   * boxes answer as a layout would: the card is as tall as what is in it, the picture no taller
+   * than it is allowed to be.
+   */
+  function pictured(row: { top: number }, picture: number, words: number): HTMLElement {
+    const host = document.createElement('div');
+    const anchor = document.createElement('div');
+    const card = document.createElement('div');
+    const image = document.createElement('img');
+    card.append(image);
+    const drawn = (): number =>
+      image.style.maxHeight === ''
+        ? picture
+        : Math.min(picture, Number.parseFloat(image.style.maxHeight));
+    image.getBoundingClientRect = () => ({ height: drawn() }) as DOMRect;
+    card.getBoundingClientRect = () => ({ width: 320, height: drawn() + words }) as DOMRect;
+    boxed(host, { left: 0, top: 0, width: 360, height: 500 });
+    boxed(anchor, { left: 0, top: row.top, bottom: row.top + 40, width: 360, height: 40 });
+
+    position(card, anchor, host);
+    return card;
+  }
+
+  const limit = (card: HTMLElement): string | undefined => card.querySelector('img')?.style.maxHeight;
+
+  it('makes a picture smaller when neither side of the row has room for it', () => {
+    // 254 px under the row and 186 px over it, for a card of 300.
+    const under = pictured({ top: 200 }, 280, 20);
+    expect(under.style.top).toBe('246px');
+    expect(limit(under)).toBe('234px');
+
+    // 154 px under it and 286 px over it: the larger side, and its edge at the row.
+    const over = pictured({ top: 300 }, 280, 20);
+    expect(over.style.top).toBe('8px');
+    expect(limit(over)).toBe('266px');
+  });
+
+  it('leaves a picture that fits alone, to the last pixel', () => {
+    for (const [card, top] of [
+      [pictured({ top: 200 }, 234, 20), '246px'],
+      [pictured({ top: 300 }, 266, 20), '8px'],
+    ] as const) {
+      expect(card.style.top).toBe(top);
+      expect(limit(card)).toBe('');
+    }
+  });
 });

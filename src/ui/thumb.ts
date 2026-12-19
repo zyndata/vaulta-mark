@@ -287,21 +287,35 @@ export class ThumbPopover {
 export function position(card: HTMLElement, anchor: HTMLElement, host: HTMLElement): void {
   const box = anchor.getBoundingClientRect();
   const frame = host.getBoundingClientRect();
-  const size = card.getBoundingClientRect();
+  let size = card.getBoundingClientRect();
+
+  // Below the row if it fits, above it if it does not, and the larger of the two if it fits on
+  // neither. Never overlapping the row itself: the card is a preview of what is under the pointer,
+  // and covering it is how a hover preview becomes a flickering loop of enter and leave events.
+  const below = box.bottom - frame.top + 6;
+  const roomBelow = frame.height - below;
+  const roomAbove = box.top - frame.top - 6 - 8;
+  const under = size.height <= roomBelow || roomBelow > roomAbove;
+
+  // What is still too tall gives way in the picture, the one part that can. Its box has its size
+  // before its bytes are decoded (`previewCard` writes it on the tag), so measuring now is enough.
+  const excess = size.height - (under ? roomBelow : roomAbove);
+  const picture = card.querySelector('img');
+  if (excess > 0 && picture !== null) {
+    const height = picture.getBoundingClientRect().height - excess;
+    picture.style.maxHeight = `${String(Math.max(0, Math.floor(height)))}px`;
+    size = card.getBoundingClientRect();
+  }
 
   const left = Math.min(
     Math.max(8, box.left - frame.left),
     Math.max(8, frame.width - size.width - 8),
   );
-  // Below the row if it fits, above it if it does not. Never overlapping the row itself: the card is
-  // a preview of what is under the pointer, and covering it is how a hover preview becomes a
-  // flickering loop of enter and leave events.
-  const below = box.bottom - frame.top + 6;
-  const above = box.top - frame.top - size.height - 6;
-  const top = below + size.height <= frame.height ? below : Math.max(8, above);
+  const top = under ? below : Math.max(8, box.top - frame.top - size.height - 6);
 
   card.style.left = `${String(Math.round(left))}px`;
-  card.style.top = `${String(Math.round(top))}px`;
+  // Down, never up: half a pixel past the host's edge is enough for the popup to grow a scrollbar.
+  card.style.top = `${String(Math.floor(top))}px`;
 }
 
 /** The detail pane's inline preview: the picture and, under it, whatever the card said. */

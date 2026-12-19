@@ -773,6 +773,8 @@ form > .vm-button + .vm-button--inline {
   display: block;
   max-width: 100%;
   height: auto;
+  /* Whole, where `ui/thumb.ts` has given it less height than its width asks for. */
+  object-fit: contain;
   border-radius: var(--vm-radius);
   background: var(--vm-surface);
 }
