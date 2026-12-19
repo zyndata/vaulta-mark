@@ -424,7 +424,7 @@ describe('probe', () => {
 
   it('says nothing when it fires into a world that is no longer there', async () => {
     const saved = globalThis.chrome;
-    delete (globalThis as { chrome?: typeof chrome }).chrome;
+    (globalThis as { chrome?: typeof chrome | undefined }).chrome = undefined;
     await expect(probe()).resolves.toBeUndefined();
     (globalThis as { chrome?: typeof chrome }).chrome = saved;
   });

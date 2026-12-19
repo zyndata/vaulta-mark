@@ -1,15 +1,15 @@
 /**
- * Stop what a service worker started, before the test that started it hands the browser on.
+ * Land what the service worker started, and stop it.
  *
- * MV3 takes a worker's timers and its running work down with it. `terminateWorker()` in the chrome
- * mock can only drop its listeners: the repository's coalesced write (300 ms), the sync debounce
- * (3 s), the probe 3 s after a start, and a sync already running all outlive it, and each reaches
- * `chrome` through the global — which by then is the *next* test's mock. A sync from a finished test
- * pushed that test's vault into the next one's Chrome sync area, whose own next sync then merged it:
- * a revision nobody made, and records from a vault the test never had.
+ * Not what keeps one test's worker out of the next one's browser: `setup/own-browser.ts` does that
+ * for every file, by cutting the work off. This is for where the work has to be *done* first:
+ *
+ * - a vault made once and restored for every test, whose last change may still be on the
+ *   repository's 300 ms timer when the storage is read;
+ * - the end of a test that changes the vault, so that a write that fails, fails that test.
  *
  * Imported dynamically, so it reaches the worker the test last started after `vi.resetModules()`
- * rather than an instance of its own.
+ * rather than an instance of its own. One torn down before that is not reached, and should not be.
  */
 export async function drainWorker(): Promise<void> {
   const session = await import('../../src/background/session.js');

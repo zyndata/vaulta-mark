@@ -117,6 +117,17 @@ clock.advance(61_000); // the write-rate window slides
 Use `installChromeMock()` when the code under test reads the global `chrome` at import time (the
 service worker does), and remember `vi.resetModules()` so each test imports it fresh.
 
+**Each test has its own browser.** [`test/setup/own-browser.ts`](../test/setup/own-browser.ts) runs
+before every Vitest file and gives the global `chrome` per test: whatever a test started — a worker's
+timers, a sync still running — sees the browser that test installed, and is stopped when the test
+ends, so it cannot write into the next one's. There is nothing to call for that. Two things follow:
+
+- a write still on its timer when the test ends is never made. Where it has to be — a vault made once
+  in `beforeAll` and restored for every test — call `drainWorker()` from
+  [`test/helpers/worker.ts`](../test/helpers/worker.ts) first;
+- a test that takes `chrome` away assigns `undefined` (or calls `uninstallChromeMock()`). `delete`
+  would remove the property that does all this.
+
 Tests that touch the DOM opt into jsdom with a `@vitest-environment jsdom` docblock at the top of the
 file — the default environment is Node, because everything except `src/ui/**` runs without a document.
 

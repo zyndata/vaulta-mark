@@ -319,8 +319,10 @@ export interface ChromeMock {
    *
    * Call this before re-importing the worker in a test that simulates a restart. Without it the
    * old module registry keeps answering messages alongside the new one — two workers over one
-   * storage area, which is a state Chrome never produces and which leaks unawaited writes into
-   * whatever runs next.
+   * storage area, which is a state Chrome never produces.
+   *
+   * Listeners only, and nothing is landed for the worker that goes: its timers and whatever it was
+   * doing run on until the test ends, where `setup/own-browser.ts` stops them.
    */
   terminateWorker(): void;
   /** Fire `chrome.runtime.onInstalled`. */
@@ -1225,7 +1227,10 @@ export function createChromeMock(options: ChromeMockOptions = {}): ChromeMock {
   };
 }
 
-/** Install the mock as `globalThis.chrome`. Call `uninstallChromeMock()` in `afterEach`. */
+/**
+ * Install the mock as `globalThis.chrome`, for the test that calls this and what it starts — or, from
+ * `beforeAll`, for the file's tests that install none. Call `uninstallChromeMock()` in `afterEach`.
+ */
 export function installChromeMock(options: ChromeMockOptions = {}): ChromeMock {
   const mock = createChromeMock(options);
   (globalThis as { chrome?: typeof chrome }).chrome = mock.chrome;
@@ -1233,7 +1238,8 @@ export function installChromeMock(options: ChromeMockOptions = {}): ChromeMock {
 }
 
 export function uninstallChromeMock(): void {
-  delete (globalThis as { chrome?: typeof chrome }).chrome;
+  // Assigned, not deleted: the property itself is `setup/own-browser.ts`'s.
+  (globalThis as { chrome?: typeof chrome | undefined }).chrome = undefined;
   // `plural()` caches the resolved UI language for the life of the module, which in a browser is the
   // life of the document and here is the life of the whole run. A test that installs a Polish mock
   // would otherwise leave every test after it counting in Polish.

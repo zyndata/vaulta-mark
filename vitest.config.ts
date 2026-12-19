@@ -37,6 +37,8 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['test/unit/**/*.test.ts', 'test/integration/**/*.test.ts'],
+    // A browser per test: what one leaves running cannot reach the next.
+    setupFiles: ['test/setup/own-browser.ts'],
     env: { VM_BUDGET_TIER: budgetTier() },
     coverage: {
       provider: 'v8',
