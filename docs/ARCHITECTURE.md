@@ -357,6 +357,20 @@ in sequence. Rules:
   or deleted. An item that is its own parent is kept: only its place is wrong, and a merge or an
   import puts it at the top level (§6.4).
 
+  A bookmark whose address is a `javascript:` or a `data:` one is left out whole as well: it holds a
+  script or a page of its own, not a place to go, and no version has ever saved one, because every
+  way in has been held to §3.5's allowlist since 1.0.0. The scheme is whatever `new URL(url).protocol`
+  says, since that is what the browser goes by: spaces and control characters in front, tabs and line
+  breaks anywhere, and letter case do not hide it. The address is trimmed first, as `normalizeUrl`
+  does: `URL` cannot parse one behind a no-break space, but the next thing to write that bookmark
+  again would have stored the script without it. Nothing else about an address is judged here. A
+  long one, a `file:` or `chrome:` one, and one `URL` cannot parse are carried as they are (§3.5).
+  The question is put to every bookmark at every unlock, so an address is parsed only if its first
+  visible character is a `d` or a `j`: 5,000 ordinary bookmarks are read in 0.9 ms, where it was
+  0.8 (measured 2026-12-19). A pending conflict (§6.5) whose other side is such a bookmark is
+  dropped when the records are read: there is nothing left to choose, and choosing it would put the
+  address into the vault, and from there into a backup that its own restore refuses.
+
   Authentication does not make the bytes ours. A `.vmv` opens under a password its author chose, so
   it proves only that whoever made the file knew that password, and an import (§11.1) can bring in
   an item no build of VaultaMark wrote. One such item — `tags: 5` — broke the tag list, search and
@@ -365,6 +379,17 @@ in sequence. Rules:
   computer that receives it by sync from one that does. Dropping rather than refusing keeps such a
   vault unlockable. Every computer drops the same fields and items from the same bytes, so merges
   still agree.
+
+  A computer still on 1.2.3 drops nothing, and goes on keeping and sending an item this build leaves
+  out. The two do not trade pushes over it: this build takes in everything else that was sent, finds
+  nothing of its own to send back, and sends nothing. Its next change of its own sends the vault as
+  it reads it, without the item, and the older computer takes that for a purge (§6.4) and drops its
+  copy — unless the item was edited there since its last sync, in which case it is kept, sent once
+  more, and dropped after the next change from here. No conflict is raised at any point. A bookmark
+  both hold whose address the older computer turned into a `javascript:` or `data:` one goes the same
+  way: read here, it is gone from the synced copy, so it goes from this vault too, unless it was
+  edited here since the last sync. (Run against the released 1.2.3 code on 2026-12-19.)
+
   **A well-formed item comes out as the very object that went in**, so reading never changes a byte
   of a vault any build wrote; what was dropped reaches storage with the next change to its bucket.
   An import is stricter, and refuses the file (§11.1).
@@ -471,7 +496,9 @@ written case for a runtime dependency. This is not that case.
   one saved from a page would. A `.vmv` restore — a backup or the Drive container — and a sync
   merge apply neither this nor the scheme allowlist: they carry a vault's own contents, saved
   through these doors or before they existed, and a restore that dropped what had been saved would
-  not be one (§11.1). There is no other way in: no plaintext bookmark file, HTML or JSON, is read.
+  not be one (§11.1). A `javascript:` or `data:` address is the one thing they do not carry, because
+  no version ever saved one: a restore refuses the file, and reading a vault leaves the bookmark out
+  (§3.3). There is no other way in: no plaintext bookmark file, HTML or JSON, is read.
   An edit is held to the larger of the limit and the address the bookmark already has
   (`replacing`), so an address saved before the limit existed — or restored, or synced from a
   computer without it — survives a save of the bookmark's title and may be shortened, but is never
@@ -3587,14 +3614,17 @@ Import modes:
 a vault sealed under a password, not a page's say-so, and what it holds was saved through those
 doors or before they existed. A restore that refused a bookmark the add button would refuse today
 would lose it with nowhere to say so. It arrives as it was, and an edit may keep or shorten its
-address but not lengthen it (§3.5). The same is true of a sync merge, for the same reason.
+address but not lengthen it (§3.5). The same is true of a sync merge, for the same reason. A
+`javascript:` or `data:` address is not such a bookmark: those doors were never open to one, in any
+version, so it is one of the things below that refuse the file.
 
-**What a file's items are checked for is their shape.** Opening the file proves only that whoever
-made it knew its password, not that VaultaMark wrote it (§3.3). So every item has to pass §3.3's
-check with nothing dropped, replaced or left out: an item that would be tidied, or left out for an
-empty or `root` id, refuses the whole file, before anything is written, with `CorruptVaultError`
-naming the item's position in the file — never its title or address, which are what a diagnostic
-must not carry. Refused here rather than tidied as at unlock: an unlock has no other copy to fall back on, an
+**What a file's items are checked for is that VaultaMark could have written them.** Opening the file
+proves only that whoever made it knew its password, not that VaultaMark wrote it (§3.3). So every
+item has to pass §3.3's check with nothing dropped, replaced or left out: an item that would be
+tidied, or left out for an empty or `root` id or a `javascript:` or `data:` address, refuses the
+whole file — either shape of it — before anything is written, with `CorruptVaultError` naming the
+item's position in the file — never its title or address, which are what a diagnostic must not
+carry. Refused here rather than tidied as at unlock: an unlock has no other copy to fall back on, an
 import has not written anything yet, and a backup or sync file VaultaMark wrote passes, because it
 writes what it read and reading has already tidied or left out everything this check refuses. One
 that does not was built or edited by something else, or written by an earlier version from a vault
