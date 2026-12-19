@@ -62,6 +62,7 @@ import {
   refreshAll,
   refreshDetail,
   refreshHistoryPresence,
+  refreshTree,
   refreshView,
   relist,
   reorderParent,
@@ -1499,15 +1500,16 @@ export function mountManager(
     if (mode === null) return;
 
     const response = await send({ type: 'DELETE_FOLDER', id: item.id, mode });
-    if (response.type === 'ERROR') {
-      warn(response.code);
-    } else {
-      forgetEdits([item.id]);
-      // Standing inside a folder that no longer exists would leave the list permanently empty.
-      if (state.scope.kind === 'folder' && state.scope.folderId === item.id) {
-        relist(state, { scope: { kind: 'folder', folderId: ROOT_ID } });
-      }
-    }
+    if (response.type === 'ERROR') warn(response.code);
+    else forgetEdits([item.id]);
+    // Standing inside a folder that no longer exists would leave the list permanently empty. The
+    // tree says which do, not the answer: an error can come after the change was made, from a write
+    // that failed or a worker that died. With no tree either, this folder is taken for deleted.
+    await refreshTree(state);
+    const { scope, tree } = state;
+    const open = scope.kind === 'folder' ? scope.folderId : ROOT_ID;
+    const gone = tree === null ? open === item.id : !tree.folders.some(({ id }) => id === open);
+    if (open !== ROOT_ID && gone) relist(state, { scope: { kind: 'folder', folderId: ROOT_ID } });
     await reloadAll();
   }
 
@@ -1625,16 +1627,15 @@ export function mountManager(
     if (!confirmed) return;
 
     const response = await send({ type: 'DELETE_TAG', tag });
-    if (response.type === 'ERROR') {
-      warn(response.code);
-    } else {
-      say(plural('tagDeleted', response.count, [String(response.count)]));
-      // A tag filter that no longer matches anything would leave the list permanently empty, in the
-      // same way standing inside a deleted folder does.
-      if (state.query === tagQuery(tag)) {
-        relist(state, { query: '' });
-        search.value = '';
-      }
+    if (response.type === 'ERROR') warn(response.code);
+    else say(plural('tagDeleted', response.count, [String(response.count)]));
+    // A tag filter that no longer matches anything would leave the list permanently empty, in the
+    // same way standing inside a deleted folder does, and the tree says so here too.
+    await refreshTree(state);
+    const gone = state.tree?.tags.some((entry) => entry.tag === tag) !== true;
+    if (gone && state.query === tagQuery(tag)) {
+      relist(state, { query: '' });
+      search.value = '';
     }
     await reloadAll();
   }

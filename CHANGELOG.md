@@ -409,6 +409,8 @@ below.
   the folder path and the sort order did the same, and so did any change arriving meanwhile, such as
   a sync. The keyboard now stays on the folder or button you were on, and moves to the list when
   that button has nothing left to do.
+- **Deleting a folder with everything in it goes back to the top level when one of its subfolders is
+  open.** The manager went on showing that subfolder, as an empty one, though it was gone.
 - **A preview pinned with a quick click stays open.** Clicking a bookmark's eye within a moment of
   pointing at it opened the preview, swapped it for one that was not pinned, and closed that when
   the pointer moved away. In the manager, <kbd>P</kbd> pressed just after the pointer crossed

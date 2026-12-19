@@ -956,6 +956,137 @@ describe('a change made here and refused leaves the bookmark and what was typed 
   });
 });
 
+/**
+ * An error is not always a refusal: the vault's write can fail after the change was made in the
+ * worker's memory, and the worker can be gone before it answers. What is left to list is the vault's
+ * to say, not the answer's.
+ */
+describe.each<[string, (request: string) => void]>([
+  ['done', () => undefined],
+  [
+    'made, and the write of it failed',
+    (request) => {
+      const set = mock.storage.local.set;
+      let failing = false;
+      vi.spyOn(mock.storage.local, 'set').mockImplementation(async (items) => {
+        if (failing) {
+          failing = false;
+          throw new Error('refused');
+        }
+        await set(items);
+      });
+      asking(async (message) => {
+        failing = message.type === request;
+        return await mock.sendMessage(message);
+      });
+    },
+  ],
+  [
+    'made, and the answer to it lost',
+    (request) => {
+      asking(async (message) => {
+        const answer = await mock.sendMessage(message);
+        if (message.type === request) throw new Error('The message port closed.');
+        return answer;
+      });
+    },
+  ],
+  [
+    'made, and the folders and tags could not be read after it',
+    (request) => {
+      let made = false;
+      asking(async (message) => {
+        made ||= message.type === request;
+        if (made && message.type === 'GET_TREE') return { type: 'ERROR', code: 'UNKNOWN' };
+        return await mock.sendMessage(message);
+      });
+    },
+  ],
+])('a delete here of what the list is of leaves the top level listed: %s', (how, arrange) => {
+  /** The bookmark at the top level is listed, and the sidebar says that is where this is. */
+  function atTheTop(two: string): void {
+    expect(row(two)).not.toBeNull();
+    expect(document.querySelector('.vm-nav-button.is-current')!.textContent).toContain(
+      'navAllBookmarks',
+    );
+    const alert = document.querySelector('#vm-status [role="alert"]');
+    if (/failed|lost/u.test(how)) expect(alert).not.toBeNull();
+    else expect(alert).toBeNull();
+  }
+
+  it.each(['folderDeleteReparent', 'folderDeleteRecursive'] as const)('a folder, %s', async (mode) => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    const two = await addBookmark('Two');
+    await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+    await mount();
+    await openFolder(recipes);
+    await select(one);
+    type('note', 'half a paragraph');
+    arrange('DELETE_FOLDER');
+    await deleteTheFolder(mode);
+    atTheTop(two);
+
+    if (mode === 'folderDeleteRecursive') {
+      expect(row(one)).toBeNull();
+      expect(shown()).toBeNull();
+      vi.restoreAllMocks();
+      await elsewhere({ type: 'RESTORE_ITEMS', ids: [recipes] });
+      await openFolder(recipes);
+    }
+    await select(one);
+    expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
+  });
+
+  // Which folders went with it is the tree's to say.
+  if (!how.includes('could not be read')) {
+    it.each([
+      ['with everything in it', 'folderDeleteRecursive'],
+      ['but not this one, which stays listed', 'folderDeleteReparent'],
+    ])('the folder around it, %s', async (_what, mode) => {
+      const recipes = await addFolder('Recipes');
+      const cakes = await addFolder('Cakes');
+      const one = await addBookmark('One');
+      const two = await addBookmark('Two');
+      await elsewhere({ type: 'MOVE_ITEMS', ids: [cakes], parentId: recipes });
+      await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: cakes });
+      await mount();
+      document.querySelector<HTMLElement>(`[data-key="${recipes}"] .vm-twisty`)!.click();
+      await settled();
+      await openFolder(cakes);
+      expect(row(one)).not.toBeNull();
+      arrange('DELETE_FOLDER');
+      document
+        .querySelector(`[data-key="${recipes}"]`)!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+      await press(mode);
+      if (mode === 'folderDeleteRecursive') {
+        atTheTop(two);
+      } else {
+        expect(row(one)).not.toBeNull();
+        expect(document.querySelector(`[data-key="${cakes}"][aria-selected="true"]`)).not.toBeNull();
+      }
+    });
+  }
+
+  it('a tag', async () => {
+    const one = await addBookmark('One');
+    const two = await addBookmark('Two');
+    await elsewhere({ type: 'TAG_ITEMS', ids: [one], add: ['news'], remove: [] });
+    await mount();
+    await openTag();
+    expect(row(two)).toBeNull();
+    await select(one);
+    type('note', 'half a paragraph');
+    arrange('DELETE_TAG');
+    await deleteTheTag();
+    atTheTop(two);
+    expect(document.querySelector<HTMLInputElement>('.vm-search')!.value).toBe('');
+    await select(one);
+    expect(shown()).toEqual({ title: 'One', note: 'half a paragraph', tags: '', tag: '' });
+  });
+});
+
 it('and by a change elsewhere that lands while one made here waits for its answer', async () => {
   const recipes = await addFolder('Recipes');
   const one = await addBookmark('One');
