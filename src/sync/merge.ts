@@ -534,10 +534,11 @@ export function pendingAfter(
   for (const conflict of pending) {
     const mine = result.merged.get(conflict.id);
     const theirs = remote.get(conflict.id);
-    if (conflict.origin !== undefined || mine === undefined || theirs === undefined) {
+    if (conflict.origin !== undefined || theirs === undefined) {
       carried.push(conflict);
-    } else if (!settled(conflict, mine, theirs)) {
-      carried.push({ ...conflict, mine, theirs });
+    } else if (mine === undefined || !settled(conflict, mine, theirs)) {
+      // This side may be gone from the vault (§6.5); the other is on the remote all the same.
+      carried.push({ ...conflict, mine: mine ?? conflict.mine, theirs });
     }
   }
   return foldConflicts(carried, result.conflicts);

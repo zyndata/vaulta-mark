@@ -1100,6 +1100,49 @@ describe('two devices, one vault', () => {
     }
     expect(phases.every((phase) => phase === 'idle'), phases.join(' ')).toBe(true);
   }, 60_000);
+
+  it('follows the other device’s copy while a conflict waits on a bookmark this vault has left out', async () => {
+    // Both held 'a' when a crafted file an earlier version imported made Alice's copy a script, and
+    // Bob edited his: she was asked. Her next unlock leaves her copy out (§3.3), and the record is
+    // all that keeps his on the remote.
+    await add(alice, 'a', 'Alpha');
+    await settle([alice, bob]);
+    useDevice(alice);
+    const header = alice.repo.header();
+    const script = { ...alice.repo.getItem('a'), url: 'javascript:alert(1)' } as VaultItem;
+    await alice.repo.replaceAll(new Map([['a', script]]), {
+      ...header,
+      vaultRev: header.vaultRev + 1,
+    });
+    useDevice(bob);
+    await bob.repo.apply([
+      { kind: 'update', id: 'a', patch: { title: 'Bob’s title', url: 'https://example.com/bob' } },
+    ]);
+    await bob.repo.flush();
+    await sync(bob);
+    await sync(alice);
+    expect(await conflictCount(alice)).toBe(1);
+    alice = await unlockWith(alice, PASSWORD);
+    expect(liveIds(alice)).toEqual([]);
+
+    // He only opens it. That is not an edit, and nothing she has to say about it.
+    useDevice(bob);
+    await bob.repo.apply([
+      { kind: 'update', id: 'a', patch: { openedAt: clock.now(), openCount: 7 } },
+    ]);
+    await bob.repo.flush();
+    await sync(bob);
+    const before = backend.remoteFingerprint();
+    for (const device of [alice, bob, alice, bob]) await sync(device);
+    expect(backend.remoteFingerprint()).toBe(before);
+
+    expect(await conflictCount(alice)).toBe(1);
+    useDevice(alice);
+    expect((await listConflicts(alice.repo))[0]?.theirs).toMatchObject({
+      title: 'Bob’s title',
+      openCount: 7,
+    });
+  }, 60_000);
 });
 
 /* ---------------------------------------------------------------- an answer during a sync */
