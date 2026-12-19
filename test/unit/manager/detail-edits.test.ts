@@ -9,10 +9,16 @@
 
 // @vitest-environment jsdom
 
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
-import { detailPane, dropEdits, editsIn, type Edits } from '../../../src/manager/detail.js';
+import {
+  detailPane,
+  dropEdits,
+  editsIn,
+  type DetailDeps,
+  type Edits,
+} from '../../../src/manager/detail.js';
 import type { ItemDetail } from '../../../src/shared/messages.js';
 import { ROOT_ID } from '../../../src/vault/types.js';
 
@@ -31,7 +37,13 @@ const ITEM: ItemDetail = {
   path: [],
 };
 
-function pane(item: ItemDetail | null, edits?: Edits): HTMLElement {
+type Patch = Parameters<DetailDeps['save']>[0];
+
+function pane(
+  item: ItemDetail | null,
+  edits?: Edits,
+  save: (patch: Patch) => void = () => undefined,
+): HTMLElement {
   return detailPane({
     item,
     selectionCount: item === null ? 0 : 1,
@@ -39,7 +51,10 @@ function pane(item: ItemDetail | null, edits?: Edits): HTMLElement {
       Promise.resolve({ state: 'none', image: null, width: 0, height: 0, ogTitle: null, ogDescription: null }),
     refreshPreview: () => undefined,
     capturing: false,
-    save: () => Promise.resolve(),
+    save: (patch) => {
+      save(patch);
+      return Promise.resolve();
+    },
     open: () => undefined,
     showQr: () => undefined,
     renameFolder: () => undefined,
@@ -110,4 +125,71 @@ it('hands over nothing from a pane whose edits are done with', () => {
   expect(editsIn(element)).toEqual({ id: 'one', note: 'typed', tag: '' });
   dropEdits(element);
   expect(editsIn(element)).toBeUndefined();
+});
+
+/* ------------------------------------------------------------------ a tag still in its box */
+
+describe('a tag typed and not made a chip', () => {
+  let element: HTMLElement;
+  let saved: Patch[];
+
+  function tagBox(): HTMLInputElement {
+    return element.querySelector<HTMLInputElement>('.vm-chip-input')!;
+  }
+
+  function chips(): (string | null | undefined)[] {
+    return [...element.querySelectorAll('.vm-chip')].map((chip) => chip.firstChild?.textContent);
+  }
+
+  function button(label: string): HTMLButtonElement {
+    return [...element.querySelectorAll('button')].find((found) => found.textContent === label)!;
+  }
+
+  beforeEach(() => {
+    saved = [];
+    element = pane(ITEM, undefined, (patch) => saved.push(patch));
+    document.body.append(element);
+    tagBox().focus();
+    tagBox().value = ' Typed ';
+  });
+
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  // A chip made here moves every button under it, between the mouse going down and coming up.
+  it.each(['detailSave', 'detailOpen', 'detailShowQr'])('stays one as %s is pressed', (label) => {
+    button(label).focus();
+    expect(chips()).toEqual(['news']);
+    expect(tagBox().value).toBe(' Typed ');
+  });
+
+  it('is saved by Save, once', () => {
+    button('detailSave').focus();
+    button('detailSave').click();
+    expect(saved).toMatchObject([{ tags: ['news', 'typed'] }]);
+    expect(tagBox().value).toBe('');
+
+    // Typed again, and pressed again: it is there already.
+    tagBox().focus();
+    tagBox().value = 'typed';
+    button('detailSave').focus();
+    element.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(saved.at(-1)).toMatchObject({ tags: ['news', 'typed'] });
+  });
+
+  it('becomes one on the way to anything else', () => {
+    // The note, which is also where Tab goes on the way to Save.
+    box(element, 'note').focus();
+    expect(chips()).toEqual(['news', 'typed']);
+    expect(tagBox().value).toBe('');
+    button('detailSave').focus();
+    button('detailSave').click();
+    expect(saved).toMatchObject([{ tags: ['news', 'typed'] }]);
+
+    tagBox().focus();
+    tagBox().value = 'nowhere';
+    tagBox().blur();
+    expect(chips()).toEqual(['news', 'typed', 'nowhere']);
+  });
 });

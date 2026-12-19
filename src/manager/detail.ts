@@ -186,6 +186,8 @@ export function detailPane(deps: DetailDeps): HTMLElement {
         event.preventDefault();
         void (async () => {
           save.disabled = true;
+          // Before the tags are read: the press that took the focus out of the box left it as typed.
+          tags.commit();
           const next = tags.value();
           // The outcome is reported through the page's live region, not from here: a successful
           // save reloads the vault, and reloading rebuilds this pane — so anything written to an
@@ -383,6 +385,8 @@ interface TagField {
   value(): string[];
   /** What is in the box and not yet a chip. */
   typed(): string;
+  /** Make a chip of what is in the box. */
+  commit(): void;
 }
 
 /**
@@ -454,12 +458,20 @@ function tagField(initial: readonly string[], typed = ''): TagField {
       paint();
     }
   });
-  // A tag typed and left uncommitted when the user reaches for Save should still count.
-  on(input, 'blur', commit);
+  /*
+   * A tag typed and walked away from still counts — except to press a button. The focus leaves the
+   * box as the mouse goes *down*, and a new chip moves everything under it: the button was gone by
+   * the time the mouse came up, and the press did nothing. Save makes the chip itself; after any
+   * other button the tag is still in the box.
+   */
+  on(input, 'blur', (event: FocusEvent) => {
+    if (!(event.relatedTarget instanceof HTMLButtonElement)) commit();
+  });
 
   return {
     element: h('span', { class: 'vm-tag-field' }, chips, input),
     value: () => [...tags],
     typed: () => input.value,
+    commit,
   };
 }

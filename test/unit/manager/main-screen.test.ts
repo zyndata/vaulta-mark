@@ -252,3 +252,34 @@ describe('opening and closing a folder in the tree is not going to it', () => {
     expect(note().value).toBe('half a paragraph');
   });
 });
+
+/* ------------------------------------------------------------------ the detail pane */
+
+describe('a tag still in its box when Save is pressed', () => {
+  async function typeAndSave(tag: string): Promise<void> {
+    const box = find('.vm-detail .vm-chip-input') as HTMLInputElement;
+    box.focus();
+    box.value = tag;
+    button('detailSave').focus();
+    await press('detailSave');
+  }
+
+  it('is saved with the rest', async () => {
+    const one = await addBookmark('One');
+    await mount();
+    await select(one);
+    await typeAndSave('typed');
+    expect(find('#vm-status').textContent).toBe('detailSaved');
+    expect((await elsewhere({ type: 'GET_ITEM', id: one }))['item']).toMatchObject({ tags: ['typed'] });
+  });
+
+  it('is shown as it was kept when it was over the limit', async () => {
+    const one = await addBookmark('One');
+    await mount();
+    await select(one);
+    await typeAndSave('x'.repeat(70));
+    const kept = 'x'.repeat(64);
+    expect((await elsewhere({ type: 'GET_ITEM', id: one }))['item']).toMatchObject({ tags: [kept] });
+    expect(find('.vm-detail .vm-chip').firstChild?.textContent).toBe(kept);
+  });
+});
