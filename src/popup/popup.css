@@ -68,20 +68,6 @@ body.vm-popup {
   display: none;
 }
 
-.vm-warnings {
-  margin: 0 0 0.75rem;
-  padding-left: 1.1rem;
-}
-
-.vm-warnings:empty {
-  display: none;
-}
-
-.vm-blocked {
-  margin: 0.5rem 0 0;
-  text-align: center;
-}
-
 /* Sits under the control it explains, indented past the checkbox it belongs to. */
 .vm-hint {
   margin: -0.4rem 0 0.55rem;
@@ -92,21 +78,6 @@ body.vm-popup {
   margin: 0 0 0.25rem;
   font-weight: 600;
   color: var(--vm-ok);
-}
-
-.vm-rule {
-  margin: 1rem 0 0.875rem;
-  border: 0;
-  border-top: 1px solid var(--vm-border);
-}
-
-/* The strength line and the warning list sit tight under the field they describe. */
-.vm-field + .vm-meter {
-  margin-top: -0.5rem;
-}
-
-.vm-meter + p {
-  margin: 0.25rem 0 0.5rem;
 }
 
 /* ------------------------------------------------------------------ the vault screen */

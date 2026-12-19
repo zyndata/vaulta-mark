@@ -456,6 +456,38 @@ body {
   background: var(--vm-ok);
 }
 
+/* What the meter says in words, and the warnings under it, sit tight under the field they describe. */
+.vm-field + .vm-meter {
+  margin-top: -0.5rem;
+}
+
+.vm-meter + p {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.vm-warnings {
+  margin: 0 0 0.75rem;
+  padding-left: 1.1rem;
+}
+
+.vm-warnings:empty {
+  display: none;
+}
+
+/* Why the button above it cannot be pressed yet. */
+.vm-blocked {
+  margin: 0.5rem 0 0;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------ a line between two halves */
+
+.vm-rule {
+  margin: 1rem 0 0.875rem;
+  border: 0;
+  border-top: 1px solid var(--vm-border);
+}
+
 /* ------------------------------------------------------------------ the undo window */
 
 /*
