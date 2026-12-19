@@ -19,7 +19,7 @@ import { startFocusBeacon } from '../shared/focus-beacon.js';
 import { onBroadcast, send, type LockReason, type RepairedResponse } from '../shared/messages.js';
 import { createVaultForm } from '../ui/create-form.js';
 import { closeDialogs } from '../ui/dialog.js';
-import { applyTheme, h, msg, qs, render } from '../ui/dom.js';
+import { applyTheme, h, msg, qs, render, renderKeepingFocus } from '../ui/dom.js';
 import { forgetStoredIcons, useStoredIcons, type StoredIconLookup } from '../ui/favicon.js';
 import { declareDocumentLanguage } from '../ui/plural.js';
 import { LOCK_REASON_KEYS, errorText } from '../ui/strings.js';
@@ -284,8 +284,11 @@ async function refresh(): Promise<void> {
     iconsInstalled = false;
     render(root, unlockScreen());
   } else if (unlockedScreen === 'settings') {
-    render(
+    // Every change made here comes back as a repaint, twice over: the broadcast it causes and the
+    // answer to it. The list or checkbox it was made on has to still have the keyboard after both.
+    renderKeepingFocus(
       root,
+      null,
       settingsScreen({
         state: response,
         patchSettings,

@@ -160,6 +160,17 @@ describe('renderKeepingFocus', () => {
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove tag a');
   });
 
+  it('tells two checkboxes apart, which have no text and here no name', () => {
+    const boxes = (): HTMLElement[] =>
+      ['first', 'second'].map((id) => h('input', { type: 'checkbox', id }));
+    const region = slot(...boxes());
+    qs(region, '#second').focus();
+
+    renderKeepingFocus(region, null, ...boxes());
+
+    expect(document.activeElement).toBe(qs(region, '#second'));
+  });
+
   it('puts the focus back on an element that was taken out and put back', () => {
     const select = h('select', { 'aria-label': 'Sort' }, h('option', null, 'Newest'));
     const region = slot(select);

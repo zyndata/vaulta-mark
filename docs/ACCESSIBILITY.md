@@ -73,6 +73,8 @@ it, as it does any Chrome popup.
   failing, and the prompt says so.
 - After a delete, the undo offer is a button in the tab ring for the full eight seconds. The bar
   drawing the deadline is decoration; the button is the thing, and it is reachable.
+- In the settings, changing the timeout or ticking a box leaves the keyboard on that control, though
+  the screen is drawn again around it.
 
 ### 2.3 The manager
 

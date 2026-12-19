@@ -90,8 +90,8 @@ export function render(parent: ParentNode, ...children: Child[]): void {
  * A browser hands the focus of a removed element to `<body>`, so a region rebuilt under the
  * keyboard left the next key going nowhere — → on a folder rebuilt the tree, and ↓ after it did
  * nothing. The focused element is found again in the new content by what it *is*: its `data-key`,
- * its `name`, its `title`, its `aria-label`, or else its text — not by its place, which a new
- * sibling above it moves. Where nothing matches, or the match is now disabled, `fallback` gets it.
+ * its `id`, its `name`, its `title`, its `aria-label`, or else its text — not by its place, which a
+ * new sibling above it moves. Where nothing matches, or the match is now disabled, `fallback` gets it.
  * The caret goes back too, for a text field the user was typing in.
  */
 export function renderKeepingFocus(
@@ -117,7 +117,7 @@ export function renderKeepingFocus(
 }
 
 function focusKey(element: Element): string {
-  const named = ['data-key', 'name', 'title', 'aria-label']
+  const named = ['data-key', 'id', 'name', 'title', 'aria-label']
     .map((attribute) => element.getAttribute(attribute))
     .find((value) => value !== null);
   return named ?? element.textContent;
