@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import { installChromeMock, uninstallChromeMock } from '../../mocks/chrome.js';
-import { detailPane, editsIn, type Edits } from '../../../src/manager/detail.js';
+import { detailPane, dropEdits, editsIn, type Edits } from '../../../src/manager/detail.js';
 import type { ItemDetail } from '../../../src/shared/messages.js';
 import { ROOT_ID } from '../../../src/vault/types.js';
 
@@ -64,11 +64,20 @@ afterEach(() => {
 
 it('hands over only the fields that were changed', () => {
   const element = pane(ITEM);
-  expect(editsIn(element)).toEqual({ id: 'one', tag: '' });
+  // Nothing typed is no edit: kept, it would be laid over a newer value (`paintDetail`).
+  expect(editsIn(element)).toBeUndefined();
 
   box(element, 'note').value = 'typed';
   element.querySelector<HTMLInputElement>('.vm-chip-input')!.value = 'unfinished';
   expect(editsIn(element)).toEqual({ id: 'one', note: 'typed', tag: 'unfinished' });
+
+  // Typed and taken back, but for the tag; then that too. And a field emptied is an edit.
+  box(element, 'note').value = ITEM.note;
+  expect(editsIn(element)).toEqual({ id: 'one', tag: 'unfinished' });
+  element.querySelector<HTMLInputElement>('.vm-chip-input')!.value = '';
+  expect(editsIn(element)).toBeUndefined();
+  box(element, 'note').value = '';
+  expect(editsIn(element)).toEqual({ id: 'one', note: '', tag: '' });
 });
 
 it('lays them over the same item, and the item shows through everywhere else', () => {
@@ -94,4 +103,11 @@ it('never lays one bookmark’s edits over another’s', () => {
 it('has nothing to hand over from a pane that shows no item', () => {
   expect(editsIn(pane(null))).toBeUndefined();
   expect(editsIn(null)).toBeUndefined();
+});
+
+it('hands over nothing from a pane whose edits are done with', () => {
+  const element = pane(ITEM, { id: 'one', note: 'typed', tag: '' });
+  expect(editsIn(element)).toEqual({ id: 'one', note: 'typed', tag: '' });
+  dropEdits(element);
+  expect(editsIn(element)).toBeUndefined();
 });

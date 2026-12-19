@@ -47,7 +47,7 @@ import {
 import { plural } from '../ui/plural.js';
 import { qrPanel } from '../ui/qr.js';
 import { ThumbPopover, type ThumbData } from '../ui/thumb.js';
-import { detailPane, editsIn } from './detail.js';
+import { detailPane, dropEdits, editsIn, type Edits } from './detail.js';
 import { duplicatesScreen } from './duplicates.js';
 import { ioScreen, paintProgress, refreshUndo } from './io.js';
 import { BookmarkList } from './list.js';
@@ -571,20 +571,34 @@ export function mountManager(
   let detailDrawn = '';
 
   /**
+   * What was typed for a bookmark and not saved when a change made elsewhere took it out of the
+   * list, by its id, until its pane is drawn again. In this page's memory only, and a lock empties
+   * it (ACCESSIBILITY §2.3, ARCHITECTURE §7.4).
+   */
+  const keptEdits = new Map<string, Edits>();
+
+  /**
    * Draw the detail pane, unless it would come out the same.
    *
    * Most `VAULT_CHANGED`s are about some other bookmark — one added from the toolbar menu, a sync —
    * and rebuilding for them threw away the field being typed in and fetched the preview again. A
-   * pane that is rebuilt hands its unsaved edits to the new one (`editsIn`), except `fresh`, after
-   * this window's own Save: the pane then shows what the vault made of it, tracking parameters off
-   * and spaces trimmed, not what was typed.
+   * pane that is rebuilt hands its unsaved edits (`editsIn`) to the new one if it shows the same
+   * bookmark; those of a bookmark a change elsewhere took out of the list wait for its next pane.
+   * Leaving the bookmark in this window drops them: text typed and walked away from must not turn
+   * up over it an hour later.
    */
-  function paintDetail(fresh = false): void {
+  function paintDetail(): void {
     const inHistory = state.detail !== null && state.inHistory.has(state.detail.id);
     const capturing = capturesPreviews(settings);
     const drawn = JSON.stringify([state.detail, state.selection.size, inHistory, capturing]);
-    if (drawn === detailDrawn && !fresh) return;
+    if (drawn === detailDrawn) return;
     detailDrawn = drawn;
+    const typed = editsIn(detailSlot.firstElementChild);
+    if (typed !== undefined && state.taken.has(typed.id)) keptEdits.set(typed.id, typed);
+    const id = state.detail?.id ?? '';
+    const edits = typed?.id === id ? typed : keptEdits.get(id);
+    keptEdits.delete(id);
+    state.taken.delete(id);
     // A pressed button that is gone hands the keyboard to the list. A box being typed in that is
     // gone — its bookmark moved or deleted elsewhere — leaves it on the pane: on the list, the next
     // keys typed for the note would run its commands, and Enter would open another bookmark.
@@ -622,10 +636,39 @@ export function mountManager(
         forgetHistory: (item) => {
           void forgetHistory(item);
         },
-        edits: fresh ? undefined : editsIn(detailSlot.firstElementChild),
+        edits,
       }),
     );
   }
+
+  /**
+   * These bookmarks were saved or deleted in this window, so what was typed for them is done with.
+   *
+   * After a Save the pane is drawn again even if the vault holds what it held: it shows what was
+   * made of the text — tracking parameters off, spaces trimmed — and not what was typed.
+   */
+  function forgetEdits(ids: readonly string[]): void {
+    for (const id of ids) keptEdits.delete(id);
+    const pane = detailSlot.firstElementChild;
+    if (pane === null || !ids.includes(editsIn(pane)?.id ?? '')) return;
+    dropEdits(pane);
+    detailDrawn = '';
+  }
+
+  /** Whether the next `VAULT_CHANGED` is this window's own: see {@link change}. */
+  let changing = false;
+
+  /**
+   * `send`, for a change of the user's own that can take a bookmark out of the list. What was typed
+   * for it goes with it, unlike for a change made elsewhere. The worker announces a change before it
+   * answers the request, so the announcement that comes first is this one's.
+   */
+  const change: typeof send = async (request) => {
+    changing = true;
+    const response = await send(request);
+    changing = false;
+    return response;
+  };
 
   function paintList(): void {
     // Every row element is about to be rebuilt, so a card anchored to one of them is a card pinned
@@ -1003,13 +1046,12 @@ export function mountManager(
     paintDetail();
   }
 
-  /** `fresh`: draw the detail pane from the vault alone, edits and all (see `paintDetail`). */
-  async function reloadAll(fresh = false): Promise<void> {
+  async function reloadAll(): Promise<void> {
     await refreshAll(state);
     await refreshDetail(state);
     paintSidebar();
     paintList();
-    paintDetail(fresh);
+    paintDetail();
   }
 
   /**
@@ -1127,7 +1169,7 @@ export function mountManager(
     const ids = dragging;
     dragging = [];
     if (ids.length === 0) return;
-    const response = await send({ type: 'MOVE_ITEMS', ids, parentId });
+    const response = await change({ type: 'MOVE_ITEMS', ids, parentId });
     if (response.type === 'ERROR') {
       warn(response.code);
       return;
@@ -1407,7 +1449,8 @@ export function mountManager(
       warn(response.code);
       return;
     }
-    await reloadAll(true);
+    forgetEdits([item.id]);
+    await reloadAll();
     say(msg('detailSaved'));
   }
 
@@ -1468,8 +1511,9 @@ export function mountManager(
     });
     if (mode === null) return;
 
-    const response = await send({ type: 'DELETE_FOLDER', id: item.id, mode });
+    const response = await change({ type: 'DELETE_FOLDER', id: item.id, mode });
     if (response.type === 'ERROR') warn(response.code);
+    else forgetEdits([item.id]);
     // Standing inside a folder that no longer exists would leave the list permanently empty.
     if (state.scope.kind === 'folder' && state.scope.folderId === item.id) {
       state.scope = { kind: 'folder', folderId: ROOT_ID };
@@ -1495,7 +1539,7 @@ export function mountManager(
     });
     if (parentId === null) return;
 
-    const response = await send({
+    const response = await change({
       type: 'MOVE_ITEMS',
       ids: [...state.selection],
       parentId,
@@ -1523,7 +1567,7 @@ export function mountManager(
     });
     if (chosenTags === null) return;
 
-    const response = await send({
+    const response = await change({
       type: 'TAG_ITEMS',
       ids: [...state.selection],
       add: chosenTags.add,
@@ -1563,7 +1607,7 @@ export function mountManager(
       return;
     }
 
-    const response = await send({ type: 'RENAME_TAG', from: tag, to: answer });
+    const response = await change({ type: 'RENAME_TAG', from: tag, to: answer });
     if (response.type === 'ERROR') warn(response.code);
     else say(plural('tagRenamed', response.count, [String(response.count)]));
     await reloadAll();
@@ -1591,7 +1635,7 @@ export function mountManager(
     });
     if (!confirmed) return;
 
-    const response = await send({ type: 'DELETE_TAG', tag });
+    const response = await change({ type: 'DELETE_TAG', tag });
     if (response.type === 'ERROR') warn(response.code);
     else say(plural('tagDeleted', response.count, [String(response.count)]));
     // A tag filter that no longer matches anything would leave the list permanently empty, in the
@@ -1624,7 +1668,7 @@ export function mountManager(
       return;
     }
 
-    const response = await send({ type: 'UPDATE_ITEM', id: folder.id, patch: { title: answer } });
+    const response = await change({ type: 'UPDATE_ITEM', id: folder.id, patch: { title: answer } });
     if (response.type === 'ERROR') warn(response.code);
     await reloadAll();
   }
@@ -1669,6 +1713,7 @@ export function mountManager(
       warn(response.code);
       return false;
     }
+    forgetEdits(ids);
     state.selection.clear();
     await reloadAll();
 
@@ -1861,6 +1906,8 @@ export function mountManager(
       return;
     }
     if (message.type === 'VAULT_CHANGED') {
+      if (!changing) state.changedElsewhere = true;
+      changing = false;
       void reloadAll();
       // A bookmark that was just added is the likeliest thing in the vault to be in history — it is
       // usually the page the tab was sitting on — so this is exactly when the warning has to appear
@@ -1887,6 +1934,9 @@ export function mountManager(
       // open one with, and every answer from here on would be "unavailable". An open dialog is not
       // under `root`; `manager.ts` takes those down, for every screen this tab can show.
       forgetStoredIcons();
+      // And nothing typed is kept (§7.4): this function's variables outlive what it drew.
+      keptEdits.clear();
+      render(detailSlot);
       render(root, h('p', { class: 'vm-placeholder' }, msg('managerLocked')));
     }
   });

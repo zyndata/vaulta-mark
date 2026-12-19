@@ -11,7 +11,8 @@
  * then wrote back as it had been. The pane being replaced hands over what was typed into it
  * (`editsIn`), and the new one lays that over the item field by field: a field the user changed
  * keeps their text, the caret with it, and a field they left alone shows the change. Only over the
- * same item: a change that takes the bookmark out of the list empties the pane, edits and all.
+ * same item: when a change made elsewhere takes the bookmark out of the list the pane empties, and
+ * the manager keeps the edits for the next time that bookmark is shown (`paintDetail` in `app.ts`).
  *
  * The tag input is a chip field rather than a comma-separated string, because tags are normalized
  * on the way in (lowercased, whitespace collapsed, deduped) and a text box would show the user
@@ -80,7 +81,7 @@ export interface DetailDeps {
   readonly inHistory: boolean;
   /** Delete this one page's history entries. Confirms and reports; the pane only offers it. */
   readonly forgetHistory: (item: ItemDetail) => void;
-  /** What was typed into the pane this one replaces and not saved, if it showed the same item. */
+  /** What was typed for this item and not saved: in the pane this one replaces, or an earlier one. */
   readonly edits?: Edits | undefined;
 }
 
@@ -97,9 +98,16 @@ export interface Edits {
 
 const editReaders = new WeakMap<Element, () => Edits>();
 
-/** The unsaved edits in `pane`, if `detailPane` built it. */
+/** The unsaved edits in `pane`: `undefined` when nothing was typed, or `detailPane` did not build it. */
 export function editsIn(pane: Element | null): Edits | undefined {
-  return pane === null ? undefined : editReaders.get(pane)?.();
+  const edits = pane === null ? undefined : editReaders.get(pane)?.();
+  // The id and the tag box are always in it.
+  return edits?.tag === '' && Object.keys(edits).length === 2 ? undefined : edits;
+}
+
+/** What is in `pane` is done with — saved, or deleted: it is nobody's edit any more. */
+export function dropEdits(pane: Element): void {
+  editReaders.delete(pane);
 }
 
 export function detailPane(deps: DetailDeps): HTMLElement {

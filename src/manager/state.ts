@@ -52,6 +52,15 @@ export interface ManagerState {
    * say, and a warning drawn on a guess is worse than no warning.
    */
   inHistory: ReadonlySet<string>;
+  /** The scope and search `view` answers. */
+  asked: string;
+  /** A change made elsewhere has been announced, and `view` does not show it yet. */
+  changedElsewhere: boolean;
+  /**
+   * Selected rows that such a change took out of the list, until the detail pane shows them again:
+   * what was typed for one of them is kept (`paintDetail`). Not the ones the user left.
+   */
+  readonly taken: Set<string>;
   /** The last thing that went wrong, for the status line. */
   error: ErrorCode | null;
 }
@@ -67,6 +76,9 @@ export function initialState(): ManagerState {
     view: null,
     detail: null,
     inHistory: new Set(),
+    asked: '',
+    changedElsewhere: false,
+    taken: new Set(),
     error: null,
   };
 }
@@ -172,6 +184,7 @@ let latestView = 0;
 export async function refreshView(state: ManagerState): Promise<void> {
   const token = ++latestView;
   const query = state.query.trim();
+  const asked = JSON.stringify([state.scope, query]);
   const response = await send({
     type: 'LIST_VIEW',
     sort: state.sort,
@@ -192,11 +205,18 @@ export async function refreshView(state: ManagerState): Promise<void> {
   state.error = null;
   state.view = response;
 
+  // A row missing from the answer to another question was left behind by the user's own search.
+  const taking = state.changedElsewhere && asked === state.asked;
+  state.changedElsewhere = false;
+  state.asked = asked;
+
   // A selection survives a re-render only as far as the rows do. Keeping ids that are no longer on
   // screen would let a bulk delete reach bookmarks the user can no longer see.
   const present = new Set(response.items.map((row) => row.id));
   for (const id of state.selection) {
-    if (!present.has(id)) state.selection.delete(id);
+    if (present.has(id)) continue;
+    state.selection.delete(id);
+    if (taking) state.taken.add(id);
   }
   if (state.cursor >= response.items.length) state.cursor = response.items.length - 1;
 }
@@ -226,4 +246,6 @@ export async function refreshDetail(state: ManagerState): Promise<void> {
   // Only write it back if the selection has not moved on while the round trip was in flight.
   if (response.type === 'ERROR' || soleSelection(state)?.id !== sole.id) return;
   state.detail = response.item;
+  // Deleted since the list was answered: the announcement is on its way, and the pane empties now.
+  if (response.item === null) state.taken.add(sole.id);
 }

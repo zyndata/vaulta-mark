@@ -317,8 +317,10 @@ below.
 - **An unsaved edit in a bookmark's details is no longer lost.** Any change to the vault while you
   were typing — a bookmark added from the toolbar menu, a sync, an edit in another window — refilled
   the details from the vault, so a half-written note was gone, and *Save changes* then stored the
-  old one. What you type now stays, with the cursor where it was, while the bookmark is still in the
-  list; a field you have not touched shows the change made elsewhere.
+  old one. What you type now stays, with the cursor where it was, and a field you have not touched
+  shows the change made elsewhere. If that change takes the bookmark out of the list — it was moved
+  or deleted in another window — what you typed is there again the next time you select it, until the
+  vault locks.
 - ***Refresh preview and icon* keeps what you had when it cannot get something better, and says what
   happened.** When the page's preview picture could not be downloaded or used — a slow or busy
   server, a network error, a kind of picture VaultaMark does not keep — the refresh deleted the

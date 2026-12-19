@@ -333,8 +333,8 @@ describe('the detail pane keeps what is typed into it', () => {
     expect(sent).not.toHaveBeenCalled();
     expect(mock.createdWindows).toEqual([]);
     expect(field('title')).toBeNull();
-    // It is left on the pane, which says what it now shows: nothing, the typed note gone with the
-    // bookmark (ACCESSIBILITY §2.3).
+    // It is left on the pane, which says what it now shows: nothing (ACCESSIBILITY §2.3). The typed
+    // note is kept for the bookmark, not gone: `kept-edits.test.ts`.
     expect(active()).toBe(document.querySelector('.vm-detail'));
     expect(active().textContent).toBe('detailNothing');
   });
