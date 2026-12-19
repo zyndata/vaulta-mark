@@ -17,6 +17,7 @@
 | `large-vault.spec.ts` | 6, moved in 12 | five thousand bookmarks in a windowed list, in a profile of its own |
 | `locale-fit.spec.ts` | 18 | the popup's settings screen fits Chrome's 600 px in `en` and in synthetic locales 40 % and 200 % longer — **measure, never read the CSS** |
 | `locale-fallback.spec.ts` | 18 | what Chrome does with a key a translation has not got — **per message, measured, not read** |
+| `layout-popup.spec.ts`, `layout-manager.spec.ts`, `layout-settings.spec.ts` | 1.3.0 | nothing touches, overlaps or leaves the window, in English and Polish and at the widths people use — **measure, never read the CSS** |
 
 `manager.spec.ts` also carries the Phase-12 reordering case and the axe pass over five documents;
 `popup.spec.ts` and `onboarding.spec.ts` carry the axe passes over theirs. There is no single

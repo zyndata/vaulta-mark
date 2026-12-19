@@ -443,6 +443,38 @@ below.
 - **The history check no longer says "None of the 1 sites".** When it finds nothing, a vault with
   one site is now told that site has nothing in Chrome's history, and an empty vault that it has no
   sites to check. In Polish too.
+- **Setting up a second computer asks for the vault you already have.** The setup guide asked for a
+  new master password even when your synced vault was waiting, and a vault made that way could never
+  sync with the first one. It now asks for the password of the synced vault, and makes a separate
+  one only if you choose that.
+- **Settings and Lock stay in the manager's window.** A long sync message pushed them out of it, and
+  in a narrow window the controls at the top overlapped. The top bar now wraps.
+- **Pressing Save right after typing a tag saves it.** The first press did nothing.
+- **Opening a folder with its arrow in the sidebar only opens it.** It also cleared the selection,
+  the search and any text not yet saved.
+- **Deleting a folder from the list says that everything in it goes too,** and the undo message no
+  longer counts a folder as a bookmark. Deleting an empty folder no longer asks what to do with its
+  0 bookmarks.
+- **A search typed in Settings, Import & export, Duplicates or the conflicts shows its results.** The
+  list with them stayed out of sight.
+- **Shift with the up and down arrows selects a range in the manager,** as it was meant to.
+- **A conflict shows what differs when one side has nothing there.** A side with no folder, note or
+  tags left the row out.
+- **A full Google Drive is called that.** Settings reported it as Chrome sync being full, with the
+  advice to connect Google Drive, and an error of the storage you had moved away from stayed up.
+- **Refusing access to Chrome's history is not the end of it.** The button that asks was gone until
+  you left the screen, in Settings and in the setup guide. The clean-up panel and the two switches
+  below it also agree now on whether Chrome allows it, and a switch no longer stays on after you have
+  taken the access away.
+- **Settings no longer says two things at once.** The previous answer is cleared when you try again to
+  change the master password or destroy the vault, a failed sync looks like a failure, and the sync
+  storage is called full or almost full, not both.
+- **A preview in the toolbar menu no longer covers the bookmark it belongs to,** and closes when the
+  list scrolls. So does one in the manager.
+- **The toolbar menu keeps saying why the vault locked** until it is open again, and no longer says
+  "Saved" about a bookmark you have since deleted.
+- **The keyboard keeps its place** when a setting is changed in the toolbar menu and after *Re-check*,
+  and the first Tab in the manager offers *Skip to bookmarks*.
 - **The toolbar menu's "This page is already in your vault." no longer touches the button beside
   it.**
 - **Texts that said the wrong thing are right, in English and in Polish.** Among them: the message
@@ -451,6 +483,10 @@ below.
   vault back to Chrome sync read "Wróć" ("Back"), beside "Anuluj". The steps for allowing incognito say
   that the tab closes instead of asking you to come back to it, and a manager tab left open through
   a lock says to reload it after unlocking.
+- **Many smaller flaws in the interface are gone,** among them buttons and hints that touched, a long
+  title without spaces running out of its box, columns dragged so wide that the list disappeared, "Last
+  synced" standing still on an open page, long folder names that could not be read in full, example
+  text too faint in the dark theme, and a password meter that was red before anything was typed.
 
 ### Changed
 
