@@ -733,6 +733,10 @@ export function mountManager(
   function paintActions(): void {
     const selected = state.selection.size;
     const sole = soleSelection(state);
+    // A folder has no tags.
+    const withBookmark = rowsOf(state).some(
+      (row) => row.type === 'bookmark' && state.selection.has(row.id),
+    );
     // A pressed button that now has nothing to do — "Clear selection", with nothing selected —
     // hands the keyboard to the list it was acting on.
     renderKeepingFocus(
@@ -744,7 +748,7 @@ export function mountManager(
       action('actionMove', selected === 0, () => {
         void moveSelection();
       }),
-      action('actionTag', selected === 0, () => {
+      action('actionTag', !withBookmark, () => {
         void tagSelection();
       }),
       action('actionDelete', selected === 0, () => {

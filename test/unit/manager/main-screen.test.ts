@@ -561,3 +561,16 @@ describe('the link past the toolbar and the sidebar', () => {
     expect(find('.vm-skip').hidden).toBe(true);
   });
 });
+
+it('offers Tag… only for what can have one', async () => {
+  const folderId = await addFolder('Folder');
+  const one = await addBookmark('One');
+  await mount();
+  expect(button('actionTag').disabled).toBe(true);
+  await select(folderId);
+  expect(button('actionTag').disabled).toBe(true);
+  await select(one, { ctrlKey: true });
+  expect(button('actionTag').disabled).toBe(false);
+  await select(one);
+  expect(button('actionTag').disabled).toBe(false);
+});
