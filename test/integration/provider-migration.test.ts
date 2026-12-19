@@ -25,7 +25,7 @@ import { ChromeSyncProvider } from '../../src/sync/chrome-provider.js';
 import { DriveApi } from '../../src/sync/drive/api.js';
 import { DriveAuth } from '../../src/sync/drive/auth.js';
 import { DriveSyncProvider, VAULT_FILE_NAME } from '../../src/sync/drive/provider.js';
-import { configureSync, resetSync, syncNow } from '../../src/sync/engine.js';
+import { configureSync, resetSync, status, syncNow } from '../../src/sync/engine.js';
 import { migrateProvider, type MigrationDeps } from '../../src/sync/migration.js';
 import { WriteBudget, type BudgetStore } from '../../src/sync/rate.js';
 import {
@@ -133,6 +133,33 @@ describe('chrome → drive', () => {
       since: 1,
       seen: 1,
     });
+  });
+
+  // The status outlives the run it is from, and its error is about the backend that run was on. A
+  // vault too big for Chrome sync is told to connect Drive, and once it had, Settings said under
+  // Google Drive that the storage was full.
+  describe('the error of the last sync', () => {
+    /** More than Chrome sync holds, in notes that do not compress. */
+    async function tooBig(): Promise<void> {
+      for (const id of Array.from({ length: 40 }, (_, n) => `n${String(n)}`)) {
+        await add(id, 'Note', incompressibleText(id, 4_000));
+      }
+      await sync();
+      expect(await status()).toMatchObject({ providerId: 'chrome', error: 'QUOTA_EXCEEDED' });
+    }
+
+    it('stays behind with the backend it was about', async () => {
+      await tooBig();
+      expect(await migrate('drive')).toEqual({ ok: true, providerId: 'drive' });
+      expect(await status()).toMatchObject({ providerId: 'drive', phase: 'idle', error: null });
+    }, 60_000);
+
+    it('stands when the move does not happen', async () => {
+      await tooBig();
+      const locked = { repository: () => Promise.resolve(null), provider: providers() };
+      expect((await migrateProvider('drive', locked)).ok).toBe(false);
+      expect(await status()).toMatchObject({ phase: 'error', error: 'QUOTA_EXCEEDED' });
+    }, 60_000);
   });
 
   /*

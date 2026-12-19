@@ -2590,7 +2590,9 @@ and this vault is pushed into it — and is offered as usual. A Drive copy is ne
 3. Flip `vm.settings.providerId = 'drive'` and rewrite `vm.baseMeta` — the spec said *reset*, and
    writing the base we have just verified is the same thing one round trip earlier: the next sync
    would otherwise read every item as a local add and push the whole vault straight back. The base
-   is what was verified, at the revision it was pushed at.
+   is what was verified, at the revision it was pushed at. How the last sync ended goes with the
+   flip, in either direction: its error is about the backend being left, and "storage is full" is
+   what sends people here.
 4. Offer to clear the `chrome.storage.sync` copy (default: yes, after a successful verify) so other
    devices do not keep two systems of record. Devices still on the old version will see the sync copy
    vanish; they are told to connect Drive. **This is why the flip is a deliberate, explained action,

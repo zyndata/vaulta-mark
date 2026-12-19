@@ -222,6 +222,15 @@ export function resetSync(): void {
   rerun = false;
   rerunForce = false;
   held = null;
+  forgetVerdict();
+}
+
+/**
+ * Forget how the last run ended. Its error is about the backend it ran against, so a migration calls
+ * this as it flips (§6.6): told that Chrome sync was full, somebody connected Drive, and the status
+ * went on saying the storage was full — by then under Drive's name.
+ */
+export function forgetVerdict(): void {
   phase = 'idle';
   lastError = null;
   lastIncomplete = false;

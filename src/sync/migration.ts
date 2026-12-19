@@ -42,7 +42,7 @@ import { BLOCK_RATIO, SYNC_QUOTA_BYTES, projectSyncUsage } from '../storage/quot
 import type { SyncedSettings } from '../vault/settings-sync.js';
 import { isDeleted, type EncryptedVault, type ItemMap, type VaultHeader } from '../vault/types.js';
 import { loadConflicts, saveBase } from './base.js';
-import { holdSync, mergeRemote, planMerge } from './engine.js';
+import { forgetVerdict, holdSync, mergeRemote, planMerge } from './engine.js';
 import { sameItems } from './merge.js';
 import {
   AuthRequired,
@@ -228,8 +228,9 @@ async function move(target: ProviderId, deps: MigrationDeps): Promise<MigrationR
     await writeSettings({ ...(await readSettings()), providerId: target });
     await clearBase();
     // How long a copy in the backend being left has been waited on is a fact about that backend
-    // (§6.3), and the next verdict here starts its own.
+    // (§6.3), and the next verdict here starts its own. So is how the last sync with it ended.
     await clearWaitingOn();
+    forgetVerdict();
     await saveBase(repo.cipher(), placed.items, {
       lastSyncedRev: placed.vaultRev,
       providerId: target,
