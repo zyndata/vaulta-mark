@@ -52,17 +52,11 @@ export interface ManagerState {
    * say, and a warning drawn on a guess is worse than no warning.
    */
   inHistory: ReadonlySet<string>;
-  /** The scope and search `view` answers. */
+  /** The scope and search `view` answers, or the ones put in their place by {@link relist}. */
   asked: string;
   /**
-   * A change of the user's own that can take rows out of the list: `sent`, or `made` and not in
-   * `view` yet. With neither, a row missing from the answer to the same question was taken elsewhere,
-   * announced or not: a sync says what it merged only once it has sent it, if it could.
-   */
-  ownChange: 'none' | 'sent' | 'made';
-  /**
-   * Selected rows that a change made elsewhere took out of the list, until the detail pane shows them
-   * again: what was typed for one of them is kept (`paintDetail`). Not the ones the user left.
+   * Selected rows that a change, whoever made it, took out of the list, until the detail pane shows
+   * them again: what was typed for one of them is kept (`paintDetail`). Not the ones the user left.
    */
   readonly taken: Set<string>;
   /** The last thing that went wrong, for the status line. */
@@ -81,7 +75,6 @@ export function initialState(): ManagerState {
     detail: null,
     inHistory: new Set(),
     asked: '',
-    ownChange: 'none',
     taken: new Set(),
     error: null,
   };
@@ -176,9 +169,21 @@ export async function refreshTree(state: ManagerState): Promise<void> {
   state.tree = response;
 }
 
-/** What became of the {@link ManagerState.ownChange} that was sent, if it is not known already. */
-export function settleOwnChange(state: ManagerState, as: 'made' | 'none'): void {
-  if (state.ownChange === 'sent') state.ownChange = as;
+/** What the list is of. */
+function question(state: ManagerState): string {
+  return JSON.stringify([state.scope, state.query.trim()]);
+}
+
+/**
+ * List something else, because a change has left nothing to list here: the folder or the tag is
+ * gone. A selected row that is not in that list was taken by the change; the user did not leave it.
+ */
+export function relist(
+  state: ManagerState,
+  to: Partial<Pick<ManagerState, 'scope' | 'query'>>,
+): void {
+  Object.assign(state, to);
+  state.asked = question(state);
 }
 
 /**
@@ -193,8 +198,7 @@ let latestView = 0;
 export async function refreshView(state: ManagerState): Promise<void> {
   const token = ++latestView;
   const query = state.query.trim();
-  const asked = JSON.stringify([state.scope, query]);
-  const own = state.ownChange;
+  const asked = question(state);
   const response = await send({
     type: 'LIST_VIEW',
     sort: state.sort,
@@ -215,9 +219,10 @@ export async function refreshView(state: ManagerState): Promise<void> {
   state.error = null;
   state.view = response;
 
-  // A row missing from the answer to another question was left behind by the user's own search.
-  const taking = asked === state.asked && own === 'none';
-  if (own === 'made' && state.ownChange === 'made') state.ownChange = 'none';
+  // A row missing from the answer to another question was left behind by the user's own search; from
+  // the answer to the same one, a change took it, announced or not: the vault answers with what a
+  // sync merged a little before the sync says so.
+  const taking = asked === state.asked;
   state.asked = asked;
 
   // A selection survives a re-render only as far as the rows do. Keeping ids that are no longer on

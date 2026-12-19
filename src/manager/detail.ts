@@ -11,8 +11,8 @@
  * then wrote back as it had been. The pane being replaced hands over what was typed into it
  * (`editsIn`), and the new one lays that over the item field by field: a field the user changed
  * keeps their text, the caret with it, and a field they left alone shows the change. Only over the
- * same item: when a change made elsewhere takes the bookmark out of the list the pane empties, and
- * the manager keeps the edits for the next time that bookmark is shown (`paintDetail` in `app.ts`).
+ * same item: when a change takes the bookmark out of the list the pane empties, and the manager
+ * keeps the edits for the next time that bookmark is shown (`paintDetail` in `app.ts`).
  *
  * The tag input is a chip field rather than a comma-separated string, because tags are normalized
  * on the way in (lowercased, whitespace collapsed, deduped) and a text box would show the user

@@ -1,14 +1,15 @@
 /**
- * What is typed into the detail pane survives its bookmark being taken out of the list elsewhere.
+ * What is typed into the detail pane survives its bookmark being taken out of the list.
  *
- * A move or a deletion in another window, or a change after which the bookmark no longer matches the
- * search, empties the pane under the person typing (ACCESSIBILITY §2.3). The text is kept for that
- * bookmark and laid over it the next time it is selected — and only then: leaving the bookmark in
- * this window drops it, as it always did, and a lock forgets all of it (ARCHITECTURE §7.4).
+ * A move, a deletion in another window, or a change after which the bookmark no longer matches the
+ * search empties the pane under the person typing (ACCESSIBILITY §2.3), whoever made it. The text is
+ * kept for that bookmark and laid over it the next time it is selected — and only then: leaving the
+ * bookmark drops it, as it always did, and a lock forgets all of it (ARCHITECTURE §7.4).
  *
  * Driven end to end — the real worker over `test/mocks/chrome.ts`, the real manager in jsdom — the
- * way `repaint.test.ts` is: "elsewhere" is a message this page did not send, and what is under test
- * is how the page tells that from its own. `detail-edits.test.ts` is about the pane itself.
+ * way `repaint.test.ts` is: "elsewhere" is a message this page did not send. What is under test is
+ * how the page tells a change from the user walking away. `detail-edits.test.ts` is about the pane
+ * itself.
  */
 
 // @vitest-environment jsdom
@@ -58,20 +59,27 @@ async function elsewhere(message: unknown): Promise<Record<string, unknown>> {
   return response;
 }
 
+type Ask = (message: { type: string }) => Promise<unknown>;
+
+/** What the page asks the worker goes through `ask`. */
+function asking(ask: Ask): void {
+  vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation(ask as never);
+}
+
 /**
  * The answer to what the page itself changes comes after it has drawn the change: the worker
  * announces one before it answers, and which the page gets to first is a matter of milliseconds.
  */
-function slowAnswers(): void {
-  vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
-    const answer = await mock.sendMessage(message);
+function slowAnswers(ask: Ask = (message) => mock.sendMessage(message)): void {
+  asking(async (message) => {
+    const answer = await ask(message);
     if (/^(?:MOVE|TAG|RENAME|DELETE|UPDATE)_/u.test(message.type)) {
       late += 1;
       await new Promise((resolve) => setTimeout(resolve, 40));
       late -= 1;
     }
     return answer;
-  }) as never);
+  });
 }
 
 async function addBookmark(title: string): Promise<string> {
@@ -516,96 +524,462 @@ describe('also when the page finds it gone before a sync has said so', () => {
     await select(one);
     expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
   });
+});
 
-  it('and it says so just as a change made here is about to be sent', async () => {
+/* ------------------------------------------------------------------ changed here */
+
+async function moveTo(folder: string): Promise<void> {
+  await press('actionMove');
+  await answer(folder);
+}
+
+async function addTag(tag: string): Promise<void> {
+  await press('actionTag');
+  await answer(tag);
+}
+
+/** The pencil beside the one tag there is, down to the question whether to take it off. */
+async function deleteTheTag(): Promise<void> {
+  await press('tagEditAction');
+  await press('tagDeleteAction');
+  await answer();
+}
+
+/** The pencil beside the one folder there is, down to what becomes of its contents. */
+async function deleteTheFolder(how: 'folderDeleteReparent' | 'folderDeleteRecursive'): Promise<void> {
+  await press('folderEditAction');
+  await press('folderDeleteAction');
+  await press(how);
+}
+
+async function renameTheFolder(title: string): Promise<void> {
+  await press('folderEditAction');
+  await answer(title);
+}
+
+describe.each([
+  ['answered before the page has drawn it', false],
+  ['answered after', true],
+])('and when a change made in this window takes it out, %s', (_when, slow) => {
+  it.each<[string, (folder: string) => Promise<void>]>([
+    ['Move to…', (folder) => moveTo(folder)],
+    [
+      'a drop on a folder',
+      async (folder) => {
+        drop(document.querySelector('[role="option"][aria-selected="true"]')!, folder);
+        await settled();
+      },
+    ],
+  ])('%s', async (_name, move) => {
     const recipes = await addFolder('Recipes');
     const one = await addBookmark('One');
-    await movedOnAnotherComputer(one, recipes);
     await mount();
     await select(one);
+    type('note', 'typed and moved');
+    if (slow) slowAnswers();
+    await move(recipes);
+    expect(await stored(one)).toMatchObject({ path: [{ id: recipes }], note: '' });
+    expect(shown()).toBeNull();
+
+    await openFolder(recipes);
+    await select(one);
+    expect(shown()).toEqual({ title: 'One', note: 'typed and moved', tags: '', tag: '' });
+
+    // It waited once: shown again and walked away from, it is dropped like any other.
+    await nav('navAllBookmarks');
+    await openFolder(recipes);
+    await select(one);
+    expect(shown()).toMatchObject({ note: '' });
+  });
+
+  it.each<[string, () => Promise<void>, () => Promise<void>, string]>([
+    ['tagged, under Untagged', () => nav('navUntagged'), () => addTag('reading'), 'reading'],
+    [
+      'its tag taken off, under that tag',
+      () => openTag(),
+      async () => {
+        await press('actionTag');
+        document.querySelectorAll<HTMLInputElement>('dialog input')[1]!.value = 'news';
+        await answer();
+      },
+      '',
+    ],
+    [
+      'its tag renamed, under that tag',
+      () => openTag(),
+      async () => {
+        await press('tagEditAction');
+        await answer('papers');
+      },
+      'papers',
+    ],
+    // The list is the top level afterwards, which is not where this bookmark is.
+    ['its tag deleted, under that tag', () => openTag(), () => deleteTheTag(), ''],
+    [
+      'its folder renamed, in a search by folder',
+      () => search('folder:recipes'),
+      () => renameTheFolder('Food'),
+      'news',
+    ],
+  ])('%s', async (name, go, change, tags) => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+    if (!name.startsWith('tagged')) {
+      await elsewhere({ type: 'TAG_ITEMS', ids: [one], add: ['news'], remove: [] });
+    }
+    await mount();
+    await go();
+    await select(one);
+    type('title', 'Typed and not saved');
+    if (slow) slowAnswers();
+    await change();
+    expect(row(one)).toBeNull();
+    expect(shown()).toBeNull();
+
+    // A field nobody typed in shows what the change made of it.
+    await openFolder(recipes);
+    await select(one);
+    expect(shown()).toEqual({ title: 'Typed and not saved', note: '', tags, tag: '' });
+    expect(await stored(one)).toMatchObject({ title: 'One' });
+  });
+
+  it('tagged, with a tag typed in its own field: that field shows what was typed', async () => {
+    const one = await addBookmark('One');
+    await mount();
+    await nav('navUntagged');
+    await select(one);
+    type('tag', 'mine');
+    if (slow) slowAnswers();
+    await addTag('reading');
+    expect(await stored(one)).toMatchObject({ tags: ['reading'] });
+    expect(shown()).toBeNull();
+
+    await nav('navAllBookmarks');
+    await select(one);
+    expect(shown()).toMatchObject({ tags: 'mine', tag: '' });
+    await save();
+    expect(await stored(one)).toMatchObject({ tags: ['mine'] });
+  });
+
+  it.each<[string, () => Promise<void>, () => Promise<void>]>([
+    [
+      'its folder deleted from around it',
+      () => openFolder(document.querySelector<HTMLElement>('[role="treeitem"]')!.dataset['key']!),
+      () => deleteTheFolder('folderDeleteReparent'),
+    ],
+    ['the tag it was listed under deleted', () => openTag(), () => deleteTheTag()],
+  ])('%s, and it is in the list shown instead', async (name, go, change) => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    if (name.startsWith('its folder')) {
+      await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+    }
+    await elsewhere({ type: 'TAG_ITEMS', ids: [one], add: ['news'], remove: [] });
+    await mount();
+    await go();
+    await select(one);
     type('note', 'half a paragraph');
-    await merge(one);
+    if (slow) slowAnswers();
+    await change();
+    expect(document.querySelector<HTMLInputElement>('.vm-search')!.value).toBe('');
+    expect((await stored(one))['path']).toEqual([]);
 
-    // The list read ahead of the change is overtaken by the one the announcement asks for, and that
-    // one is answered with the change on its way: it was asked before it all the same.
-    const order: string[] = [];
-    let sent: () => void = () => undefined;
-    const sending = new Promise<void>((resolve) => (sent = resolve));
-    vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
-      order.push(message.type);
-      if (message.type === 'UPDATE_ITEM') sent();
-      const lists = order.filter((type) => type === 'LIST_VIEW').length;
-      const answer = await mock.sendMessage(message);
-      if (message.type !== 'LIST_VIEW' || lists > 2) return answer;
-      if (lists === 1) release();
-      await (lists === 1 ? run : sending);
-      return answer;
-    }) as never);
-    await press('folderEditAction');
-    await answer('Food');
-    // A list held above has been answered as far as the mock knows, so the wait in `answer` can end
-    // before the rename goes out.
-    await until(() => order.includes('UPDATE_ITEM'), 'the rename to be sent');
-    expect(order.filter((type) => /^(?:LIST|VAULT|UPDATE)_/u.test(type)).slice(0, 4)).toEqual([
-      'LIST_VIEW',
-      'VAULT_CHANGED',
-      'LIST_VIEW',
-      'UPDATE_ITEM',
-    ]);
+    // Selected still, or not any more if the old list was read once more before this one.
+    await select(one);
+    expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
+  });
 
+  it('its folder deleted with everything in it, and brought back', async () => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+    await mount();
+    await openFolder(recipes);
+    await select(one);
+    type('note', 'half a paragraph');
+    if (slow) slowAnswers();
+    await deleteTheFolder('folderDeleteRecursive');
+    expect(shown()).toBeNull();
+
+    await elsewhere({ type: 'RESTORE_ITEMS', ids: [recipes] });
+    expect(shown()).toBeNull();
     await openFolder(recipes);
     await select(one);
     expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
   });
 
-  it.each<[string, string, (folder: string) => Promise<void>]>([
-    [
-      'was refused',
-      'MOVE_ITEMS',
-      async (folder) => {
-        drop(document.querySelector('[role="treeitem"] .vm-tree-row')!, folder);
-        await settled();
-      },
-    ],
-    [
-      'changed nothing',
-      'TAG_ITEMS',
-      async () => {
-        await press('actionTag');
-        await answer('news');
-      },
-    ],
-  ])('a change made here before it, if that %s', async (name, request, change) => {
-    await addFolder('Cakes'); // the one dragged: the first in the tree
+  it('and undone: it is back in the list, and the text in its fields once it is selected', async () => {
     const recipes = await addFolder('Recipes');
     const one = await addBookmark('One');
-    await elsewhere({ type: 'TAG_ITEMS', ids: [one], add: ['news'], remove: [] });
-    await movedOnAnotherComputer(one, recipes);
+    await mount();
+    await nav('navUntagged');
+    await select(one);
+    type('note', 'half a paragraph');
+    if (slow) slowAnswers();
+    await addTag('reading');
+    await elsewhere({ type: 'TAG_ITEMS', ids: [one], add: [], remove: ['reading'] });
+    expect(row(one)).not.toBeNull();
+    expect(shown()).toBeNull();
+    await select(one);
+    expect(shown()).toEqual({ title: 'One', note: 'half a paragraph', tags: '', tag: '' });
+
+    await nav('navAllBookmarks');
+    await select(one);
+    type('note', 'half a paragraph more');
+    await moveTo(recipes);
+    await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: 'root' });
+    expect(row(one)).not.toBeNull();
+    expect(shown()).toBeNull();
+    await select(one);
+    expect(shown()).toMatchObject({ note: 'half a paragraph more' });
+  });
+
+  it('while the list is still being read for something else', async () => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
     await mount();
     await select(one);
     type('note', 'half a paragraph');
 
-    const seen: string[] = [];
-    vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
-      seen.push(message.type);
-      if (message.type === request && name === 'was refused') return { type: 'ERROR', code: 'UNKNOWN' };
-      return await mock.sendMessage(message);
-    }) as never);
-    await change(recipes);
-    expect(seen).toContain(request);
-    expect(seen).not.toContain('VAULT_CHANGED');
-    expect(shown()).toMatchObject({ note: 'half a paragraph' });
-
-    await merge(one);
-    await sort();
+    // The list read for another window's change is answered last, with the bookmark still in it.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let lists = 0;
+    (slow ? slowAnswers : asking)(async (message) => {
+      const first = message.type === 'LIST_VIEW' && ++lists === 1;
+      const answer = await mock.sendMessage(message);
+      if (first) await held;
+      return answer;
+    });
+    await addBookmark('Two');
+    expect(lists).toBe(1);
+    await moveTo(recipes);
     expect(shown()).toBeNull();
     release();
-    await run;
     await settled();
+    expect(row(one)).toBeNull();
+    expect(shown()).toBeNull();
+
     await openFolder(recipes);
     await select(one);
     expect(shown()).toMatchObject({ note: 'half a paragraph' });
   });
+
+  it('with its pane drawn once more before the page is done reading', async () => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    await mount();
+    await select(one);
+    type('note', 'half a paragraph');
+
+    // The list has been read and the folders have not, when Chrome's history turns out to hold a
+    // visit to this page: that is a line in its pane.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let gone = false;
+    (slow ? slowAnswers : asking)(async (message) => {
+      const answer = (await mock.sendMessage(message)) as { items?: { id: string }[] };
+      if (message.type === 'GET_TREE') await held;
+      if (message.type === 'LIST_VIEW') gone = !answer.items!.some((item) => item.id === one);
+      if (message.type !== 'HISTORY_PRESENCE') return answer;
+      await until(() => gone, 'the list without it');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { type: 'HISTORY_PRESENCE', granted: true, ids: [one] };
+    });
+    await moveTo(recipes);
+    await until(() => document.querySelector('.vm-detail-history') !== null, 'the pane drawn again');
+    expect(shown()).toMatchObject({ note: 'half a paragraph' });
+    release();
+    await settled();
+    expect(shown()).toBeNull();
+
+    await openFolder(recipes);
+    await select(one);
+    expect(shown()).toMatchObject({ note: 'half a paragraph' });
+  });
+
+  it('but nothing for several changed at once, of which none was being typed in', async () => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    const two = await addBookmark('Two');
+    await mount();
+    await nav('navUntagged');
+    await select(one);
+    type('note', 'typed and left');
+    await press('actionSelectAll');
+    if (slow) slowAnswers();
+    await addTag('reading');
+    expect(row(one)).toBeNull();
+
+    await search('tag:reading');
+    await press('actionSelectAll');
+    await moveTo(recipes);
+    for (const id of [one, two]) {
+      await elsewhere({ type: 'UPDATE_ITEM', id, patch: { title: 'Newer', note: 'newer' } });
+    }
+    await openFolder(recipes);
+    for (const id of [one, two]) {
+      await select(id);
+      expect(shown()).toEqual({ title: 'Newer', note: 'newer', tags: 'reading', tag: '' });
+    }
+  });
+
+  it('and what is waiting for one of several is still waiting after they are moved on', async () => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    const two = await addBookmark('Two');
+    await elsewhere({ type: 'MOVE_ITEMS', ids: [two], parentId: recipes });
+    await mount();
+    await select(one);
+    type('note', 'half a paragraph');
+    if (slow) slowAnswers();
+    await moveTo(recipes);
+    await openFolder(recipes);
+    await press('actionSelectAll');
+    await moveTo('root');
+    await nav('navAllBookmarks');
+    await select(two);
+    expect(shown()).toMatchObject({ title: 'Two', note: '' });
+    await select(one);
+    expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph' });
+  });
+
+  it('and a change that leaves it there leaves the text in the pane', async () => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    await mount();
+    await search('one');
+    await select(one);
+    type('note', 'still typing');
+    if (slow) slowAnswers();
+    await moveTo(recipes);
+    expect(shown()).toMatchObject({ note: 'still typing' });
+    await moveTo(recipes); // where it is already: nothing changes, and nothing is announced
+    expect(shown()).toMatchObject({ note: 'still typing' });
+
+    await elsewhere({ type: 'UPDATE_ITEM', id: one, patch: { title: 'Two', url: 'https://example.com/2' } });
+    expect(shown()).toBeNull();
+    await openFolder(recipes);
+    await select(one);
+    expect(shown()).toMatchObject({ title: 'Two', note: 'still typing' });
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ['a folder beside it', () => deleteTheFolder('folderDeleteRecursive')],
+    [
+      'another copy of its address',
+      async () => {
+        await nav('navDuplicates');
+        [...document.querySelectorAll('.vm-dupes-copy')]
+          .find((copy) => copy.querySelector('.vm-dupes-title')!.textContent === 'Other')!
+          .querySelector('input')!
+          .click();
+        await press('dupesRemoveSelected_one');
+        await answer();
+        await press('dupesBack');
+      },
+    ],
+  ])('and so does deleting %s', async (name, remove) => {
+    await addFolder('Recipes');
+    const other = await addBookmark('Other');
+    const one = await addBookmark('One');
+    await elsewhere({ type: 'UPDATE_ITEM', id: other, patch: { url: 'https://example.com/one' } });
+    await mount();
+    await select(one);
+    type('note', 'still typing');
+    if (slow) slowAnswers();
+    await remove();
+    if (name.startsWith('another')) expect(row(other)).toBeNull();
+    else expect(document.querySelector('[role="treeitem"]')).toBeNull();
+    expect(row(one)?.getAttribute('aria-selected')).toBe('true');
+    expect(shown()).toMatchObject({ title: 'One', note: 'still typing' });
+  });
+});
+
+describe('a change made here and refused leaves the bookmark and what was typed where they were', () => {
+  it.each<[string, string, (folder: string) => Promise<void>, (folder: string) => Promise<void>]>([
+    ['a move', 'MOVE_ITEMS', (folder) => openFolder(folder), () => moveTo('root')],
+    ['a tag', 'TAG_ITEMS', (folder) => openFolder(folder), () => addTag('reading')],
+    [
+      'its tag renamed',
+      'RENAME_TAG',
+      () => openTag(),
+      async () => {
+        await press('tagEditAction');
+        await answer('papers');
+      },
+    ],
+    ['its tag deleted', 'DELETE_TAG', () => openTag(), () => deleteTheTag()],
+    [
+      'its folder renamed',
+      'UPDATE_ITEM',
+      () => search('folder:recipes'),
+      () => renameTheFolder('Food'),
+    ],
+    [
+      'its folder deleted',
+      'DELETE_FOLDER',
+      (folder) => openFolder(folder),
+      () => deleteTheFolder('folderDeleteRecursive'),
+    ],
+    [
+      'a delete',
+      'DELETE_ITEMS',
+      (folder) => openFolder(folder),
+      async () => {
+        await press('actionDelete');
+        await answer();
+      },
+    ],
+  ])('%s', async (_name, request, go, change) => {
+    const recipes = await addFolder('Recipes');
+    const one = await addBookmark('One');
+    await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+    await elsewhere({ type: 'TAG_ITEMS', ids: [one], add: ['news'], remove: [] });
+    await mount();
+    await go(recipes);
+    await select(one);
+    type('note', 'half a paragraph');
+
+    let refused = 0;
+    asking(async (message) => {
+      if (message.type !== request) return await mock.sendMessage(message);
+      refused += 1;
+      return { type: 'ERROR', code: 'UNKNOWN' };
+    });
+    await change(recipes);
+    expect(refused).toBe(1);
+    expect(document.querySelector('#vm-status [role="alert"]')).not.toBeNull();
+    expect(row(one)?.getAttribute('aria-selected')).toBe('true');
+    expect(shown()).toMatchObject({ title: 'One', note: 'half a paragraph', tags: 'news' });
+  });
+});
+
+it('and by a change elsewhere that lands while one made here waits for its answer', async () => {
+  const recipes = await addFolder('Recipes');
+  const one = await addBookmark('One');
+  await mount();
+  await select(one);
+  type('note', 'typed for one');
+
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
+    const answer = await mock.sendMessage(message);
+    if (message.type === 'UPDATE_ITEM') await held;
+    return answer;
+  }) as never);
+  await press('folderEditAction');
+  await answer('Food');
+  expect((await stored(recipes))['title']).toBe('Food');
+  await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+  release();
+  await settled();
+
+  await openFolder(recipes);
+  await select(one);
+  expect(shown()).toMatchObject({ note: 'typed for one' });
 });
 
 /* ------------------------------------------------------------------ not kept */
@@ -707,152 +1081,6 @@ describe('leaving the bookmark in this window drops what was typed, as it always
     await select(one);
     expect(shown()).toMatchObject({ note: '' });
   });
-});
-
-describe.each([
-  ['answered before the page has drawn it', false],
-  ['answered after', true],
-])('so does a change made in this window that takes it out of the list, %s', (_when, slow) => {
-  it.each<[string, (folder: string) => Promise<void>]>([
-    [
-      'Move to…',
-      async (folder) => {
-        await press('actionMove');
-        await answer(folder);
-      },
-    ],
-    [
-      'a drop on a folder',
-      async (folder) => {
-        drop(document.querySelector('[role="option"][aria-selected="true"]')!, folder);
-        await settled();
-      },
-    ],
-  ])('%s', async (_name, move) => {
-    const recipes = await addFolder('Recipes');
-    const one = await addBookmark('One');
-    await mount();
-    await select(one);
-    type('note', 'typed and moved');
-    // A change elsewhere that has come and gone says nothing about the next one.
-    await addBookmark('Two');
-    if (slow) slowAnswers();
-    await move(recipes);
-    expect((await stored(one))['path']).toMatchObject([{ id: recipes }]);
-    expect(shown()).toBeNull();
-
-    await openFolder(recipes);
-    await select(one);
-    expect(shown()).toMatchObject({ note: '' });
-  });
-
-  it.each<[string, () => Promise<void>, () => Promise<void>]>([
-    [
-      'tagged, under Untagged',
-      () => nav('navUntagged'),
-      async () => {
-        await press('actionTag');
-        await answer('reading');
-      },
-    ],
-    [
-      'its tag renamed, under that tag',
-      () => openTag(),
-      async () => {
-        await press('tagEditAction');
-        await answer('papers');
-      },
-    ],
-    [
-      'its tag deleted, under that tag',
-      () => openTag(),
-      async () => {
-        await press('tagEditAction');
-        await press('tagDeleteAction');
-        await answer();
-      },
-    ],
-    [
-      'its folder renamed, in a search by folder',
-      () => search('folder:recipes'),
-      async () => {
-        await press('folderEditAction');
-        await answer('Food');
-      },
-    ],
-    [
-      'its folder deleted from around it',
-      () => openFolder(document.querySelector<HTMLElement>('[role="treeitem"]')!.dataset['key']!),
-      async () => {
-        await press('folderEditAction');
-        await press('folderDeleteAction');
-        await press('folderDeleteReparent');
-      },
-    ],
-  ])('%s', async (name, go, change) => {
-    const recipes = await addFolder('Recipes');
-    const one = await addBookmark('One');
-    await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
-    if (!name.startsWith('tagged')) {
-      await elsewhere({ type: 'TAG_ITEMS', ids: [one], add: ['news'], remove: [] });
-    }
-    await mount();
-    await go();
-    await select(one);
-    type('title', 'Typed and not saved');
-    if (slow) slowAnswers();
-    await change();
-    expect(shown()).toBeNull();
-
-    await search('example');
-    await select(one);
-    expect(shown()).toMatchObject({ title: 'One' });
-  });
-
-  it('but not one that leaves it there, and the next change elsewhere is one again', async () => {
-    const recipes = await addFolder('Recipes');
-    const one = await addBookmark('One');
-    await mount();
-    await search('one');
-    await select(one);
-    type('note', 'still typing');
-    if (slow) slowAnswers();
-    await press('actionMove');
-    await answer(recipes);
-    expect(shown()).toMatchObject({ note: 'still typing' });
-
-    await elsewhere({ type: 'UPDATE_ITEM', id: one, patch: { title: 'Two', url: 'https://example.com/2' } });
-    expect(shown()).toBeNull();
-    await openFolder(recipes);
-    await select(one);
-    expect(shown()).toMatchObject({ title: 'Two', note: 'still typing' });
-  });
-});
-
-it('a change elsewhere that lands while one made here waits for its answer is still one', async () => {
-  const recipes = await addFolder('Recipes');
-  const one = await addBookmark('One');
-  await mount();
-  await select(one);
-  type('note', 'typed for one');
-
-  let release: () => void = () => undefined;
-  const held = new Promise<void>((resolve) => (release = resolve));
-  vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation((async (message: { type: string }) => {
-    const answer = await mock.sendMessage(message);
-    if (message.type === 'UPDATE_ITEM') await held;
-    return answer;
-  }) as never);
-  await press('folderEditAction');
-  await answer('Food');
-  expect((await stored(recipes))['title']).toBe('Food');
-  await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
-  release();
-  await settled();
-
-  await openFolder(recipes);
-  await select(one);
-  expect(shown()).toMatchObject({ note: 'typed for one' });
 });
 
 describe.each([
@@ -987,14 +1215,19 @@ describe.each([
     expect(shown()).toMatchObject({ note: '' });
   });
 
-  it('a delete of it here while its edits were waiting, undone', async () => {
+  it.each<[string, (id: string, folder: string) => Promise<unknown>]>([
+    ['elsewhere', (id, folder) => elsewhere({ type: 'MOVE_ITEMS', ids: [id], parentId: folder })],
+    ['here', (_id, folder) => moveTo(folder)],
+  ])('a delete of it here while its edits were waiting, after a move %s, undone', async (_by, move) => {
     const recipes = await addFolder('Recipes');
     const one = await addBookmark('One');
     const two = await addBookmark('Two');
+    await elsewhere({ type: 'MOVE_ITEMS', ids: [two], parentId: recipes });
     await mount();
     await select(one);
     type('note', 'typed for one');
-    await elsewhere({ type: 'MOVE_ITEMS', ids: [one, two], parentId: recipes });
+    await move(one, recipes);
+    expect(shown()).toBeNull();
     await openFolder(recipes);
     if (slow) slowAnswers();
     // Both at once, so its own pane is never drawn.
@@ -1037,9 +1270,10 @@ describe('a lock forgets what was typed', () => {
     return [page.textContent, ...boxes.map((box) => box.value)].join('\n');
   }
 
-  it.each<[string, boolean, boolean]>([
-    ['waiting for its bookmark', true, false],
-    ['waiting for its bookmark, with a repaint under way', true, true],
+  it.each<[string, 'moved elsewhere' | 'moved here' | false, boolean]>([
+    ['waiting for its bookmark', 'moved elsewhere', false],
+    ['waiting for its bookmark, with a repaint under way', 'moved elsewhere', true],
+    ['waiting for its bookmark after a move made here', 'moved here', false],
     ['in the pane on screen', false, false],
     ['in the pane on screen, with a repaint under way', false, true],
   ])('%s', async (_name, waiting, repainting) => {
@@ -1048,7 +1282,11 @@ describe('a lock forgets what was typed', () => {
     await mount();
     await select(one);
     type('note', 'typed, never saved');
-    if (waiting) await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+    if (waiting === 'moved elsewhere') {
+      await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+    }
+    if (waiting === 'moved here') await moveTo(recipes);
+    if (waiting !== false) expect(shown()).toBeNull();
     const page = document.querySelector<HTMLElement>('.vm-layout')!;
 
     // A repaint begun just before the lock is answered after it, and it keeps nothing.
@@ -1061,7 +1299,7 @@ describe('a lock forgets what was typed', () => {
     // The page stays locked, but what it was still listens: it takes the bookmark out of its list
     // and back again, and selecting it there shows what the vault has.
     await elsewhere({ type: 'UNLOCK', password: PASSWORD });
-    if (!waiting) await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+    if (waiting === false) await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
     await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: 'root' });
     await select(one, page);
     expect(shown(page)).toMatchObject({ title: 'One', note: '' });

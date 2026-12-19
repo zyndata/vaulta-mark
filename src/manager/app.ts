@@ -63,9 +63,9 @@ import {
   refreshDetail,
   refreshHistoryPresence,
   refreshView,
+  relist,
   reorderParent,
   rowsOf,
-  settleOwnChange,
   soleSelection,
   type ManagerState,
   type Scope,
@@ -572,9 +572,9 @@ export function mountManager(
   let detailDrawn = '';
 
   /**
-   * What was typed for a bookmark and not saved when a change made elsewhere took it out of the
-   * list, by its id, until its pane is drawn again. In this page's memory only, and a lock empties
-   * it (ACCESSIBILITY §2.3, ARCHITECTURE §7.4).
+   * What was typed for a bookmark and not saved when a change took it out of the list, by its id,
+   * until its pane is drawn again. In this page's memory only, and a lock empties it
+   * (ACCESSIBILITY §2.3, ARCHITECTURE §7.4).
    */
   const keptEdits = new Map<string, Edits>();
 
@@ -584,9 +584,8 @@ export function mountManager(
    * Most `VAULT_CHANGED`s are about some other bookmark — one added from the toolbar menu, a sync —
    * and rebuilding for them threw away the field being typed in and fetched the preview again. A
    * pane that is rebuilt hands its unsaved edits (`editsIn`) to the new one if it shows the same
-   * bookmark; those of a bookmark a change elsewhere took out of the list wait for its next pane.
-   * Leaving the bookmark in this window drops them: text typed and walked away from must not turn
-   * up over it an hour later.
+   * bookmark; those of a bookmark a change took out of the list wait for its next pane. Leaving the
+   * bookmark drops them: text typed and walked away from must not turn up over it an hour later.
    */
   function paintDetail(): void {
     const inHistory = state.detail !== null && state.inHistory.has(state.detail.id);
@@ -599,7 +598,9 @@ export function mountManager(
     const id = state.detail?.id ?? '';
     const edits = typed?.id === id ? typed : keptEdits.get(id);
     keptEdits.delete(id);
-    state.taken.delete(id);
+    // Not for a pane about to go: the list is read before the bookmark is, and what draws in between
+    // (the history warning) still has the one the list no longer holds.
+    if (state.selection.has(id)) state.taken.delete(id);
     // A pressed button that is gone hands the keyboard to the list. A box being typed in that is
     // gone — its bookmark moved or deleted elsewhere — leaves it on the pane: on the list, the next
     // keys typed for the note would run its commands, and Enter would open another bookmark.
@@ -655,20 +656,6 @@ export function mountManager(
     dropEdits(pane);
     detailDrawn = '';
   }
-
-  /**
-   * `send`, for a change of the user's own that can take a bookmark out of the list. What was typed
-   * for it goes with it, unlike for a change made elsewhere — so with something typed the list is
-   * read first, for what one of those took already. The worker announces a change before it answers
-   * the request, so the announcement that comes first is this one's.
-   */
-  const change: typeof send = async (request) => {
-    if (editsIn(detailSlot.firstElementChild) !== undefined) await reloadView();
-    state.ownChange = 'sent';
-    const response = await send(request);
-    settleOwnChange(state, 'none'); // not announced: refused, or it changed nothing
-    return response;
-  };
 
   function paintList(): void {
     // Every row element is about to be rebuilt, so a card anchored to one of them is a card pinned
@@ -1169,7 +1156,7 @@ export function mountManager(
     const ids = dragging;
     dragging = [];
     if (ids.length === 0) return;
-    const response = await change({ type: 'MOVE_ITEMS', ids, parentId });
+    const response = await send({ type: 'MOVE_ITEMS', ids, parentId });
     if (response.type === 'ERROR') {
       warn(response.code);
       return;
@@ -1511,14 +1498,16 @@ export function mountManager(
     });
     if (mode === null) return;
 
-    const response = await change({ type: 'DELETE_FOLDER', id: item.id, mode });
-    if (response.type === 'ERROR') warn(response.code);
-    else forgetEdits([item.id]);
-    // Standing inside a folder that no longer exists would leave the list permanently empty.
-    if (state.scope.kind === 'folder' && state.scope.folderId === item.id) {
-      state.scope = { kind: 'folder', folderId: ROOT_ID };
+    const response = await send({ type: 'DELETE_FOLDER', id: item.id, mode });
+    if (response.type === 'ERROR') {
+      warn(response.code);
+    } else {
+      forgetEdits([item.id]);
+      // Standing inside a folder that no longer exists would leave the list permanently empty.
+      if (state.scope.kind === 'folder' && state.scope.folderId === item.id) {
+        relist(state, { scope: { kind: 'folder', folderId: ROOT_ID } });
+      }
     }
-    state.selection.clear();
     await reloadAll();
   }
 
@@ -1539,7 +1528,7 @@ export function mountManager(
     });
     if (parentId === null) return;
 
-    const response = await change({
+    const response = await send({
       type: 'MOVE_ITEMS',
       ids: [...state.selection],
       parentId,
@@ -1567,7 +1556,7 @@ export function mountManager(
     });
     if (chosenTags === null) return;
 
-    const response = await change({
+    const response = await send({
       type: 'TAG_ITEMS',
       ids: [...state.selection],
       add: chosenTags.add,
@@ -1607,7 +1596,7 @@ export function mountManager(
       return;
     }
 
-    const response = await change({ type: 'RENAME_TAG', from: tag, to: answer });
+    const response = await send({ type: 'RENAME_TAG', from: tag, to: answer });
     if (response.type === 'ERROR') warn(response.code);
     else say(plural('tagRenamed', response.count, [String(response.count)]));
     await reloadAll();
@@ -1635,14 +1624,17 @@ export function mountManager(
     });
     if (!confirmed) return;
 
-    const response = await change({ type: 'DELETE_TAG', tag });
-    if (response.type === 'ERROR') warn(response.code);
-    else say(plural('tagDeleted', response.count, [String(response.count)]));
-    // A tag filter that no longer matches anything would leave the list permanently empty, in the
-    // same way standing inside a deleted folder does.
-    if (state.query === tagQuery(tag)) {
-      state.query = '';
-      search.value = '';
+    const response = await send({ type: 'DELETE_TAG', tag });
+    if (response.type === 'ERROR') {
+      warn(response.code);
+    } else {
+      say(plural('tagDeleted', response.count, [String(response.count)]));
+      // A tag filter that no longer matches anything would leave the list permanently empty, in the
+      // same way standing inside a deleted folder does.
+      if (state.query === tagQuery(tag)) {
+        relist(state, { query: '' });
+        search.value = '';
+      }
     }
     await reloadAll();
   }
@@ -1668,7 +1660,7 @@ export function mountManager(
       return;
     }
 
-    const response = await change({ type: 'UPDATE_ITEM', id: folder.id, patch: { title: answer } });
+    const response = await send({ type: 'UPDATE_ITEM', id: folder.id, patch: { title: answer } });
     if (response.type === 'ERROR') warn(response.code);
     await reloadAll();
   }
@@ -1704,8 +1696,8 @@ export function mountManager(
    * duplicates screen, because a second copy of this would be a second thing to keep atomic, and
    * the two would drift on the day one of them learned something the other did not.
    *
-   * The selection is cleared unconditionally: after a delete from the duplicates screen it holds
-   * ids the list behind may no longer have, and `refreshView` only prunes what it can still see.
+   * Only what was deleted leaves the selection: a delete from the duplicates screen is not about the
+   * row selected in the list behind it, which may have text typed into its pane.
    */
   async function removeWithUndo(ids: readonly string[]): Promise<boolean> {
     const response = await send({ type: 'DELETE_ITEMS', ids });
@@ -1714,7 +1706,7 @@ export function mountManager(
       return false;
     }
     forgetEdits(ids);
-    state.selection.clear();
+    for (const id of ids) state.selection.delete(id);
     await reloadAll();
 
     const toast = h(
@@ -1906,7 +1898,6 @@ export function mountManager(
       return;
     }
     if (message.type === 'VAULT_CHANGED') {
-      settleOwnChange(state, 'made');
       void reloadAll();
       // A bookmark that was just added is the likeliest thing in the vault to be in history — it is
       // usually the page the tab was sitting on — so this is exactly when the warning has to appear
