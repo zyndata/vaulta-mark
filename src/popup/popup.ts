@@ -44,7 +44,12 @@ declareDocumentLanguage();
  */
 startFocusBeacon();
 
-/** Why the vault locked while the popup was open. Shown once on the unlock screen, then cleared. */
+/**
+ * Why the vault locked while the popup was open, or `null`.
+ *
+ * Over the unlock form until the vault is open again, by whatever route — not until it has been drawn
+ * once, because *Lock now* alone draws the form twice: for the broadcast and for its own answer.
+ */
 let lastLockReason: LockReason | null = null;
 
 /**
@@ -214,7 +219,6 @@ function unlockScreen(): HTMLElement {
   const submit = h('button', { class: 'vm-button', type: 'submit' }, msg('unlockButton'));
 
   const reason = lastLockReason;
-  lastLockReason = null;
 
   async function submitUnlock(): Promise<void> {
     submit.disabled = true;
@@ -380,6 +384,9 @@ onBroadcast((message) => {
       }
       break;
     case 'SESSION_UNLOCKED':
+      // Here and not where the open vault is drawn: an answer from before a lock can be drawn after
+      // the reason for it arrived, and would take that reason with it.
+      lastLockReason = null;
       break;
   }
   void refresh();

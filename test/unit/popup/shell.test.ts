@@ -94,3 +94,80 @@ describe('a setting changed from the keyboard', () => {
     }
   });
 });
+
+describe('why the vault locked', () => {
+  /** The sentence over the unlock form, or `null` where there is none. */
+  function reason(): string | null {
+    return document.querySelector('form .vm-notice[role="status"]')?.textContent ?? null;
+  }
+
+  async function locked(): Promise<void> {
+    await vi.waitFor(() => {
+      expect(document.querySelector('form input[type="password"]')).not.toBe(null);
+    });
+    await messagesAnswered(mock);
+  }
+
+  it('stays until the vault is open again, through the repaints *Lock now* causes', async () => {
+    await openPopup();
+    button('unlockedLockButton').click();
+    await locked();
+    expect(reason()).toBe('lockedManual');
+
+    // Any broadcast that has the shell draw the form again leaves it too.
+    await mock.sendMessage({ type: 'SET_SETTINGS', settings: { theme: 'dark' } });
+    await messagesAnswered(mock);
+    expect(reason()).toBe('lockedManual');
+  });
+
+  it('is gone after an unlock, from here or from anywhere else', async () => {
+    await openPopup();
+    const session = await import('../../../src/background/session.js');
+
+    for (const unlock of [
+      // In this popup.
+      (): void => {
+        const password = document.querySelector<HTMLInputElement>('form input[type="password"]');
+        if (password === null) throw new Error('no unlock form');
+        password.value = PASSWORD;
+        password.form?.dispatchEvent(new Event('submit', { cancelable: true }));
+      },
+      // In another one, which this one only hears about.
+      (): void => {
+        void mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+      },
+    ]) {
+      await session.lock({ reason: 'idle' });
+      await locked();
+      expect(reason()).toBe('lockedIdle');
+
+      unlock();
+      await vi.waitFor(() => {
+        expect(document.querySelector('.vm-vault')).not.toBe(null);
+      });
+      await messagesAnswered(mock);
+
+      // The next lock says its own reason, not the one before it.
+      await session.lock({ reason: 'blur' });
+      await locked();
+      expect(reason()).toBe('lockedBlur');
+      await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+      await messagesAnswered(mock);
+    }
+  });
+
+  it('is not said again over a later lock this popup heard no reason for', async () => {
+    await openPopup();
+    const session = await import('../../../src/background/session.js');
+    await session.lock({ reason: 'idle' });
+    await locked();
+    // Opened elsewhere, and then the session simply gone: the old sentence is about another lock.
+    await mock.sendMessage({ type: 'UNLOCK', password: PASSWORD });
+    await messagesAnswered(mock);
+    expect(reason()).toBe(null);
+    await chrome.storage.session.clear();
+    await mock.sendMessage({ type: 'SET_SETTINGS', settings: { theme: 'dark' } });
+    await locked();
+    expect(reason()).toBe(null);
+  });
+});
