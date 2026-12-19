@@ -169,6 +169,7 @@ export class BookmarkList {
   }
 
   destroy(): void {
+    this.setRows([], []);
     this.#list.destroy();
   }
 

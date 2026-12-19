@@ -11,16 +11,14 @@
  * and never torn down while the user is scrolling it.
  */
 
-import {
-  onBroadcast,
-  send,
-  type ConflictView,
-  type ErrorCode,
-  type FolderNode,
-  type ItemDetail,
-  type ListRow,
-  type StateResponse,
-  type SyncStatusResponse,
+import type {
+  ConflictView,
+  ErrorCode,
+  FolderNode,
+  ItemDetail,
+  ListRow,
+  StateResponse,
+  SyncStatusResponse,
 } from '../shared/messages.js';
 import { applyTheme, h, msg, qs, render, renderKeepingFocus } from '../ui/dom.js';
 import { forgetStoredIcons, useStoredIcons, type StoredIconLookup } from '../ui/favicon.js';
@@ -43,13 +41,15 @@ import {
   dialogText,
   openDialog,
   promptText,
+  refuseDialogs,
 } from '../ui/dialog.js';
 import { plural } from '../ui/plural.js';
 import { qrPanel } from '../ui/qr.js';
-import { ThumbPopover, type ThumbData } from '../ui/thumb.js';
-import { detailPane, dropEdits, editsIn, type Edits } from './detail.js';
+import { ThumbPopover, releasePictures, type ThumbData } from '../ui/thumb.js';
+import { detailPane, dropEdits, editsIn } from './detail.js';
 import { duplicatesScreen } from './duplicates.js';
 import { ioScreen, paintProgress, refreshUndo } from './io.js';
+import { after, begin, end, liveRegion, onBroadcast, onDocument, onEnd, send } from './life.js';
 import { BookmarkList } from './list.js';
 import { settingsScreen } from './settings.js';
 import { sidebar, tagQuery } from './sidebar.js';
@@ -78,9 +78,6 @@ const SEARCH_DEBOUNCE_MS = 120;
 /** How long the undo offer stays up after a delete, matching the popup. */
 const UNDO_MS = 8_000;
 
-/** How long a confirmation sits in the live region before it clears itself. */
-const STATUS_MS = 6_000;
-
 /** A dragged or arrowed column width settles before it is written to settings. */
 const WIDTH_SAVE_MS = 300;
 
@@ -98,6 +95,7 @@ export function mountManager(
   initial: StateResponse,
   options: ManagerOptions = {},
 ): void {
+  begin();
   const state: ManagerState = initialState();
   let settings: VaultSettings = initial.settings;
   // The sort order is a stored preference, so the manager opens the way it was left.
@@ -150,7 +148,7 @@ export function mountManager(
   const ioSlot = h('div', { class: 'vm-io-slot', hidden: true });
   const settingsSlot = h('div', { class: 'vm-settings-slot', hidden: true });
   const dupesSlot = h('div', { class: 'vm-dupes-slot', hidden: true });
-  const status = qs(document, '#vm-status');
+  const say = liveRegion(qs(document, '#vm-status'));
 
   /** The last status the worker reported. `null` until the first answer arrives. */
   let syncState: SyncStatusResponse | null = null;
@@ -325,17 +323,19 @@ export function mountManager(
    * Debounced because the events that change a width arrive by the dozen — a pointer move, a held
    * arrow key — and each write is a storage round trip the user is waiting on a repaint behind.
    */
-  let widthTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelWidthSave: (() => void) | null = null;
 
   function savePaneWidths(): void {
-    if (widthTimer !== null) clearTimeout(widthTimer);
-    widthTimer = setTimeout(() => {
-      widthTimer = null;
-      void send({
-        type: 'SET_SETTINGS',
-        settings: { sidebarWidth: settings.sidebarWidth, detailWidth: settings.detailWidth },
-      });
-    }, WIDTH_SAVE_MS);
+    cancelWidthSave?.();
+    cancelWidthSave = after(WIDTH_SAVE_MS, writePaneWidths);
+  }
+
+  function writePaneWidths(): void {
+    cancelWidthSave = null;
+    void send({
+      type: 'SET_SETTINGS',
+      settings: { sidebarWidth: settings.sidebarWidth, detailWidth: settings.detailWidth },
+    });
   }
 
   /**
@@ -569,16 +569,6 @@ export function mountManager(
     );
   }
 
-  /** What the detail pane on screen was drawn from. */
-  let detailDrawn = '';
-
-  /**
-   * What was typed for a bookmark and not saved when a change took it out of the list, by its id,
-   * until its pane is drawn again. In this page's memory only, and a lock empties it
-   * (ACCESSIBILITY §2.3, ARCHITECTURE §7.4).
-   */
-  const keptEdits = new Map<string, Edits>();
-
   /**
    * Draw the detail pane, unless it would come out the same.
    *
@@ -592,13 +582,13 @@ export function mountManager(
     const inHistory = state.detail !== null && state.inHistory.has(state.detail.id);
     const capturing = capturesPreviews(settings);
     const drawn = JSON.stringify([state.detail, state.selection.size, inHistory, capturing]);
-    if (drawn === detailDrawn) return;
-    detailDrawn = drawn;
+    if (drawn === state.drawn) return;
+    state.drawn = drawn;
     const typed = editsIn(detailSlot.firstElementChild);
-    if (typed !== undefined && state.taken.has(typed.id)) keptEdits.set(typed.id, typed);
+    if (typed !== undefined && state.taken.has(typed.id)) state.kept.set(typed.id, typed);
     const id = state.detail?.id ?? '';
-    const edits = typed?.id === id ? typed : keptEdits.get(id);
-    keptEdits.delete(id);
+    const edits = typed?.id === id ? typed : state.kept.get(id);
+    state.kept.delete(id);
     // Not for a pane about to go: the list is read before the bookmark is, and what draws in between
     // (the history warning) still has the one the list no longer holds.
     if (state.selection.has(id)) state.taken.delete(id);
@@ -651,11 +641,11 @@ export function mountManager(
    * made of the text — tracking parameters off, spaces trimmed — and not what was typed.
    */
   function forgetEdits(ids: readonly string[]): void {
-    for (const id of ids) keptEdits.delete(id);
+    for (const id of ids) state.kept.delete(id);
     const pane = detailSlot.firstElementChild;
     if (pane === null || !ids.includes(editsIn(pane)?.id ?? '')) return;
     dropEdits(pane);
-    detailDrawn = '';
+    state.drawn = '';
   }
 
   function paintList(): void {
@@ -769,39 +759,6 @@ export function mountManager(
     if (state.scope.kind === 'untagged') return msg('listEmptyUntagged');
     if (state.scope.folderId !== ROOT_ID) return msg('listEmptyFolder');
     return msg('listEmptyVault');
-  }
-
-  /**
-   * The page's live region: what just happened, or what just failed.
-   *
-   * It lives outside every pane on purpose. A confirmation shown inside the detail pane is written
-   * to an element that the reload triggered by the very action being confirmed has already
-   * replaced — so it never appears. This one survives, because nothing else rebuilds it.
-   *
-   * A confirmation clears itself; an error does not. "Renamed on 12 bookmarks" is worth a moment
-   * and then noise, while "that change was refused" should still be there when the user looks up
-   * from the thing that failed.
-   */
-  let statusTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function say(text: string, kind: 'info' | 'danger' = 'info'): void {
-    if (statusTimer !== null) clearTimeout(statusTimer);
-    render(
-      status,
-      h(
-        'p',
-        {
-          class: `vm-notice${kind === 'danger' ? ' vm-notice--danger' : ''}`,
-          role: kind === 'danger' ? 'alert' : 'status',
-        },
-        text,
-      ),
-    );
-    if (kind === 'danger') return;
-    statusTimer = setTimeout(() => {
-      statusTimer = null;
-      render(status);
-    }, STATUS_MS);
   }
 
   function warn(code: ErrorCode): void {
@@ -1088,15 +1045,6 @@ export function mountManager(
   /* ---------------------------------------------------------------- dragging */
 
   /**
-   * The ids the drag in flight is carrying.
-   *
-   * Held here rather than read back off the `DataTransfer`, because a drop target has to decide
-   * whether it can accept during `dragover`, and `dataTransfer.getData` is deliberately unreadable
-   * until the drop (`dnd.ts`). One drag at a time, so one variable.
-   */
-  let dragging: readonly string[] = [];
-
-  /**
    * What the drag in flight carries: folders only, bookmarks only, or `null` for both.
    *
    * A position in the list is offered only beside a row of the same kind, because a folder listing
@@ -1113,11 +1061,11 @@ export function mountManager(
     // Dragging a row that was not selected selects it first: a gesture whose scope is invisible
     // until it lands is one people have to undo to find out what it did.
     if (!state.selection.has(row.id)) selectAt(index, { toggle: false, range: false });
-    dragging = [...state.selection];
+    state.dragging = [...state.selection];
     draggingType = rows.every((other) => !state.selection.has(other.id) || other.type === row.type)
       ? row.type
       : null;
-    return dragging;
+    return state.dragging;
   }
 
   /**
@@ -1129,9 +1077,9 @@ export function mountManager(
    * move bookmarks nobody was pointing at.
    */
   function beginFolderDrag(folderId: string): readonly string[] {
-    dragging = [folderId];
+    state.dragging = [folderId];
     draggingType = 'folder';
-    return dragging;
+    return state.dragging;
   }
 
   /**
@@ -1141,21 +1089,21 @@ export function mountManager(
    * folder dropped into its own subtree would refuse the other thirty-nine moves in the same batch.
    */
   function acceptsDrop(folderId: string): boolean {
-    if (dragging.length === 0 || dragging.includes(folderId)) return false;
+    if (state.dragging.length === 0 || state.dragging.includes(folderId)) return false;
     const parents = new Map(
       (state.tree?.folders ?? []).map((folder) => [folder.id, folder.parentId]),
     );
     let at = parents.get(folderId);
     for (let depth = 0; at !== undefined && at !== ROOT_ID && depth <= parents.size; depth++) {
-      if (dragging.includes(at)) return false;
+      if (state.dragging.includes(at)) return false;
       at = parents.get(at);
     }
     return true;
   }
 
   async function dropInFolder(parentId: string): Promise<void> {
-    const ids = dragging;
-    dragging = [];
+    const ids = state.dragging;
+    state.dragging = [];
     if (ids.length === 0) return;
     const response = await send({ type: 'MOVE_ITEMS', ids, parentId });
     if (response.type === 'ERROR') {
@@ -1178,8 +1126,8 @@ export function mountManager(
    * batch would land in an order nobody asked for.
    */
   async function dropAt(index: number, placement: 'before' | 'after'): Promise<void> {
-    const ids = dragging;
-    dragging = [];
+    const ids = state.dragging;
+    state.dragging = [];
     const parentId = reorderParent(state);
     const rows = rowsOf(state);
     const row = rows[index];
@@ -1741,9 +1689,9 @@ export function mountManager(
       ),
     );
     render(toastSlot, toast);
-    setTimeout(() => {
+    after(UNDO_MS, () => {
       if (toast.isConnected) render(toastSlot);
-    }, UNDO_MS);
+    });
     return true;
   }
 
@@ -1824,18 +1772,17 @@ export function mountManager(
 
   /* ---------------------------------------------------------------- wiring */
 
-  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelSearch: (() => void) | null = null;
 
   function cancelSearchTimer(): void {
-    if (searchTimer === null) return;
-    clearTimeout(searchTimer);
-    searchTimer = null;
+    cancelSearch?.();
+    cancelSearch = null;
   }
 
   search.addEventListener('input', () => {
     cancelSearchTimer();
-    searchTimer = setTimeout(() => {
-      searchTimer = null;
+    cancelSearch = after(SEARCH_DEBOUNCE_MS, () => {
+      cancelSearch = null;
       // **Only when the query actually changed.** A debounced handler fires a tenth of a second
       // after the last keystroke, by which time the user may already have clicked a row — and
       // clearing the selection then loses a selection nothing visible asked to lose. It is also
@@ -1845,7 +1792,7 @@ export function mountManager(
       state.selection.clear();
       state.cursor = -1;
       void reloadView();
-    }, SEARCH_DEBOUNCE_MS);
+    });
   });
   search.addEventListener('keydown', (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
@@ -1857,11 +1804,11 @@ export function mountManager(
 
   // A drag dropped on nothing still has to end. Without this the last drag's ids would still be
   // there for the next drop target that asked.
-  document.addEventListener('dragend', () => {
-    dragging = [];
+  onDocument('dragend', () => {
+    state.dragging = [];
   });
 
-  document.addEventListener('keydown', (event: KeyboardEvent) => {
+  onDocument('keydown', (event) => {
     // `/` focuses the search box — unless the user is typing into something, where a slash is a
     // slash.
     if (event.key !== '/' || isTyping(event.target)) return;
@@ -1884,7 +1831,7 @@ export function mountManager(
    * a half-typed password or a chosen file is not work worth trapping someone in a screen for, and
    * every one of these screens keeps its state in the vault rather than in the fields.
    */
-  document.addEventListener('keydown', (event: KeyboardEvent) => {
+  onDocument('keydown', (event) => {
     if (event.key !== 'Escape' || screen === 'list') return;
     if (document.querySelector('dialog[open]') !== null) return;
     event.preventDefault();
@@ -1894,7 +1841,6 @@ export function mountManager(
   onBroadcast((message) => {
     if (message.type === 'SETTINGS_CHANGED') {
       settings = message.settings;
-      applyTheme(settings.theme, document.documentElement);
       applyPaneWidths();
       return;
     }
@@ -1919,20 +1865,47 @@ export function mountManager(
       if (screen === 'io') paintProgress(ioSlot, message.done, message.total);
       return;
     }
-    if (message.type === 'SESSION_LOCKED') {
-      // Nothing decrypted may stay on screen, and the manager cannot unlock — that is the popup's
-      // job, and it is one click away. The icon lookup goes with it: a locked vault has no key to
-      // open one with, and every answer from here on would be "unavailable". An open dialog is not
-      // under `root`; `manager.ts` takes those down, for every screen this tab can show.
-      forgetStoredIcons();
-      // And nothing typed is kept (§7.4): this function's variables outlive what it drew.
-      keptEdits.clear();
-      render(detailSlot);
-      render(root, h('p', { class: 'vm-placeholder' }, msg('managerLocked')));
-    }
+    if (message.type === 'SESSION_LOCKED') unmount();
   });
 
+  /**
+   * The vault is locked: say so, and leave nothing else of the manager (ARCHITECTURE §7.4).
+   *
+   * It cannot unlock — that is the popup's job, and it is one click away — and a tab that is opened
+   * again after that starts from `manager.ts`. An open dialog is not under `root`; `manager.ts` takes
+   * those down, for every screen this tab can show.
+   *
+   * Once `end` has run nothing calls in here any more and all of this is garbage, unless a request is
+   * still being answered: what waits for it keeps every variable of `mountManager` until the answer
+   * comes, and Google's consent window can be open for minutes. So what they hold of the vault is
+   * emptied too: `state`, and the elements, cut loose from one another because any one of them still
+   * held would hold the whole of what was on the page.
+   */
+  function unmount(): void {
+    const drawn = [...root.querySelectorAll<HTMLElement>('*')];
+    render(root, h('p', { class: 'vm-placeholder' }, msg('managerLocked')));
+    // A number about the window, not the vault; the timer it waits for is about to go.
+    if (cancelWidthSave !== null) writePaneWidths();
+    end();
+    Object.assign(state, initialState());
+    for (const element of drawn) {
+      element.replaceChildren();
+      if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+        element.value = '';
+      }
+    }
+  }
+
   useStoredIcons(storedIconLookup());
+  refuseDialogs(false);
+  onEnd(() => {
+    refuseDialogs(true);
+    list.destroy();
+    preview.destroy();
+    // A locked vault has no key to open an icon with.
+    forgetStoredIcons();
+    releasePictures();
+  });
 
   applyTheme(settings.theme, document.documentElement);
   void reloadAll();

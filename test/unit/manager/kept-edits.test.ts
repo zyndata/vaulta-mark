@@ -111,15 +111,12 @@ async function mount(): Promise<void> {
 
 /* ------------------------------------------------------------------ the page */
 
-/** Where the page is looked for: the document, or what a lock took out of it. */
-type Within = Pick<ParentNode, 'querySelector' | 'querySelectorAll'>;
-
-function row(id: string, within: Within = document): HTMLElement | null {
-  return within.querySelector<HTMLElement>(`[role="option"][id="${id}"]`);
+function row(id: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[role="option"][id="${id}"]`);
 }
 
-async function select(id: string, within: Within = document): Promise<void> {
-  const found = row(id, within);
+async function select(id: string): Promise<void> {
+  const found = row(id);
   if (found === null) throw new Error('the bookmark is not in the list');
   found.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
   found.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
@@ -128,24 +125,24 @@ async function select(id: string, within: Within = document): Promise<void> {
 
 type Field = 'title' | 'url' | 'note' | 'tag';
 
-function field(name: Field, within: Within = document): HTMLInputElement | null {
-  return within.querySelector<HTMLInputElement>(
+function field(name: Field): HTMLInputElement | null {
+  return document.querySelector<HTMLInputElement>(
     name === 'tag' ? '.vm-detail .vm-chip-input' : `.vm-detail [name="${name}"]`,
   );
 }
 
 /** What the pane's fields hold, or `null` when it shows no item. */
-function shown(within: Within = document): Record<string, string> | null {
-  const title = field('title', within);
+function shown(): Record<string, string> | null {
+  const title = field('title');
   if (title === null) return null;
-  const chips = [...within.querySelectorAll('.vm-detail .vm-chip')].map(
+  const chips = [...document.querySelectorAll('.vm-detail .vm-chip')].map(
     (chip) => chip.firstChild?.textContent,
   );
   return {
     title: title.value,
-    note: field('note', within)?.value ?? '',
+    note: field('note')?.value ?? '',
     tags: chips.join(),
-    tag: field('tag', within)?.value ?? '',
+    tag: field('tag')?.value ?? '',
   };
 }
 
@@ -1395,12 +1392,6 @@ describe.each([
 /* ------------------------------------------------------------------ a lock */
 
 describe('a lock forgets what was typed', () => {
-  /** Everything in `page`, typed text included. */
-  function text(page: HTMLElement): string {
-    const boxes = [...page.querySelectorAll<HTMLInputElement>('input, textarea')];
-    return [page.textContent, ...boxes.map((box) => box.value)].join('\n');
-  }
-
   it.each<[string, 'moved elsewhere' | 'moved here' | false, boolean]>([
     ['waiting for its bookmark', 'moved elsewhere', false],
     ['waiting for its bookmark, with a repaint under way', 'moved elsewhere', true],
@@ -1418,23 +1409,33 @@ describe('a lock forgets what was typed', () => {
     }
     if (waiting === 'moved here') await moveTo(recipes);
     if (waiting !== false) expect(shown()).toBeNull();
-    const page = document.querySelector<HTMLElement>('.vm-layout')!;
+    const taken = [...document.querySelectorAll('.vm-layout, .vm-layout *')];
+    /** What is in the elements that were on the page: the title, the folder, the typed text. */
+    const left = (): string[] => {
+      const texts = taken.map((element) =>
+        element instanceof HTMLTextAreaElement ? element.value : element.textContent,
+      );
+      return ['One', 'Recipes', 'never saved'].filter((word) =>
+        texts.some((text) => text.includes(word)),
+      );
+    };
+    expect(left()).toEqual(waiting === false ? ['One', 'Recipes', 'never saved'] : ['Recipes']);
 
     // A repaint begun just before the lock is answered after it, and it keeps nothing.
     if (repainting) void mock.sendMessage({ type: 'VAULT_CHANGED' });
     await elsewhere({ type: 'LOCK' });
-    expect(page.isConnected).toBe(false);
-    expect(document.body.textContent).toContain('managerLocked');
-    expect(text(page)).not.toContain('never saved');
+    expect(document.body.textContent).toBe('managerLocked');
+    expect(left()).toEqual([]);
 
-    // The page stays locked, but what it was still listens: it takes the bookmark out of its list
-    // and back again, and selecting it there shows what the vault has.
+    // Nor does an unlock bring it back: not where it was, whatever happens to the bookmark, and not
+    // in a manager opened again, which shows what the vault has.
     await elsewhere({ type: 'UNLOCK', password: PASSWORD });
-    if (waiting === false) await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
+    await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: recipes });
     await elsewhere({ type: 'MOVE_ITEMS', ids: [one], parentId: 'root' });
-    await select(one, page);
-    expect(shown(page)).toMatchObject({ title: 'One', note: '' });
-    expect(text(page)).not.toContain('never saved');
-    expect(document.body.textContent).toContain('managerLocked');
+    expect(document.body.textContent).toBe('managerLocked');
+    expect(left()).toEqual([]);
+    await mount();
+    await select(one);
+    expect(shown()).toMatchObject({ title: 'One', note: '' });
   });
 });

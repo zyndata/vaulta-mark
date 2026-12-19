@@ -10,9 +10,9 @@
  */
 
 import { requestHistoryPermission } from '../history/cleanup.js';
-import { send } from '../shared/messages.js';
 import { errorText } from '../ui/strings.js';
 import type { CleanupPreview } from '../ui/history-cleanup.js';
+import { send } from './life.js';
 
 export interface HistoryMessages {
   readonly request: () => Promise<boolean>;

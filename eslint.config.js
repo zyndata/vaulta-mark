@@ -104,6 +104,45 @@ export default tseslint.config(
     },
   },
 
+  /**
+   * The manager is taken down when the vault locks, and `life.ts` is what takes it down (ARCHITECTURE
+   * §7.4): a listener, a timer or a request set up past it keeps what it can reach in memory for as
+   * long as the locked tab is open. The other two screens of that page are not the manager's.
+   */
+  {
+    files: ['src/manager/**/*.ts'],
+    ignores: ['src/manager/life.ts', 'src/manager/manager.ts', 'src/manager/onboarding/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          name: '../shared/messages.js',
+          importNames: ['send', 'onBroadcast'],
+          message: 'Use the ones in life.ts: a lock ends them (ARCHITECTURE §7.4).',
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        ...['setTimeout', 'setInterval', 'requestAnimationFrame'].map((name) => ({
+          name,
+          message: 'Use `after` from life.ts: a lock ends it (ARCHITECTURE §7.4).',
+        })),
+      ],
+      'no-restricted-syntax': [
+        'error',
+        ...REMOTE_CODE_BANS,
+        BOOKMARKS_BAN,
+        ABSOLUTE_URL_BAN,
+        SUBTLE_BAN,
+        {
+          selector:
+            "CallExpression[callee.object.name=/^(document|window|globalThis)$/][callee.property.name='addEventListener']",
+          message: 'Use `onDocument` from life.ts: a lock ends it (ARCHITECTURE §7.4).',
+        },
+      ],
+    },
+  },
+
   // The only module allowed to read Chrome's bookmark tree, and only to import from it (Phase 8).
   {
     files: ['src/import/native-bookmarks.ts'],

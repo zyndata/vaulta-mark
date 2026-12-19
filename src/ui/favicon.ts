@@ -20,8 +20,7 @@
  * visited these sites every row still renders exactly as it did.
  */
 
-import { fromBase64Url } from '../crypto/codec.js';
-import { sniffImageType } from './thumb.js';
+import { thumbObjectUrl } from './thumb.js';
 
 /** Default favicon edge, in CSS pixels. 32 covers a 16 px row on a 2× display. */
 export const DEFAULT_FAVICON_SIZE = 32;
@@ -213,14 +212,8 @@ export function faviconImage(
 async function showStoredIcon(img: HTMLImageElement, pageUrl: string): Promise<void> {
   const image = await storedIconFor(pageUrl);
   if (image === null) return;
-  const bytes = fromBase64Url(image);
-  const type = sniffImageType(bytes);
-  const url = URL.createObjectURL(new Blob([bytes], ...(type === '' ? [] : [{ type }])));
-  img.addEventListener('load', () => {
-    URL.revokeObjectURL(url);
-  });
-  img.addEventListener('error', () => {
-    URL.revokeObjectURL(url);
-  });
+  const { url, revoke } = thumbObjectUrl(image);
+  img.addEventListener('load', revoke);
+  img.addEventListener('error', revoke);
   img.src = url;
 }

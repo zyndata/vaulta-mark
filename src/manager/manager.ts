@@ -102,6 +102,12 @@ void (async () => {
   const settingsFirst = location.hash === SETTINGS_HASH;
   if (settingsFirst) history.replaceState(null, '', location.pathname + location.search);
 
+  // The page's and not the manager's: a lock takes the manager down, and this goes on (§7.4).
+  onBroadcast((message) => {
+    if (message.type === 'SETTINGS_CHANGED') {
+      applyTheme(message.settings.theme, document.documentElement);
+    }
+  });
   mountManager(root, state, settingsFirst ? { screen: 'settings' } : {});
 })();
 

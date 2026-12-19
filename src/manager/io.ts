@@ -18,11 +18,10 @@
  * afterwards, since an object URL is a live handle to a decrypted copy of the vault.
  */
 
-import {
-  send,
-  type ImportPreviewResponse,
-  type ImportResultResponse,
-  type NativeNodeView,
+import type {
+  ImportPreviewResponse,
+  ImportResultResponse,
+  NativeNodeView,
 } from '../shared/messages.js';
 import { confirmDialog, dialogField, dialogPlural, dialogText, openDialog } from '../ui/dialog.js';
 import { append, h, msg, render } from '../ui/dom.js';
@@ -31,6 +30,7 @@ import { confirmReplaceImport } from '../ui/export-gate.js';
 import { errorText } from '../ui/strings.js';
 import { MIN_PASSWORD_LENGTH, passwordLength } from '../crypto/password.js';
 import { requestBookmarksPermission, topmostSelection } from '../import/native-bookmarks.js';
+import { after, send } from './life.js';
 
 export interface IoScreenDeps {
   /** The page's live region — outcomes that outlive this screen are announced there. */
@@ -532,8 +532,8 @@ async function liveBookmarkCount(): Promise<number> {
 
 /** What each undo slot shows: `''` for nothing, else the offer's end. */
 const undoDrawn = new WeakMap<HTMLElement, string>();
-/** The repaint each undo slot has waiting for its offer's end. */
-const undoTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+/** How to cancel the repaint each undo slot has waiting for its offer's end. */
+const undoTimers = new WeakMap<HTMLElement, () => void>();
 
 /** The 24-hour undo, shown only while there is one. */
 async function paintUndo(deps: Io): Promise<void> {
@@ -545,7 +545,7 @@ async function paintUndo(deps: Io): Promise<void> {
   // screen already — and drawing it again would take the focus off a button someone is on.
   if (undoDrawn.get(slot) === drawn) return;
   undoDrawn.set(slot, drawn);
-  clearTimeout(undoTimers.get(slot));
+  undoTimers.get(slot)?.();
   if (!offered) {
     render(slot);
     return;
@@ -556,9 +556,9 @@ async function paintUndo(deps: Io): Promise<void> {
     const wait = Math.max(0, state.expiresAt - Date.now()) + 1000;
     undoTimers.set(
       slot,
-      setTimeout(() => {
+      after(wait, () => {
         if (slot.isConnected) void paintUndo(deps);
-      }, wait),
+      }),
     );
   }
   render(

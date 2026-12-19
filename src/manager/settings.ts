@@ -25,13 +25,11 @@ import { DRIVE_SCOPE, requestDrivePermissions } from '../sync/drive/auth.js';
 import { TOOLBAR_ICON_LABEL_KEYS, toolbarIconPaths } from '../shared/appearance.js';
 import { copyableValue } from '../ui/address.js';
 import { diagnosticsPanel } from '../ui/diagnostics.js';
-import {
-  onBroadcast,
-  send,
-  type DriveStateResponse,
-  type MigrationProgressBroadcast,
-  type MigrationResponse,
-  type SyncStatusResponse,
+import type {
+  DriveStateResponse,
+  MigrationProgressBroadcast,
+  MigrationResponse,
+  SyncStatusResponse,
 } from '../shared/messages.js';
 import { dialogField, dialogText, openDialog } from '../ui/dialog.js';
 import { h, matchesPhrase, msg, render } from '../ui/dom.js';
@@ -40,6 +38,7 @@ import { historyCleanupPanel } from '../ui/history-cleanup.js';
 import { errorText, syncErrorText } from '../ui/strings.js';
 import { offerTrackingCleanup } from '../ui/tracking.js';
 import { historyDeps } from './history.js';
+import { onBroadcast, send } from './life.js';
 import {
   IDLE_TIMEOUT_CHOICES,
   IDLE_TIMEOUT_NEVER,

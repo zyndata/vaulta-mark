@@ -15,16 +15,17 @@
  *   longer the latest is dropped. A slow search for `g` must not overwrite the results for `git`.
  */
 
-import {
-  send,
-  type ErrorCode,
-  type ItemDetail,
-  type ListRow,
-  type TreeResponse,
-  type ViewResponse,
+import type {
+  ErrorCode,
+  ItemDetail,
+  ListRow,
+  TreeResponse,
+  ViewResponse,
 } from '../shared/messages.js';
 import { DEFAULT_SORT, type SortKey } from '../vault/sort.js';
 import { ROOT_ID } from '../vault/types.js';
+import type { Edits } from './detail.js';
+import { send } from './life.js';
 
 /** Which of the sidebar's entries is active. */
 export type Scope =
@@ -33,6 +34,11 @@ export type Scope =
   /** Bookmarks carrying no tags, anywhere in the vault. */
   | { readonly kind: 'untagged' };
 
+/**
+ * Everything the manager knows of the vault. One object, because a lock puts it back whole to
+ * {@link initialState} (ARCHITECTURE §7.4): whatever else has to be remembered goes in here, and
+ * not into a variable beside it.
+ */
 export interface ManagerState {
   scope: Scope;
   query: string;
@@ -59,6 +65,21 @@ export interface ManagerState {
    * them again: what was typed for one of them is kept (`paintDetail`). Not the ones the user left.
    */
   readonly taken: Set<string>;
+  /** What the detail pane on screen was drawn from. */
+  drawn: string;
+  /**
+   * What was typed for a bookmark and not saved when a change took it out of the list, by its id,
+   * until its pane is drawn again. In this page's memory only (ACCESSIBILITY §2.3).
+   */
+  readonly kept: Map<string, Edits>;
+  /**
+   * The ids the drag in flight is carrying.
+   *
+   * Held here rather than read back off the `DataTransfer`, because a drop target has to decide
+   * whether it can accept during `dragover`, and `dataTransfer.getData` is deliberately unreadable
+   * until the drop (`dnd.ts`). One drag at a time, so one field.
+   */
+  dragging: readonly string[];
   /** The last thing that went wrong, for the status line. */
   error: ErrorCode | null;
 }
@@ -76,6 +97,9 @@ export function initialState(): ManagerState {
     inHistory: new Set(),
     asked: '',
     taken: new Set(),
+    drawn: '',
+    kept: new Map(),
+    dragging: [],
     error: null,
   };
 }

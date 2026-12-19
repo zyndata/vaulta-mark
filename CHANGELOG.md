@@ -107,6 +107,10 @@ below.
   memory after the vault had locked. A lock now empties it. So do destroying the vault and *Use the
   synced vault on this computer*, after which the icons the next vault had stored for those sites
   stayed hidden.
+- **A locked manager tab keeps nothing of your vault in memory.** Nothing stayed on screen, but
+  until the tab was closed or reloaded its memory still held your list, folders and tags, the search
+  and the bookmark you had open, for anything able to read Chrome's memory. The tab now lets go of
+  all of it when the vault locks.
 - **A page's picture that claims to be huge is refused before it is opened.** A file of a few bytes
   can claim to be tens of thousands of pixels wide, and VaultaMark refused it only after Chrome had
   unpacked it, at a cost of up to a second and over a gigabyte of memory. The size a preview picture

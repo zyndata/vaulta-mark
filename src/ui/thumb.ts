@@ -61,21 +61,28 @@ export function sniffImageType(bytes: Bytes): string {
   return '';
 }
 
+/** Every `blob:` URL made here and not let go of yet. */
+const objectUrls = new Set<string>();
+
+/** Let go of every picture at once, for a page told that the vault is locked (§7.4). */
+export function releasePictures(): void {
+  for (const url of objectUrls) URL.revokeObjectURL(url);
+  objectUrls.clear();
+}
+
 /** A `blob:` URL for base64url bytes, and the way to let go of it. */
 export function thumbObjectUrl(image: string): { readonly url: string; revoke: () => void } {
   const bytes = fromBase64Url(image);
   const type = sniffImageType(bytes);
   const blob = new Blob([bytes], ...(type === '' ? [] : [{ type }]));
   const url = URL.createObjectURL(blob);
-  let revoked = false;
+  objectUrls.add(url);
   return {
     url,
     revoke: () => {
       // Idempotent: a card can be closed by a click, by a second hover and by the list rebuilding
       // underneath it, and two of those routinely happen in the same frame.
-      if (revoked) return;
-      revoked = true;
-      URL.revokeObjectURL(url);
+      if (objectUrls.delete(url)) URL.revokeObjectURL(url);
     },
   };
 }

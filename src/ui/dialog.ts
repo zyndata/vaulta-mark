@@ -69,6 +69,20 @@ export interface DialogAction<T> {
 /** Every dialog on screen, each as the way to take it down unanswered. See {@link closeDialogs}. */
 const showing = new Set<() => void>();
 
+/** Whether a question is answered as withdrawn without being put. See {@link refuseDialogs}. */
+let refusing = false;
+
+/**
+ * Put no more questions, or put them again.
+ *
+ * For a page that has nothing left to ask about (ARCHITECTURE §7.4). {@link closeDialogs} takes down
+ * what is on screen at the lock; a question still waiting for something from the worker — how many
+ * bookmarks a replace would displace — came up after it, over the locked page.
+ */
+export function refuseDialogs(refuse: boolean): void {
+  refusing = refuse;
+}
+
 /**
  * Take every open dialog down, each resolving as if the user had backed out of it.
  *
@@ -105,6 +119,10 @@ function present<T, W>(
   outcome: () => T | null,
   withdrawn: W,
 ): void {
+  if (refusing) {
+    resolve(withdrawn);
+    return;
+  }
   const withdraw = (): void => {
     showing.delete(withdraw);
     resolve(withdrawn);

@@ -20,11 +20,12 @@
  * from under the cursor, and the only edit that matters here is the one being made on this screen.
  */
 
-import { send, type DuplicateGroupView, type DuplicateRow } from '../shared/messages.js';
+import type { DuplicateGroupView, DuplicateRow } from '../shared/messages.js';
 import { confirmDialog, dialogPlural, dialogText } from '../ui/dialog.js';
 import { append, h, msg, render } from '../ui/dom.js';
 import { plural } from '../ui/plural.js';
 import { errorText } from '../ui/strings.js';
+import { send } from './life.js';
 
 export interface DuplicatesScreenDeps {
   readonly onBack: () => void;
