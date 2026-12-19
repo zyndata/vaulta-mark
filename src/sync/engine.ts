@@ -47,7 +47,7 @@ import {
   sameSyncedSettings,
   type SyncedSettings,
 } from '../vault/settings-sync.js';
-import type { Mutation } from '../vault/model.js';
+import { applyMutations, type Mutation } from '../vault/model.js';
 import type { BaseMeta, EncryptedVault, ItemMap, VaultHeader } from '../vault/types.js';
 import { loadBase, loadConflicts, saveBase, saveConflicts } from './base.js';
 import { ChromeSyncProvider } from './chrome-provider.js';
@@ -1286,6 +1286,10 @@ export async function listConflicts(repo: VaultRepository): Promise<Conflict[]> 
  * Answer conflicts: apply what `answer` makes of each record named, then drop those records.
  * Returns how many were answered; the caller pushes the answer with a forced sync, once this is over.
  *
+ * The answers go in as one batch, which a single mutation that does not fit refuses whole. So each is
+ * asked for over the vault as the ones before it will leave it: a folder one of them deletes takes
+ * what is in it along, and one that another brings back is there to be moved into.
+ *
  * With the engine to itself (§6.5): a run already going read the records before the answer, and
  * would write an answered one back — its merge finds the two sides still apart — or push the other
  * side under it. So the records are read once that run is over, and none starts until they are
@@ -1294,11 +1298,17 @@ export async function listConflicts(repo: VaultRepository): Promise<Conflict[]> 
 export async function settleConflicts(
   repo: VaultRepository,
   ids: readonly string[],
-  answer: (conflict: Conflict) => Mutation[],
+  answer: (conflict: Conflict, items: ItemMap) => Mutation[],
 ): Promise<number> {
   return await holdSync(async () => {
     const chosen = (await listConflicts(repo)).filter((conflict) => ids.includes(conflict.id));
-    const mutations = chosen.flatMap(answer);
+    const mutations: Mutation[] = [];
+    let items = repo.items();
+    for (const conflict of chosen) {
+      const answered = answer(conflict, items);
+      items = applyMutations(items, answered, { now: now(), rev: 0 }).items;
+      mutations.push(...answered);
+    }
     if (mutations.length > 0) {
       await repo.apply(mutations);
       await repo.flush();

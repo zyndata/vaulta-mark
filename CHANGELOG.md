@@ -210,6 +210,10 @@ below.
 - **Answering a sync conflict during a sync sticks.** If this computer was syncing at that moment,
   the conflict could come back, *Keep both* could then add a second copy, and *Keep this device’s*
   could stay here until something else changed. The answer now waits for that sync to finish.
+- **A sync conflict about a bookmark this computer no longer has can be settled.** If you had deleted
+  it here since, or *Replace this vault entirely* had taken it out, *Keep the other one* failed, and
+  *Keep the other device’s for all* then settled nothing. It now brings the bookmark back, and until
+  you answer the conflict shows it as deleted here.
 - **Undoing a delete no longer asks your other computers about an edit nobody made.** If the undo
   reached a computer after the delete already had, sync showed an "edited on one device, deleted on
   the other" conflict there and kept the bookmark deleted until someone answered. Now the bookmark

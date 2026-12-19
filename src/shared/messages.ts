@@ -1156,7 +1156,7 @@ export interface ConflictSide {
   readonly tags: readonly string[];
   /** Title of the containing folder, or an empty string at the top level. */
   readonly folder: string;
-  /** This side deleted the item. The other side, by definition, did not. */
+  /** This side deleted the item, or the vault here no longer holds it. */
   readonly deleted: boolean;
   readonly updatedAt: number;
 }

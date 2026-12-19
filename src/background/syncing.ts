@@ -410,14 +410,20 @@ export async function conflicts(): Promise<ConflictView[]> {
   return (await listConflicts(repo)).map((conflict) => view(conflict, items));
 }
 
+/**
+ * This device's side is what the vault holds now, which is what "keep mine" keeps; the record's own
+ * copy dates from the last merge. Where the vault holds none (§6.5) it is shown as deleted, and
+ * keeping both is not offered, as for any deletion.
+ */
 function view(conflict: Conflict, items: ItemMap): ConflictView {
+  const mine = items.get(conflict.id) ?? { ...conflict.mine, deleted: true };
   return {
     id: conflict.id,
     kind: conflict.kind,
     fields: conflict.fields,
-    mine: side(conflict.mine, items),
+    mine: side(mine, items),
     theirs: side(conflict.theirs, items),
-    canKeepBoth: canKeepBoth(conflict),
+    canKeepBoth: canKeepBoth(conflict) && !isDeleted(mine),
     detectedAt: conflict.detectedAt,
   };
 }
@@ -458,8 +464,8 @@ export async function resolve(
   resolution: ConflictResolution,
 ): Promise<number> {
   const repo = await requireVault();
-  const settled = await settleConflicts(repo, ids, (conflict) =>
-    resolutionMutations(conflict, resolution),
+  const settled = await settleConflicts(repo, ids, (conflict, items) =>
+    resolutionMutations(conflict, resolution, items),
   );
   if (settled === 0) throw new ItemNotFoundError(ids[0] ?? '');
 
@@ -474,7 +480,10 @@ export async function resolve(
  *
  * - **mine** — nothing. The item already is this device's version; dropping the record is the
  *   whole change, and it is what lets the next push carry it.
- * - **theirs** — become the other version, including its deletion and its folder.
+ * - **theirs** — become the other version, including its deletion and its folder. Worked out against
+ *   what the vault holds now, not the record's copy of this side: the item may have been deleted
+ *   here since, or be gone from the vault altogether, and so may that folder (§6.5). One mutation
+ *   that does not fit refuses the whole batch, every other conflict's answer included.
  * - **both** — keep this device's, and add the other one beside it under a fresh id with a
  *   "(conflicted copy)" title. The only answer that discards nothing, and the reason it is offered
  *   at all.
@@ -484,15 +493,21 @@ export async function resolve(
  * "keep theirs" deletes this device's item and adds theirs as a new one — the id is lost, which is
  * the lesser of the two losses available.
  */
-function resolutionMutations(conflict: Conflict, resolution: ConflictResolution): Mutation[] {
-  const { id, mine, theirs } = conflict;
+function resolutionMutations(
+  conflict: Conflict,
+  resolution: ConflictResolution,
+  items: ItemMap,
+): Mutation[] {
+  const { id, theirs } = conflict;
   if (resolution === 'mine') return [];
 
   if (resolution === 'both') {
     return canKeepBoth(conflict) ? [{ kind: 'add', input: copyOf(theirs) }] : [];
   }
 
-  if (isDeleted(theirs)) return [{ kind: 'delete', id }];
+  const mine = items.get(id);
+  if (isDeleted(theirs)) return mine === undefined ? [] : [{ kind: 'delete', id }];
+  if (mine === undefined) return putBack(theirs, items);
   if (mine.type !== theirs.type) {
     return [{ kind: 'delete', id }, { kind: 'add', input: copyOf(theirs) }];
   }
@@ -510,8 +525,34 @@ function resolutionMutations(conflict: Conflict, resolution: ConflictResolution)
         : {}),
     },
   });
-  if (mine.parentId !== theirs.parentId) {
+  if (mine.parentId !== theirs.parentId && holdsFolder(items, theirs.parentId)) {
     mutations.push({ kind: 'move', id, parentId: theirs.parentId });
+  }
+  return mutations;
+}
+
+/** Whether an item can be put under `id` here: the top level, or a folder the vault holds live. */
+function holdsFolder(items: ItemMap, id: string): boolean {
+  const folder = items.get(id);
+  return id === ROOT_ID || (folder?.type === 'folder' && !isDeleted(folder));
+}
+
+/**
+ * The other version, into a vault that holds nothing under its id.
+ *
+ * Under that id and with its own title: it is the other device's bookmark, and a copy under a fresh
+ * id would delete that one there and leave this in its place. With its preview, which no other copy
+ * holds.
+ */
+function putBack(theirs: VaultItem, items: ItemMap): Mutation[] {
+  const { id, title } = theirs;
+  const parentId = holdsFolder(items, theirs.parentId) ? theirs.parentId : ROOT_ID;
+  const mutations: Mutation[] = [
+    { kind: 'add', input: { ...copyOf(theirs), id, title, parentId } },
+  ];
+  if (isBookmark(theirs)) {
+    const patch = { og: theirs.og ?? null, thumb: theirs.thumb ?? null };
+    mutations.push({ kind: 'update', id, patch });
   }
   return mutations;
 }

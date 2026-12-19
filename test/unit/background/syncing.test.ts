@@ -10,7 +10,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { onBroadcast } from '../../../src/shared/messages.js';
+import { onBroadcast, type ConflictView } from '../../../src/shared/messages.js';
 import type { Conflict } from '../../../src/sync/merge.js';
 import type { VaultItem } from '../../../src/vault/types.js';
 import { fakeDrive } from '../../helpers/provider.js';
@@ -641,6 +641,229 @@ describe('resolving a conflict', () => {
       await send({ type: 'RESOLVE_CONFLICTS', ids: [first, second], resolution: 'theirs' }),
     ).toEqual({ type: 'COUNT', count: 2 });
     expect((await itemsOf()).map((item) => item.title)).toEqual(['Theirs', 'Theirs']);
+  });
+
+  describe('on an item the vault no longer holds as the record has it', () => {
+    /** 'One' in a folder and 'Two' at the top level, both synced. */
+    async function twoSynced(): Promise<{ folder: string; one: string; two: string }> {
+      const folder = (await send({ type: 'CREATE_FOLDER', title: 'Reading' }))['id'] as string;
+      const one = await addBookmark('https://example.com/one', 'One');
+      const two = await addBookmark('https://example.com/two', 'Two');
+      await send({ type: 'MOVE_ITEMS', ids: [one], parentId: folder });
+      expect((await send({ type: 'SYNC_NOW' }))['error']).toBeNull();
+      return { folder, one, two };
+    }
+
+    /** A record for each item, its other side being that item with `change` made to it. */
+    async function dispute(
+      changes: Readonly<Record<string, (mine: VaultItem) => Record<string, unknown>>>,
+    ): Promise<void> {
+      const repo = await repository();
+      const { saveConflicts } = await import('../../../src/sync/base.js');
+      await saveConflicts(
+        repo.cipher(),
+        Object.entries(changes).map(([id, change]): Conflict => {
+          const mine = repo.getItem(id)!;
+          const theirs = { ...mine, ...change(mine) };
+          const kind = theirs.deleted === true ? 'edit-delete' : 'field';
+          return { id, kind, fields: [], mine, theirs, base: mine, detectedAt: Date.now() };
+        }),
+      );
+    }
+
+    const edited = (mine: VaultItem): Record<string, unknown> => ({
+      title: `${mine.title} theirs`,
+      ...(mine.type === 'bookmark' ? { url: `${mine.url}/theirs` } : {}),
+    });
+    const deleted = (): Record<string, unknown> => ({ deleted: true, deletedAt: Date.now() });
+
+    /** Change what this vault holds under an id, without a word to the record. */
+    async function rewrite(id: string, change: Record<string, unknown> | null): Promise<void> {
+      const repo = await repository();
+      const items = new Map(repo.items());
+      if (change === null) items.delete(id);
+      else items.set(id, { ...items.get(id)!, ...change });
+      const header = repo.header();
+      await repo.replaceAll(items, { ...header, vaultRev: header.vaultRev + 1 });
+    }
+
+    const LOSSES: readonly (readonly [string, (id: string) => Promise<void>])[] = [
+      [
+        'its address is a script a crafted file brought, left out at the unlock',
+        async (id) => {
+          await rewrite(id, { url: 'javascript:alert(1)' });
+          await send({ type: 'LOCK' });
+          await send({ type: 'UNLOCK', password: PASSWORD });
+        },
+      ],
+      [
+        'a replace import took it out',
+        async (id) => {
+          await rewrite(id, null);
+        },
+      ],
+      [
+        'it was deleted here while the question waited',
+        async (id) => {
+          await send({ type: 'DELETE_ITEMS', ids: [id] });
+        },
+      ],
+    ];
+
+    /**
+     * What is in the sync area, opened with this vault's key.
+     *
+     * Once the engine is idle: an answer is told it was taken when the run it joined is over, and
+     * where that was the probe an unlock starts, its own push is the run after that one (§6.3).
+     */
+    async function synced(): Promise<VaultItem[]> {
+      const { fetchRemote, syncNow } = await import('../../../src/sync/engine.js');
+      await syncNow();
+      const remote = await fetchRemote();
+      return [...(await (await repository()).openVault(remote!.vault)).items.values()];
+    }
+
+    /** The live bookmarks, as id, title, address and folder. */
+    const outline = (items: readonly VaultItem[]): string[][] =>
+      items
+        .flatMap((item) =>
+          item.type === 'bookmark' && item.deleted !== true
+            ? [[item.id, item.title, item.url, item.parentId]]
+            : [],
+        )
+        .sort((a, b) => (a[1]! < b[1]! ? -1 : 1));
+    const titled = (items: readonly VaultItem[]): unknown[] => outline(items).map((row) => row[1]);
+
+    it.each(LOSSES)('keeps theirs, and settles every other one with it: %s', async (_why, lose) => {
+      const { folder, one, two } = await twoSynced();
+      await dispute({ [one]: edited, [two]: edited });
+      await lose(one);
+
+      expect(
+        await send({ type: 'RESOLVE_CONFLICTS', ids: [one, two], resolution: 'theirs' }),
+      ).toEqual({ type: 'COUNT', count: 2 });
+
+      // Under its own id and in its folder: a second one under another would delete the other
+      // device's bookmark there and put a "(conflicted copy)" in its place.
+      const expected = [
+        [one, 'One theirs', 'https://example.com/one/theirs', folder],
+        [two, 'Two theirs', 'https://example.com/two/theirs', 'root'],
+      ];
+      expect(outline(await itemsOf())).toEqual(expected);
+      expect(outline(await synced())).toEqual(expected);
+      expect(await send({ type: 'LIST_CONFLICTS' })).toEqual({ type: 'CONFLICTS', conflicts: [] });
+    });
+
+    it.each(LOSSES)('says it is deleted here, which is what "keep mine" keeps: %s', async (_why, lose) => {
+      const { one } = await twoSynced();
+      await dispute({ [one]: edited });
+      await lose(one);
+
+      const listed = (await send({ type: 'LIST_CONFLICTS' }))['conflicts'] as ConflictView[];
+      expect(listed).toMatchObject([
+        { mine: { deleted: true }, theirs: { title: 'One theirs', deleted: false }, canKeepBoth: false },
+      ]);
+
+      await send({ type: 'RESOLVE_CONFLICTS', ids: [one], resolution: 'mine' });
+      expect(titled(await itemsOf())).toEqual(['Two']);
+      expect(titled(await synced())).toEqual(['Two']);
+    });
+
+    it('shows this side as it is now, not as it was when the question was raised', async () => {
+      const { one } = await twoSynced();
+      await dispute({ [one]: edited });
+      await send({ type: 'UPDATE_ITEM', id: one, patch: { title: 'One, renamed since' } });
+      const listed = (await send({ type: 'LIST_CONFLICTS' }))['conflicts'] as ConflictView[];
+      expect(listed).toMatchObject([{ mine: { title: 'One, renamed since' }, canKeepBoth: true }]);
+    });
+
+    it('agrees to their deletion of an item that is not here', async () => {
+      const { one, two } = await twoSynced();
+      await dispute({ [one]: deleted, [two]: edited });
+      await rewrite(one, null);
+      expect(
+        await send({ type: 'RESOLVE_CONFLICTS', ids: [one, two], resolution: 'theirs' }),
+      ).toEqual({ type: 'COUNT', count: 2 });
+      expect(titled(await itemsOf())).toEqual(['Two theirs']);
+    });
+
+    it('puts theirs at the top level when the folder it was in is not here, preview and all', async () => {
+      const preview = {
+        og: { title: 'What the page calls itself' },
+        thumb: { sha256: 'aa', w: 320, h: 180, bytes: 900, at: 5, src: 'og' },
+      };
+      const { folder, one } = await twoSynced();
+      await dispute({ [one]: (mine) => ({ ...edited(mine), ...preview, tags: ['kept'] }) });
+      await send({ type: 'DELETE_FOLDER', id: folder, mode: 'recursive' });
+      await rewrite(one, null);
+
+      await send({ type: 'RESOLVE_CONFLICTS', ids: [one], resolution: 'theirs' });
+      expect((await itemsOf()).find((item) => item.id === one)).toMatchObject({
+        title: 'One theirs',
+        parentId: 'root',
+        tags: ['kept'],
+        ...preview,
+      });
+    });
+
+    it('puts a folder back too', async () => {
+      const { folder, one } = await twoSynced();
+      await dispute({ [folder]: edited });
+      await rewrite(one, { parentId: 'root' });
+      await rewrite(folder, null);
+      await send({ type: 'RESOLVE_CONFLICTS', ids: [folder], resolution: 'theirs' });
+      expect((await itemsOf()).find((item) => item.id === folder)).toMatchObject({
+        type: 'folder',
+        title: 'Reading theirs',
+      });
+    });
+
+    it('leaves the item where it is when their folder is not here', async () => {
+      // A replace import that has the bookmark and not the folder the other device moved it to.
+      const { folder, one, two } = await twoSynced();
+      await dispute({ [one]: edited, [two]: edited });
+      await rewrite(one, { parentId: 'root' });
+      await rewrite(folder, null);
+      expect(
+        await send({ type: 'RESOLVE_CONFLICTS', ids: [one, two], resolution: 'theirs' }),
+      ).toEqual({ type: 'COUNT', count: 2 });
+      expect(outline(await itemsOf())).toMatchObject([
+        [one, 'One theirs', 'https://example.com/one/theirs', 'root'],
+        [two, 'Two theirs', 'https://example.com/two/theirs', 'root'],
+      ]);
+    });
+
+    describe('where one answer makes or breaks the folder of the next', () => {
+      // Records are answered in id order, so the folder's comes first.
+      beforeEach(async () => {
+        await (await repository()).apply([
+          { kind: 'add', input: { type: 'folder', id: 'a', title: 'Reading' } },
+          { kind: 'add', input: { type: 'bookmark', id: 'b', url: 'https://example.com/b' } },
+        ]);
+      });
+
+      /** Keep theirs of both, and say where 'b' is then. */
+      async function keepTheirs(): Promise<unknown> {
+        expect(
+          await send({ type: 'RESOLVE_CONFLICTS', ids: ['a', 'b'], resolution: 'theirs' }),
+        ).toEqual({ type: 'COUNT', count: 2 });
+        const [b, ...rest] = outline(await itemsOf());
+        expect(rest).toEqual([]);
+        return b;
+      }
+
+      it('keeps theirs of a bookmark they moved out of a folder they deleted', async () => {
+        await send({ type: 'MOVE_ITEMS', ids: ['b'], parentId: 'a' });
+        await dispute({ a: deleted, b: () => ({ title: 'Theirs', parentId: 'root' }) });
+        expect(await keepTheirs()).toEqual(['b', 'Theirs', 'https://example.com/b', 'root']);
+      });
+
+      it('puts theirs in a folder that was deleted here and comes back', async () => {
+        await dispute({ a: edited, b: () => ({ title: 'Theirs', parentId: 'a' }) });
+        await send({ type: 'DELETE_FOLDER', id: 'a', mode: 'recursive' });
+        expect(await keepTheirs()).toEqual(['b', 'Theirs', 'https://example.com/b', 'a']);
+      });
+    });
   });
 
   it('waits for a sync already running before it writes the answer', async () => {
