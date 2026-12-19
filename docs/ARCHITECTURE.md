@@ -3141,8 +3141,9 @@ the URL allowlist scanner.
 2× display gets a sharp icon.
 
 Fallback when the cache has no entry (Chrome returns a generic globe): a letter avatar generated
-from the first character of the host, coloured by a hash of it (FNV-1a → hue, fixed 55 %/42 % so
-every hue clears 4.5:1 against white text). Purely local, deterministic, no network.
+from the first character of the host, coloured by a hash of it (FNV-1a → hue, fixed 55 %/38 % so
+every hue clears 3:1 against the white letter — the bar for a graphic, WCAG 1.4.11; the site's name is
+in the row as text). Purely local, deterministic, no network.
 
 It is a **styled `<span>`**, not an inline `<svg>` and not a `data:` URL. `<svg>` would need
 `createElementNS('http://www.w3.org/2000/svg', …)`, and a `data:` URI is a string shaped exactly like

@@ -130,6 +130,31 @@ describe('letterAvatar', () => {
       letterAvatar('https://example.org/').style.background,
     );
   });
+
+  it('keeps the white letter visible on every colour a host can get', () => {
+    /** WCAG contrast against white, which `.vm-avatar` writes the letter in. */
+    const againstWhite = (colour: string): number => {
+      const channels = (/^rgb\((\d+), (\d+), (\d+)\)$/u.exec(colour) ?? []).slice(1);
+      expect(channels, colour).toHaveLength(3);
+      const [red = 0, green = 0, blue = 0] = channels.map((channel) => {
+        const value = Number(channel) / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return 1.05 / (0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05);
+    };
+
+    const hosts = new Map<number, string>();
+    for (let at = 0; hosts.size < 360; at++) {
+      const host = `site${String(at)}.example`;
+      hosts.set(hostHue(host), host);
+    }
+    for (const [hue, host] of hosts) {
+      const colour = letterAvatar(`https://${host}/`).style.background;
+      // 3:1 is what WCAG 1.4.11 asks of a graphic, and the letter is one: the row says the site in
+      // words beside it.
+      expect(againstWhite(colour), `hue ${String(hue)}, ${colour}`).toBeGreaterThanOrEqual(3);
+    }
+  });
 });
 
 describe('faviconImage', () => {

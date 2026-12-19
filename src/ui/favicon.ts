@@ -96,9 +96,10 @@ export function letterAvatar(pageUrl: string): HTMLElement {
   avatar.textContent = avatarLetter(host);
   // Only the colour is set here; `.vm-avatar` in styles.css owns the geometry, so the fallback and
   // the real favicon are the same size by construction rather than by two numbers agreeing.
-  // 55 %/42 % keeps every hue dark enough for white text at 4.5:1 — the hash picks the hue, never
-  // the contrast.
-  avatar.style.background = `hsl(${hostHue(host)} 55% 42%)`;
+  // At 38 % every hue is dark enough for the white letter: 3:1, what a graphic is held to, and not
+  // the 4.5:1 of text, because the row says the site in words beside it. The hash picks the hue,
+  // never the contrast.
+  avatar.style.background = `hsl(${hostHue(host)} 55% 38%)`;
   return avatar;
 }
 
