@@ -133,16 +133,14 @@ export type ThumbState =
   | 'ready'
   /**
    * The item claims a thumbnail, this device does not hold it, and the backend that does cannot be
-   * reached from here — or holds no file for it, or only an earlier picture than the one the record
-   * names (§14.1, §14.6). The row shows favicon and title with a quiet "not on this computer" note
-   * rather than a spinner that never resolves (§14.5) — not "in Drive": a Chrome-tier preview kept
-   * on one computer only reaches this state too, and has no Drive copy.
+   * reached from here — or holds no file for it, or one that will not open, or only an earlier
+   * picture than the one the record names (§14.1, §14.6). The row shows favicon and title with a
+   * quiet "not on this computer" note rather than a spinner that never resolves (§14.5) — not "in
+   * Drive": a Chrome-tier preview kept on one computer only reaches this state too, and has no Drive
+   * copy.
    */
   | 'remote'
-  /**
-   * No picture: none named by a record and none on the backend, or a file there this vault cannot
-   * open.
-   */
+  /** No picture: none named by a record, and none on the backend this vault can open. */
   | 'none';
 
 export interface LoadedThumb {
@@ -196,7 +194,8 @@ function settled(stamp: number): boolean {
  * computer this cache still holds the picture before; and Drive can lag the record, because the
  * push comes after it and a failed one is swallowed. Cached bytes that do not match are dropped and
  * fetched again; fetched bytes that do not match are not cached, and answer `remote` so that the
- * next view asks again — as does no file at all, when the record names a picture.
+ * next view asks again — as do no file at all and one that will not open, when the record names a
+ * picture.
  *
  * `stamp` is {@link pictureStamp} from when `expected` was read. If a capture wrote since, the cache
  * may hold a picture a newer record names, and nothing is dropped or cached — each check is made in
@@ -236,12 +235,13 @@ export async function loadThumb(
   } catch {
     return { state: 'remote', bytes: null };
   }
-  // No file on Drive. With a record naming a picture, that picture's push failed or has not run
-  // yet (§14.1): it exists, and this is not where it is.
-  if (fetched === null) return { state: expected === undefined ? 'none' : 'remote', bytes: null };
-
-  const bytes = await openQuietly(deps, itemId, fetched);
-  if (bytes === null) return { state: 'none', bytes: null };
+  // No file on Drive — the push failed or has not run yet (§14.1) — or one that will not open:
+  // damaged, or sealed by another vault. With a record naming a picture, there is a picture, and this
+  // is not where it is (§14.5).
+  const bytes = fetched === null ? null : await openQuietly(deps, itemId, fetched);
+  if (fetched === null || bytes === null) {
+    return { state: expected === undefined ? 'none' : 'remote', bytes: null };
+  }
   if (!(await names(expected, bytes))) return { state: 'remote', bytes: null };
 
   if (settled(stamp)) {

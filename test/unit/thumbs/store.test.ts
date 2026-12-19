@@ -17,6 +17,8 @@ import { installChromeMock, uninstallChromeMock, type ChromeMock } from '../../m
 import { VaultRepository } from '../../../src/storage/repo.js';
 import { toBase64Url, type Bytes } from '../../../src/crypto/codec.js';
 import { sha256 } from '../../../src/crypto/hash.js';
+import { generateDek, subkey } from '../../../src/crypto/keys.js';
+import { sealBytes } from '../../../src/storage/codec.js';
 import {
   LOCAL_KEYS,
   clearVault,
@@ -330,16 +332,29 @@ describe('the Drive tier', () => {
     expect(await readThumb('item-a')).toEqual(drive.thumbs.get('item-a'));
   });
 
-  it('still answers `none` for a Drive file this vault cannot open, though the record names one', async () => {
-    // Bytes sealed by another vault, or damaged: there is a file, and nothing in it is a picture
-    // this vault has. Unchanged by the answer for a missing file.
+  it.each([
+    ['damaged', () => Promise.resolve(new Uint8Array([0x02, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]))],
+    [
+      'sealed by another vault',
+      async () => await sealBytes(await subkey(generateDek(), 'thumbs'), 'thumb', 'item-a', webp(900)),
+    ],
+  ] as const)('answers `remote` for a Drive file that is %s, because the record names a picture', async (_, file) => {
+    // What a missing file answers, for the same reason: `none` said there was no preview, or said
+    // nothing of one, beside the eye that said there was (§14.5). What Drive holds is not the picture.
     const drive = fakeDrive();
-    drive.thumbs.set('item-a', new Uint8Array([0x02, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]));
+    drive.thumbs.set('item-a', await file());
+    const plain = webp(900);
+    const expected = await digest(plain);
 
-    expect(await loadThumb(deps(drive), 'item-a', await digest(webp(900)))).toEqual({
-      state: 'none',
-      bytes: null,
-    });
+    expect(await loadThumb(deps(drive), 'item-a', expected)).toEqual({ state: 'remote', bytes: null });
+    expect(await readThumb('item-a')).toBeNull();
+    // With no record to name one, there is still none.
+    expect(await loadThumb(deps(drive), 'item-a')).toEqual({ state: 'none', bytes: null });
+
+    // Captured again, the file is replaced, and a computer without the bytes shows it.
+    await saveThumb(deps(drive), 'item-a', plain);
+    await chrome.storage.local.remove(`${LOCAL_KEYS.thumbPrefix}item-a`);
+    expect(await loadThumb(deps(drive), 'item-a', expected)).toEqual({ state: 'ready', bytes: plain });
   });
 
   it('keeps the picture when the push fails, rather than throwing the capture away', async () => {
