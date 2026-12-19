@@ -109,6 +109,18 @@ async function text(page: Page, key: string): Promise<string> {
   return await page.evaluate((name) => chrome.i18n.getMessage(name), key);
 }
 
+/**
+ * A computer the vault has been synced to and nothing more: what is in the sync area stays, and what
+ * this profile kept of its own goes.
+ */
+async function asSecondComputer(harness: Harness): Promise<void> {
+  await ask(harness, { type: 'SYNC_NOW' });
+  await harness.worker.evaluate(async () => {
+    await chrome.storage.session.clear();
+    await chrome.storage.local.clear();
+  });
+}
+
 /** How far one thing ends above the next one, in pixels. */
 async function gapBelow(upper: Locator, lower: Locator): Promise<number> {
   const [above, below] = [await upper.boundingBox(), await lower.boundingBox()];
@@ -225,6 +237,25 @@ for (const language of LANGUAGES) {
       if (button === null || menu === null) throw new Error('The form is gone.');
       // A scroll stops at a whole pixel, so a fraction of one is not out of view.
       expect(button.y + button.height - menu.y - menu.height).toBeLessThan(1);
+    } finally {
+      await shutDown(harness);
+    }
+  });
+
+  test(`a second computer’s two buttons stand apart, in ${language.name}`, async () => {
+    const harness = await launch(language);
+    try {
+      await ask(harness, { type: 'CREATE_VAULT', password: PASSWORD });
+      await asSecondComputer(harness);
+      await ask(harness, { type: 'SET_ONBOARDING', patch: { step: 1 } });
+      for (const path of ['popup.html', 'manager.html?onboarding=1']) {
+        const page = await openPage(harness, path);
+        const join = page.getByRole('button', { name: await text(page, 'adoptButton') });
+        const separate = page.getByRole('button', { name: await text(page, 'adoptCreateInstead') });
+        await join.waitFor();
+        expect(await gapBelow(join, separate), path).toBeGreaterThanOrEqual(APART);
+        await page.close();
+      }
     } finally {
       await shutDown(harness);
     }
@@ -370,12 +401,10 @@ test('a preview never covers its row, and a picture that fits is not made smalle
     const popup = await harness.context.newPage();
     // Rows with a preview, and a picture of any shape, without a page to capture either from.
     await popup.addInitScript(() => {
-      const real = chrome.runtime.sendMessage.bind(chrome.runtime) as (
-        message: unknown,
-      ) => Promise<unknown>;
+      const real = chrome.runtime.sendMessage.bind(chrome.runtime);
       const ours = async (message: { type: string }): Promise<unknown> => {
         if (message.type === 'GET_THUMB') return (window as unknown as { card: unknown }).card;
-        const answer = (await real(message)) as { type: string; items?: object[] };
+        const answer = await real<unknown, { type: string; items?: object[] }>(message);
         if (answer.type !== 'ITEMS') return answer;
         return { ...answer, items: answer.items?.map((item) => ({ ...item, hasPreview: true })) };
       };

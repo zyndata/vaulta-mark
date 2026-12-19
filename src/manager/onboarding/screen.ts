@@ -15,7 +15,8 @@
  */
 
 import { hasHistoryPermission } from '../../history/cleanup.js';
-import { onBroadcast, send } from '../../shared/messages.js';
+import { onBroadcast, send, type ErrorCode } from '../../shared/messages.js';
+import { adoptVaultForm } from '../../ui/adopt-form.js';
 import { incognitoSteps } from '../../ui/incognito-prompt.js';
 import { createVaultForm } from '../../ui/create-form.js';
 import { h, msg, render } from '../../ui/dom.js';
@@ -51,6 +52,11 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
 
   /** `chrome://extensions/?id=…`, from the worker — only it knows the extension id. */
   let settingsUrl = '';
+
+  /** No vault here, but one in the sync area: step 2 asks for its password (ARCHITECTURE §6.5.1). */
+  let adoptable = false;
+  /** They were offered that vault and want one of their own here instead. */
+  let separate = false;
 
   const body = h('div', { class: 'vm-onboarding-body' });
   const dots = h('ol', { class: 'vm-onboarding-dots', 'aria-hidden': 'true' });
@@ -106,9 +112,14 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
    * lists vaulted sites, and it stayed on screen over a locked vault. Repainting the step puts that
    * panel back to its first state; its dialogs are closed by the page (`manager.ts`). Synchronous,
    * so the list is gone in the tick the broadcast arrives, not after a round trip to the worker.
+   *
+   * And either end of a session can be about the vault step 2 is asking for: made or joined in the
+   * popup, or destroyed in the manager, while this tab was open.
    */
   onBroadcast((message) => {
     if (message.type === 'SESSION_LOCKED') paint();
+    else if (message.type !== 'SESSION_UNLOCKED') return;
+    if (stepAt(progress.step) === 'password') void refresh();
   });
 
   /* ---------------------------------------------------------------- the shell */
@@ -119,6 +130,15 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
     status.classList.toggle('vm-notice--danger', kind === 'danger');
   }
 
+  /** What the worker knows about the vault and the sync tier. */
+  async function readState(): Promise<void> {
+    const state = await send({ type: 'GET_STATE' });
+    if (state.type === 'ERROR') return;
+    progress.vaultExists = state.exists;
+    adoptable = state.adoptable;
+    separate &&= adoptable;
+  }
+
   /**
    * Re-read what the gates depend on, then repaint.
    *
@@ -127,9 +147,7 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
    * Chrome afresh on every repaint would make the button meaningless.
    */
   async function refresh(): Promise<void> {
-    const state = await send({ type: 'GET_STATE' });
-    if (state.type !== 'ERROR') progress.vaultExists = state.exists;
-
+    await readState();
     const access = await send({ type: 'INCOGNITO_ACCESS' });
     if (access.type !== 'ERROR') {
       progress.incognitoAllowed = access.allowed;
@@ -164,9 +182,8 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
 
   /** Why Next did nothing. Only the two gated steps can produce this. */
   function blockedMessageKey(): string {
-    return stepAt(progress.step) === 'password'
-      ? 'onboardingNeedsVault'
-      : 'onboardingNeedsIncognito';
+    if (stepAt(progress.step) !== 'password') return 'onboardingNeedsIncognito';
+    return adoptable && !separate ? 'onboardingNeedsAdopt' : 'onboardingNeedsVault';
   }
 
   function paint(): void {
@@ -229,11 +246,13 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
   /* ---------------------------------------------------------------- 2. the password */
 
   /**
-   * Create the vault, behind the typed no-recovery acknowledgement.
+   * Create the vault, behind the typed no-recovery acknowledgement — or join the one that Chrome has
+   * synced here, with the password it has.
    *
-   * The gate is `progress.vaultExists`, not "the form said it was done": the only thing that can set
-   * it is a `CREATE_VAULT` that succeeded, and the only thing that can send one is a form whose
-   * phrase matched. There is no code path from Next to step 3 that does not go through a real vault.
+   * The gate is `progress.vaultExists`, not "the form said it was done": the only things that can set
+   * it are a `CREATE_VAULT` that succeeded, which only a form whose phrase matched can send, and a
+   * vault opened with its own password. There is no code path from Next to step 3 that does not go
+   * through a real vault.
    */
   function passwordStep(): HTMLElement {
     if (progress.vaultExists) {
@@ -246,28 +265,80 @@ export function mountOnboarding(root: HTMLElement, options: OnboardingOptions): 
       );
     }
 
+    if (adoptable && !separate) {
+      return h(
+        'div',
+        { class: 'vm-onboarding-step' },
+        h('h2', null, msg('adoptFieldPassword')),
+        adoptVaultForm({
+          unlock: join,
+          onAdopted: () => void vaultReady(),
+          onSeparate: () => {
+            separate = true;
+            say(null);
+            paint();
+          },
+        }),
+      );
+    }
+
     return h(
       'div',
       { class: 'vm-onboarding-step' },
       h('h2', null, msg('onboardingPasswordHeading')),
       createVaultForm({
         introKey: 'onboardingPasswordBody',
-        create: async (password) => {
-          const response = await send({ type: 'CREATE_VAULT', password });
-          return response.type === 'ERROR' ? response.code : null;
-        },
-        onCreated: () => {
-          void (async () => {
-            progress.vaultExists = true;
-            say(msg('onboardingPasswordDone'));
-            // Straight on rather than waiting for a second click. The vault exists, the gate is
-            // open, and a wizard that makes you press Next after the thing you came for already
-            // happened is one that looks broken.
-            await goTo(next(progress));
-          })();
-        },
+        create,
+        onCreated: () => void vaultReady(),
+        ...(separate
+          ? {
+              separate,
+              onBack: () => {
+                separate = false;
+                say(null);
+                paint();
+              },
+            }
+          : {}),
       }),
     );
+  }
+
+  async function join(password: string): Promise<ErrorCode | null> {
+    const response = await send({ type: 'UNLOCK', password });
+    if (response.type !== 'ERROR') return null;
+    if (response.code === 'VAULT_STATE') {
+      // Nothing here to open any more: the synced copy was deleted from another computer. Said in
+      // the status line, because the form that would say it goes with the offer.
+      say(errorText(response.code), 'danger');
+      await refresh();
+    }
+    return response.code;
+  }
+
+  async function create(password: string): Promise<ErrorCode | null> {
+    if (!separate) {
+      // A synced vault can arrive while this form is being filled in, and no broadcast says so. A
+      // second vault beside it is made only by somebody who was asked.
+      await readState();
+      if (adoptable) {
+        paint();
+        return 'VAULT_STATE';
+      }
+    }
+    const response = await send({ type: 'CREATE_VAULT', password });
+    return response.type === 'ERROR' ? response.code : null;
+  }
+
+  /**
+   * There is a vault now: straight on, rather than waiting for a second click. The gate is open, and
+   * a wizard that makes you press Next after the thing you came for already happened is one that
+   * looks broken. Not if they have moved on by themselves: the page hears of the vault, and opens
+   * the gate, a moment before the form has its answer.
+   */
+  async function vaultReady(): Promise<void> {
+    progress.vaultExists = true;
+    if (stepAt(progress.step) === 'password') await goTo(next(progress));
   }
 
   /* ---------------------------------------------------------------- 3. the sync tier */

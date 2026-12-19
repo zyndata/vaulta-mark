@@ -3049,6 +3049,10 @@
     "message": "Create your master password first — including typing the confirmation. There is no way past this step, because there is no way to recover a password you have not chosen yet.",
     "description": "Shown when Next is pressed on the password step before a vault exists."
   },
+  "onboardingNeedsAdopt": {
+    "message": "Enter your master password first.",
+    "description": "Shown when Next is pressed on the password step while it asks for the password of a vault synced from another computer."
+  },
   "onboardingNeedsIncognito": {
     "message": "Turn on \"Allow in Incognito\" and press Re-check, or choose \"Skip for now\".",
     "description": "Shown when Next is pressed on the incognito step without an answer."

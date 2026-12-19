@@ -3327,6 +3327,9 @@
   "onboardingNeedsVault": {
     "message": "Najpierw utwórz hasło główne — łącznie z wpisaniem potwierdzenia. Nie da się tego kroku ominąć, bo nie ma sposobu na odzyskanie hasła, którego jeszcze nie wybrałeś."
   },
+  "onboardingNeedsAdopt": {
+    "message": "Najpierw wpisz hasło główne."
+  },
   "onboardingNeedsIncognito": {
     "message": "Włącz „Zezwalaj w trybie incognito” i naciśnij Sprawdź ponownie albo wybierz „Pomiń na razie”."
   },

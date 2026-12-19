@@ -17,6 +17,7 @@ import './popup.css';
 
 import { startFocusBeacon } from '../shared/focus-beacon.js';
 import { onBroadcast, send, type LockReason, type RepairedResponse } from '../shared/messages.js';
+import { adoptVaultForm } from '../ui/adopt-form.js';
 import { createVaultForm } from '../ui/create-form.js';
 import { closeDialogs } from '../ui/dialog.js';
 import { applyTheme, h, msg, qs, render, renderKeepingFocus } from '../ui/dom.js';
@@ -135,80 +136,33 @@ function createScreen(options: { separate?: boolean; onBack?: () => void } = {})
 /* ------------------------------------------------------------------ adopt screen */
 
 /**
- * This profile has no vault, but the sync area does.
- *
- * The screen a second computer gets. Everything needed to open the vault is already in the header
- * the first device pushed — the KDF salt and the wrapped data key — so the master password is the
- * whole of the setup: nothing to export, copy, scan or type in beyond what the user already knows.
+ * This profile has no vault, but the sync area does: the screen a second computer gets.
  *
  * It sends the same `UNLOCK` the ordinary unlock screen sends. The service worker decides whether
  * that means opening a local vault or joining a synced one, because from where the person is
  * standing there is no difference.
  */
 function adoptScreen(): HTMLElement {
-  const password = h('input', { type: 'password', autocomplete: 'current-password' });
-  const error = alertBox();
-  const submit = h('button', { class: 'vm-button', type: 'submit' }, msg('adoptButton'));
-
-  async function submitAdopt(): Promise<void> {
-    submit.disabled = true;
-    show(error, null);
-    // Joining derives the key and decrypts the whole vault, which is a moment of PBKDF2 and a few
-    // hundred bookmarks — long enough that a button which just goes quiet looks broken.
-    submit.textContent = msg('adoptWorking');
-    const response = await send({ type: 'UNLOCK', password: password.value });
-    submit.disabled = false;
-    submit.textContent = msg('adoptButton');
-    if (response.type === 'ERROR') {
-      show(error, errorText(response.code));
-      password.select();
-      return;
-    }
-    password.value = '';
-    await refresh();
-  }
-
-  queueMicrotask(() => {
-    password.focus();
-  });
-
-  return h(
-    'form',
-    {
-      onsubmit: (event: Event) => {
-        event.preventDefault();
-        void submitAdopt();
-      },
+  return adoptVaultForm({
+    unlock: async (password) => {
+      const response = await send({ type: 'UNLOCK', password });
+      return response.type === 'ERROR' ? response.code : null;
     },
-    h(
-      'div',
-      { class: 'vm-notice' },
-      h('p', null, h('strong', null, msg('adoptHeading'))),
-      h('p', null, msg('adoptBody')),
-    ),
-    field('adoptFieldPassword', password),
-    error,
-    submit,
-    h(
-      'button',
-      {
-        type: 'button',
-        class: 'vm-button vm-button--quiet vm-button--inline',
-        onclick: () => {
-          render(
-            root,
-            createScreen({
-              separate: true,
-              onBack: () => {
-                render(root, adoptScreen());
-              },
-            }),
-          );
-        },
-      },
-      msg('adoptCreateInstead'),
-    ),
-  );
+    onAdopted: () => {
+      void refresh();
+    },
+    onSeparate: () => {
+      render(
+        root,
+        createScreen({
+          separate: true,
+          onBack: () => {
+            render(root, adoptScreen());
+          },
+        }),
+      );
+    },
+  });
 }
 
 /* ------------------------------------------------------------------ unlock screen */

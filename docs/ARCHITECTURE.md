@@ -2405,7 +2405,11 @@ silently overwriting one of them. Each round strictly reduces the disagreement, 
 ### 6.5.1 Joining from a second device
 
 A profile with no vault of its own but a vault in the sync area is a **second computer**, not a
-first one, and it is offered the master password rather than the create form.
+first one, and it is offered the master password rather than the create form — in the popup and in
+step 2 of the setup flow (§12.5), which is the one Chrome opens by itself. It is one form,
+`src/ui/adopt-form.ts`, as there is one that creates a vault. Chrome can bring the synced copy after
+setup has drawn the create form, and nothing announces it, so setup asks `GET_STATE` again before it
+creates, and shows this form instead when the answer has changed.
 
 Everything needed is already in the header the first device pushed: the KDF salt and the wrapped
 DEK (§3.1). So the whole of the setup is the password the user already knows — nothing is exported,
@@ -3952,8 +3956,9 @@ thing Chrome still does · allow in incognito. The gates are pure functions in
 
 - **The password step is gated on `vaultExists`**, not on "the form said so". Nothing can set that
   but a `CREATE_VAULT` that succeeded, and nothing can send one but a form whose typed no-recovery
-  phrase matched (`src/ui/create-form.ts`). There is no path from Next to the rest of the flow that
-  does not go through a real vault. This is the Definition-of-done item.
+  phrase matched (`src/ui/create-form.ts`) — or, on a second computer, the synced vault opened with
+  the password it has (§6.5.1). There is no path from Next to the rest of the flow that does not go
+  through a real vault. This is the Definition-of-done item.
 - **The incognito step is gated on "allowed **or** explicitly skipped"**. Nobody may be swept past it
   without noticing, and nobody may be trapped on it either — there is no API that can turn the
   setting on. A skip is recorded in `vm.onboarding` and leaves a persistent banner in the manager,
@@ -3983,7 +3988,8 @@ for a completed record, which is the whole of "it never appears again"; Settings
 "Replay the setup guide" clears the stamp first.
 
 Every step re-reads the world rather than remembering it. Whether a vault exists and whether
-incognito access is on are both facts a user can change in another window.
+incognito access is on are both facts a user can change in another window. The password step reads
+again when a session opens or ends as well: the vault it asks for was made, or destroyed, elsewhere.
 
 **A lock takes down what the flow drew from the vault.** Step 4's history-cleanup panel is the one
 place it shows vault content: the dry run's review list names every vaulted site with history, and

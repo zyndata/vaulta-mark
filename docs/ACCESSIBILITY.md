@@ -42,7 +42,8 @@ sense.
    and the step counter is the first thing a screen reader reaches after the heading.
 3. Step 2 is a form. Tab reaches password, repeat, the strength meter's description, and the typed
    confirmation. *Create vault* stays disabled until the phrase is typed — and pressing *Next*
-   instead says why, in the live region, rather than doing nothing.
+   instead says why, in the live region, rather than doing nothing. On a second computer the form has
+   one field, the password of the vault already synced here, and the keyboard starts in it.
 4. Steps 3 and 4 are read-only and a permission button respectively.
 5. Step 5 cannot be completed from here by anybody: the "Allow in Incognito" checkbox is on a Chrome
    page no extension can reach. **Open that page** is a button that really opens it, *Re-check* asks
