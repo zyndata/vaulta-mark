@@ -836,7 +836,7 @@ the list and decompresses the shipped asset, so the three artefacts cannot drift
 | `vm.setAside` | what a repair at unlock replaced (§5.4.2): `{ <storage key>: <value as it was stored> }` for `vm.meta`, each bucket whose header entry the repair rebuilt, and each bucket stored in a slot the repaired header still lists as empty — a byte-exact copy, written before the repair. Local only, never synced, read by nothing in this release; kept until a destroy or an adoption over this vault erases it, or a later repair replaces it | the buckets are (`k_items`), the header is what `vm.meta` is |
 | `vm.repairNotice` | `{ missing, evicted }`: a repair at unlock (§5.4.2) the person has not been told about yet — `evicted` when it removed cached pictures or icons to make its room — written in the same `set` as the repaired header, and, with `evicted`, by a repair short of room before it removes anything; taken off by the next password unlock that opens a session, which says it. Local only, never synced; kept until then, or until a destroy or an adoption over this vault erases it | no (no content) |
 | `vm.ownWrapping` | the `kdf.salt` of the wrapping of the DEK the last password change on this install made, while no push has begun to carry it: written before that change's header reaches `vm.meta`, and taken off before the first byte of a push carrying it, ahead of `vm.pushStarted`. Read by a sync's merge, to tell a password change made here and never offered to the sync area from a wrapping taken from another computer (§6.3). Local only, never synced; erased by a destroy or an adoption over this vault | no (a salt is public) |
-| `vm.passwordNotice` | `{ salt }`: a password change made here that another computer's replaced before it was synced, and the wrapping that replaced it (§6.3) — written by the merge that took it, after the merge is in `vm.meta`, and moved by a later sync's merge that replaces that wrapping with another computer's — never by a migration's adoption. Read when a password is checked against `vm.meta`'s wrapping: a wrong one, while `salt` names that wrapping, is answered as a password changed on another computer. Taken off by a password found right for the wrapping it names — an unlock with no such notice writes nothing; erased by a destroy or an adoption over this vault. Local only, never synced | no (a salt is public) |
+| `vm.passwordNotice` | `{ salt }`: a password change made here that another computer's replaced before it was synced, and the wrapping that replaced it (§6.3) — written by the merge that took it, before its push, and moved by a later sync's merge that replaces that wrapping with another computer's — never by a migration's adoption. Read when a password is checked against `vm.meta`'s wrapping: a wrong one, while `salt` names that wrapping, is answered as a password changed on another computer. Taken off by a password found right for the wrapping it names — an unlock with no such notice writes nothing; erased by a destroy or an adoption over this vault. Local only, never synced | no (a salt is public) |
 | — | *no key holds a bookmark's URL, host or title outside the sealed buckets* | — |
 | `vm.thumbs.<itemId>` | sealed thumbnail bytes | yes (`k_thumbs`) |
 | `vm.thumbsLru` | `{ itemId: lastViewedMs }` | no |
@@ -1770,13 +1770,17 @@ exactly one thing — *this is what the remote has* — and writing it earlier w
 merge believes.
 
 **Open pages are told what a merge changed once it is written here, before the push** — one
-`VAULT_CHANGED` for a merge that changed an item, none for a merge that changed nothing or for a run
-that only pushes. The merge stays here whatever becomes of the push, and the next run, finding it,
-changes nothing. Announced after the push, as it used to be, it was never announced when the push
-failed: an open manager went on listing bookmarks where they had been until some other change was
-announced. The push does not wait for the pages to take the message, so a busy one cannot hold it up.
-If a lock has closed the vault by then, that is what the pages are told, and nothing of the merge is
-announced after it. What became of the push is in the status sent when the run ends (`SYNC_CHANGED`).
+`VAULT_CHANGED` for a merge that changed an item, an adoption's (§6.6) included; none for a merge
+that changed nothing or for a run that only pushes. The merge stays here whatever becomes of the
+push, and the next run, finding it, changes nothing. Announced after the push, as it used to be, it
+was never announced when the push failed: an open manager went on listing bookmarks where they had
+been until some other change was announced. A merge is announced as well when one of its own writes
+here is refused — the vault, the settings that came with it, the conflicts. The vault answers from
+memory, which took the merge before the first of them: a page that asks is shown it, and the next run
+finds nothing left to change. The push does not wait for the pages to take the message, so a busy one
+cannot hold it up. If a lock has closed the vault by then, that is what the pages are told, and
+nothing of the merge is announced after it. What became of the push is in the status sent when the
+run ends (`SYNC_CHANGED`).
 
 **A merge pushes against the stamp it pulled at, and records that one — never a fresher stamp.**
 It is the stamp of the `peek()` that started the run, or the one carried by the `PreconditionFailed`
@@ -1854,12 +1858,12 @@ merge then finds no change of its own. The last guards against this computer's o
 back to it — a push that landed and whose base was never written, then another change here.
 
 What it keeps is `vm.passwordNotice`, `{ salt }` of the wrapping that replaced its own: written once
-the merge is in `vm.meta` and before the push, because a push that then fails leaves the next merge
-with the two wrappings the same and nothing to see. A later sync's merge that replaces that wrapping
-with yet another computer's moves the notice to it: until a password is proven here, the one the
-person knows is still the one they set, and the one that opens the vault is still another computer's.
-A migration's adoption does not (below). Local only, never synced, and no content — a salt is
-public, and this one is in `vm.meta` beside it.
+the merge has been written here, or one of its writes refused, and before the push. After a failure
+of either, the next merge finds the two wrappings the same and has nothing to see. A later sync's
+merge that replaces that wrapping with yet another computer's moves the notice to it: until a
+password is proven here, the one the person knows is still the one they set, and the one that opens
+the vault is still another computer's. A migration's adoption does not (below). Local only, never
+synced, and no content — a salt is public, and this one is in `vm.meta` beside it.
 
 It is said when a password checked against this computer's stored wrapping — at an unlock, as the
 current password of a change, for an export under the vault's password — is wrong while the notice
@@ -2612,14 +2616,15 @@ and this vault is pushed into it — and is offered as usual. A Drive copy is ne
 
 Rollback: if verification fails at any point, the original provider stays active and nothing is
 flipped. Nor is the record of a push this computer left unfinished in the backend in force
-(`vm.pushStarted`, §6.3): the move's own push into the target writes the same record before its first
-byte and clears it once it has landed, so a move that does not happen puts back the one it found —
-the backend in force is the one whose push it is to finish. An adoption's merge is already written
-locally by then and stays: it only brings the target's vault into this one, and it travels through
-the provider still in force. So open pages are told as soon as it is written, as after any merge
-(§6.3), and a failure from then on carries `merged` in its result. The sentence that reports it says
-the vault has not moved and that what was there was merged in all the same; every one of them used to
-end "so nothing was changed", over a list that had just grown by the other computer's bookmarks.
+(`vm.pushStarted`, §6.3): the move's own push into the target writes the same record before its
+first byte and clears it once it has landed, so a move that does not happen puts back the one it
+found — the backend in force is the one whose push it is to finish. An adoption's merge is already
+written locally by then and stays: it only brings the target's vault into this one, and it travels
+through the provider still in force. So open pages are told as soon as it is written, as after any
+merge (§6.3), and a failure from then on — a write of its own refused here included — carries
+`merged` in its result. The sentence that reports it says the vault has not moved and that what was
+there was merged in all the same; every one of them used to end "so nothing was changed", over a
+list that had just grown by the other computer's bookmarks.
 
 **A migration has the engine to itself** (`holdSync`): it starts once the sync in flight is over,
 and a sync asked for while it runs waits and then goes through whichever provider it left in force.
